@@ -3,10 +3,12 @@
 import { Room, Track, LocalTrackPublication } from 'livekit-client';
 
 export type Fps = 30 | 60;
+export type ShareCodec = 'h264' | 'av1' | 'h265';
 export interface ShareOptions {
   fps: Fps;
   contentHint: 'detail' | 'motion';
   systemAudio: boolean;
+  codec: ShareCodec;
 }
 
 const bitrateFor = (fps: Fps) => (fps === 60 ? 8_000_000 : 5_000_000);
@@ -49,11 +51,13 @@ export async function startShare(
   currentFps = opts.fps;
   videoPub = await room.localParticipant.publishTrack(video, {
     source: Track.Source.ScreenShare,
-    videoCodec: 'h264',
+    videoCodec: opts.codec,
+    // No backup codec: measure only the chosen codec (a fallback would re-encode in VP8).
+    backupCodec: false,
     simulcast: false,
     screenShareEncoding: { maxFramerate: opts.fps, maxBitrate: bitrateFor(opts.fps) },
   });
-  log(`published screen share sid=${videoPub.trackSid}`);
+  log(`published screen share sid=${videoPub.trackSid} codec=${opts.codec}`);
   if (audio) {
     audioPub = await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio });
     log(`published screen audio sid=${audioPub.trackSid}`);

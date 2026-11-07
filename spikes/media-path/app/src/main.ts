@@ -1,7 +1,10 @@
 // Media-path spike UI (Plan 1, Task 4). Throwaway.
 import { Room, RoomEvent, Track, RemoteTrack, RemoteTrackPublication, RemoteParticipant } from 'livekit-client';
-import { startShare, stopShare, switchFps, sharingFps, shareVideoPublication, Fps } from './share';
+import { startShare, stopShare, switchFps, sharingFps, shareVideoPublication, ShareOptions } from './share';
 import { collectStats } from './stats';
+import { diagnoseEncoders, formatDiag } from './diag';
+
+const VARIANT = import.meta.env.VITE_VARIANT ?? 'default';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const hostInput = $<HTMLInputElement>('host');
@@ -12,6 +15,7 @@ const btn = {
   share: $<HTMLButtonElement>('share'),
   stop: $<HTMLButtonElement>('stop'),
   switch: $<HTMLButtonElement>('switch'),
+  diag: $<HTMLButtonElement>('diag'),
 };
 const dialog = $<HTMLDialogElement>('share-dialog');
 const videos = $('videos');
@@ -88,19 +92,28 @@ async function leave() {
   setState('idle');
 }
 
-function readDialog(): { fps: Fps; contentHint: 'detail' | 'motion'; systemAudio: boolean } {
+function readDialog(): ShareOptions {
   const form = dialog.querySelector('form')!;
   const data = new FormData(form);
+  const codec = data.get('codec');
   return {
     fps: Number(data.get('fps')) === 60 ? 60 : 30,
     contentHint: data.get('hint') === 'motion' ? 'motion' : 'detail',
     systemAudio: data.get('audio') === 'on',
+    codec: codec === 'av1' || codec === 'h265' ? codec : 'h264',
   };
+}
+
+async function runDiagnostics() {
+  for (const fps of [30, 60] as const) {
+    log(`encoder diagnostics @1080p${fps} (variant ${VARIANT}):\n${formatDiag(await diagnoseEncoders(fps))}`);
+  }
 }
 
 btn.join.onclick = () => void join();
 btn.leave.onclick = () => void leave();
 btn.share.onclick = () => dialog.showModal();
+btn.diag.onclick = () => void runDiagnostics();
 dialog.addEventListener('close', async () => {
   if (dialog.returnValue !== 'ok' || !room) return;
   try {
@@ -129,4 +142,6 @@ setInterval(async () => {
   statsEl.textContent = parts.join('\n') || '—';
 }, 1000);
 
+$('variant').textContent = `variant: ${VARIANT}`;
+document.title = `Media Spike (${VARIANT})`;
 setState('idle');

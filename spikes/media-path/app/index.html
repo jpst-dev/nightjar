@@ -16,6 +16,8 @@
       <button id="share" disabled>Share</button>
       <button id="stop" disabled>Stop</button>
       <button id="switch" disabled>Switch fps</button>
+      <button id="diag">Diagnose encoders</button>
+      <strong id="variant"></strong>
     </header>
 
     <dialog id="share-dialog">
@@ -29,6 +31,12 @@
           <legend>Content</legend>
           <label><input type="radio" name="hint" value="detail" checked /> detail (desktop/text)</label>
           <label><input type="radio" name="hint" value="motion" /> motion (game/video)</label>
+        </fieldset>
+        <fieldset>
+          <legend>Codec</legend>
+          <label><input type="radio" name="codec" value="h264" checked /> H.264</label>
+          <label><input type="radio" name="codec" value="av1" /> AV1</label>
+          <label><input type="radio" name="codec" value="h265" /> H.265</label>
         </fieldset>
         <label><input type="checkbox" name="audio" /> Include system audio</label>
         <menu>

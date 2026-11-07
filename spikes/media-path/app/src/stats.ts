@@ -32,7 +32,10 @@ export async function collectStats(
 
   let codec: string | null = null;
   const codecId = str('codecId');
-  if (codecId) codec = (report.get(codecId) as { mimeType?: string } | undefined)?.mimeType ?? null;
+  if (codecId) {
+    const c = report.get(codecId) as { mimeType?: string; sdpFmtpLine?: string } | undefined;
+    codec = c?.mimeType ? `${c.mimeType}${c.sdpFmtpLine ? ` [${c.sdpFmtpLine}]` : ''}` : null;
+  }
 
   let bitrateKbps: number | null = null;
   const bytes = num(role === 'sharer' ? 'bytesSent' : 'bytesReceived');

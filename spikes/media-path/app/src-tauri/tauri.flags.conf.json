@@ -1,0 +1,14 @@
+{
+  "productName": "app-flags",
+  "identifier": "dev.jpst.mediaspike.flags",
+  "app": {
+    "windows": [
+      {
+        "title": "Media Spike (flags)",
+        "width": 1200,
+        "height": 800,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=WebRtcAV1HWEncode,PlatformH264CbpEncoding"
+      }
+    ]
+  }
+}
