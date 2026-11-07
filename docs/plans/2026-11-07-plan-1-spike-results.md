@@ -8,9 +8,15 @@ Status legend: ✅ confirmed · ⚠️ partial / caveat · ❌ failed · ⏳ pen
 
 ## Current state (paused 2026-11-07, resume here)
 
-> **Update (resumed 2026-11-07):** steps 1–3 below are done. Reboot persistence ✅,
-> servers restarted, Task 5 app ready in two variants (see "Task 5 app" section).
-> Next: run *Diagnose encoders* in both variants (one machine), then step 4.
+> **Update (2026-11-07, later):** steps 1–3 below are done (reboot persistence ✅,
+> servers restarted, Task 5 app in two variants) and Task 5 step 0 is done. The
+> hardware-encoder investigation is **closed** (cause: the AMD driver's MF H.264
+> encoder on the RX 9070 XT; see "Root cause"). **Task 5 decision (user):** software
+> encoding — H.264 CBP → OpenH264 on the default build (no flags) is the baseline;
+> AV1/libaom is the alternative to measure; the game measurement decides.
+> Encoder-lab run with the iGPU disabled: **not recorded** (iGPU was already
+> re-enabled when asked; see results). Next: step 4 (friend on the tailnet), then
+> Task 6.
 
 **Git:** branch `spike/media-path` (from `main` @ `9eae8d1`). Commits: `d0171ba`
 (token server + LiveKit config), `d215fa7` (Tauri app, firewall/serve/cert/measure
@@ -48,8 +54,9 @@ Execution ledger: `.superpowers/sdd/2026-11-07-plan-1-media-path-spike/progress.
    session (voice + echo test with speakers, picker, codec/encoder per codec,
    system audio, 30 vs 60 with a game **while the friend watches**, mid-share
    switch, Review Focus cases).
-5. Task 6: report and decision inputs (mid-share fps switch, HW encoder choice,
-   spec changes) — user decides.
+5. Task 6: report and decision inputs (spec changes; encoder: OpenH264 vs AV1/libaom
+   from the game measurement) — user decides. Mid-share switch already decided
+   (out of v1); H.264 hardware closed for v1.
 
 **Known gotchas**
 - New shells need PATH refresh after the installs:
@@ -68,11 +75,74 @@ Execution ledger: `.superpowers/sdd/2026-11-07-plan-1-media-path-spike/progress.
 | Serve persists after reboot | ✅ | After reboot (2026-11-07), `tailscale serve status` still lists `/ → 127.0.0.1:3000` (443) and `:8443 / → 127.0.0.1:7880`; `/health` and `:8443` answer through the tailnet name. |
 | `node_ip` = 100.x, firewall | ✅ (host) | Log: `nodeIP 100.64.0.10`, `using explicit node IP for NAT1To1Ips`; rules TCP 7881 / UDP 7882 on interface Tailscale, program-scoped. Remote ICE ⏳. |
 | `getDisplayMedia` in WebView2 + app dialog first | ✅ | User test: own dialog, then system picker; capture 1920×1080@60. Window vs screen detail ⏳ (Task 5 step 2). |
-| H.264 + GPU encoder | ❌ software | Sharer stats: `codec` H.264, `encoderImplementation` **"OpenH264"**, `powerEfficientEncoder` **false** → software encoding. Options below. |
+| H.264 + GPU encoder | ❌ software | Sharer stats: `codec` H.264, `encoderImplementation` **"OpenH264"**, `powerEfficientEncoder` **false** → software encoding. Options below. With `PlatformH264CbpEncoding` the AMD MF encoder is selected but **stalls (0 frames, black screen)** — cause: AMD driver 32.0.32015.7029 MF encoder; closed, software for v1 (see "Root cause"). |
 | System audio + `restrictOwnAudio` | ⏳ | Task 5 step 4. |
 | 30 vs 60 fps with a game | ⏳ | Task 5 step 5 — **must run with the friend watching** (see dynacast note). |
-| Mid-share 30↔60 switch | ⏳ | Task 5 step 6. |
+| Mid-share 30↔60 switch | ✅ works, ❌ quality | User solo test: switch works, but quality is worse than choosing the fps before sharing → **out of v1** (user decision 2026-11-07; spec updated). |
 | Installer size | ✅ early data | NSIS `app_0.1.0_x64-setup.exe` **1.46 MiB**, MSI 2.11 MiB (target < 15 MB). |
+
+## Task 5 step 0 (solo, two variants) and H.264 hardware investigation — 2026-11-07
+
+### User solo test (both variants open, one shares, the other watches; 60 fps, motion; detail behaved the same)
+
+| Sharer | Codec | Sharer stats | Viewer | Result |
+|---|---|---|---|---|
+| default | H.264 | OpenH264, 57 fps, ~7000–8000 kbps with video playing (~70 kbps paused), freezeCount 0 | flags: 57 fps, `42e01f` | ✅ very good (BF6 gameplay from YouTube) |
+| flags | H.264 | `MediaFoundationVideoEncodeAccelerator (AMDh264Encoder)`, powerEfficient true, **fps null, bitrate 0**, qLR none, `42e01f` | default: all null | ❌ black screen |
+| default | AV1 | `libaom`, 58 fps, 7830 kbps | flags: 53 fps, 8568 kbps, freezes 0 | ✅ |
+| flags | AV1 | (works, per user) | default | ✅ |
+| default | H.265 | fell back to **VP8** (`libvpx`), 57 fps, 7976 kbps — H.265 not negotiated | | ⚠️ not H.265 |
+| flags | H.265 | nothing shown, as if not sharing | | ❌ (not investigated; H.265 discarded by user) |
+
+Diagnose (both variants, 1080p30 and 60): H.264 `42e01f` pm=1 `powerEfficient` **false in default, true in flags**; `42001f`, `4d001f`, `640032` pm=1 true in both; AV1, VP8, VP9 false in both; no H.265 entry in `getCapabilities`.
+**Dynacast: confirmed** (user) — with no viewer the sharer drops to null/0; with a viewer it stays stable.
+
+### Encoder lab (loopback pc1→pc2, canvas 1920×1080 / 1280×720, no LiveKit, no picker; run by Claude via autorun)
+
+`framesEncoded` after 6 s (`framesSent`/`packetsSent` identical; viewer side `{}` when 0):
+
+| Codec (forced via `setCodecPreferences`) | default 1080p60 | default 720p30 | flags 1080p60 | flags 720p30 |
+|---|---|---|---|---|
+| VP8 | 330 | 173 | 330 | 174 |
+| H.264 `42e01f` (CBP) | 303 (6 key) | 173 | **0** | **0** |
+| H.264 `42001f` (Baseline) | **0** | **0** | **0** | **0** |
+| H.264 `4d001f` (Main) | **0** | **0** | **0** | **0** |
+| H.264 `640032`→negotiated `64001f` (High) | **0** | **0** | **0** | **0** |
+| AV1 | 342 | 177 | 346 | 177 |
+
+WebCodecs `VideoEncoder` (outside WebRTC), 60 frames 1080p60, both variants:
+`avc1.640028 prefer-hardware → 0 chunks, flush() never resolves (5 s timeout)` ·
+`avc1.42e028 prefer-hardware → 0 chunks, flush timeout` · `avc1.42e028 prefer-software → 60 chunks (2 key)`.
+`isConfigSupported(prefer-hardware)`: AV1 **false**, H.264 CBP/High true, HEVC false, VP9 false.
+
+Chromium log (`--enable-logging`, GPU process) during a hardware H.264 case:
+```
+ERROR:media\gpu\windows\mf_video_encoder_util.cc:524] Set output type failed, Parâmetro incorreto. (0x80070057)
+WARNING:...video_encoder_software_fallback_wrapper.cc:184] Trying to access encoder in uninitialized fallback wrapper.  (x9)
+INFO:...rtc_video_encoder_media_log.cc:21] MediaLog: {"info":"Preferred DXGI device 0:64475"}
+```
+(line 524 is the capability probe `GetMaxFramerateAndResolutionsFromMFT`, not `Initialize`; no `NotifyErrorStatus`/init error logged afterwards.)
+
+Probes (one variable each, via `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, default exe), all still **0 frames** on hardware H.264:
+`--disable-features=MediaFoundationD3D11VideoCapture` · `--enable-features=MediaFoundationSWBRCForH264ForceAMDGPU` · `--use-adapter-luid=0,73860`.
+GPU video engines (all adapters, CIM per-engine utilization) during a 20 s hardware H.264 attempt: **no sample > 0**.
+
+Hardware: two AMD adapters — RX 9070 XT (driver 32.0.32015.7029, 2026-10-17, CurrentHorizontalResolution 1920) and **AMD Radeon(TM) Graphics** iGPU (driver 32.0.21045.16010, CurrentHorizontalResolution **3840**). LUIDs from GPU engine counters: `0x0000FBDB` (3D, Copy, Video Codec Engine, Video JPEG — fewer engines), `0x00012084` (full set incl. High Priority Compute, Video Codec 0, Video Decode 1), `0x00012010` (3D only). WebView2 GPU process uses **`0xFBDB`** (= Chromium's "Preferred DXGI device 0:64475"). Flags confirmed applied in browser and GPU process command lines.
+
+### Root cause (as far as established)
+
+On this PC, **Chromium's Media Foundation hardware H.264 encoder (AMD MFT) initializes but never processes a frame** — no output, no work on any video engine, `flush()` never completes — for every H.264 profile and resolution, in WebRTC and in WebCodecs, in both variants. The failure is silent (no init/encode error), so WebRTC never falls back to OpenH264 → black screen.
+- `PlatformH264CbpEncoding` is not broken by itself: it only routes CBP (the profile LiveKit negotiates) onto this stalled hardware path. Without it, CBP goes to OpenH264, which works — that is why the default variant shares fine.
+- Ruled out: LiveKit (fails in local loopback), the H.264 level (720p30 fails too), the profile (Main/High fail too → **option 2 does not help on this machine**), the flags build itself (VP8/AV1 software work in it), the D3D11 texture input path, SW bitrate control, ANGLE adapter choice.
+- AV1 hardware: the flag reached the GPU process, but Chromium reports **no hardware AV1 encoder** (`isConfigSupported` false, `powerEfficient` false), so `WebRtcAV1HWEncode` has nothing to enable.
+- ~~Hypothesis: the GPU process is bound to the integrated GPU.~~ **Ruled out (user test, 2026-11-07):** with the iGPU disabled in Device Manager, Edge `edge://gpu` lists only `GPU0 AMD Radeon RX 9070 XT … DRIVER_VERSION=32.0.32015.7029 *ACTIVE*` and `GPU1 Microsoft Basic Render Driver`, GL renderer `ANGLE (AMD, AMD Radeon RX 9070 XT … D3D11-32.0.32015.7029)`, and the log still shows `mf_video_encoder_util.cc:524 Set output type failed, Parâmetro incorreto. (0x80070057)`. So the rejecting MFT is the RX 9070 XT's own, and the same happens in **Edge**, not only WebView2. No monitor is connected to the motherboard. Windows renumbers LUIDs when an adapter is disabled (RX became `{0,132661893}`), so the LUIDs above are not stable identifiers; `Win32_VideoController.CurrentHorizontalResolution` also swapped between the two adapters across readings, so the "3840 = iGPU" inference was unreliable.
+- `edge://gpu` "Video Acceleration Information" (iGPU disabled): encode **H.264 baseline/main/high only** (128×128–1920×1080 @172 fps and up to 3840×2160 @60 fps); **no AV1 or HEVC encode** profile exposed.
+
+**Cause (closed 2026-11-07):** the AMD driver **32.0.32015.7029** Media Foundation H.264 encoder on the RX 9070 XT rejects Chromium's MF output-type configuration (`0x80070057`) and, once selected, produces no frames; Chromium does not detect this and does **not fall back to software**. The investigation stops here (user decision, time box). Note: the logged `0x80070057` is in the capability probe; the stall itself is silent — both point to the AMD MFT/driver, and no driver other than this one was tried.
+
+**Decision for Task 5 (user, 2026-11-07):** software encoding. Baseline = H.264 CBP → **OpenH264** on the default build (no flags); **AV1/libaom** is the alternative to measure; the game measurement (friend watching) decides. The flags build and H.264 hardware are out of the Task 5 matrix.
+
+**Post-v1 improvement (not scheduled):** retry hardware H.264 after updating or rolling back the AMD driver (re-run the encoder lab: `framesEncoded` > 0 on `42001f`/`64001f` in the default build, then `42e01f` with `PlatformH264CbpEncoding`).
 
 ## Observation: share fps/bitrate drop to null/0 with nobody watching
 
@@ -149,9 +219,10 @@ encoder load and viewer quality per codec, with the friend watching.
   (in `spikes/media-path/app`). wry 0.57.1 default args checked in source:
   only the `--disable-features` string (autoplay/proxy unused here).
 
-**Measurement matrix (Task 5, friend watching):** default/h264 (baseline,
-OpenH264) · flags/h264 (option 1b) · flags/av1 (option 1) · default/h265 and
-flags/h265 (option 3) — each at 30 and 60 fps with a game, recording
+**Measurement matrix (Task 5, friend watching) — revised 2026-11-07 after the
+hardware investigation:** default/h264 (OpenH264, baseline) · default/av1
+(libaom, alternative). Dropped: flags/h264 (stalls), flags/av1 (no HW AV1 encoder,
+same libaom as default), h265 (discarded by user). Each at 30 and 60 fps with a game, recording
 `encoderImplementation`, `powerEfficientEncoder`, fps, `qualityLimitationReason`,
 viewer fps/freezes and `measure.ps1` CPU / Video Codec load.
 

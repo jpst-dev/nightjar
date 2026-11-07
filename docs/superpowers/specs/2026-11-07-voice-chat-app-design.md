@@ -206,13 +206,12 @@ result). Reasons:
     different mechanism and is out of scope.
   - Default and ceiling are pushed to clients on connect (and on config change),
     so they can be tuned per host without an app release.
-  - **Changing 30↔60 during an active share without stopping:** not in v1 yet —
-    evaluate in the spike (see risk 1) and bring the cost back to the user before
-    deciding. Hypothesis to test: `MediaStreamTrack.applyConstraints({frameRate})`
-    changes the capture rate, and the sender's `maxFramerate` is updated via
-    `RTCRtpSender.setParameters()`, neither of which requires SDP
-    renegotiation; open question is whether livekit-client exposes this cleanly
-    or it has to bypass the SDK.
+  - **Changing 30↔60 during an active share without stopping: out of v1**
+    (user decision, 2026-11-07, after the spike). The fps is chosen only when a
+    share starts; to change it, stop and share again. Spike result: switching via
+    `applyConstraints({frameRate})` + `RTCRtpSender.setParameters()` worked
+    without republishing, but the picture quality was visibly worse than choosing
+    the same fps before starting.
 - Set the video track's `contentHint`: `'detail'` (or `'text'`) for
   desktop/documents, `'motion'` for games/video; user toggle in the share dialog,
   default `'detail'`.
@@ -368,15 +367,14 @@ result). Reasons:
          and encoder load and the game's own frame rate; on the viewer measure
          received fps, freezes and quality (WebRTC `getStats`: framesPerSecond,
          freezeCount, qualityLimitationReason).
-   - [ ] **Mid-share 30↔60 switch** via `applyConstraints` + `setParameters`
-         without renegotiation: works or not, and the implementation cost
-         (in/out of livekit-client) → reported to the user before inclusion in v1.
+   - [x] **Mid-share 30↔60 switch** via `applyConstraints` + `setParameters`
+         without renegotiation: works, but quality is worse than choosing before
+         the share → kept out of v1 (user decision).
 2. **Push-to-talk while a game is focused** (games running elevated or with
    anti-cheat may block low-level hooks). Lower priority since PTT is opt-in.
 3. **Reaching the lightness targets** with WebView2's process overhead.
 
 ## Open decisions (user to decide)
-- Mid-share 30↔60 fps switch in v1 — decided after the spike reports its cost.
 - How the backend and LiveKit run as services on the home PC (see Operations).
 
 ## Left to the builder

@@ -25,5 +25,8 @@ group on Windows. Success = voice calls and screen share that work well.
 - Windows + PowerShell. On this pt-BR system, localized tools differ: e.g.
   `Get-Counter` English paths fail — use CIM classes (`Win32_PerfFormattedData_*`).
 - Execution: plan 1 (spike) native; plans 2–5 via subagent-driven development.
-- Open decisions (ask the user, don't decide): Windows service mechanism;
-  mid-share 30↔60 fps switch.
+- Open decisions (ask the user, don't decide): Windows service mechanism.
+- Decided: fps (30/60) is picked only when a share starts; no mid-share switch in v1.
+- Decided: v1 screen share uses software encoding (hardware MF encoder stalls on
+  the user's AMD RX 9070 XT). Codec — H.264/OpenH264 vs AV1/libaom — decided by
+  the Task 5 game measurement.
