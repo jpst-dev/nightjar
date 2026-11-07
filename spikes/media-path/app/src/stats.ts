@@ -8,7 +8,14 @@ export interface StatsSnapshot {
   powerEfficientEncoder: boolean | null;
   codec: string | null;
   bitrateKbps: number | null;
+  /** Raw counters (debugging): sharer = encode/send, viewer = receive/decode. */
+  counters: Record<string, unknown>;
 }
+
+const COUNTERS = {
+  sharer: ['framesEncoded', 'keyFramesEncoded', 'framesSent', 'packetsSent', 'frameWidth', 'frameHeight', 'pliCount', 'firCount', 'nackCount'],
+  viewer: ['framesReceived', 'framesDecoded', 'keyFramesDecoded', 'packetsReceived', 'decoderImplementation', 'frameWidth', 'frameHeight', 'pliCount', 'firCount'],
+} as const;
 
 type AnyStats = Record<string, unknown> & { id: string; type: string };
 const lastBytes = new Map<string, { bytes: number; ts: number }>();
@@ -55,5 +62,6 @@ export async function collectStats(
     powerEfficientEncoder: typeof rtp?.powerEfficientEncoder === 'boolean' ? (rtp.powerEfficientEncoder as boolean) : null,
     codec,
     bitrateKbps,
+    counters: Object.fromEntries(COUNTERS[role].map((k) => [k, rtp?.[k] ?? null])),
   };
 }

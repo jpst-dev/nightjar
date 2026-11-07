@@ -3,6 +3,8 @@ import { Room, RoomEvent, Track, RemoteTrack, RemoteTrackPublication, RemotePart
 import { startShare, stopShare, switchFps, sharingFps, shareVideoPublication, ShareOptions } from './share';
 import { collectStats } from './stats';
 import { diagnoseEncoders, formatDiag } from './diag';
+import { DEFAULT_CASES, runLabCase, formatLab, webCodecsHardware, webCodecsEncode, unlockImplementationStats, setStepHook, LabResult, LabCase } from './lab';
+import { invoke } from '@tauri-apps/api/core';
 
 const VARIANT = import.meta.env.VITE_VARIANT ?? 'default';
 
@@ -114,6 +116,57 @@ btn.join.onclick = () => void join();
 btn.leave.onclick = () => void leave();
 btn.share.onclick = () => dialog.showModal();
 btn.diag.onclick = () => void runDiagnostics();
+
+async function runLab(source: 'canvas' | 'screen', progress?: (text: string) => Promise<void>, cases?: LabCase[]): Promise<string> {
+  const header = `encoder lab variant=${VARIANT} source=${source} ua=${navigator.userAgent}`;
+  log(`${header} — running…`);
+  const results: LabResult[] = [];
+  await unlockImplementationStats();
+  if (source === 'canvas') {
+    for (const c of cases ?? DEFAULT_CASES) {
+      const running = `running ${c.label} ${c.width}x${c.height}@${c.fps}`;
+      setStepHook(progress && ((s) => progress(`${header}\n${running} step=${s}\n${formatLab(results)}\n`)));
+      results.push(await runLabCase(c));
+    }
+    setStepHook(undefined);
+  } else {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: 1920, height: 1080, frameRate: 60 }, audio: false });
+    const full = stream.getVideoTracks()[0];
+    full.contentHint = 'motion';
+    const small = full.clone();
+    await small.applyConstraints({ width: 1280, height: 720, frameRate: 30 });
+    try {
+      for (const c of DEFAULT_CASES) results.push(await runLabCase(c, c.width === 1920 ? full : small));
+    } finally {
+      full.stop();
+      small.stop();
+    }
+  }
+  const report = `${header}\n${formatLab(results)}\n--- WebCodecs\n${await webCodecsHardware()}\n--- WebCodecs encode\n${await webCodecsEncode()}\n--- diagnose @60\n${formatDiag(await diagnoseEncoders(60))}\n`;
+  log(report);
+  return report;
+}
+$<HTMLButtonElement>('lab-canvas').onclick = () => void runLab('canvas');
+$<HTMLButtonElement>('lab-screen').onclick = () => void runLab('screen').catch((e) => log(`lab failed: ${e}`));
+
+void (async () => {
+  try {
+    if (await invoke<boolean>('lab_autorun')) {
+      await invoke('write_lab_report', { text: 'autorun started\n' });
+      // Optional case filter: comma-separated label substrings matched against "<label> <WxH@fps>".
+      const filter = await invoke<string | null>('lab_cases');
+      const wanted = filter?.split(',').map((x) => x.trim()).filter(Boolean);
+      const cases = wanted?.length
+        ? DEFAULT_CASES.filter((c) => wanted.some((w) => `${c.label} ${c.width}x${c.height}@${c.fps}`.includes(w)))
+        : undefined;
+      const report = await runLab('canvas', (text) => invoke('write_lab_report', { text }), cases);
+      await invoke('write_lab_report', { text: `${report}DONE\n` });
+    }
+  } catch (err) {
+    log(`autorun failed: ${err}`);
+    await invoke('write_lab_report', { text: `autorun failed: ${err}\n` }).catch(() => undefined);
+  }
+})();
 dialog.addEventListener('close', async () => {
   if (dialog.returnValue !== 'ok' || !room) return;
   try {
