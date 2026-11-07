@@ -1,0 +1,9 @@
+# Spike LiveKit config (Plan 1, Task 1). node_ip is passed by run.ps1 via --node-ip
+# (the host's Tailscale 100.x address); keys via LIVEKIT_KEYS from secrets.local.ps1.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+logging:
+  level: info
