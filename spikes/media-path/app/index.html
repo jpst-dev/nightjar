@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Media Spike</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <header>
+      <label>Server host <input id="host" value="host.tailnet.ts.net" size="28" /></label>
+      <label>Name <input id="name" size="10" /></label>
+      <button id="join">Join</button>
+      <button id="leave" disabled>Leave</button>
+      <button id="share" disabled>Share</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="switch" disabled>Switch fps</button>
+    </header>
+
+    <dialog id="share-dialog">
+      <form method="dialog">
+        <fieldset>
+          <legend>Frame rate</legend>
+          <label><input type="radio" name="fps" value="30" checked /> 30 fps</label>
+          <label><input type="radio" name="fps" value="60" /> 60 fps</label>
+        </fieldset>
+        <fieldset>
+          <legend>Content</legend>
+          <label><input type="radio" name="hint" value="detail" checked /> detail (desktop/text)</label>
+          <label><input type="radio" name="hint" value="motion" /> motion (game/video)</label>
+        </fieldset>
+        <label><input type="checkbox" name="audio" /> Include system audio</label>
+        <menu>
+          <button value="cancel">Cancel</button>
+          <button value="ok">Choose screen…</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <main>
+      <section id="videos"></section>
+      <aside>
+        <h3>Stats</h3>
+        <pre id="stats">—</pre>
+        <h3>Log</h3>
+        <pre id="log"></pre>
+      </aside>
+    </main>
+  </body>
+</html>

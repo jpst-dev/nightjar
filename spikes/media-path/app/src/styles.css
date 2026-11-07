@@ -1,0 +1,12 @@
+body { margin: 0; font: 13px system-ui, sans-serif; background: #1e1f22; color: #ddd; }
+header { display: flex; gap: 8px; align-items: center; padding: 8px; background: #2b2d31; flex-wrap: wrap; }
+input, button { font: inherit; }
+main { display: grid; grid-template-columns: 1fr 340px; height: calc(100vh - 48px); }
+#videos { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; overflow: auto; align-content: flex-start; }
+#videos video { width: 100%; max-height: 80vh; background: #000; }
+aside { padding: 8px; overflow: auto; border-left: 1px solid #333; }
+pre { white-space: pre-wrap; margin: 0; font-size: 12px; }
+#log { max-height: 50vh; overflow: auto; }
+dialog { background: #2b2d31; color: #ddd; border: 1px solid #555; }
+fieldset { border: 1px solid #444; margin-bottom: 8px; }
+menu { display: flex; gap: 8px; justify-content: flex-end; padding: 0; }

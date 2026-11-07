@@ -6,7 +6,8 @@ import { AccessToken, TrackSource } from 'livekit-server-sdk';
 
 const HOST = '127.0.0.1';
 const PORT = 3000;
-const ALLOWED_ORIGIN = 'http://tauri.localhost';
+// Built app origin is http://tauri.localhost; `tauri dev` serves from Vite.
+const ALLOWED_ORIGINS = new Set(['http://tauri.localhost', 'http://localhost:1420']);
 const API_KEY = process.env.LK_API_KEY ?? 'devkey';
 const API_SECRET = process.env.LK_API_SECRET;
 
@@ -16,9 +17,10 @@ if (!API_SECRET) {
 }
 
 function send(res, status, body, type = 'application/json') {
+  const origin = res.req.headers.origin;
   res.writeHead(status, {
     'Content-Type': type,
-    'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
+    ...(ALLOWED_ORIGINS.has(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
   });
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
