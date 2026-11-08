@@ -228,6 +228,13 @@ Reading (user, checked against the numbers):
 - **F3** (cancel the picker): `02:44:18 share cancelled`; the Share button works again.
 - **F5** (token server down, then back): `02:47:59 join failed: Failed to fetch`; after restart, Join without closing the app → `02:48:54 connected as TEST (origin http://tauri.localhost)` · `mic published` · `subscribed microphone from JP sid=TR_AMwvCS6ihtkCFy`. Retry works. But the error text is the generic browser one ("Failed to fetch"): server down, Tailscale off and host off all look the same → plan 3 item (roadmap).
 
+**System audio in the share = runbook E1–E3 (2026-11-08, friend sharing, host listening and talking).**
+- **Reported bug:** the friend shared the full screen with "Include system audio" checked → `03:21:04 captured 1920x1080@30 surface=monitor audio=no` (no `audio settings` line); same with a window.
+- **Root cause (confirmed by the user):** not a code bug. The app requests audio correctly (`share.ts`: `audio: { restrictOwnAudio: true }` + `systemAudio: 'include'` when the box is checked). The system picker (WebView2 runtime 157.0.4341.42) has **its own audio option, off by default**; without turning it on, `getDisplayMedia` returns video only. With it on, audio works end to end.
+- **E3 result:** `restrictOwnAudio=true`. The host's voice did not come back through the share, there was no echo or doubled voice, and the video sound was ok.
+- **Not covered yet:** E4 (window share with audio; on Windows, Chromium normally only offers audio for the full screen or a tab).
+- → plan 3 item: guide the user to the picker's audio option (roadmap).
+
 Original note:
 **Open: excess keyframes host → friend.** Known: in the encoder lab (loopback, no SFU) OpenH264 produced **1** keyframe in ~330 frames with `pliCount` 0 → the encoder does not emit periodic keyframes by itself in that window; `simulcast: false`, so no layer switches. Candidates: (H1) the friend's viewer requests keyframes (PLI) — e.g. D3D11 decode errors (his lab showed a D3D11 → FFmpeg decoder fallback) or loss; (H2) LiveKit generates PLIs itself; (H3) OpenH264 periodic keyframes over a longer window. Discriminating data (not yet available): host outbound `keyFramesEncoded`, `pliCount`, `firCount` and the friend's inbound `pliCount`, `firCount` at the same moment. Viewer `pliCount` ≈ keyframes → H1; host `pliCount` ≫ viewer `pliCount` → H2; host `pliCount` ≈ 0 with many `keyFramesEncoded` → H3. LiveKit logs PLIs only at debug level.
 
