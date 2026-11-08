@@ -6,9 +6,9 @@ use std::time::Duration;
 use anyhow::Context;
 use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
-use backend::media::fake::FakeMediaServer;
+use backend::media::livekit::LiveKitMedia;
 use backend::state::AppState;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
 fn config_path() -> anyhow::Result<PathBuf> {
@@ -38,8 +38,7 @@ async fn main() -> anyhow::Result<()> {
 
     let pool = backend::db::open(&config.server.data_dir).await?;
     backend::auth::password::warm_dummy().await;
-    warn!("LiveKit not wired yet");
-    let media = Arc::new(FakeMediaServer::default());
+    let media = Arc::new(LiveKitMedia::new(&config.livekit)?);
     let bind = config.server.bind.clone();
     let limiter = Arc::new(Limiter::new(
         Duration::from_secs(config.auth.login_window_secs),

@@ -1,4 +1,5 @@
 pub mod fake;
+pub mod livekit;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantInfo {
