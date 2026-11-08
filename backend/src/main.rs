@@ -1,7 +1,10 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
+use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
 use backend::media::fake::FakeMediaServer;
 use backend::state::AppState;
@@ -38,26 +41,35 @@ async fn main() -> anyhow::Result<()> {
     warn!("LiveKit not wired yet");
     let media = Arc::new(FakeMediaServer::default());
     let bind = config.server.bind.clone();
+    let limiter = Arc::new(Limiter::new(
+        Duration::from_secs(config.auth.login_window_secs),
+        config.auth.max_failures_per_ip,
+        config.auth.max_failures_per_account,
+    ));
     let state = AppState {
         pool,
         config: Arc::new(config),
         media,
         hub: Arc::new(Default::default()),
         registration_lock: Arc::new(tokio::sync::Mutex::new(())),
+        limiter,
     };
 
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
         .with_context(|| format!("binding {bind}"))?;
     info!("listening on {bind}");
-    axum::serve(listener, backend::build_app(state))
-        .with_graceful_shutdown(async {
-            if let Err(e) = tokio::signal::ctrl_c().await {
-                // Do not shut down because the handler failed to install.
-                error!("failed to listen for Ctrl+C: {e}");
-                std::future::pending::<()>().await;
-            }
-        })
-        .await?;
+    axum::serve(
+        listener,
+        backend::build_app(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            // Do not shut down because the handler failed to install.
+            error!("failed to listen for Ctrl+C: {e}");
+            std::future::pending::<()>().await;
+        }
+    })
+    .await?;
     Ok(())
 }

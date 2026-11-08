@@ -12,12 +12,13 @@ async fn register_admin(app: &TestApp) -> String {
     body["token"].as_str().unwrap().to_string()
 }
 
+/// Stored uppercase like real codes; the server normalizes typed codes to uppercase.
 async fn insert_invite(app: &TestApp, code: &str) {
     sqlx::query(
         "INSERT INTO invites (code, created_by, created_at, expires_at, max_uses) \
          VALUES (?, 1, 0, 9999999999, 5)",
     )
-    .bind(code)
+    .bind(code.to_ascii_uppercase())
     .execute(&app.pool)
     .await
     .unwrap();
@@ -105,7 +106,7 @@ async fn username_rules() {
     let res = app.register("Ana", PW, Some("inv")).await;
     assert_eq!(code_of(&res), (409, Some("username_taken")));
     // The failed insert must roll back the invite redemption too.
-    let uses: i64 = sqlx::query_scalar("SELECT uses FROM invites WHERE code = 'inv'")
+    let uses: i64 = sqlx::query_scalar("SELECT uses FROM invites WHERE code = 'INV'")
         .fetch_one(&app.pool)
         .await
         .unwrap();

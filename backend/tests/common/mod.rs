@@ -2,7 +2,9 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
+use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
 use backend::media::fake::FakeMediaServer;
 use backend::state::AppState;
@@ -31,19 +33,30 @@ impl TestApp {
 
         let pool = backend::db::open(&config.server.data_dir).await.unwrap();
         let media = Arc::new(FakeMediaServer::default());
+        let limiter = Arc::new(Limiter::new(
+            Duration::from_secs(config.auth.login_window_secs),
+            config.auth.max_failures_per_ip,
+            config.auth.max_failures_per_account,
+        ));
         let state = AppState {
             pool: pool.clone(),
             config: Arc::new(config),
             media: media.clone(),
             hub: Arc::new(Default::default()),
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
+            limiter,
         };
         let app = backend::build_app(state);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
         });
 
         TestApp {

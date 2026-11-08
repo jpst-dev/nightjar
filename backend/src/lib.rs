@@ -11,7 +11,7 @@ pub mod ws;
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, Method, header};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::state::AppState;
@@ -48,6 +48,8 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/me", get(auth::me))
         .route("/api/users", get(auth::list_users))
+        .route("/api/invites", get(invites::list).post(invites::create))
+        .route("/api/invites/{code}", delete(invites::revoke))
         .layer(cors)
         .with_state(state)
 }

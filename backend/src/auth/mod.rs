@@ -1,9 +1,11 @@
 pub mod password;
+pub mod rate_limit;
 pub mod session;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, FromRequest, Request, State};
 use axum::http::{HeaderMap, StatusCode};
+use std::net::SocketAddr;
 
 use crate::api::{AuthResponse, LoginRequest, RegisterRequest, ServerMessage, SetupStatus, User};
 use crate::error::ApiError;
@@ -46,10 +48,23 @@ pub async fn setup(State(state): State<AppState>) -> Result<Json<SetupStatus>, A
     }))
 }
 
+fn request_ip(state: &AppState, headers: &HeaderMap, peer: SocketAddr) -> std::net::IpAddr {
+    rate_limit::client_ip(headers, peer, state.config.server.trust_forwarded_for)
+}
+
 pub async fn register(
     State(state): State<AppState>,
-    ApiJson(req): ApiJson<RegisterRequest>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
 ) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
+    // First thing, for every request: a blocked IP must not cost body parsing, validation or
+    // an Argon2 hash. So the body is extracted by hand, after the check.
+    let ip = request_ip(&state, request.headers(), peer);
+    state
+        .limiter
+        .check(ip, None)
+        .map_err(ApiError::rate_limited)?;
+    let ApiJson(req) = ApiJson::<RegisterRequest>::from_request(request, &state).await?;
     validate_username(&req.username)?;
     validate_password(&req.password)?;
     // Hash before taking the lock so concurrent registrations don't queue behind Argon2.
@@ -71,9 +86,16 @@ pub async fn register(
             let code = req
                 .invite_code
                 .as_deref()
+                .map(invites::normalize_code)
                 .filter(|c| !c.is_empty())
                 .ok_or(ApiError::new(StatusCode::FORBIDDEN, "invite_required"))?;
-            invites::redeem(&mut tx, code, now()).await?;
+            if let Err(e) = invites::redeem(&mut tx, &code, now()).await {
+                // Guessing invite codes counts against the IP; the tx rolls back on drop.
+                if e.code == "invite_invalid" {
+                    state.limiter.record_failure(ip, None);
+                }
+                return Err(e);
+            }
         }
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO users (username, password_hash, is_admin, created_at)
@@ -115,9 +137,17 @@ pub async fn register(
 
 pub async fn login(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     ApiJson(req): ApiJson<LoginRequest>,
 ) -> Result<Json<AuthResponse>, ApiError> {
     let invalid = || ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials");
+    let ip = request_ip(&state, &headers, peer);
+    // Before any lookup or hashing, so a locked-out client costs us nothing.
+    state
+        .limiter
+        .check(ip, Some(&req.username))
+        .map_err(ApiError::rate_limited)?;
     // `users.username` is COLLATE NOCASE, so this comparison is case-insensitive.
     let row: Option<(i64, String, bool, String)> = sqlx::query_as(
         "SELECT id, username, is_admin, password_hash FROM users WHERE username = ?",
@@ -128,11 +158,14 @@ pub async fn login(
     .map_err(ApiError::internal)?;
     let Some((id, username, is_admin, hash)) = row else {
         password::verify_dummy(req.password).await;
+        state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
     };
     if !password::verify(req.password, hash).await? {
+        state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
     }
+    state.limiter.record_success(&req.username);
 
     if let Err(e) = session::prune_expired(&state.pool, now()).await {
         tracing::warn!("pruning expired sessions failed: {}", e.code);
