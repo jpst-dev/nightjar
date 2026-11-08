@@ -52,7 +52,9 @@ async fn main() -> anyhow::Result<()> {
         hub: Arc::new(Default::default()),
         registration_lock: Arc::new(tokio::sync::Mutex::new(())),
         limiter,
+        presence: Default::default(),
     };
+    backend::reconcile::spawn(state.clone());
 
     let listener = tokio::net::TcpListener::bind(&bind)
         .await

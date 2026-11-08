@@ -15,6 +15,7 @@ pub struct TestApp {
     pub client: reqwest::Client,
     pub media: Arc<FakeMediaServer>,
     pub pool: sqlx::SqlitePool,
+    pub state: AppState,
     pub _dir: TempDir,
     public_url: String,
 }
@@ -47,8 +48,9 @@ impl TestApp {
             hub: Arc::new(Default::default()),
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             limiter,
+            presence: Default::default(),
         };
-        let app = backend::build_app(state);
+        let app = backend::build_app(state.clone());
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -66,6 +68,7 @@ impl TestApp {
             client: reqwest::Client::new(),
             media,
             pool,
+            state,
             _dir: dir,
             public_url,
         }
@@ -74,6 +77,16 @@ impl TestApp {
     /// The `livekit.public_url` the app was configured (and the fake built) with.
     pub fn media_public_url(&self) -> &str {
         &self.public_url
+    }
+
+    /// Current in-memory voice presence.
+    pub fn presence_snapshot(&self) -> Vec<backend::api::VoiceChannelPresence> {
+        self.state.read_presence(|p| p.snapshot())
+    }
+
+    /// One reconcile pass against the fake media server.
+    pub async fn reconcile(&self) -> anyhow::Result<()> {
+        backend::reconcile::run_once(&self.state).await
     }
 
     /// POST /api/auth/register; returns the status and the JSON body.

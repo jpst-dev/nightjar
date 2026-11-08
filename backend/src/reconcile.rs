@@ -1,0 +1,152 @@
+//! Periodic reconcile of in-memory presence against LiveKit (the source of truth).
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use tokio::task::JoinHandle;
+use tokio::time::{MissedTickBehavior, interval};
+use tracing::{debug, info, warn};
+
+use crate::api::ChannelKind;
+use crate::channels;
+use crate::media::{channel_id_from_room, room_name};
+use crate::state::AppState;
+
+pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
+    // 1. Voice channels from the DB, before taking any lock.
+    let voice_ids: Vec<i64> = channels::list(&state.pool)
+        .await
+        .map_err(|e| anyhow::anyhow!("listing channels failed ({})", e.code))?
+        .into_iter()
+        .filter(|c| c.kind == ChannelKind::Voice)
+        .map(|c| c.id)
+        .collect();
+
+    // 2. Generations first: a webhook landing during the fetch bumps them.
+    // Also those of presence channels that are not DB voice channels (ghosts).
+    let known: HashSet<i64> = voice_ids.iter().copied().collect();
+    let (generations, ghosts): (Vec<u64>, Vec<(i64, u64)>) = state.read_presence(|p| {
+        let generations = voice_ids.iter().map(|&id| p.generation(id)).collect();
+        let ghosts = p
+            .channel_ids()
+            .into_iter()
+            .filter(|id| !known.contains(id))
+            .map(|id| (id, p.generation(id)))
+            .collect();
+        (generations, ghosts)
+    });
+
+    // 3. Active rooms. On error change nothing.
+    let rooms = match state.media.list_rooms().await {
+        Ok(rooms) => rooms,
+        Err(e) => {
+            warn!("reconcile: list_rooms failed: {e:#}");
+            return Ok(());
+        }
+    };
+
+    // 4. Replace each voice channel's presence with LiveKit's view.
+    for (&id, &generation) in voice_ids.iter().zip(&generations) {
+        let room = room_name(id);
+        let participants: Vec<(i64, String, bool)> = if rooms.contains(&room) {
+            match state.media.list_participants(&room).await {
+                // Identities that are not user ids (egress, ingress) are ignored.
+                Ok(list) => list
+                    .into_iter()
+                    .filter_map(|p| {
+                        let user: i64 = p.identity.parse().ok()?;
+                        (user.to_string() == p.identity).then_some((user, p.sid, p.screen_sharing))
+                    })
+                    .collect(),
+                Err(e) => {
+                    // An outage must not wipe presence.
+                    warn!("reconcile: list_participants({room}) failed: {e:#}");
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        let mut skipped = false;
+        state.update_presence(
+            |p| match p.replace_channel_if(id, generation, &participants) {
+                Some(changes) => changes,
+                None => {
+                    skipped = true;
+                    Vec::new()
+                }
+            },
+        );
+        if skipped {
+            debug!("channel {id} changed during fetch, skipped");
+        }
+    }
+
+    // 4b. Ghost presence: channels with people in presence but not in the DB (for
+    // example someone with a still-valid token joined the room of a deleted
+    // channel). After step 4, so a webhook during the fetches is seen by the guard.
+    for (id, generation) in ghosts {
+        // A channel created after step 1 is not a ghost.
+        match channels::get(&state.pool, id).await {
+            Ok(Some(c)) if c.kind == ChannelKind::Voice => continue,
+            Ok(_) => {}
+            Err(e) => {
+                warn!("reconcile: checking channel {id} failed ({})", e.code);
+                continue;
+            }
+        }
+        let mut skipped = false;
+        state.update_presence(|p| match p.remove_channel_if(id, generation) {
+            Some(changes) => changes,
+            None => {
+                skipped = true;
+                Vec::new()
+            }
+        });
+        if skipped {
+            debug!("deleted channel {id} changed during fetch, skipped");
+        } else {
+            info!("cleared presence of deleted channel {id}");
+        }
+    }
+
+    // 5. Orphan rooms: `voice-<id>` rooms of channels that no longer exist.
+    for room in &rooms {
+        let Some(id) = channel_id_from_room(room) else {
+            continue;
+        };
+        if known.contains(&id) {
+            continue;
+        }
+        // A voice channel created after step 1 is not an orphan.
+        match channels::get(&state.pool, id).await {
+            Ok(Some(c)) if c.kind == ChannelKind::Voice => continue,
+            Ok(_) => {}
+            Err(e) => {
+                warn!("reconcile: checking channel {id} failed ({})", e.code);
+                continue;
+            }
+        }
+        info!(room = %room, "deleting orphan room");
+        if let Err(e) = state.media.delete_room(room).await {
+            warn!("reconcile: failed to delete orphan room {room}: {e:#}");
+        }
+    }
+    Ok(())
+}
+
+/// Runs [`run_once`] at startup and every `livekit.reconcile_interval_secs`.
+pub fn spawn(state: AppState) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let period = Duration::from_secs(state.config.livekit.reconcile_interval_secs);
+        let mut ticker = interval(period);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            // The first tick is immediate: that is the startup run.
+            ticker.tick().await;
+            if let Err(e) = run_once(&state).await {
+                warn!("reconcile failed: {e:#}");
+            }
+        }
+    })
+}

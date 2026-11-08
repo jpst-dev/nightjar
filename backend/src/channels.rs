@@ -146,6 +146,8 @@ pub async fn remove(
             .map_err(ApiError::internal)?;
     let kind = kind.ok_or_else(ApiError::not_found)?;
     if kind == "voice" {
+        // VoiceLeft/ScreenShareStopped go out before ChannelDeleted.
+        state.update_presence(|p| p.remove_channel(id));
         // The channel is gone either way; a stale LiveKit room is only logged.
         if let Err(e) = state.media.delete_room(&room_name(id)).await {
             warn!("failed to delete media room for channel {id}: {e:#}");

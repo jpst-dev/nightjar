@@ -26,6 +26,7 @@ impl ListPause {
 struct Inner {
     rooms: HashMap<String, Vec<ParticipantInfo>>,
     fail_list: bool,
+    fail_delete: bool,
     pause: Option<ListPause>,
     deleted_rooms: Vec<String>,
     issued_tokens: Vec<TokenRequest>,
@@ -58,6 +59,11 @@ impl FakeMediaServer {
     /// Makes `list_rooms` and `list_participants` return `Err`.
     pub fn set_fail_list(&self, fail: bool) {
         self.inner().fail_list = fail;
+    }
+
+    /// Makes `delete_room` return `Err` (the room stays active).
+    pub fn set_fail_delete(&self, fail: bool) {
+        self.inner().fail_delete = fail;
     }
 
     /// The next `list_participants` call signals `started`, then waits for `release()`.
@@ -121,6 +127,9 @@ impl MediaServer for FakeMediaServer {
 
     async fn delete_room(&self, room: &str) -> anyhow::Result<()> {
         let mut inner = self.inner();
+        if inner.fail_delete {
+            anyhow::bail!("fake delete failure");
+        }
         inner.deleted_rooms.push(room.to_string());
         inner.rooms.remove(room);
         Ok(())

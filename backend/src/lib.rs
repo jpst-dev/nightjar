@@ -7,7 +7,10 @@ pub mod error;
 pub mod extract;
 pub mod invites;
 pub mod media;
+pub mod presence;
+pub mod reconcile;
 pub mod state;
+pub mod webhook;
 pub mod ws;
 
 use axum::Router;
@@ -63,6 +66,7 @@ pub fn build_app(state: AppState) -> Router {
             "/api/channels/{id}/voice-token",
             post(channels::voice_token),
         )
+        .route("/livekit/webhook", post(webhook::livekit_webhook))
         .layer(cors)
         .with_state(state)
 }
