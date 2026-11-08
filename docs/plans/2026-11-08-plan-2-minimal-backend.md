@@ -507,15 +507,64 @@ Server → client:
 
 **Gate: run only after the user confirms the plan-1 spike session is finished** and that the spike's LiveKit and token server may be stopped and `tailscale serve` 443 repointed. Ask before every step that changes a running service.
 
-- [ ] **Step 1:** Stop the spike's LiveKit; start LiveKit with `deploy/livekit/livekit.yaml` (same binary, used read-only, by full path: `spikes/media-path/livekit/bin/livekit-server.exe`; `--node-ip (tailscale ip -4 | Select-Object -First 1).Trim()`, since `tailscale ip -4` can return more than one line; `LIVEKIT_KEYS` with the backend's key/secret). Start the backend with a config whose `public_url = wss://host.tailnet.ts.net:8443`. **Run exactly one backend against this LiveKit** (added in the final review): reconcile deletes `voice-<id>` rooms its own DB doesn't know, so two backends with different DBs would delete each other's rooms. Register the admin right after Step 2, before telling friends (setup/first register are open on the tailnet once 443 points at the backend).
-- [ ] **Step 2:** Ask, then `tailscale serve --bg --https=443 http://127.0.0.1:3100` (8443 → 7880 unchanged). Check `https://host.tailnet.ts.net/health` → `ok`.
-- [ ] **Step 3: X-Forwarded-For through serve:** log the header for one request (temporary `RUST_LOG=backend=debug` line in the rate-limit path). Expected: the caller's 100.x address as the last entry. If serve doesn't send it, set `trust_forwarded_for = false` and record in the spec that per-IP limiting is ineffective at home (per-account limit still works).
-- [ ] **Step 4:** With a small script (`backend/scripts/e2e.ps1`: register admin, create voice channel, get a token; **it prints the LiveKit URL and the token ready to paste**) and a LiveKit client, join the room → backend log shows `participant_joined` webhook with a valid signature, and a WS client (`websocat` not assumed; use a tiny `cargo run --example ws-watch`) receives `voice_joined`. Start a screen share → `screen_share_started`. Close the client (tab/process) → `voice_left` within the LiveKit timeout, or at the latest after one reconcile interval.
+- [x] **Step 1:** Stop the spike's LiveKit; start LiveKit with `deploy/livekit/livekit.yaml` (same binary, used read-only, by full path: `spikes/media-path/livekit/bin/livekit-server.exe`; `--node-ip (tailscale ip -4 | Select-Object -First 1).Trim()`, since `tailscale ip -4` can return more than one line; `LIVEKIT_KEYS` with the backend's key/secret). Start the backend with a config whose `public_url = wss://host.tailnet.ts.net:8443`. **Run exactly one backend against this LiveKit** (added in the final review): reconcile deletes `voice-<id>` rooms its own DB doesn't know, so two backends with different DBs would delete each other's rooms. Register the admin right after Step 2, before telling friends (setup/first register are open on the tailnet once 443 points at the backend).
+  - **Result (2026-11-08):**
+    - **Spike LiveKit stopped:** PID 30828, after checking its command line.
+    - **New LiveKit:** PID 19200 with `--config deploy/livekit/livekit.yaml --node-ip 100.64.0.10`.
+      - Same binary, by full path in the main checkout, because the firewall rules point there.
+      - Listens on `127.0.0.1:7880`, `[::]:7881`, and UDP 7882 on `100.64.0.10` and `fd7a:115c:a1e0::384a:ac17`.
+      - Firewall rules unchanged: TCP 7881 and UDP 7882, interface `Tailscale`.
+      - Its only ERROR is `CPU monitoring unsupported on current platform`, from the Windows build.
+    - **New key pair:** the spike's secret was exposed in a tool output, so the user decided to rotate it.
+      - Generated a 44-character secret from the system RNG, never printed.
+      - It lives in the git-ignored `backend/livekit.local.ps1` (`LIVEKIT_KEYS`) and `backend/config.e2e.local.toml`.
+      - The spike's `secrets.local.ps1` was not touched.
+    - **Backend:** `backend/config.e2e.local.toml`, with a throwaway database at `backend/data/e2e`.
+- [x] **Step 2:** Ask, then `tailscale serve --bg --https=443 http://127.0.0.1:3100` (8443 → 7880 unchanged). Check `https://host.tailnet.ts.net/health` → `ok`.
+  - **Result:** `serve status` shows `/ proxy http://127.0.0.1:3100` on 443 and `/ proxy http://127.0.0.1:7880` on 8443. Through serve, `/health` returns `ok` and 8443 returns 200.
+- [x] **Step 3: X-Forwarded-For through serve:** log the header for one request (temporary `RUST_LOG=backend=debug` line in the rate-limit path). Expected: the caller's 100.x address as the last entry. If serve doesn't send it, set `trust_forwarded_for = false` and record in the spec that per-IP limiting is ineffective at home (per-account limit still works).
+  - **Result (2026-11-08):** via serve, `client_ip xff=["100.64.0.10"] peer=127.0.0.1:54602`; direct, `xff=[] peer=127.0.0.1:54609`. Serve sends the caller's 100.x address, so `trust_forwarded_for = true` stays. The temporary log line was removed. **Uncertainty:** tested only from the host itself; a friend's request (another tailnet machine) was not tested and is left to observe in real use.
+- [x] **Step 4:** With a small script (`backend/scripts/e2e.ps1`: register admin, create voice channel, get a token; **it prints the LiveKit URL and the token ready to paste**) and a LiveKit client, join the room → backend log shows `participant_joined` webhook with a valid signature, and a WS client (`websocat` not assumed; use a tiny `cargo run --example ws-watch`) receives `voice_joined`. Start a screen share → `screen_share_started`. Close the client (tab/process) → `voice_left` within the LiveKit timeout, or at the latest after one reconcile interval.
   - **Client (user decision, final review 2026-11-08):** LiveKit Meet with a custom connection (URL + token from `e2e.ps1`), in Edge on the host, with two tabs (two users, so two tokens). The spike app is not usable: it joins a fixed room `test` and fetches tokens from `/token`, which the backend doesn't have, and presence ignores that room and non-numeric identities.
   - **Plan B:** a minimal HTML page in `backend/examples/` using `livekit-client` from a CDN, served on localhost, that takes URL + token and can publish mic + screen share. Ask before writing it.
   - In the backend log, look for both `webhook decoded leniently` (protocol skew, see below) and `rejected livekit webhook` (a 401: wrong key/secret, clock skew, or a body sha256 mismatch). **Also (added in Task 6b review):** confirm in the backend log that every webhook type the real LiveKit 1.13.11 sends (participant joined, left, track published/unpublished, room_finished) was accepted with 200 and none went through the lenient path (no `webhook decoded leniently` warn). If one did, record which event and which field (the serde error in the warn) caused it.
-- [ ] **Step 5:** Restart the backend while someone is in the room → after startup reconcile, `hello_ok.voice` shows them (no webhook needed).
-- [ ] **Step 6:** Record results in this plan (checkbox notes); propose the roadmap change to the user (do not edit it); ask, then commit. ~~In the same commit: replace the README's PENDING-SPIKE file:line references with "search for `PENDING-SPIKE`".~~ Superseded (2026-11-08): the PENDING-SPIKE markers were resolved before Task 10 (see the note below), and the README section was replaced by "Screen-share values".
+  - **Result (2026-11-08):**
+    - **Setup:** LiveKit Meet (custom connection) in two Edge tabs, `e2e-admin` (user 1) and `e2e-member` (user 2), room `voice-1`.
+    - **Webhooks:**
+      - LiveKit sent 9 webhooks with no delivery failure.
+      - The backend logged no `webhook decoded leniently` and no `rejected livekit webhook`.
+      - Events: `room_started` (not in the list above), `participant_joined` ×2, `track_published` ×3 (mic, screen-share audio, screen-share video), `track_unpublished` ×2, `participant_left`.
+      - Acceptance was inferred: LiveKit logs delivery failures and logged none, and each webhook produced its WS event. So, after the E2E, the handler now logs `debug!(?event, "accepted livekit webhook")`.
+    - **Timings:** each "action" time is LiveKit's own log line, because the user's clock was 4 minutes ahead of the host.
+
+      | Action (LiveKit log) | Webhook sent | ws-watch | Δ |
+      |---|---|---|---|
+      | admin "participant active" 20:42:34.777 | participant_joined 20:42:34.777 | voice_joined u1 20:42:34.778 | 1 ms |
+      | member "participant active" 20:42:37.766 | participant_joined 20:42:37.767 | voice_joined u2 20:42:37.767 | 1 ms |
+      | share video published 20:42:55.176 | track_published 20:42:55.178 | screen_share_started 20:42:55.178 | 2 ms |
+      | share stopped | 2× track_unpublished 20:43:08.305 / .307 | screen_share_stopped 20:43:08.305 | ~0 ms |
+      | member tab closed: "participant closing" `CLIENT_REQUEST_LEAVE` 20:43:12.701 | participant_left 20:43:12.704 | voice_left u2 20:43:12.704 | 3 ms |
+
+    - **Drop without leave (ghost-user case):** the user ended the admin tab's process from Edge's task manager, which sends no leave.
+      - LiveKit detected it at 20:49:41.011 (`participant closing`, `PEER_CONNECTION_DISCONNECTED`).
+      - `track_unpublished` and `participant_left` followed at 20:49:41.012. The webhook cleared the presence before the next reconcile (20:49:43.166).
+      - `room_finished` (`IDLE_TIMEOUT`) came at 20:50:01.893, 20.9 s after the room emptied.
+      - A new WS client got `hello_ok.voice = []`.
+      - **Limitations:**
+        - The delay between ending the process and detection is only approximate: seconds, from the user's note (about 20:50 once their clock is corrected by 4 minutes, no seconds).
+        - The `voice_left` line was not captured by ws-watch, because the logging ws-watch had died in the Step 5 restart. The hub broadcast itself is covered by `events_are_broadcast`.
+        - A real network drop, where the connections are not closed at once, depends on LiveKit's timeout. That is left to observe in real use.
+- [x] **Step 5:** Restart the backend while someone is in the room → after startup reconcile, `hello_ok.voice` shows them (no webhook needed).
+  - **Result (2026-11-08):** backend stopped at 20:45:33.953 with the admin in `voice-1`, and listening again at 20:45:43.066.
+    - Startup reconcile: `ListRooms 200` and `ListParticipants 200` at 20:45:43.068.
+    - `hello_ok.voice = [{"channel_id":1,"participants":[{"user_id":1,"screen_sharing":false}]}]`.
+    - `/health` through serve returns `ok`.
+- [x] **Step 6:** Record results in this plan (checkbox notes); propose the roadmap change to the user (do not edit it); ask, then commit. ~~In the same commit: replace the README's PENDING-SPIKE file:line references with "search for `PENDING-SPIKE`".~~ Superseded (2026-11-08): the PENDING-SPIKE markers were resolved before Task 10 (see the note below), and the README section was replaced by "Screen-share values".
+  - **Result (2026-11-08):** results recorded above.
+    - Proposed roadmap change for row 2 (the user applies it): "implemented; E2E passed against LiveKit 1.13.11 (2026-11-08)".
+    - The commit also adds `.gitattributes` (`api-types/** text eol=lf`, so regenerating the types leaves no line-ending noise).
+    - The README gains "Local stack (LiveKit + backend)".
+    - After the commit, the backend and LiveKit were stopped. `tailscale serve` stays at 443 → 3100 and 8443 → 7880, and the `.local` files and `backend/data/e2e` are kept for plan 3.
 - **PENDING-SPIKE resolved before Task 10 (user decision, 2026-11-08, from `docs/plans/2026-11-07-plan-1-spike-results.md` "Task 6"):** the screen-share codec defaults to `av1` (libaom), with `h264` (OpenH264) as the configurable alternative. The game measurement was not run, so fps/resolution/bitrate stay as config starting points to tune from real use. The `PENDING-SPIKE` markers in `api.rs`, `config.rs`, `config.example.toml`, the README and the generated `api-types` are gone; the Task 9 Step 2 grep now returns nothing. Tests: `example_config_defaults_to_av1` (new), and `hello_ok_contains_snapshot` now overrides the codec to `h264` so it still proves the value is read from config.
 
 ---
@@ -525,6 +574,7 @@ Server → client:
 - Text channels' messages, unread, mentions, uploads, link previews → plan 4 (schema already allows `kind = 'text'`).
 - Removing/disabling users, password change/reset, admin promotion → not in the roadmap; ask if wanted before plan 3.
 - Windows service, backups, cert-expiry warning → plan 5.
+- **Proposed for the roadmap, plan 5 (user-approved text, 2026-11-08; the user applies it to the roadmap):** **LiveKit install location.** Move the LiveKit binary out of `spikes/` to a fixed location outside any checkout (e.g. `C:\voice-server\livekit\livekit-server.exe`); a service must not depend on a git working tree. `deploy/` keeps only configs and scripts. A product script (`deploy/livekit/firewall.ps1`, not the spike's `firewall.ps1` reused as is) creates the inbound rules for the new path (TCP 7881, UDP 7882), scoped both to the Tailscale interface and to `RemoteAddress` 100.64.0.0/10 and fd7a:115c:a1e0::/48; removes the old rules that point at the spike path; and checks that the only LiveKit rules left are those for the new path, with both the interface and the remote-address scope. (Seen in Task 10: the spike's current rules have `RemoteAddress Any`, scoped only by the `Tailscale` interface.)
 - Mute/deafen state in the channel list: LiveKit sends no webhook for mute, so in-room clients read it from LiveKit directly (plan 3).
 - Hot reload of config (restart + client reconnect covers "on config change").
 - **Rule for the plan 3 client (added in Task 6a review, user decision 2026-11-08):** a `channel_updated` for an unknown channel id is ignored, not upserted. A concurrent rename and delete can arrive as `channel_deleted` → `channel_updated`, and an upsert would resurrect the deleted channel in the UI.

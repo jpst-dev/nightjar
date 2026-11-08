@@ -1,0 +1,2 @@
+# ts-rs writes LF; keep the generated types LF in the working tree too.
+api-types/** text eol=lf

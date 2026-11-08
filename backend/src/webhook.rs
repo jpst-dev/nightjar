@@ -1,6 +1,6 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -21,6 +21,8 @@ pub async fn livekit_webhook(
         warn!("rejected livekit webhook: {e:#}");
         ApiError::new(StatusCode::UNAUTHORIZED, "invalid_signature")
     })?;
+    // Only room name, user id, participant sid and the share flag: nothing sensitive.
+    debug!(?event, "accepted livekit webhook");
     state.update_presence(|p| p.apply(&event));
     Ok(StatusCode::OK)
 }

@@ -103,6 +103,38 @@ The backend's `livekit.api_key` / `livekit.api_secret` must be this same pair
 - LiveKit posts events to `http://127.0.0.1:3100/livekit/webhook` (the backend's
   `bind`). Requests with a missing or invalid signature get 401.
 
+## Local stack (LiveKit + backend)
+
+The plan 2 E2E left two git-ignored files in `backend/` and a throwaway database in
+`backend/data/e2e`:
+
+- `backend/livekit.local.ps1` sets `LIVEKIT_KEYS` (`devkey: <secret>`).
+- `backend/config.e2e.local.toml` uses the same secret, `data_dir = "./data/e2e"`
+  and `public_url = "wss://host.tailnet.ts.net:8443"`.
+
+Start both from the repo root, LiveKit first, each in its own terminal:
+
+```powershell
+. .\backend\livekit.local.ps1
+& "<path to livekit-server.exe>" --config deploy/livekit/livekit.yaml --node-ip (tailscale ip -4 | Select-Object -First 1).Trim()
+```
+
+```powershell
+cargo run --manifest-path backend/Cargo.toml -- --config backend/config.e2e.local.toml
+```
+
+- Use the LiveKit binary that the firewall rules allow. Today that is the spike's
+  `spikes\media-path\livekit\bin\livekit-server.exe` in the main checkout. Plan 5 moves
+  it out of the repo.
+- `tailscale serve` maps 443 to `127.0.0.1:3100` and 8443 to `127.0.0.1:7880`.
+- Run only one backend against this LiveKit (see the reconcile warning above).
+- `backend/scripts/e2e.ps1 -Password <password>` creates or reuses the test users and
+  prints voice tokens.
+- `cargo run --manifest-path backend/Cargo.toml --example ws-watch -- ws://127.0.0.1:3100/ws <session token>`
+  prints the event stream.
+- While the backend runs, its `.exe` is locked. Build and test with a separate
+  `CARGO_TARGET_DIR`.
+
 ## Regenerating `api-types`
 
 `api-types/` holds the TypeScript types generated from `backend/src/api.rs` by
