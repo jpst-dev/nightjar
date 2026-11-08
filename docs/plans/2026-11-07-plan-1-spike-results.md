@@ -178,13 +178,23 @@ Host `tailscale netcheck` (user): UDP ok, public IPv4, IPv6 ok, MappingVariesByD
 
 ### Second session (after the LiveKit/firewall fix, ~23:06) — path **direct**
 
-`friend-check.ps1` on the friend's PC: `health ok`, `livekit OK`, `ws echo ok`, path `via 203.0.113.10:41641 in 5ms` (direct). Voice OK both ways. Stats copied by hand while pausing the video (raw stats/log not in this repo — only the user's summary):
+`friend-check.ps1` on the friend's PC: `health ok`, `livekit OK`, `ws echo ok`, path `pong from jpst (100.64.0.10) via 203.0.113.10:41641 in 5ms` (direct). Voice OK both ways. Stats copied by hand while pausing the video.
+
+Raw counters (user, 2026-11-07):
+- Friend viewing host (H.264 `42e01f`, D3D11VideoDecoder): `framesReceived 768, framesDecoded 753, keyFramesDecoded 29, packetsReceived 11789, pliCount 1, firCount 0`, 51 fps, 6483 kbps, freezeCount 0.
+- Friend sharing (OpenH264, 1920×1080, 56 fps): `framesEncoded 505, keyFramesEncoded 3, framesSent 505, packetsSent 1630, pliCount 2, firCount 0, nackCount 0`, qLR none.
+- Host viewing friend (D3D11VideoDecoder): `framesReceived 1791, framesDecoded 1790, keyFramesDecoded 2, pliCount 0, firCount 0`, 25 fps, freezeCount 9, 2532 kbps (pauses).
+- Host sharer counters for that share: **not captured**.
+- Friend's app log: `23:13:55 subscribed screen_share from JP` · `23:14:56 unsubscribed` · `23:15:12 captured 1920x1080@60 surface=monitor audio=no` / `published screen share … codec=h264` · `23:16:34 encoder lab … source=canvas — running…` (**no completion line** → the lab hung again) · `23:16:38 … source=screen` → `23:16:40 lab failed: NotAllowedError: Permission denied by user`.
 
 | Direction | Sharer | Viewer | Notes |
 |---|---|---|---|
 | host → friend | OpenH264 | 51 fps, freezeCount 0, ~6.5 Mbps, 1080p, decoder **D3D11** (hardware) | **keyFramesDecoded 29 / 768 frames** (~1 keyframe per 26 frames, ~0.5 s at 51 fps) — **open, see below** |
 | friend → host | OpenH264, 56 fps, keyFramesEncoded 3, nackCount 0; bitrate ~5000–8500+ kbps with video playing (348 kbps paused) | 25 fps, freezeCount 9, ~2.5 Mbps | viewer numbers distorted by the pauses (freezeCount is cumulative); image good overall |
 
+**Update with the raw counters:** the friend's viewer sent only **1 PLI, 0 FIR** while decoding 29 keyframes → **H1 ruled out** (the keyframes were not requested by the viewer). The friend's own OpenH264 share is normal (3 keyframes / 505 frames, 2 PLIs), so OpenH264 in general is not the cause; the difference is on the **host's sending side**. Remaining: H2 (LiveKit sends PLIs to the host publisher) vs H3' (the host's encoder emits IDRs by itself — e.g. resolution adaptation: with `contentHint: 'motion'` WebRTC may downscale under load, and every resolution change in OpenH264 starts with an IDR). Discriminator: host sharer `keyFramesEncoded` vs `pliCount`, plus whether `frameWidth`/`qualityLimitationReason` change during the share — captured in the measurement session (runbook step M-check).
+
+Original note:
 **Open: excess keyframes host → friend.** Known: in the encoder lab (loopback, no SFU) OpenH264 produced **1** keyframe in ~330 frames with `pliCount` 0 → the encoder does not emit periodic keyframes by itself in that window; `simulcast: false`, so no layer switches. Candidates: (H1) the friend's viewer requests keyframes (PLI) — e.g. D3D11 decode errors (his lab showed a D3D11 → FFmpeg decoder fallback) or loss; (H2) LiveKit generates PLIs itself; (H3) OpenH264 periodic keyframes over a longer window. Discriminating data (not yet available): host outbound `keyFramesEncoded`, `pliCount`, `firCount` and the friend's inbound `pliCount`, `firCount` at the same moment. Viewer `pliCount` ≈ keyframes → H1; host `pliCount` ≫ viewer `pliCount` → H2; host `pliCount` ≈ 0 with many `keyFramesEncoded` → H3. LiveKit logs PLIs only at debug level.
 
 ### Firewall exposure (found 2026-11-07; fix approved by user)
