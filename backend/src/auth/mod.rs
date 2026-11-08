@@ -67,6 +67,24 @@ pub async fn register(
     let ApiJson(req) = ApiJson::<RegisterRequest>::from_request(request, &state).await?;
     validate_username(&req.username)?;
     validate_password(&req.password)?;
+    // Cheap advisory pre-check so a register that will be refused costs no Argon2 hash.
+    // The first user needs no invite. `redeem` in the transaction stays authoritative.
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&state.pool)
+        .await
+        .map_err(ApiError::internal)?;
+    if users > 0 {
+        let code = req
+            .invite_code
+            .as_deref()
+            .map(invites::normalize_code)
+            .filter(|c| !c.is_empty())
+            .ok_or(ApiError::new(StatusCode::FORBIDDEN, "invite_required"))?;
+        if !invites::is_usable(&state.pool, &code, now()).await? {
+            state.limiter.record_failure(ip, None);
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "invite_invalid"));
+        }
+    }
     // Hash before taking the lock so concurrent registrations don't queue behind Argon2.
     let password_hash = password::hash(req.password).await?;
 
@@ -219,4 +237,157 @@ pub async fn list_users(
     _user: AuthUser,
 ) -> Result<Json<Vec<User>>, ApiError> {
     Ok(Json(list_all(&state.pool).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Lives in the lib (not `tests/`) because the Argon2 call counter is `cfg(test)` only.
+    //! `#[tokio::test]` is a current-thread runtime, so the thread-local counter sees every
+    //! hash done on behalf of this test's requests, and nothing from parallel tests.
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::password::test_probe::HASH_CALLS;
+    use crate::auth::rate_limit::Limiter;
+    use crate::config::Config;
+    use crate::media::fake::FakeMediaServer;
+    use crate::state::AppState;
+
+    const PW: &str = "correct-horse-battery";
+
+    struct Harness {
+        base: String,
+        client: reqwest::Client,
+        pool: sqlx::SqlitePool,
+        _dir: tempfile::TempDir,
+    }
+
+    async fn spawn() -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        let text = include_str!("../../config.example.toml")
+            .replace("api_secret = \"\"", "api_secret = \"test-secret\"");
+        let mut config: Config = toml::from_str(&text).unwrap();
+        config.server.data_dir = dir.path().to_path_buf();
+        let pool = crate::db::open(&config.server.data_dir).await.unwrap();
+        let limiter = Arc::new(Limiter::new(
+            Duration::from_secs(config.auth.login_window_secs),
+            config.auth.max_failures_per_ip,
+            config.auth.max_failures_per_account,
+        ));
+        let media = Arc::new(FakeMediaServer::new(config.livekit.public_url.clone()));
+        let hub = Arc::new(crate::ws::hub::Hub::new(config.server.ws_hub_capacity));
+        let state = AppState {
+            pool: pool.clone(),
+            config: Arc::new(config),
+            media,
+            hub,
+            registration_lock: Arc::new(tokio::sync::Mutex::new(())),
+            limiter,
+            presence: Default::default(),
+        };
+        let app = crate::build_app(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        Harness {
+            base: format!("http://{addr}"),
+            client: reqwest::Client::new(),
+            pool,
+            _dir: dir,
+        }
+    }
+
+    impl Harness {
+        async fn register(&self, name: &str, code: Option<&str>) -> (u16, Value) {
+            let res = self
+                .client
+                .post(format!("{}/api/auth/register", self.base))
+                .json(&json!({ "username": name, "password": PW, "invite_code": code }))
+                .send()
+                .await
+                .unwrap();
+            (res.status().as_u16(), res.json().await.unwrap_or_default())
+        }
+
+        async fn invite(
+            &self,
+            code: &str,
+            expires_at: i64,
+            max_uses: i64,
+            uses: i64,
+            revoked: i64,
+        ) {
+            sqlx::query(
+                "INSERT INTO invites (code, created_by, created_at, expires_at, max_uses, uses, revoked)
+                 VALUES (?, 1, 0, ?, ?, ?, ?)",
+            )
+            .bind(code)
+            .bind(expires_at)
+            .bind(max_uses)
+            .bind(uses)
+            .bind(revoked)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    fn hashes() -> usize {
+        HASH_CALLS.with(|c| c.get())
+    }
+
+    #[tokio::test]
+    async fn register_without_invite_does_not_hash() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        for code in [None, Some(""), Some("   ")] {
+            let before = hashes();
+            let (status, body) = h.register("bob", code).await;
+            assert_eq!(
+                (status, body["code"].as_str()),
+                (403, Some("invite_required"))
+            );
+            assert_eq!(hashes(), before, "Argon2 ran for code {code:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn register_with_unusable_invite_does_not_hash() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        let future = crate::now() + 3600;
+        h.invite("REVOKED222", future, 5, 0, 1).await;
+        h.invite("USEDUP2222", future, 1, 1, 0).await;
+        h.invite("EXPIRED222", 1, 5, 0, 0).await;
+        for code in ["NOSUCH2222", "REVOKED222", "USEDUP2222", "EXPIRED222"] {
+            let before = hashes();
+            let (status, body) = h.register("bob", Some(code)).await;
+            assert_eq!(
+                (status, body["code"].as_str()),
+                (403, Some("invite_invalid"))
+            );
+            assert_eq!(hashes(), before, "Argon2 ran for code {code}");
+        }
+    }
+
+    #[tokio::test]
+    async fn register_with_usable_invite_hashes_once_and_normalizes() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        h.invite("GOODCODE22", crate::now() + 3600, 1, 0, 0).await;
+        let before = hashes();
+        let (status, body) = h.register("bob", Some("  goodcode22 ")).await;
+        assert_eq!(status, 201, "{body}");
+        assert_eq!(hashes(), before + 1);
+    }
 }

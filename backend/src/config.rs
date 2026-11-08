@@ -32,7 +32,7 @@ pub struct AuthConfig {
     pub max_failures_per_account: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct LiveKitConfig {
     pub public_url: String,
     pub api_url: String,
@@ -42,7 +42,22 @@ pub struct LiveKitConfig {
     pub reconcile_interval_secs: u64,
 }
 
-// PENDING-SPIKE (plan 1, Task 5): codec and fps/resolution/bitrate ceiling.
+// Manual Debug: the API secret must never reach a log line.
+impl std::fmt::Debug for LiveKitConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveKitConfig")
+            .field("public_url", &self.public_url)
+            .field("api_url", &self.api_url)
+            .field("api_key", &self.api_key)
+            .field("api_secret", &"<redacted>")
+            .field("token_ttl_secs", &self.token_ttl_secs)
+            .field("reconcile_interval_secs", &self.reconcile_interval_secs)
+            .finish()
+    }
+}
+
+// PENDING-SPIKE (plan 1, Task 5): codec and fps/resolution/bitrate ceiling values
+// (the keys are required; the values live in config.example.toml).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ShareConfig {
     pub codec: String,
@@ -127,6 +142,16 @@ mod tests {
         let text = include_str!("../config.example.toml")
             .replace("api_secret = \"\"", "api_secret = \"test-secret\"");
         toml::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn livekit_debug_redacts_api_secret() {
+        let c = example();
+        let out = format!("{:?}", c.livekit);
+        assert!(out.contains("<redacted>"), "{out}");
+        assert!(!out.contains("test-secret"), "{out}");
+        assert!(out.contains(&c.livekit.api_key), "{out}");
+        assert!(!format!("{c:?}").contains("test-secret"));
     }
 
     #[test]

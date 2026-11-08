@@ -14,10 +14,11 @@ pub mod webhook;
 pub mod ws;
 
 use axum::Router;
-use axum::http::{HeaderName, HeaderValue, Method, header};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::routing::{delete, get, patch, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::error::ApiError;
 use crate::state::AppState;
 
 /// Current unix time in seconds; used everywhere timestamps are stored.
@@ -68,6 +69,10 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/ws", get(ws::ws_handler))
         .route("/livekit/webhook", post(webhook::livekit_webhook))
+        .fallback(|| async { ApiError::not_found() })
+        .method_not_allowed_fallback(|| async {
+            ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+        })
         .layer(cors)
         .with_state(state)
 }

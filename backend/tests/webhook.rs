@@ -184,6 +184,27 @@ async fn reconcile_clears_presence_of_deleted_channel() {
 }
 
 #[tokio::test]
+async fn reconcile_clears_presence_when_room_vanished() {
+    let app = TestApp::spawn().await;
+    let (admin, uid) = register_admin(&app).await;
+    let ch = create_voice(&app, &admin).await;
+    // Webhook says the user joined, but the room is not in `list_rooms` (no `set_room`).
+    let res = webhook(&app, "valid", joined(&format!("voice-{ch}"), uid, "PA_a")).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(flat(&app), vec![(ch, uid, false)]);
+    let mut events = app.state.hub.subscribe();
+    app.reconcile().await.unwrap();
+    assert!(flat(&app).is_empty());
+    match timeout(WAIT, events.recv()).await {
+        Ok(Ok(ServerMessage::VoiceLeft {
+            channel_id,
+            user_id,
+        })) => assert_eq!((channel_id, user_id), (ch, uid)),
+        other => panic!("expected VoiceLeft for the vanished room, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn reconcile_skips_deleted_channel_changed_during_fetch() {
     let app = TestApp::spawn().await;
     let (admin, uid) = register_admin(&app).await;

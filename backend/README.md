@@ -86,7 +86,7 @@ Start LiveKit (PowerShell, from the repo root; the node IP is the host's Tailsca
 
 ```powershell
 $env:LIVEKIT_KEYS = "devkey: <secret>"
-livekit-server --config deploy/livekit/livekit.yaml --node-ip (tailscale ip -4)
+spikes/media-path/livekit/bin/livekit-server.exe --config deploy/livekit/livekit.yaml --node-ip (tailscale ip -4 | Select-Object -First 1).Trim()
 ```
 
 The backend's `livekit.api_key` / `livekit.api_secret` must be this same pair
@@ -122,9 +122,9 @@ This deletes the `*.ts` files in `api-types/` and rewrites them. Commit the resu
 Values waiting for the plan 1 Task 5 game measurement (screen-share codec and the
 fps/resolution/bitrate ceiling):
 
-- `backend/src/api.rs:120`: the codec is decided by the Task 5 measurement.
-- `backend/src/api.rs:128`: fps/resolution/bitrate come from config, never hard-coded.
-- `backend/src/config.rs:45`: `ShareConfig` defaults (codec and ceiling).
+- `backend/src/api.rs:140`: the codec is decided by the Task 5 measurement.
+- `backend/src/api.rs:148`: fps/resolution/bitrate come from config, never hard-coded.
+- `backend/src/config.rs:59`: `ShareConfig` fields (codec and ceiling).
 - `backend/config.example.toml:25`: the `[screen_share]` values.
 
 List them again with:

@@ -32,7 +32,7 @@ struct Inner {
     issued_tokens: Vec<TokenRequest>,
 }
 
-/// In-memory media server for tests and until LiveKit is wired.
+/// In-memory media server for tests (the product uses `LiveKitMedia`).
 #[doc(hidden)]
 pub struct FakeMediaServer {
     public_url: String,

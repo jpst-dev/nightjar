@@ -3,7 +3,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use rand::TryRng;
 use rand::rngs::SysRng;
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::api::{CreateInviteRequest, Invite};
 use crate::auth::session::AdminUser;
@@ -112,13 +112,37 @@ pub async fn revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The single definition of "this invite can still be used", shared by `redeem` (the
+/// authoritative check) and `is_usable` (the cheap pre-check). Binds `now` once.
+/// A macro so it can be spliced into `concat!`: sqlx wants a `'static` query string.
+macro_rules! usable_predicate {
+    () => {
+        "revoked = 0 AND expires_at > ? AND uses < max_uses"
+    };
+}
+
+/// Read-only pre-check outside any transaction: could `code` be redeemed right now?
+/// Advisory only; `redeem` inside the transaction decides.
+pub async fn is_usable(pool: &SqlitePool, code: &str, now: i64) -> Result<bool, ApiError> {
+    let found: Option<i64> = sqlx::query_scalar(concat!(
+        "SELECT 1 FROM invites WHERE code = ? AND ",
+        usable_predicate!()
+    ))
+    .bind(code)
+    .bind(now)
+    .fetch_optional(pool)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(found.is_some())
+}
+
 /// Consumes one use of `code`; fails with `403 invite_invalid` if it is unknown,
 /// revoked, expired or used up. Runs inside the caller's transaction.
 pub async fn redeem(tx: &mut SqliteConnection, code: &str, now: i64) -> Result<(), ApiError> {
-    let result = sqlx::query(
-        "UPDATE invites SET uses = uses + 1
-         WHERE code = ? AND revoked = 0 AND expires_at > ? AND uses < max_uses",
-    )
+    let result = sqlx::query(concat!(
+        "UPDATE invites SET uses = uses + 1 WHERE code = ? AND ",
+        usable_predicate!()
+    ))
     .bind(code)
     .bind(now)
     .execute(tx)

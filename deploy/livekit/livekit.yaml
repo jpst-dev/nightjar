@@ -1,7 +1,7 @@
 # Product LiveKit config for the home PC (see the spec's Hosting section).
 # Start with the Tailscale IP of the host and the keys from the environment:
 #   $env:LIVEKIT_KEYS = "devkey: <secret>"
-#   livekit-server --config deploy/livekit/livekit.yaml --node-ip <tailscale 100.x IP>
+#   spikes/media-path/livekit/bin/livekit-server.exe --config deploy/livekit/livekit.yaml --node-ip (tailscale ip -4 | Select-Object -First 1).Trim()
 # Keys never go in this file.
 port: 7880
 bind_addresses:

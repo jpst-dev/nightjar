@@ -27,17 +27,37 @@ pub struct AuthResponse {
     pub user: User,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone)]
 pub struct RegisterRequest {
     pub username: String,
     pub password: String,
     pub invite_code: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+// Manual Debug: the password must never reach a log line.
+impl std::fmt::Debug for RegisterRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegisterRequest")
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .field("invite_code", &self.invite_code)
+            .finish()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone)]
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -243,4 +263,31 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
         .map(|n| format!("export * from \"./{n}\";\n"))
         .collect();
     std::fs::write(dir.join("index.ts"), format!("{TS_HEADER}{index}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_debug_redacts_password() {
+        let reg = RegisterRequest {
+            username: "ana".into(),
+            password: "s3cret-pw-value".into(),
+            invite_code: Some("CODE222222".into()),
+        };
+        let out = format!("{reg:?}");
+        assert!(out.contains("<redacted>"), "{out}");
+        assert!(!out.contains("s3cret-pw-value"), "{out}");
+        assert!(out.contains("ana") && out.contains("CODE222222"), "{out}");
+
+        let login = LoginRequest {
+            username: "ana".into(),
+            password: "s3cret-pw-value".into(),
+        };
+        let out = format!("{login:?}");
+        assert!(out.contains("<redacted>"), "{out}");
+        assert!(!out.contains("s3cret-pw-value"), "{out}");
+        assert!(out.contains("ana"), "{out}");
+    }
 }
