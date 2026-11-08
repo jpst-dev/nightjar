@@ -10,6 +10,11 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    /// For errors whose status/code pair has no dedicated helper (e.g. 403 `invite_required`).
+    pub fn new(status: StatusCode, code: &'static str) -> Self {
+        Self { status, code }
+    }
+
     pub fn bad_request(code: &'static str) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,

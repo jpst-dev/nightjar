@@ -42,6 +42,7 @@ async fn main() -> anyhow::Result<()> {
         pool,
         config: Arc::new(config),
         media,
+        hub: Arc::new(Default::default()),
         registration_lock: Arc::new(tokio::sync::Mutex::new(())),
     };
 

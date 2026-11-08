@@ -1,10 +1,11 @@
 use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use rand::TryRng;
 use rand::rngs::SysRng;
 use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::api::User;
 use crate::error::ApiError;
@@ -16,7 +17,11 @@ fn hash_token(raw: &str) -> Vec<u8> {
 }
 
 /// Returns the raw token (32 random bytes, hex); only sha256(raw) is stored.
-pub async fn create(pool: &SqlitePool, user_id: i64, ttl_days: i64) -> Result<String, ApiError> {
+pub async fn create(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    ttl_days: i64,
+) -> Result<String, ApiError> {
     let mut bytes = [0u8; 32];
     SysRng
         .try_fill_bytes(&mut bytes)
@@ -30,7 +35,7 @@ pub async fn create(pool: &SqlitePool, user_id: i64, ttl_days: i64) -> Result<St
     .bind(user_id)
     .bind(created_at)
     .bind(created_at + ttl_days * 86400)
-    .execute(pool)
+    .execute(conn)
     .await
     .map_err(ApiError::internal)?;
     Ok(raw)
@@ -73,6 +78,16 @@ pub async fn prune_expired(pool: &SqlitePool, now: i64) -> Result<u64, ApiError>
     Ok(result.rows_affected())
 }
 
+/// The raw token of an `Authorization: Bearer <token>` header, if present and non-empty.
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
 /// Any logged-in user (`Authorization: Bearer <token>`).
 pub struct AuthUser(pub User);
 
@@ -86,14 +101,7 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .ok_or_else(ApiError::unauthorized)?;
+        let token = bearer_token(&parts.headers).ok_or_else(ApiError::unauthorized)?;
         lookup(&state.pool, token)
             .await?
             .map(AuthUser)
@@ -153,7 +161,9 @@ mod tests {
     #[tokio::test]
     async fn session_roundtrip() {
         let (_dir, pool, uid) = test_pool().await;
-        let token = create(&pool, uid, 30).await.unwrap();
+        let token = create(&mut pool.acquire().await.unwrap(), uid, 30)
+            .await
+            .unwrap();
         let user = lookup(&pool, &token).await.unwrap().expect("user");
         assert_eq!(user.id, uid);
         assert_eq!(user.username, "alice");
@@ -172,7 +182,9 @@ mod tests {
     #[tokio::test]
     async fn token_is_stored_hashed() {
         let (_dir, pool, uid) = test_pool().await;
-        let token = create(&pool, uid, 30).await.unwrap();
+        let token = create(&mut pool.acquire().await.unwrap(), uid, 30)
+            .await
+            .unwrap();
         let raw_hits: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE token_hash = ?")
                 .bind(token.as_bytes().to_vec())
@@ -193,7 +205,9 @@ mod tests {
     async fn prune_expired_deletes_only_expired() {
         let (_dir, pool, uid) = test_pool().await;
         insert_session(&pool, uid, "old", now() - 10).await;
-        let valid = create(&pool, uid, 30).await.unwrap();
+        let valid = create(&mut pool.acquire().await.unwrap(), uid, 30)
+            .await
+            .unwrap();
         assert_eq!(prune_expired(&pool, now()).await.unwrap(), 1);
         assert!(lookup(&pool, &valid).await.unwrap().is_some());
     }

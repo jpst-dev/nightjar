@@ -12,6 +12,7 @@ pub struct TestApp {
     pub addr: SocketAddr,
     pub client: reqwest::Client,
     pub media: Arc<FakeMediaServer>,
+    pub pool: sqlx::SqlitePool,
     pub _dir: TempDir,
 }
 
@@ -31,9 +32,10 @@ impl TestApp {
         let pool = backend::db::open(&config.server.data_dir).await.unwrap();
         let media = Arc::new(FakeMediaServer::default());
         let state = AppState {
-            pool,
+            pool: pool.clone(),
             config: Arc::new(config),
             media: media.clone(),
+            hub: Arc::new(Default::default()),
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
         let app = backend::build_app(state);
@@ -48,8 +50,55 @@ impl TestApp {
             addr,
             client: reqwest::Client::new(),
             media,
+            pool,
             _dir: dir,
         }
+    }
+
+    /// POST /api/auth/register; returns the status and the JSON body.
+    pub async fn register(
+        &self,
+        username: &str,
+        password: &str,
+        invite_code: Option<&str>,
+    ) -> (reqwest::StatusCode, serde_json::Value) {
+        let res = self
+            .client
+            .post(self.url("/api/auth/register"))
+            .json(&serde_json::json!({
+                "username": username,
+                "password": password,
+                "invite_code": invite_code,
+            }))
+            .send()
+            .await
+            .unwrap();
+        (res.status(), res.json().await.unwrap_or_default())
+    }
+
+    /// POST /api/auth/login; returns the status and the JSON body.
+    pub async fn login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> (reqwest::StatusCode, serde_json::Value) {
+        let res = self
+            .client
+            .post(self.url("/api/auth/login"))
+            .json(&serde_json::json!({ "username": username, "password": password }))
+            .send()
+            .await
+            .unwrap();
+        (res.status(), res.json().await.unwrap_or_default())
+    }
+
+    pub async fn get_authed(&self, path: &str, token: &str) -> reqwest::Response {
+        self.client
+            .get(self.url(path))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
     }
 
     pub fn url(&self, path: &str) -> String {
