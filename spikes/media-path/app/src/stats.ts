@@ -13,7 +13,7 @@ export interface StatsSnapshot {
 }
 
 const COUNTERS = {
-  sharer: ['framesEncoded', 'keyFramesEncoded', 'framesSent', 'packetsSent', 'frameWidth', 'frameHeight', 'pliCount', 'firCount', 'nackCount'],
+  sharer: ['framesEncoded', 'keyFramesEncoded', 'framesSent', 'packetsSent', 'frameWidth', 'frameHeight', 'pliCount', 'firCount', 'nackCount', 'qualityLimitationResolutionChanges', 'qualityLimitationDurations'],
   viewer: ['framesReceived', 'framesDecoded', 'keyFramesDecoded', 'packetsReceived', 'decoderImplementation', 'frameWidth', 'frameHeight', 'pliCount', 'firCount'],
 } as const;
 
