@@ -131,10 +131,11 @@ sistema tem a sua **própria opção de áudio, que vem desligada** — é preci
 | E1 ✅ 11-08 | Eu | **Stop**. **Share** → 30, H.264, detail, **marcar "Include system audio"** → tela inteira → **no seletor, ligar a opção de áudio**. Toca um vídeo com som (YouTube). | A linha do log `audio settings: restrictOwnAudio=…` |
 | E2 ✅ 11-08 | Amigo | Fala enquanto o vídeo toca. | — |
 | E3 ✅ 11-08 | Amigo | Ouve o som do vídeo? Ouve **a própria voz voltando** pelo share? | As duas respostas |
-| E4 | Eu | **Stop**. Repete com **janela** (ex.: navegador), "Include system audio" marcado e a opção de áudio do seletor ligada (se aparecer). | O seletor ofereceu áudio? O Amigo ouviu som? |
+| E4 ✅ 11-08 | Eu | **Stop**. Repete com **janela** (ex.: navegador), "Include system audio" marcado e a opção de áudio do seletor ligada. | O seletor ofereceu áudio? O Amigo ouviu som? |
 
-E1–E3 feitos em 2026-11-08 com os papéis trocados (o Amigo compartilhou, Eu ouvi
-e falei). Falta só o E4.
+E1–E4 feitos em 2026-11-08 com os papéis trocados (o Amigo compartilhou, Eu ouvi
+e falei). **Bloco E completo.** No WebView2 157 a janela também traz áudio, só o
+som daquela janela.
 
 ## F. Casos de Review Focus (passo 7, ~10 min)
 

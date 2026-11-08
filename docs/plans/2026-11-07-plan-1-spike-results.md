@@ -232,7 +232,7 @@ Reading (user, checked against the numbers):
 - **Reported bug:** the friend shared the full screen with "Include system audio" checked → `03:21:04 captured 1920x1080@30 surface=monitor audio=no` (no `audio settings` line); same with a window.
 - **Root cause (confirmed by the user):** not a code bug. The app requests audio correctly (`share.ts`: `audio: { restrictOwnAudio: true }` + `systemAudio: 'include'` when the box is checked). The system picker (WebView2 runtime 157.0.4341.42) has **its own audio option, off by default**; without turning it on, `getDisplayMedia` returns video only. With it on, audio works end to end.
 - **E3 result:** `restrictOwnAudio=true`. The host's voice did not come back through the share, there was no echo or doubled voice, and the video sound was ok.
-- **Not covered yet:** E4 (window share with audio; on Windows, Chromium normally only offers audio for the full screen or a tab).
+- **E4 ✅ (2026-11-08, friend sharing a browser window playing a video, picker audio option on):** works, and **only that window's sound** is sent. So in WebView2 157, window share also carries audio, isolated to the window (corrects the earlier note that Chromium on Windows only offers audio for the full screen or a tab). Friend's log: `03:46:56 captured 1920x1080@60 surface=window audio=yes` · `audio settings: restrictOwnAudio=true` · `published screen share sid=TR_VSXeNQF6kY8vfd codec=av1` · `published screen audio sid=TR_As9AdVBK9Szv4H`. Block E complete.
 - → plan 3 item: guide the user to the picker's audio option (roadmap).
 
 Original note:
