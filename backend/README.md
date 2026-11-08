@@ -1,0 +1,134 @@
+# backend
+
+Rust backend (axum, sqlx/SQLite) for the voice and screen-share app. LiveKit does
+the media; the backend handles accounts, invites, channels, voice tokens, voice
+presence and the WebSocket event stream.
+
+## Run
+
+```powershell
+cargo run --manifest-path backend/Cargo.toml -- --config <path to config.toml>
+```
+
+- The only CLI argument is `--config <path>`. Without it the backend reads
+  `config.local.toml` in the current directory. Any other argument is an error.
+- Copy `backend/config.example.toml` to a `*.local.toml` file (git-ignored) and set
+  `livekit.api_secret`.
+- A relative `server.data_dir` resolves against the config file's folder, not the
+  working directory. The SQLite database is `<data_dir>/app.db`.
+- Log level comes from `RUST_LOG` (default `info`). `GET /health` reports liveness.
+- Ctrl+C shuts down gracefully.
+- The LiveKit server is not started by the backend. See `deploy/livekit/livekit.yaml`.
+
+Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test` (all with `--manifest-path backend/Cargo.toml`).
+
+## Config
+
+Source of truth: `backend/src/config.rs` (`Config::validate`) and
+`backend/config.example.toml`. A config that fails validation stops startup.
+
+**Every key is required.** There are no serde defaults: a missing key fails parsing at
+startup, and the TOML error names the missing key. The "Default" columns below are the
+values in `config.example.toml`, not code defaults.
+
+### `[server]`
+
+| Key | Default (example) | Meaning |
+|---|---|---|
+| `bind` | `127.0.0.1:3100` | Listen address. Must parse as a socket address and be loopback. TLS is done by `tailscale serve` or Caddy. |
+| `data_dir` | `./data` | Folder for the SQLite database. Relative paths resolve against the config file's folder. |
+| `allowed_origins` | `http://tauri.localhost`, `http://localhost:1420` | Allowed browser origins. Each entry must be a valid header value. |
+| `trust_forwarded_for` | `true` | Trust the forwarded client IP (use behind `tailscale serve` or Caddy). |
+| `ws_hello_timeout_ms` | `10000` | The first WebSocket frame must be `hello` within this time. Must be > 0. |
+| `ws_hub_capacity` | `256` | Per-client event backlog. A client that lags past it is told to resync. Must be > 0. |
+| `ws_send_timeout_ms` | `10000` | A WebSocket send slower than this drops the client. Must be > 0. |
+
+### `[auth]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `session_ttl_days` | `180` | Session lifetime. |
+| `invite_default_hours` | `168` | Default invite lifetime. |
+| `login_window_secs` | `300` | Window for counting failed logins. |
+| `max_failures_per_ip` | `20` | Failed logins per IP in the window before blocking. |
+| `max_failures_per_account` | `5` | Failed logins per account in the window before blocking. |
+
+### `[livekit]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `public_url` | `wss://<host>.<tailnet>.ts.net:8443` | LiveKit URL handed to clients. |
+| `api_url` | `http://127.0.0.1:7880` | Backend to LiveKit RoomService URL. Must not be empty. |
+| `api_key` | `devkey` | LiveKit API key. Must not be empty. |
+| `api_secret` | `""` | Required, non-empty. Keep it in a `*.local.toml`. |
+| `token_ttl_secs` | `600` | Voice token lifetime. Must be > 0. |
+| `reconcile_interval_secs` | `30` | Presence reconcile period. Must be >= 5. |
+
+Warning: the reconcile loop runs at startup and deletes LiveKit rooms named
+`voice-<id>` that are not channels in the database. Never point `api_url` at a
+LiveKit server that holds rooms you want to keep.
+
+### `[screen_share]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `codec` | `h264` | `"h264"` or `"av1"`. |
+| `default_fps` | `30` | 30 or 60, and <= `max_fps`. |
+| `max_fps` | `60` | 30 or 60. |
+| `max_height` | `1080` | In 360..=2160. |
+| `bitrate_kbps_30` | `5000` | Must be > 0. |
+| `bitrate_kbps_60` | `8000` | Must be > 0. |
+
+## LiveKit keys and webhook
+
+Start LiveKit (PowerShell, from the repo root; the node IP is the host's Tailscale IPv4):
+
+```powershell
+$env:LIVEKIT_KEYS = "devkey: <secret>"
+livekit-server --config deploy/livekit/livekit.yaml --node-ip (tailscale ip -4)
+```
+
+The backend's `livekit.api_key` / `livekit.api_secret` must be this same pair
+(`devkey` / `<secret>`).
+
+- One key pair is shared by both sides. LiveKit gets it from the `LIVEKIT_KEYS`
+  environment variable (`"<key>: <secret>"`, e.g. `devkey: <secret>`); never put keys in
+  `deploy/livekit/livekit.yaml`.
+- The backend uses the same pair as `livekit.api_key` / `livekit.api_secret` to sign
+  voice tokens, call RoomService, and verify webhook signatures.
+- `webhook.api_key` in `livekit.yaml` names the key LiveKit signs webhooks with. It
+  must equal `livekit.api_key` (`devkey`), and the secret must be the one in
+  `LIVEKIT_KEYS`.
+- LiveKit posts events to `http://127.0.0.1:3100/livekit/webhook` (the backend's
+  `bind`). Requests with a missing or invalid signature get 401.
+
+## Regenerating `api-types`
+
+`api-types/` holds the TypeScript types generated from `backend/src/api.rs` by
+`ts-rs`. The generated files are committed. The test `api_types_are_up_to_date`
+(`backend/tests/api_types.rs`) fails when they are stale. To regenerate:
+
+```powershell
+$env:UPDATE_API_TYPES = 1
+cargo test --manifest-path backend/Cargo.toml --test api_types
+Remove-Item Env:UPDATE_API_TYPES
+```
+
+This deletes the `*.ts` files in `api-types/` and rewrites them. Commit the result.
+
+## PENDING-SPIKE
+
+Values waiting for the plan 1 Task 5 game measurement (screen-share codec and the
+fps/resolution/bitrate ceiling):
+
+- `backend/src/api.rs:120`: the codec is decided by the Task 5 measurement.
+- `backend/src/api.rs:128`: fps/resolution/bitrate come from config, never hard-coded.
+- `backend/src/config.rs:45`: `ShareConfig` defaults (codec and ceiling).
+- `backend/config.example.toml:25`: the `[screen_share]` values.
+
+List them again with:
+
+```powershell
+Select-String -Path backend\src\*.rs,backend\src\*\*.rs,backend\config.example.toml -Pattern PENDING-SPIKE
+```
