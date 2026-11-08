@@ -41,6 +41,14 @@
           <label><input type="radio" name="codec" value="h265" /> H.265</label>
         </fieldset>
         <label><input type="checkbox" name="audio" /> Include system audio</label>
+        <fieldset>
+          <legend>Window audio (diagnostic)</legend>
+          <label><input type="radio" name="windowAudio" value="" checked /> default (not sent)</label>
+          <label><input type="radio" name="windowAudio" value="exclude" /> exclude</label>
+          <label><input type="radio" name="windowAudio" value="system" /> system</label>
+          <label><input type="radio" name="windowAudio" value="window" /> window</label>
+        </fieldset>
+        <label><input type="checkbox" name="rawAudio" /> Raw audio (diagnostic: no echo/noise/gain processing, stereo, music preset)</label>
         <menu>
           <button value="cancel">Cancel</button>
           <button value="ok">Choose screen…</button>

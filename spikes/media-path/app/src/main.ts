@@ -98,11 +98,14 @@ function readDialog(): ShareOptions {
   const form = dialog.querySelector('form')!;
   const data = new FormData(form);
   const codec = data.get('codec');
+  const windowAudio = data.get('windowAudio');
   return {
     fps: Number(data.get('fps')) === 60 ? 60 : 30,
     contentHint: data.get('hint') === 'motion' ? 'motion' : 'detail',
     systemAudio: data.get('audio') === 'on',
     codec: codec === 'av1' || codec === 'h265' ? codec : 'h264',
+    rawAudio: data.get('rawAudio') === 'on',
+    windowAudio: windowAudio === 'exclude' || windowAudio === 'system' || windowAudio === 'window' ? windowAudio : undefined,
   };
 }
 

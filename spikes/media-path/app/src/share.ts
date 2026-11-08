@@ -1,14 +1,19 @@
 // Screen share for the spike: own getDisplayMedia call (so we control constraints
 // like restrictOwnAudio) published through livekit-client.
-import { Room, Track, LocalTrackPublication } from 'livekit-client';
+import { Room, Track, LocalTrackPublication, AudioPresets } from 'livekit-client';
 
 export type Fps = 30 | 60;
 export type ShareCodec = 'h264' | 'av1' | 'h265';
+/** Chromium `windowAudio` hint for getDisplayMedia (Chrome 141+); undefined = not sent (previous behavior). */
+export type WindowAudio = 'exclude' | 'system' | 'window' | undefined;
 export interface ShareOptions {
   fps: Fps;
   contentHint: 'detail' | 'motion';
   systemAudio: boolean;
   codec: ShareCodec;
+  windowAudio: WindowAudio;
+  /** Diagnostic: no voice processing (EC/NS/AGC off), stereo capture, music publish preset. */
+  rawAudio: boolean;
 }
 
 const bitrateFor = (fps: Fps) => (fps === 60 ? 8_000_000 : 5_000_000);
@@ -33,9 +38,19 @@ export async function startShare(
   const constraints = {
     video: { width: 1920, height: 1080, frameRate: opts.fps },
     // restrictOwnAudio: Chrome 140+ (Windows/Mac); not yet in TS DOM typings.
-    audio: opts.systemAudio ? ({ restrictOwnAudio: true } as MediaTrackConstraints) : false,
+    audio: opts.systemAudio
+      ? ({
+          restrictOwnAudio: true,
+          ...(opts.rawAudio
+            ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 }
+            : {}),
+        } as MediaTrackConstraints)
+      : false,
     systemAudio: 'include',
+    // windowAudio: not yet in TS DOM typings; only sent when picked in the dialog.
+    ...(opts.windowAudio ? { windowAudio: opts.windowAudio } : {}),
   } as DisplayMediaStreamOptions;
+  log(`share request: audio=${opts.systemAudio} windowAudio=${opts.windowAudio ?? '(not sent)'} rawAudio=${opts.rawAudio}`);
 
   const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
   const [video] = stream.getVideoTracks();
@@ -46,6 +61,7 @@ export async function startShare(
   if (audio) {
     const as = audio.getSettings() as MediaTrackSettings & { restrictOwnAudio?: boolean };
     log(`audio settings: restrictOwnAudio=${as.restrictOwnAudio ?? 'unsupported'}`);
+    log(`audio getSettings: ${JSON.stringify(as)}`);
   }
 
   currentFps = opts.fps;
@@ -59,8 +75,12 @@ export async function startShare(
   });
   log(`published screen share sid=${videoPub.trackSid} codec=${opts.codec}`);
   if (audio) {
-    audioPub = await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio });
-    log(`published screen audio sid=${audioPub.trackSid}`);
+    // Default = livekit-client defaults (music preset 48 kbps; mono unless the capture is stereo; DTX/RED on for mono).
+    const audioOpts = opts.rawAudio
+      ? { audioPreset: AudioPresets.musicHighQualityStereo, forceStereo: true, dtx: false, red: false }
+      : {};
+    audioPub = await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio, ...audioOpts });
+    log(`published screen audio sid=${audioPub.trackSid} ${opts.rawAudio ? 'preset=musicHighQualityStereo stereo dtx=off red=off' : 'preset=default'}`);
   }
   // System "stop sharing" control or closed window ends the track.
   video.addEventListener('ended', () => {
