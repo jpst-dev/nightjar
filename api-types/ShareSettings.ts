@@ -2,6 +2,6 @@
 import type { ShareCodec } from "./ShareCodec";
 
 /**
- * PENDING-SPIKE: fps / resolution / bitrate values come from config, never hard-coded.
+ * Screen-share settings: fps / resolution / bitrate values come from config, never hard-coded.
  */
 export type ShareSettings = { codec: ShareCodec, default_fps: number, max_fps: number, max_height: number, bitrate_kbps_30: number, bitrate_kbps_60: number, };

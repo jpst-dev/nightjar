@@ -22,9 +22,10 @@ api_secret = ""                                     # required; keep config in a
 token_ttl_secs = 600
 reconcile_interval_secs = 30
 
-# PENDING-SPIKE (plan 1, Task 5): codec and fps/resolution/bitrate ceiling.
+# Codec decided by the plan 1 spike (Task 6): AV1 by default, H.264 as the alternative.
+# The fps/resolution/bitrate ceiling was not measured with a game; tune from real use.
 [screen_share]
-codec = "h264"          # "h264" (OpenH264) | "av1" (libaom)
+codec = "av1"           # "av1" (libaom, default) | "h264" (OpenH264, alternative)
 default_fps = 30
 max_fps = 60
 max_height = 1080

@@ -137,7 +137,7 @@ pub struct VoiceChannelPresence {
     pub participants: Vec<VoiceParticipant>,
 }
 
-/// PENDING-SPIKE: the codec is decided by the plan 1 Task 5 game measurement.
+/// Screen-share codec from config: `av1` by default, `h264` as the alternative.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ShareCodec {
@@ -145,7 +145,7 @@ pub enum ShareCodec {
     Av1,
 }
 
-/// PENDING-SPIKE: fps / resolution / bitrate values come from config, never hard-coded.
+/// Screen-share settings: fps / resolution / bitrate values come from config, never hard-coded.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct ShareSettings {
     pub codec: ShareCodec,

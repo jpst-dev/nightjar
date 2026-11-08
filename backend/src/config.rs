@@ -56,8 +56,9 @@ impl std::fmt::Debug for LiveKitConfig {
     }
 }
 
-// PENDING-SPIKE (plan 1, Task 5): codec and fps/resolution/bitrate ceiling values
-// (the keys are required; the values live in config.example.toml).
+// Screen-share settings pushed to clients. Codec: "av1" by default, "h264" as the
+// alternative (plan 1 spike, Task 6). The keys are required; the values live in
+// config.example.toml.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ShareConfig {
     pub codec: String,
@@ -157,6 +158,11 @@ mod tests {
     #[test]
     fn example_config_is_valid() {
         assert_eq!(example().validate(), Ok(()));
+    }
+
+    #[test]
+    fn example_config_defaults_to_av1() {
+        assert_eq!(example().screen_share.codec, "av1");
     }
 
     #[test]

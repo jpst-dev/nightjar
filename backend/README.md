@@ -73,7 +73,7 @@ LiveKit server that holds rooms you want to keep.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `codec` | `h264` | `"h264"` or `"av1"`. |
+| `codec` | `av1` | `"av1"` (libaom, default) or `"h264"` (OpenH264, alternative). |
 | `default_fps` | `30` | 30 or 60, and <= `max_fps`. |
 | `max_fps` | `60` | 30 or 60. |
 | `max_height` | `1080` | In 360..=2160. |
@@ -117,18 +117,10 @@ Remove-Item Env:UPDATE_API_TYPES
 
 This deletes the `*.ts` files in `api-types/` and rewrites them. Commit the result.
 
-## PENDING-SPIKE
+## Screen-share values
 
-Values waiting for the plan 1 Task 5 game measurement (screen-share codec and the
-fps/resolution/bitrate ceiling):
-
-- `backend/src/api.rs:140`: the codec is decided by the Task 5 measurement.
-- `backend/src/api.rs:148`: fps/resolution/bitrate come from config, never hard-coded.
-- `backend/src/config.rs:59`: `ShareConfig` fields (codec and ceiling).
-- `backend/config.example.toml:25`: the `[screen_share]` values.
-
-List them again with:
-
-```powershell
-Select-String -Path backend\src\*.rs,backend\src\*\*.rs,backend\config.example.toml -Pattern PENDING-SPIKE
-```
+The plan 1 spike (`docs/plans/2026-11-07-plan-1-spike-results.md`, "Task 6") decided
+the codec: AV1 (libaom) by default, H.264 (OpenH264) as the configurable
+alternative. The game measurement was not run, so the fps/resolution/bitrate values
+in `[screen_share]` are starting points to tune from real use. They live only in
+config; the code never hard-codes them.

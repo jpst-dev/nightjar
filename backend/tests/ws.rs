@@ -53,7 +53,7 @@ fn flat(snapshot: Vec<VoiceChannelPresence>) -> BTreeMap<(i64, i64), bool> {
 async fn hello_ok_contains_snapshot() {
     // Non-default values prove the settings are read from config.
     let app = TestApp::spawn_with(|c| {
-        c.screen_share.codec = "av1".into();
+        c.screen_share.codec = "h264".into();
         c.screen_share.default_fps = 60;
     })
     .await;
@@ -92,7 +92,7 @@ async fn hello_ok_contains_snapshot() {
         BTreeMap::from([((voice, bob_id), true)]),
         "voice presence comes from the reconciled fake"
     );
-    assert_eq!(share.codec, ShareCodec::Av1);
+    assert_eq!(share.codec, ShareCodec::H264);
     assert_eq!((share.default_fps, share.max_fps), (60, 60));
     assert_eq!(share.max_height, 1080);
     assert_eq!((share.bitrate_kbps_30, share.bitrate_kbps_60), (5000, 8000));
