@@ -36,9 +36,9 @@ microfone e tocam a voz da outra → microfonia).
 
 | # | Status | Faz | Copia/envia |
 |---|---|---|---|
-| S1 | ⏳ | **Keyframes.** Default: **Share** → 60, H.264, **motion**, tela inteira, com um vídeo de gameplay (YouTube, tela cheia) tocando — o mesmo tipo de conteúdo da 2ª sessão. A outra instância assiste o tempo todo. **Sem pausar o vídeo**, copiar Stats (`sharer`) aos ~15 s, ~30 s e ~60 s, e Stats (`viewer`) aos ~60 s. | `S1 @15s`, `S1 @30s`, `S1 @60s` sharer + `S1 @60s` viewer |
-| S2 | ⏳ | **D1** (picker de janela), visto pela outra instância. | Igual ao D1 |
-| S3 | ⏳ | **F1, F2, F3, F5** (a outra instância faz o papel do Amigo). F4 também vale sozinho, se quiser. | Igual a cada F |
+| S1 | ✅ parcial (excesso não reproduziu localmente; ver resultados) | **Keyframes.** Default: **Share** → 60, H.264, **motion**, tela inteira, com um vídeo de gameplay (YouTube, tela cheia) tocando — o mesmo tipo de conteúdo da 2ª sessão. A outra instância assiste o tempo todo. **Sem pausar o vídeo**, copiar Stats (`sharer`) aos ~15 s, ~30 s e ~60 s, e Stats (`viewer`) aos ~60 s. | `S1 @15s`, `S1 @30s`, `S1 @60s` sharer + `S1 @60s` viewer |
+| S2 | ✅ (janela sem pedir permissão; redimensionar = rajada de keyframes; ver resultados) | **D1** (picker de janela), visto pela outra instância. | Igual ao D1 |
+| S3 | ✅ (F1, F2, F3, F5 ok; ver resultados) | **F1, F2, F3, F5** (a outra instância faz o papel do Amigo). F4 também vale sozinho, se quiser. | Igual a cada F |
 
 Leitura do S1: `keyFramesEncoded` alto com `pliCount` baixo → keyframes vêm do
 próprio encoder (H3′); se o `frameWidth`/`qualityLimitationReason` mudam entre
@@ -52,6 +52,7 @@ também → a checagem da A2 (passo 4) continua valendo.
 | # | Quem | Faz | Copia/envia |
 |---|---|---|---|
 | 0.1 | Eu | Pede ao Claude "confira os servidores" (ou: `curl.exe -s http://127.0.0.1:7880` → `OK`; `curl.exe -s http://127.0.0.1:3000/health` → `ok`). Se o PC reiniciou, pede "suba os servidores". | — |
+| 0.1b | Eu | Instalar o `app_0.1.0_x64-setup.exe` novo (build de 2026-11-08, Stats do sharer com `qualityLimitationResolutionChanges`/`Durations`). O Amigo não precisa (na A2 ele assiste); se ele for fazer o bloco B, mandar o instalador novo também, para os Stats dele virem iguais. | — |
 | 0.2 | Eu → Amigo | Manda o arquivo `spikes/media-path/measure.ps1` (mesmo jeito do `friend-check.ps1`; ele salva na Área de Trabalho). Só é preciso se ele for compartilhar jogo (bloco B). | — |
 | 0.3 | Amigo | Teste rápido do script, num PowerShell normal: `powershell -ExecutionPolicy Bypass -File "C:\Users\Pedro\Desktop\measure.ps1" -Label teste -Samples 2 -IntervalSeconds 2`. Deve imprimir 2 linhas e `wrote C:\Users\Pedro\Desktop\measure-teste.csv`. | A saída (se der erro) |
 | 0.4 | Eu e Amigo | Caminho de rede. Eu: `tailscale ping friend-pc`. Amigo: `tailscale ping jpst`. Se aparecer `via DERP`, esperar 1 min e repetir; se continuar DERP, seguir e marcar tudo como "via DERP". | As 2 linhas `pong …` |
@@ -80,7 +81,7 @@ Passos de cada rodada:
 | 1 | Eu | **Share** → fps e codec da rodada, **motion**, sem áudio do sistema → *Choose screen…* → **tela inteira** (monitor do jogo). | — |
 | 2 | Amigo | Confirma que está vendo a tela (log `subscribed screen_share from JP`). Fica assistindo até o fim. | — |
 | 3 | Eu | Volta para o jogo na cena fixa. Aos ~15 s: `.\measure.ps1 -Label <rótulo>` (dura 2 min). | — |
-| 4 | Eu e Amigo | **Só na A2 (checagem de keyframes; manter mesmo depois do S1, a não ser que o S1 tenha fechado a causa):** aos ~30 s, Eu copia o bloco Stats (`sharer`) e o Amigo o dele (`viewer`). | `A2 @30s` sharer + viewer |
+| 4 | Eu e Amigo | **Só na A2 (checagem de keyframes; o S1 não fechou a causa).** Comparar, entre esta cópia e a do passo 5 (@1:45), quanto subiu cada contador do sharer: `keyFramesEncoded` subindo junto com `pliCount` (e `nackCount`) → **H2** (pedidos por perda); subindo junto com `qualityLimitationResolutionChanges` → **H3′ por adaptação** (`qualityLimitationDurations` mostra se foi `bandwidth` ou `cpu`). Nenhum dos dois subindo → encoder sozinho (como no S1). aos ~30 s, Eu copia o bloco Stats (`sharer`) e o Amigo o dele (`viewer`). | `A2 @30s` sharer + viewer |
 | 5 | Eu e Amigo | Aos ~1:45, sem pausar: Eu copia Stats (`sharer`) e o fps do jogo no overlay; Amigo copia Stats (`viewer`) e dá nota de qualidade (1–5 + comentário: borrado? travadas?). | `<rodada> @1:45` sharer + viewer + fps do jogo + nota |
 | 6 | Eu | Quando o measure imprimir `wrote …measure-<rótulo>.csv`: **Stop**. | "Ax ok" (o Claude lê o CSV no host) |
 
@@ -113,7 +114,7 @@ nota de qualidade.
 
 | # | Quem | Faz | Copia/envia |
 |---|---|---|---|
-| D1 ⏳ S2 | Eu | Abre o Bloco de Notas. **Share** → 30, H.264, detail → *Choose screen…* → aba/opção de **janela** → Bloco de Notas. | O que apareceu: seletor do sistema? aviso de permissão? A janela funcionou para o Amigo? |
+| D1 ✅ S2 | Eu | Abre o Bloco de Notas. **Share** → 30, H.264, detail → *Choose screen…* → aba/opção de **janela** → Bloco de Notas. | O que apareceu: seletor do sistema? aviso de permissão? A janela funcionou para o Amigo? |
 | D2 | Eu | **Stop**. **Share** → 60, H.264, **detail**, tela inteira, jogo rodando 1 min. Aos ~1 min copia Stats (`sharer`). | `D2 detail` sharer (compara keyframes com a A2, que foi *motion*) |
 | D3 | Amigo | Diz se viu diferença de nitidez/fluidez entre detail (D2) e motion (A2). | Comentário |
 
@@ -130,11 +131,11 @@ nota de qualidade.
 
 | # | Quem | Faz | Esperado | Copia/envia |
 |---|---|---|---|---|
-| F1 ⏳ S3 | Eu | Share da tela inteira; parar pela **barra do sistema** ("Parar de compartilhar"), não pelo botão Stop. | App volta a "joined"; Amigo não fica com a última imagem congelada. | Últimas linhas do log dos dois |
-| F2 ⏳ S3 | Eu | Share de **janela** (Bloco de Notas) e **fechar o Bloco de Notas**. | Igual ao F1. | Idem |
-| F3 ⏳ S3 | Eu | **Share** → *Choose screen…* → **Cancelar** no seletor. | Log `share cancelled`, botão Share volta a funcionar. | Linha do log |
+| F1 ✅ S3 | Eu | Share da tela inteira; parar pela **barra do sistema** ("Parar de compartilhar"), não pelo botão Stop. | App volta a "joined"; Amigo não fica com a última imagem congelada. | Últimas linhas do log dos dois |
+| F2 ✅ S3 | Eu | Share de **janela** (Bloco de Notas) e **fechar o Bloco de Notas**. | Igual ao F1. | Idem |
+| F3 ✅ S3 | Eu | **Share** → *Choose screen…* → **Cancelar** no seletor. | Log `share cancelled`, botão Share volta a funcionar. | Linha do log |
 | F4 | Eu + Amigo | Eu compartilhando; Amigo **Leave** e **Join** de novo. | Amigo vê o share ao entrar (entrada atrasada). | Log do Amigo |
-| F5 ⏳ S3 | Eu + Claude + Amigo | Amigo **Leave**. Eu peço ao Claude "pare o token server". Amigo **Join** → deve dar erro claro. Eu peço "suba o token server". Amigo **Join** de novo **sem fechar o app**. | Erro legível (`join failed: …`); segunda tentativa conecta. | As duas linhas do log do Amigo |
+| F5 ✅ S3 | Eu + Claude + Amigo | Amigo **Leave**. Eu peço ao Claude "pare o token server". Amigo **Join** → deve dar erro claro. Eu peço "suba o token server". Amigo **Join** de novo **sem fechar o app**. | Erro legível (`join failed: …`); segunda tentativa conecta. | As duas linhas do log do Amigo |
 
 ## Fim
 

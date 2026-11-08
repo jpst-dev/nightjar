@@ -194,6 +194,40 @@ Raw counters (user, 2026-11-07):
 
 **Update with the raw counters:** the friend's viewer sent only **1 PLI, 0 FIR** while decoding 29 keyframes → **H1 ruled out** (the keyframes were not requested by the viewer). The friend's own OpenH264 share is normal (3 keyframes / 505 frames, 2 PLIs), so OpenH264 in general is not the cause; the difference is on the **host's sending side**. Remaining: H2 (LiveKit sends PLIs to the host publisher) vs H3' (the host's encoder emits IDRs by itself — e.g. resolution adaptation: with `contentHint: 'motion'` WebRTC may downscale under load, and every resolution change in OpenH264 starts with an IDR). Discriminator: host sharer `keyFramesEncoded` vs `pliCount`, plus whether `frameWidth`/`qualityLimitationReason` change during the share — captured in the measurement session (runbook step M-check).
 
+**Solo check S1 (2026-11-08, host PC only; two app instances, `default` sharing, other variant watching over the tailnet).** Share 60 fps, H.264, `motion`, full screen, gameplay video playing without pauses. Raw sharer counters (OpenH264, `42e01f`, qLR `none`, 1920×1080 in all three):
+
+| Sample | fps | kbps | framesEncoded | keyFramesEncoded | pliCount | firCount | nackCount |
+|---|---|---|---|---|---|---|---|
+| @15s | 21 | 1221 | 184 | 7 | 2 | 0 | 0 |
+| @30s | 57 | 3387 | 636 | 7 | 2 | 0 | 0 |
+| @60s | 51 | 7582 | 2210 | 12 | 2 | 0 | 0 |
+
+Viewer @60s (copied after the sharer @60s, so counts are a little ahead): 57 fps, 8025 kbps, `framesReceived 2447`, `framesDecoded 2447`, `keyFramesDecoded 12`, `packetsReceived 30598`, ExternalDecoder (D3D11VideoDecoder), 1920×1080, `pliCount 0`, `firCount 0`, **freezeCount 7**.
+
+Reading (user, checked against the numbers):
+- Steady state (@30s → @60s): 5 keyframes in 1574 frames (~1 every 5–6 s), `pliCount` flat at 2, `nackCount` 0, no `frameWidth` change, qLR `none`. These keyframes come from the encoder itself (likely OpenH264 scene-change detection, not verified) and the rate is normal.
+- Start-up: 7 keyframes in the first 184 frames, only 2 of them requested (PLI). The other 5 are probably start-up/ramp-up keyframes (not investigated). This happens once per share, so it's a minor cost.
+- **The excess from the 2nd session (~1 keyframe every 0.5 s) did not reproduce without a real network.** The resolution-change cause (H3′) is unlikely: resolution stayed fixed and there was no quality limitation. Main hypothesis now: **H2 driven by network loss** (LiveKit sending PLIs to the publisher). To confirm in A2, compare the sharer's `keyFramesEncoded` with `pliCount`/`nackCount` @30s and @1:45. Caveat: there was no loss locally, and the two instances shared one PC's CPU.
+- **Caveat, freezeCount 7 on the local viewer in ~1 min:** possibly from switching windows to copy stats, or from CPU shared by the two instances. **Not a reference** for the session with the friend.
+
+**Solo check S2 = runbook D1 (2026-11-08, host PC only).** Window share (Notepad), 30 fps, H.264: no permission prompt; the other instance (`JP2`) saw it normally. Log: `02:29:17 published screen share sid=TR_VSY39LPsWD6jSU codec=h264` · `02:29:17 captured 1920x1080@30 surface=window audio=no`. Extra tests on the same window (sharer counters, OpenH264 `42e01f`, qLR `none`, nackCount 0, firCount 0):
+
+| Moment | fps | kbps | framesEncoded | keyFramesEncoded | pliCount | frame size |
+|---|---|---|---|---|---|---|
+| during resizing | 1 | 65 | 1283 | 167 | 2 | 1010×944 |
+| after making it larger | 1 | 78 | 1518 | 219 | 3 | 1698×1080 |
+| minimized | 1 | 0 | 1692 | 219 | 3 | 1698×1080 |
+
+- **Resize:** the shared image follows the window; `frameWidth`/`frameHeight` follow the window size (aspect ratio changes). Keyframes arrive in bursts: 167 in 1283 frames while resizing, then +52 in 235 frames while enlarging, with `pliCount` only 2→3 → **every resolution change produces a keyframe (H3′ mechanism demonstrated)**.
+- **Minimize:** capture keeps going (`framesEncoded` still rising, bitrate 0 — unchanged frames), `JP2` keeps showing the window; after restoring, it continues normally.
+- **Consequence for the A2 check:** the 2nd-session excess can be H2 (PLIs from loss) **or** H3′ through WebRTC's own resolution adaptation under bandwidth/CPU limits. The adaptation can go down and back up between two Stats copies, so a fixed `frameWidth` in the samples doesn't rule it out. So the sharer stats now also carry `qualityLimitationResolutionChanges` and `qualityLimitationDurations` (app `default` rebuilt 2026-11-08).
+
+**Solo check S3 = runbook F1, F2, F3, F5 (2026-11-08, host PC only; `JP` shares, the other instance watches) — all ✅:**
+- **F1** (stop from the system "stop sharing" bar, window share): sharer `02:40:17 captured 1920x1080@30 surface=window audio=no` · `published screen share sid=TR_VSWvaybRTtQ4dV codec=h264` · `02:40:23 capture ended by system` · `share stopped`; viewer `02:40:17 subscribed screen_share from JP sid=TR_VSWvaybRTtQ4dV` · `02:40:23 unsubscribed screen_share` → app back to joined, the viewer isn't left with a frozen last frame.
+- **F2** (close Notepad with the X while sharing it): same path as F1 — `02:45:42 captured 1920x1080@30 surface=window` · `published … sid=TR_VSMJeBjbW8QP2v` · `02:45:45 capture ended by system` · `share stopped`.
+- **F3** (cancel the picker): `02:44:18 share cancelled`; the Share button works again.
+- **F5** (token server down, then back): `02:47:59 join failed: Failed to fetch`; after restart, Join without closing the app → `02:48:54 connected as TEST (origin http://tauri.localhost)` · `mic published` · `subscribed microphone from JP sid=TR_AMwvCS6ihtkCFy`. Retry works. But the error text is the generic browser one ("Failed to fetch"): server down, Tailscale off and host off all look the same → plan 3 item (roadmap).
+
 Original note:
 **Open: excess keyframes host → friend.** Known: in the encoder lab (loopback, no SFU) OpenH264 produced **1** keyframe in ~330 frames with `pliCount` 0 → the encoder does not emit periodic keyframes by itself in that window; `simulcast: false`, so no layer switches. Candidates: (H1) the friend's viewer requests keyframes (PLI) — e.g. D3D11 decode errors (his lab showed a D3D11 → FFmpeg decoder fallback) or loss; (H2) LiveKit generates PLIs itself; (H3) OpenH264 periodic keyframes over a longer window. Discriminating data (not yet available): host outbound `keyFramesEncoded`, `pliCount`, `firCount` and the friend's inbound `pliCount`, `firCount` at the same moment. Viewer `pliCount` ≈ keyframes → H1; host `pliCount` ≫ viewer `pliCount` → H2; host `pliCount` ≈ 0 with many `keyFramesEncoded` → H3. LiveKit logs PLIs only at debug level.
 
