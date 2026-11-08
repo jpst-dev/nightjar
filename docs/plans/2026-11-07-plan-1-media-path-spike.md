@@ -76,6 +76,7 @@
   `New-NetFirewallRule -DisplayName "LiveKit RTC TCP" -Direction Inbound -Protocol TCP -LocalPort 7881 -Program <abs path>\livekit-server.exe -InterfaceAlias Tailscale -Action Allow`
   and the same for `UDP` / `7882` ("LiveKit RTC UDP"). No rule for 7880 (reached only via the proxy).
   Verify: `Get-NetFirewallRule -DisplayName "LiveKit RTC*" | Select DisplayName, Enabled` → both `True`.
+  **Amended 2026-11-07:** Windows' first-run "allow access" prompt had added two broad rules for the same executable (any port/interface, Public profile), and LiveKit listened on LAN/public IPv6. Fix: `firewall.ps1` also removes every other rule for `livekit-server.exe` and lists what remains (expected: only the two rules above); `livekit.yaml` sets `bind_addresses: [127.0.0.1]` and `rtc.ips.includes: [100.64.0.0/10, fd7a:115c:a1e0::/48]`. Verify listeners: `Get-NetTCPConnection -State Listen -OwningProcess (Get-Process livekit-server).Id` → `127.0.0.1:7880`, `:::7881`; `Get-NetUDPEndpoint …` → 7882 only on the 100.x and `fd7a:` addresses.
 
 ### Task 2: Token + WebSocket echo server (stand-in backend)
 

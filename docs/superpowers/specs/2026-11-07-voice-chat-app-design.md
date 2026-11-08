@@ -312,8 +312,21 @@ result). Reasons:
   `port_range_start`–`port_range_end` (default 50000–60000) or a UDP mux via
   `rtc.udp_port` (e.g. 7882; then the range must not be set). Proposal: UDP mux
   on 7882 to keep the firewall rule small. Allow these inbound in **Windows
-  Firewall** for the LiveKit executable (ideally scoped to the Tailscale
-  interface). No TURN needed inside the tailnet.
+  Firewall** for the LiveKit executable, scoped to the Tailscale interface. No
+  TURN needed inside the tailnet.
+  - **First-run firewall prompt (found in the spike):** the first time LiveKit
+    listens, Windows' "allow access" prompt creates broad rules named after the
+    executable (all ports, any interface, Private + Public profiles). Setup must
+    create the scoped rules itself **and remove any other rule for the LiveKit
+    executable**, then list the remaining rules to confirm only the scoped ones
+    exist (spike: `spikes/media-path/livekit/firewall.ps1`).
+  - **Bind LiveKit to the tailnet only:** `bind_addresses: [127.0.0.1]` (main
+    port 7880 only behind the proxy) and `rtc.ips.includes: [100.64.0.0/10,
+    fd7a:115c:a1e0::/48]` (UDP mux and ICE candidates only on Tailscale
+    addresses; otherwise LiveKit also listens on and advertises LAN and public
+    IPv6 addresses). `rtc.tcp_port` always binds all addresses (not
+    configurable in LiveKit 1.13), so for 7881 the firewall rule is the only
+    restriction.
 - LiveKit runs as the native Windows binary (`livekit_<ver>_windows_amd64.zip` is
   published with releases; v1.13.11 at time of writing).
 
@@ -373,6 +386,14 @@ result). Reasons:
 2. **Push-to-talk while a game is focused** (games running elevated or with
    anti-cheat may block low-level hooks). Lower priority since PTT is opt-in.
 3. **Reaching the lightness targets** with WebView2's process overhead.
+4. **Friends reaching the host only through a Tailscale DERP relay** (found in the
+   spike, 2026-11-07: the first friend connected "via DERP(sao)" before a direct
+   path formed; the host's router has no UPnP/port mapping). DERP relays are
+   shared and bandwidth-limited, so high-rate screen share (1080p60, ~8 Mbps) may
+   degrade for a relayed viewer or sharer. Mitigations to evaluate: UPnP or a
+   forwarded UDP 41641 on the host's router; check `tailscale ping`/`status`
+   (direct vs relay) when diagnosing a bad share; lower bitrate/30 fps for
+   relayed peers; on a VPS this goes away (public IP).
 
 ## Open decisions (user to decide)
 - How the backend and LiveKit run as services on the home PC (see Operations).

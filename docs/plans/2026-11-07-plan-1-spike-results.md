@@ -17,6 +17,12 @@ Status legend: ✅ confirmed · ⚠️ partial / caveat · ❌ failed · ⏳ pen
 > Encoder-lab run with the iGPU disabled: **not recorded** (iGPU was already
 > re-enabled when asked; see results). Next: step 4 (friend on the tailnet), then
 > Task 6.
+>
+> **Update (2026-11-07, evening):** friend on the tailnet; voice + share both ways
+> OK over a DERP relay (see "Two-machine session"). Since then: Task 3 checks
+> from the friend's PC ✅; firewall exposure fixed ✅; second session on a direct
+> path OK. Open: excess keyframes host → friend (needs counters); then the Task 5
+> game measurement on a **direct** path (or marked "via DERP").
 
 **Git:** branch `spike/media-path` (from `main` @ `9eae8d1`). Commits: `d0171ba`
 (token server + LiveKit config), `d215fa7` (Tauri app, firewall/serve/cert/measure
@@ -69,11 +75,11 @@ Execution ledger: `.superpowers/sdd/2026-11-07-plan-1-media-path-spike/progress.
 | Item | Status | Evidence / notes |
 |---|---|---|
 | LiveKit native Windows binary | ✅ | `livekit-server version 1.13.11`; `curl 127.0.0.1:7880` → `OK`. Logs "CPU monitoring unsupported on current platform" → capacity management disabled on Windows (irrelevant for 3–5 users). |
-| `tailscale serve` HTTPS → backend + LiveKit | ⚠️ host only | `https://host.tailnet.ts.net/health` → `ok`; `:8443` → `OK`. Second machine ⏳. |
-| WebSocket through `tailscale serve` | ⚠️ host only | `ws-check.mjs wss://host.tailnet.ts.net/ws` → echo, exit 0; LiveKit signaling over WSS worked (app connected). Second machine ⏳. |
+| `tailscale serve` HTTPS → backend + LiveKit | ✅ | Host: `https://host.tailnet.ts.net/health` → `ok`; `:8443` → `OK`. Friend (friend-pc, `tailscale/friend-check.ps1`, direct path): `health ok`, `livekit OK`. |
+| WebSocket through `tailscale serve` | ✅ | Host: `ws-check.mjs` → echo. Friend: `friend-check.ps1` → `ws echo ok`; LiveKit signaling over WSS joined both ways. |
 | Cert auto-renewal | ⚠️ | Let's Encrypt (YE1), CN `host.tailnet.ts.net`, NotAfter **2027-02-05**, 90 days. Official KB covers only `tailscale cert` (user renews). GitHub [tailscale#21693](https://github.com/tailscale/tailscale/issues/21693) references a background cert refresh loop for serve (#19915); [tailscale#18008](https://github.com/tailscale/tailscale/issues/18008) shows renewal failures are silent → keep the < 14-day expiry warning (spec). |
 | Serve persists after reboot | ✅ | After reboot (2026-11-07), `tailscale serve status` still lists `/ → 127.0.0.1:3000` (443) and `:8443 / → 127.0.0.1:7880`; `/health` and `:8443` answer through the tailnet name. |
-| `node_ip` = 100.x, firewall | ✅ (host) | Log: `nodeIP 100.64.0.10`, `using explicit node IP for NAT1To1Ips`; rules TCP 7881 / UDP 7882 on interface Tailscale, program-scoped. Remote ICE ⏳. |
+| `node_ip` = 100.x, firewall | ✅ (after fix) | Log: `nodeIP 100.64.0.10`. Friend's ICE pairs on tailnet addresses (first `100.64.0.x`; after the fix `fd7a:…:354a:ff44` ↔ `fd7a:…:384a:ac17`, Tailscale IPv6). Exposure found and fixed 2026-11-07 — see "Firewall exposure": only `LiveKit RTC TCP 7881` / `UDP 7882` on interface Tailscale remain; 7880 on loopback. |
 | `getDisplayMedia` in WebView2 + app dialog first | ✅ | User test: own dialog, then system picker; capture 1920×1080@60. Window vs screen detail ⏳ (Task 5 step 2). |
 | H.264 + GPU encoder | ❌ software | Sharer stats: `codec` H.264, `encoderImplementation` **"OpenH264"**, `powerEfficientEncoder` **false** → software encoding. Options below. With `PlatformH264CbpEncoding` the AMD MF encoder is selected but **stalls (0 frames, black screen)** — cause: AMD driver 32.0.32015.7029 MF encoder; closed, software for v1 (see "Root cause"). |
 | System audio + `restrictOwnAudio` | ⏳ | Task 5 step 4. |
@@ -143,6 +149,55 @@ On this PC, **Chromium's Media Foundation hardware H.264 encoder (AMD MFT) initi
 **Decision for Task 5 (user, 2026-11-07):** software encoding. Baseline = H.264 CBP → **OpenH264** on the default build (no flags); **AV1/libaom** is the alternative to measure; the game measurement (friend watching) decides. The flags build and H.264 hardware are out of the Task 5 matrix.
 
 **Post-v1 improvement (not scheduled):** retry hardware H.264 after updating or rolling back the AMD driver (re-run the encoder lab: `framesEncoded` > 0 on `42001f`/`64001f` in the default build, then `42e01f` with `PlatformH264CbpEncoding`).
+
+## Two-machine session with the friend — 2026-11-07
+
+Friend: `friend-pc` (100.64.0.20), Windows, **AMD Radeon RX 9060 XT**.
+
+### Network path (Tailscale underlay)
+
+| When | Path | Evidence |
+|---|---|---|
+| During the tests below (voice, share both ways, friend's diagnose/lab) | **relay DERP(sao)** | User: `tailscale ping` → "via DERP(sao) in 25ms, direct connection not established" |
+| ~19:30, after the tests | **direct** | `tailscale status` → `active; direct 203.0.113.20:41641`; `tailscale ping` → "via 203.0.113.20:41641 in 22ms" |
+
+Host `tailscale netcheck` (user): UDP ok, public IPv4, IPv6 ok, MappingVariesByDestIP false, **PortMapping empty (no UPnP)**. A direct path formed later without router changes, but it is not guaranteed at the start of a session. Per test it was not recorded which path was active (only the ping before the tests) — treat all results below as **relayed**.
+**Rule for Task 5 step 5 (user):** the 30/60 fps game measurement must run on a **direct** path (user will try UPnP or forwarding UDP 41641). If that is not possible, measure over the relay and mark every number "via DERP". Record `tailscale status` for the friend's node right before and after each measurement.
+
+### Results
+
+- Friend joined, watched the user's share (`subscribed screen_share from JP`), and shared his screen: all OK (relayed).
+- LiveKit log: friend's sessions `cri` (18:55), `cri` (19:07, 19:12) — selected ICE pair `udp host 100.64.0.10:7882` ↔ `100.64.0.x` (prflx/host). LiveKit only sees tailnet addresses; it cannot tell DERP from direct.
+- Friend's diagnose + encoder lab (raw log not in this repo — only the user's summary):
+  - H.264 `42001f` 1080p60 via **`MediaFoundationVideoEncodeAccelerator (AMDh264Encoder)`: 91 frames encoded, all received** → the MF hardware H.264 encoder **works on his RX 9060 XT**.
+  - Every later case gave 0 frames, including VP8 720p30 (software) → **invalid**; the lab appears to stall after using the hardware encoder (same pattern as the one-off hang seen on the host at `42e01f`).
+  - Viewer decoder fell from `D3D11VideoDecoder` to `FFmpeg` (software) during the run.
+  - VP8/OpenH264 stayed at 640×360 — the 6 s lab is shorter than the BWE ramp-up; resolution numbers from the lab are not meaningful.
+
+**Conclusion (encoder):** the hardware H.264 failure looks **specific to the host's machine**, not to AMD MF in general. The friend runs the **same driver version, 32.0.32015.7029** (user, 2026-11-07), on an RX 9060 XT — so the driver version alone does not explain it; the remaining suspects are the RX 9070 XT with this driver, or the host's setup (e.g. the second AMD adapter/iGPU driver 32.0.21045.16010 installed alongside). The "update/roll back the driver" retry stays post-v1 but is less likely to be the whole answer. Together with the lab stalling after hardware use, this strengthens the plan 3 **watchdog** and keeps hardware encoding as a **post-v1 improvement**, possibly "hardware when it works, software as fallback".
+
+### Second session (after the LiveKit/firewall fix, ~23:06) — path **direct**
+
+`friend-check.ps1` on the friend's PC: `health ok`, `livekit OK`, `ws echo ok`, path `via 203.0.113.10:41641 in 5ms` (direct). Voice OK both ways. Stats copied by hand while pausing the video (raw stats/log not in this repo — only the user's summary):
+
+| Direction | Sharer | Viewer | Notes |
+|---|---|---|---|
+| host → friend | OpenH264 | 51 fps, freezeCount 0, ~6.5 Mbps, 1080p, decoder **D3D11** (hardware) | **keyFramesDecoded 29 / 768 frames** (~1 keyframe per 26 frames, ~0.5 s at 51 fps) — **open, see below** |
+| friend → host | OpenH264, 56 fps, keyFramesEncoded 3, nackCount 0; bitrate ~5000–8500+ kbps with video playing (348 kbps paused) | 25 fps, freezeCount 9, ~2.5 Mbps | viewer numbers distorted by the pauses (freezeCount is cumulative); image good overall |
+
+**Open: excess keyframes host → friend.** Known: in the encoder lab (loopback, no SFU) OpenH264 produced **1** keyframe in ~330 frames with `pliCount` 0 → the encoder does not emit periodic keyframes by itself in that window; `simulcast: false`, so no layer switches. Candidates: (H1) the friend's viewer requests keyframes (PLI) — e.g. D3D11 decode errors (his lab showed a D3D11 → FFmpeg decoder fallback) or loss; (H2) LiveKit generates PLIs itself; (H3) OpenH264 periodic keyframes over a longer window. Discriminating data (not yet available): host outbound `keyFramesEncoded`, `pliCount`, `firCount` and the friend's inbound `pliCount`, `firCount` at the same moment. Viewer `pliCount` ≈ keyframes → H1; host `pliCount` ≫ viewer `pliCount` → H2; host `pliCount` ≈ 0 with many `keyFramesEncoded` → H3. LiveKit logs PLIs only at debug level.
+
+### Firewall exposure (found 2026-11-07; fix approved by user)
+
+**Fix status:** `livekit.yaml` now has `bind_addresses: [127.0.0.1]` and `rtc.ips.includes: [100.64.0.0/10, fd7a:115c:a1e0::/48]` (option names checked in LiveKit source: `Config.BindAddresses yaml:"bind_addresses"`, `rtcconfig.IPsConfig includes/excludes`). After restart (21:54): TCP `127.0.0.1:7880`, `:::7881`; UDP 7882 only on `100.64.0.10` and `fd7a:115c:a1e0::384a:ac17`; log `"bindAddresses": ["127.0.0.1"]`; `http://100.64.0.10:7880` refused (curl exit 7); `https://…:8443` → `OK`. `rtc.tcp_port` uses `net.ListenTCP` without an address (all interfaces, not configurable) → for 7881 the Tailscale-scoped firewall rule is the only restriction. Firewall rule removal: **done** (user ran `livekit/firewall.ps1` elevated) — the two auto-created rules ("Query User" rules named `livekit-server.exe`) were removed; remaining rules for the executable: `LiveKit RTC UDP 7882` and `LiveKit RTC TCP 7881`, Allow, profile Any, interface **Tailscale**. Friend reconnected afterwards (second session below).
+
+Finding as originally observed:
+
+LiveKit is reachable **outside the tailnet**:
+- Listening: TCP `:: 7880`, `:: 7881` (all interfaces); UDP 7882 on `100.64.0.10`, `fd7a:…:ac17`, LAN `192.168.15.131`, `172.20.0.1`, and **two public IPv6 addresses** `2804:1b3:6643:fb15:…`. ICE advertises those IPv6 host candidates too (seen in a host-only session, `bella` 15:43, which switched to a public-IPv6 pair).
+- Windows Firewall: besides the spike's rules (TCP 7881 / UDP 7882, interface **Tailscale**), there are two **auto-created** rules named `livekit-server.exe` (TCP and UDP, **any port, any interface, Private + Public profiles, Allow**) — from the "allow access" prompt on first run. The Ethernet profile is **Public**.
+- So whether the internet can reach 7880/7881/7882 depends only on the router's IPv6 inbound filtering (not tested — would require probing from outside). Signaling still requires a valid token.
+- This contradicts the spec ("scoped to the Tailscale interface"; services on `127.0.0.1` behind `tailscale serve`).
 
 ## Observation: share fps/bitrate drop to null/0 with nobody watching
 
