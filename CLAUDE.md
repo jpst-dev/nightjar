@@ -28,5 +28,9 @@ group on Windows. Success = voice calls and screen share that work well.
 - Open decisions (ask the user, don't decide): Windows service mechanism.
 - Decided: fps (30/60) is picked only when a share starts; no mid-share switch in v1.
 - Decided: v1 screen share uses software encoding (hardware MF encoder stalls on
-  the user's AMD RX 9070 XT). Codec — H.264/OpenH264 vs AV1/libaom — decided by
-  the Task 5 game measurement.
+  the user's AMD RX 9070 XT). Codec is a user setting: default AV1/libaom,
+  H.264/OpenH264 as the alternative (user, 2026-11-08, from real use; the game
+  measurement was not run — see plan 1 results, "Task 6").
+- Decided: share audio isolation via `windowAudio: 'window'` for window shares;
+  WASAPI process loopback only as fallback. Share audio is published without voice
+  processing (raw, stereo); voice keeps processing + DTX.

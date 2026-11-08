@@ -1,5 +1,9 @@
 # Roteiro — sessão de medição (Plano 1, Tarefa 5)
 
+> **Encerrado sem a sessão de medição (usuário, 2026-11-08).** O spike foi fechado;
+> os blocos A, B, C e D2/D3 não foram feitos e viraram "observar no uso" (resultados,
+> seção "Task 6"). O roteiro fica como registro.
+
 Para abrir durante a sessão. Resultados vão para
 `docs/plans/2026-11-07-plan-1-spike-results.md` (o Claude preenche com o que vocês
 colarem). Escrito em pt-BR porque é lido ao vivo por quem testa.
@@ -52,7 +56,7 @@ também → a checagem da A2 (passo 4) continua valendo.
 | # | Quem | Faz | Copia/envia |
 |---|---|---|---|
 | 0.1 | Eu | Pede ao Claude "confira os servidores" (ou: `curl.exe -s http://127.0.0.1:7880` → `OK`; `curl.exe -s http://127.0.0.1:3000/health` → `ok`). Se o PC reiniciou, pede "suba os servidores". | — |
-| 0.1b | Eu | Instalar o `app_0.1.0_x64-setup.exe` novo (build de 2026-11-08, Stats do sharer com `qualityLimitationResolutionChanges`/`Durations`). O Amigo não precisa (na A2 ele assiste); se ele for fazer o bloco B, mandar o instalador novo também, para os Stats dele virem iguais. | — |
+| 0.1b | Eu → Amigo | Os dois instalam o `app_0.1.0_x64-setup.exe` novo (build de 2026-11-08 05:34; inclui o seletor "Window audio" do E5 e a opção "Raw audio" do E6, padrão = como antes). Sharer: `qualityLimitationResolutionChanges`/`Durations` e `remote.*`; viewer: `packetsLost`, `jitter`, `totalFreezesDuration`, `framesDropped`. **O Amigo precisa do build novo**: a perda do lado dele na A2 só aparece no Stats de viewer dele. O `remote.*` do meu sharer mede só o trecho até o LiveKit, que roda no meu PC. | — |
 | 0.2 | Eu → Amigo | Manda o arquivo `spikes/media-path/measure.ps1` (mesmo jeito do `friend-check.ps1`; ele salva na Área de Trabalho). Só é preciso se ele for compartilhar jogo (bloco B). | — |
 | 0.3 | Amigo | Teste rápido do script, num PowerShell normal: `powershell -ExecutionPolicy Bypass -File "C:\Users\Pedro\Desktop\measure.ps1" -Label teste -Samples 2 -IntervalSeconds 2`. Deve imprimir 2 linhas e `wrote C:\Users\Pedro\Desktop\measure-teste.csv`. | A saída (se der erro) |
 | 0.4 | Eu e Amigo | Caminho de rede. Eu: `tailscale ping friend-pc`. Amigo: `tailscale ping jpst`. Se aparecer `via DERP`, esperar 1 min e repetir; se continuar DERP, seguir e marcar tudo como "via DERP". | As 2 linhas `pong …` |
@@ -81,7 +85,7 @@ Passos de cada rodada:
 | 1 | Eu | **Share** → fps e codec da rodada, **motion**, sem áudio do sistema → *Choose screen…* → **tela inteira** (monitor do jogo). | — |
 | 2 | Amigo | Confirma que está vendo a tela (log `subscribed screen_share from JP`). Fica assistindo até o fim. | — |
 | 3 | Eu | Volta para o jogo na cena fixa. Aos ~15 s: `.\measure.ps1 -Label <rótulo>` (dura 2 min). | — |
-| 4 | Eu e Amigo | **Só na A2 (checagem de keyframes; o S1 não fechou a causa).** Comparar, entre esta cópia e a do passo 5 (@1:45), quanto subiu cada contador do sharer: `keyFramesEncoded` subindo junto com `pliCount` (e `nackCount`) → **H2** (pedidos por perda); subindo junto com `qualityLimitationResolutionChanges` → **H3′ por adaptação** (`qualityLimitationDurations` mostra se foi `bandwidth` ou `cpu`). Nenhum dos dois subindo → encoder sozinho (como no S1). aos ~30 s, Eu copia o bloco Stats (`sharer`) e o Amigo o dele (`viewer`). | `A2 @30s` sharer + viewer |
+| 4 | Eu e Amigo | **Só na A2 (checagem de keyframes; o S1 não fechou a causa):** aos ~30 s, Eu copia o bloco Stats (`sharer`) e o Amigo o dele (`viewer`). Leitura: comparar, entre esta cópia e a do passo 5 (@1:45), quanto subiu cada contador do sharer: `keyFramesEncoded` subindo junto com `pliCount` (e `nackCount`) → **H2** (pedidos por perda; confirma se o `packetsLost` do viewer do Amigo também subir); subindo junto com `qualityLimitationResolutionChanges` → **H3′ por adaptação** (`qualityLimitationDurations` mostra se foi `bandwidth` ou `cpu`). Nenhum dos dois subindo → encoder sozinho (como no S1). | `A2 @30s` sharer + viewer |
 | 5 | Eu e Amigo | Aos ~1:45, sem pausar: Eu copia Stats (`sharer`) e o fps do jogo no overlay; Amigo copia Stats (`viewer`) e dá nota de qualidade (1–5 + comentário: borrado? travadas?). | `<rodada> @1:45` sharer + viewer + fps do jogo + nota |
 | 6 | Eu | Quando o measure imprimir `wrote …measure-<rótulo>.csv`: **Stop**. | "Ax ok" (o Claude lê o CSV no host) |
 
@@ -134,8 +138,39 @@ sistema tem a sua **própria opção de áudio, que vem desligada** — é preci
 | E4 ✅ 11-08 | Eu | **Stop**. Repete com **janela** (ex.: navegador), "Include system audio" marcado e a opção de áudio do seletor ligada. | O seletor ofereceu áudio? O Amigo ouviu som? |
 
 E1–E4 feitos em 2026-11-08 com os papéis trocados (o Amigo compartilhou, Eu ouvi
-e falei). **Bloco E completo.** No WebView2 157 a janela também traz áudio, só o
-som daquela janela.
+e falei). **Bloco E completo.** Correção do E4: a janela traz áudio, mas **do sistema
+inteiro** (notificações, outros apps), menos o do nosso app — não só o da janela.
+
+**E5 — teste do `windowAudio` (diagnóstico, ~5 min; só o Amigo, que compartilha, precisa do build de 2026-11-08 05:34 — o mesmo do 0.1b):**
+
+| # | Quem | Faz | Copia/envia |
+|---|---|---|---|
+| E5a ✅ fechado 11-08 | Amigo | **Share** → 30, H.264, detail, marcar "Include system audio", **Window audio = window** → *Choose screen…* → **janela** (navegador com vídeo) → ligar a opção de áudio do seletor. | As linhas `share request: …`, `captured … audio=…`, `audio getSettings: …` |
+| E5b ✅ fechado 11-08 | Amigo | Com o vídeo tocando, faz tocar uma **notificação do Discord** (ex.: pedir para alguém mandar mensagem). | — |
+| E5c ✅ fechado 11-08 | Eu | Ouvi o som do vídeo? **Ouvi a notificação?** | As duas respostas |
+| E5d ✅ fechado 11-08 | Amigo + Eu | **Stop**. Repete E5a–E5c com **Window audio = default (not sent)**. | Idem |
+
+Leitura: com `window` o vídeo toca e a notificação **não** aparece, e com o padrão
+ela aparece → o `windowAudio: 'window'` isola o som da janela (opção (c) do
+roadmap funciona). Notificação nos dois casos → o `window` não está implementado
+no Windows/WebView2 157 → ficam (a) e (b). Se com `window` o seletor não oferecer
+áudio ou vier `audio=no`, anotar também. (Teste sozinho 2026-11-08: `window` isolou
+o som da janela; o E5 confirma entre dois PCs.)
+**E5 fechado (usuário, 2026-11-08):** entre dois PCs, o Amigo compartilhou um filme
+em modo janela e as notificações não vazaram (relato do usuário, sem log). Se o
+vazamento voltar, o usuário avisa e a gente investiga.
+
+**E6 — áudio "raw" para música/filme (diagnóstico, ~5 min; mesmo build):**
+
+| # | Quem | Faz | Copia/envia |
+|---|---|---|---|
+| E6a ✅ solo 11-08 | Amigo | **Share** → 30, H.264, detail, "Include system audio", Window audio = **window**, **Raw audio desmarcado** → janela com **música** tocando (de preferência com graves e estéreo bem marcado) → ligar o áudio no seletor. | Linhas `share request: …`, `audio getSettings: …`, `published screen audio … preset=…` |
+| E6b ✅ solo 11-08 | Eu | Ouve ~30 s de fone. | Impressão: abafado? volume oscilando? cortes no silêncio? estéreo? |
+| E6c ✅ solo 11-08 (raw melhor) | Amigo + Eu | **Stop**. Repete com **Raw audio marcado**, mesma música, mesmo trecho. | Idem + qual dos dois soou melhor |
+
+Leitura: o raw deve vir com `echoCancellation`/`noiseSuppression`/`autoGainControl`
+= false e `channelCount` 2 no `audio getSettings`. Se não vier, o pedido foi ignorado
+e a comparação não vale. Se o raw soar melhor → Plano 3 usa raw para o áudio do share.
 
 ## F. Casos de Review Focus (passo 7, ~10 min)
 
@@ -144,7 +179,7 @@ som daquela janela.
 | F1 ✅ S3 | Eu | Share da tela inteira; parar pela **barra do sistema** ("Parar de compartilhar"), não pelo botão Stop. | App volta a "joined"; Amigo não fica com a última imagem congelada. | Últimas linhas do log dos dois |
 | F2 ✅ S3 | Eu | Share de **janela** (Bloco de Notas) e **fechar o Bloco de Notas**. | Igual ao F1. | Idem |
 | F3 ✅ S3 | Eu | **Share** → *Choose screen…* → **Cancelar** no seletor. | Log `share cancelled`, botão Share volta a funcionar. | Linha do log |
-| F4 | Eu + Amigo | Eu compartilhando; Amigo **Leave** e **Join** de novo. | Amigo vê o share ao entrar (entrada atrasada). | Log do Amigo |
+| F4 ✅ solo 11-08 | Eu + Amigo | Eu compartilhando; Amigo **Leave** e **Join** de novo. | Amigo vê o share ao entrar (entrada atrasada). | Log do Amigo |
 | F5 ✅ S3 | Eu + Claude + Amigo | Amigo **Leave**. Eu peço ao Claude "pare o token server". Amigo **Join** → deve dar erro claro. Eu peço "suba o token server". Amigo **Join** de novo **sem fechar o app**. | Erro legível (`join failed: …`); segunda tentativa conecta. | As duas linhas do log do Amigo |
 
 ## Fim
