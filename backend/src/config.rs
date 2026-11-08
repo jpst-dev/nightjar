@@ -1,0 +1,200 @@
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Config {
+    pub server: ServerConfig,
+    pub auth: AuthConfig,
+    pub livekit: LiveKitConfig,
+    pub screen_share: ShareConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ServerConfig {
+    pub bind: String,
+    pub data_dir: PathBuf,
+    pub allowed_origins: Vec<String>,
+    pub trust_forwarded_for: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuthConfig {
+    pub session_ttl_days: u32,
+    pub invite_default_hours: u32,
+    pub login_window_secs: u64,
+    pub max_failures_per_ip: u32,
+    pub max_failures_per_account: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LiveKitConfig {
+    pub public_url: String,
+    pub api_url: String,
+    pub api_key: String,
+    pub api_secret: String,
+    pub token_ttl_secs: u64,
+    pub reconcile_interval_secs: u64,
+}
+
+// PENDING-SPIKE (plan 1, Task 5): codec and fps/resolution/bitrate ceiling.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ShareConfig {
+    pub codec: String,
+    pub default_fps: u32,
+    pub max_fps: u32,
+    pub max_height: u32,
+    pub bitrate_kbps_30: u32,
+    pub bitrate_kbps_60: u32,
+}
+
+impl Config {
+    pub fn load(path: &Path) -> anyhow::Result<Config> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("reading config {}", path.display()))?;
+        let mut config: Config =
+            toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))?;
+        // A relative data_dir is relative to the config file, not the cwd
+        // (a Windows service runs with cwd = System32).
+        if config.server.data_dir.is_relative() {
+            let base = path.parent().unwrap_or_else(|| Path::new(""));
+            config.server.data_dir = base.join(&config.server.data_dir);
+        }
+        Ok(config)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let bind: SocketAddr = self
+            .server
+            .bind
+            .parse()
+            .map_err(|e| format!("server.bind is not a socket address: {e}"))?;
+        if !bind.ip().is_loopback() {
+            return Err("server.bind must be a loopback address".into());
+        }
+        for origin in &self.server.allowed_origins {
+            if axum::http::HeaderValue::from_str(origin).is_err() {
+                return Err(format!(
+                    "server.allowed_origins has an invalid entry: {origin:?}"
+                ));
+            }
+        }
+        if self.livekit.api_secret.is_empty() {
+            return Err("livekit.api_secret is required".into());
+        }
+        if self.livekit.reconcile_interval_secs < 5 {
+            return Err("livekit.reconcile_interval_secs must be >= 5".into());
+        }
+        let s = &self.screen_share;
+        if !matches!(s.default_fps, 30 | 60) || !matches!(s.max_fps, 30 | 60) {
+            return Err("screen_share fps must be 30 or 60".into());
+        }
+        if s.default_fps > s.max_fps {
+            return Err("screen_share.default_fps must be <= max_fps".into());
+        }
+        if !matches!(s.codec.as_str(), "h264" | "av1") {
+            return Err("screen_share.codec must be \"h264\" or \"av1\"".into());
+        }
+        if !(360..=2160).contains(&s.max_height) {
+            return Err("screen_share.max_height must be in 360..=2160".into());
+        }
+        if s.bitrate_kbps_30 == 0 || s.bitrate_kbps_60 == 0 {
+            return Err("screen_share bitrates must be > 0".into());
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> Config {
+        let text = include_str!("../config.example.toml")
+            .replace("api_secret = \"\"", "api_secret = \"test-secret\"");
+        toml::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn example_config_is_valid() {
+        assert_eq!(example().validate(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_non_loopback_bind() {
+        let mut c = example();
+        c.server.bind = "0.0.0.0:3100".into();
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_default_fps_above_max() {
+        let mut c = example();
+        c.screen_share.default_fps = 60;
+        c.screen_share.max_fps = 30;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_codec() {
+        let mut c = example();
+        c.screen_share.codec = "vp9".into();
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_origin() {
+        let mut c = example();
+        c.server.allowed_origins.push("http://bad\norigin".into());
+        let err = c.validate().unwrap_err();
+        assert!(err.contains("bad"), "error should name the entry: {err}");
+    }
+
+    #[test]
+    fn relative_data_dir_resolves_against_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = include_str!("../config.example.toml")
+            .replace("api_secret = \"\"", "api_secret = \"x\"");
+
+        let rel = dir.path().join("rel.toml");
+        std::fs::write(&rel, &text).unwrap();
+        let c = Config::load(&rel).unwrap();
+        assert_eq!(c.server.data_dir, dir.path().join("./data"));
+
+        let abs_dir = dir.path().join("abs-data");
+        let abs_text = text.replace(
+            "data_dir = \"./data\"",
+            &format!("data_dir = '{}'", abs_dir.display()),
+        );
+        let abs = dir.path().join("abs.toml");
+        std::fs::write(&abs, abs_text).unwrap();
+        assert_eq!(Config::load(&abs).unwrap().server.data_dir, abs_dir);
+    }
+
+    #[test]
+    fn rejects_invalid_values() {
+        type Case = (&'static str, fn(&mut Config));
+        let cases: [Case; 8] = [
+            ("empty api_secret", |c| c.livekit.api_secret.clear()),
+            ("reconcile_interval_secs = 4", |c| {
+                c.livekit.reconcile_interval_secs = 4
+            }),
+            ("max_height = 359", |c| c.screen_share.max_height = 359),
+            ("max_height = 2161", |c| c.screen_share.max_height = 2161),
+            ("bitrate_kbps_30 = 0", |c| {
+                c.screen_share.bitrate_kbps_30 = 0
+            }),
+            ("bitrate_kbps_60 = 0", |c| {
+                c.screen_share.bitrate_kbps_60 = 0
+            }),
+            ("default_fps = 45", |c| c.screen_share.default_fps = 45),
+            ("max_fps = 45", |c| c.screen_share.max_fps = 45),
+        ];
+        for (name, mutate) in cases {
+            let mut c = example();
+            mutate(&mut c);
+            assert!(c.validate().is_err(), "case not rejected: {name}");
+        }
+    }
+}

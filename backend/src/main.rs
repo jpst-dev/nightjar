@@ -1,0 +1,61 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Context;
+use backend::config::Config;
+use backend::media::fake::FakeMediaServer;
+use backend::state::AppState;
+use tracing::{error, info, warn};
+use tracing_subscriber::EnvFilter;
+
+fn config_path() -> anyhow::Result<PathBuf> {
+    let mut args = std::env::args().skip(1);
+    let mut path = PathBuf::from("config.local.toml");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--config" => path = args.next().context("--config needs a path")?.into(),
+            other => anyhow::bail!("unknown argument: {other}"),
+        }
+    }
+    Ok(path)
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let config = Config::load(&config_path()?)?;
+    config
+        .validate()
+        .map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
+
+    let pool = backend::db::open(&config.server.data_dir).await?;
+    warn!("LiveKit not wired yet");
+    let media = Arc::new(FakeMediaServer::default());
+    let bind = config.server.bind.clone();
+    let state = AppState {
+        pool,
+        config: Arc::new(config),
+        media,
+        registration_lock: Arc::new(tokio::sync::Mutex::new(())),
+    };
+
+    let listener = tokio::net::TcpListener::bind(&bind)
+        .await
+        .with_context(|| format!("binding {bind}"))?;
+    info!("listening on {bind}");
+    axum::serve(listener, backend::build_app(state))
+        .with_graceful_shutdown(async {
+            if let Err(e) = tokio::signal::ctrl_c().await {
+                // Do not shut down because the handler failed to install.
+                error!("failed to listen for Ctrl+C: {e}");
+                std::future::pending::<()>().await;
+            }
+        })
+        .await?;
+    Ok(())
+}
