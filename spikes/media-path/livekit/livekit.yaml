@@ -1,9 +1,17 @@
 # Spike LiveKit config (Plan 1, Task 1). node_ip is passed by run.ps1 via --node-ip
 # (the host's Tailscale 100.x address); keys via LIVEKIT_KEYS from secrets.local.ps1.
 port: 7880
+# Signaling/API only on loopback: reached through `tailscale serve` (8443 -> 127.0.0.1:7880).
+bind_addresses:
+  - 127.0.0.1
 rtc:
-  tcp_port: 7881
+  tcp_port: 7881 # binds all addresses (not configurable); firewall limits it to Tailscale
   udp_port: 7882
   use_external_ip: false
+  # Only Tailscale addresses for the UDP mux and ICE candidates (no LAN / public IPv6).
+  ips:
+    includes:
+      - 100.64.0.0/10
+      - fd7a:115c:a1e0::/48
 logging:
   level: info
