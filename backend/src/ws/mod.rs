@@ -1,1 +1,428 @@
 pub mod hub;
+
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::response::Response;
+use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt, StreamExt};
+use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::mpsc;
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
+use tracing::{debug, info, warn};
+
+use crate::api::{
+    API_VERSION_MAX, API_VERSION_MIN, ClientMessage, ServerMessage, ShareCodec, ShareSettings,
+};
+use crate::auth::{self, session};
+use crate::channels;
+use crate::config::ShareConfig;
+use crate::state::AppState;
+
+const PING_INTERVAL: Duration = Duration::from_secs(20);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Close codes of the websocket protocol.
+const CLOSE_VERSION_MISMATCH: u16 = 4000;
+const CLOSE_UNAUTHORIZED: u16 = 4001;
+const CLOSE_BAD_HELLO: u16 = 4002;
+const CLOSE_RESYNC: u16 = 4003;
+const CLOSE_INTERNAL: u16 = 1011;
+
+/// A send on the socket failed (peer gone).
+#[derive(Debug)]
+pub struct WsSendError;
+
+/// Send half of a client socket. Generic (no `dyn`) so the per-client loop can be
+/// tested with a fake that blocks or never completes.
+pub trait WsSink: Send {
+    fn send(&mut self, msg: Message) -> impl Future<Output = Result<(), WsSendError>> + Send;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LoopConfig {
+    pub ping_interval: Duration,
+    pub idle_timeout: Duration,
+    pub send_timeout: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopExit {
+    Resync,
+    SendTimeout,
+    Idle,
+    ClientClosed,
+    SendError,
+    HubClosed,
+}
+
+impl WsSink for SplitSink<WebSocket, Message> {
+    async fn send(&mut self, msg: Message) -> Result<(), WsSendError> {
+        SinkExt::send(self, msg).await.map_err(|_| WsSendError)
+    }
+}
+
+fn close_frame(code: u16) -> Message {
+    Message::Close(Some(CloseFrame {
+        code,
+        reason: "".into(),
+    }))
+}
+
+fn text_frame(msg: &ServerMessage) -> Message {
+    // ServerMessage is plain data: serialization cannot fail.
+    Message::text(serde_json::to_string(msg).expect("ServerMessage serializes"))
+}
+
+/// The only way the server writes to a socket: bounded by `send_timeout`, so a
+/// blocked peer cannot stall the caller (and with it the idle deadline).
+async fn send_bounded<S: WsSink>(
+    sink: &mut S,
+    msg: Message,
+    send_timeout: Duration,
+) -> Result<(), LoopExit> {
+    match tokio::time::timeout(send_timeout, sink.send(msg)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(WsSendError)) => Err(LoopExit::SendError),
+        Err(_) => {
+            info!("ws send timed out, dropping client");
+            Err(LoopExit::SendTimeout)
+        }
+    }
+}
+
+/// Drives one connected client after hello: forwards hub events, pings, and enforces
+/// the idle deadline. Returns why it ended.
+pub(crate) async fn client_loop<S: WsSink>(
+    mut sink: S,
+    mut hub_rx: broadcast::Receiver<ServerMessage>,
+    mut incoming: mpsc::Receiver<Message>,
+    cfg: LoopConfig,
+) -> LoopExit {
+    let mut ping = interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let idle = sleep(cfg.idle_timeout);
+    tokio::pin!(idle);
+    loop {
+        tokio::select! {
+            event = hub_rx.recv() => match event {
+                Ok(msg) => {
+                    if let Err(exit) =
+                        send_bounded(&mut sink, text_frame(&msg), cfg.send_timeout).await
+                    {
+                        return exit;
+                    }
+                }
+                Err(RecvError::Lagged(missed)) => {
+                    // Events were dropped: tell the client to reconnect and resync.
+                    info!("ws client lagged by {missed} events, asking it to resync");
+                    return match send_bounded(&mut sink, close_frame(CLOSE_RESYNC), cfg.send_timeout).await {
+                        Ok(()) => LoopExit::Resync,
+                        Err(exit) => exit,
+                    };
+                }
+                Err(RecvError::Closed) => return LoopExit::HubClosed,
+            },
+            frame = incoming.recv() => match frame {
+                None | Some(Message::Close(_)) => return LoopExit::ClientClosed,
+                Some(other) => {
+                    idle.as_mut().reset(Instant::now() + cfg.idle_timeout);
+                    debug!("ignoring client frame after hello: {other:?}");
+                }
+            },
+            _ = ping.tick() => {
+                if let Err(exit) =
+                    send_bounded(&mut sink, Message::Ping(Vec::new().into()), cfg.send_timeout).await
+                {
+                    return exit;
+                }
+            }
+            () = &mut idle => return LoopExit::Idle,
+        }
+    }
+}
+
+fn share_settings(s: &ShareConfig) -> ShareSettings {
+    ShareSettings {
+        codec: if s.codec == "av1" {
+            ShareCodec::Av1
+        } else {
+            ShareCodec::H264
+        },
+        default_fps: s.default_fps as u16,
+        max_fps: s.max_fps as u16,
+        max_height: s.max_height as u16,
+        bitrate_kbps_30: s.bitrate_kbps_30,
+        bitrate_kbps_60: s.bitrate_kbps_60,
+    }
+}
+
+/// Largest client message/frame accepted. Clients are unauthenticated until hello, and
+/// everything they send (hello, later ignored frames) is tiny; tungstenite's default
+/// would buffer up to 64 MiB per message.
+const WS_MAX_MESSAGE_BYTES: usize = 64 * 1024;
+
+pub async fn ws_handler(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(WS_MAX_MESSAGE_BYTES)
+        .max_frame_size(WS_MAX_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_socket(state, socket))
+}
+
+/// Reads the first frame and answers it. `Some((hub_rx, hello_ok))` when the client
+/// is authenticated; otherwise the reply and close frame were already sent.
+async fn handshake<S: WsSink>(
+    state: &AppState,
+    sink: &mut S,
+    stream: &mut SplitStream<WebSocket>,
+) -> Option<(broadcast::Receiver<ServerMessage>, ServerMessage)> {
+    let server = &state.config.server;
+    let send_timeout = Duration::from_millis(server.ws_send_timeout_ms);
+    let hello_timeout = Duration::from_millis(server.ws_hello_timeout_ms);
+
+    // Errors on the sends below only mean the client is already gone.
+    let first = tokio::time::timeout(hello_timeout, async {
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                other => return other,
+            }
+        }
+    })
+    .await;
+    let hello = match first {
+        Ok(Some(Ok(Message::Text(text)))) => {
+            serde_json::from_str::<ClientMessage>(text.as_str()).ok()
+        }
+        _ => None,
+    };
+    let Some(ClientMessage::Hello { api_version, token }) = hello else {
+        let _ = send_bounded(sink, close_frame(CLOSE_BAD_HELLO), send_timeout).await;
+        return None;
+    };
+
+    if !(API_VERSION_MIN..=API_VERSION_MAX).contains(&api_version) {
+        let mismatch = ServerMessage::VersionMismatch {
+            server_min: API_VERSION_MIN,
+            server_max: API_VERSION_MAX,
+        };
+        let _ = send_bounded(sink, text_frame(&mismatch), send_timeout).await;
+        let _ = send_bounded(sink, close_frame(CLOSE_VERSION_MISMATCH), send_timeout).await;
+        return None;
+    }
+
+    let user = match session::lookup(&state.pool, &token).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            let _ =
+                send_bounded(sink, text_frame(&ServerMessage::Unauthorized), send_timeout).await;
+            let _ = send_bounded(sink, close_frame(CLOSE_UNAUTHORIZED), send_timeout).await;
+            return None;
+        }
+        Err(e) => {
+            warn!("ws hello: session lookup failed ({})", e.code);
+            let _ = send_bounded(sink, close_frame(CLOSE_INTERNAL), send_timeout).await;
+            return None;
+        }
+    };
+
+    // Subscribe BEFORE reading the snapshot: an event between the two is then seen
+    // twice at worst (clients apply events idempotently), never lost.
+    let hub_rx = state.hub.subscribe();
+    let snapshot = async {
+        Ok::<_, crate::error::ApiError>(ServerMessage::HelloOk {
+            api_version: API_VERSION_MAX,
+            user: user.clone(),
+            users: auth::list_all(&state.pool).await?,
+            channels: channels::list(&state.pool).await?,
+            voice: state.read_presence(|p| p.snapshot()),
+            share: share_settings(&state.config.screen_share),
+        })
+    }
+    .await;
+    match snapshot {
+        Ok(hello_ok) => Some((hub_rx, hello_ok)),
+        Err(e) => {
+            warn!("ws hello: building snapshot failed ({})", e.code);
+            let _ = send_bounded(sink, close_frame(CLOSE_INTERNAL), send_timeout).await;
+            None
+        }
+    }
+}
+
+async fn handle_socket(state: AppState, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    let cfg = LoopConfig {
+        ping_interval: PING_INTERVAL,
+        idle_timeout: IDLE_TIMEOUT,
+        send_timeout: Duration::from_millis(state.config.server.ws_send_timeout_ms),
+    };
+    let Some((hub_rx, hello_ok)) = handshake(&state, &mut sink, &mut stream).await else {
+        return;
+    };
+    if send_bounded(&mut sink, text_frame(&hello_ok), cfg.send_timeout)
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    // The reader owns the receive half and forwards every frame; it ends when the
+    // socket closes or the loop is gone.
+    let (tx, incoming) = mpsc::channel(16);
+    let reader = tokio::spawn(async move {
+        while let Some(Ok(frame)) = stream.next().await {
+            if tx.send(frame).await.is_err() {
+                break;
+            }
+        }
+    });
+    let exit = client_loop(sink, hub_rx, incoming, cfg).await;
+    reader.abort();
+    debug!("ws client done: {exit:?}");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use tokio::sync::{Notify, mpsc, watch};
+    use tokio::time::timeout;
+
+    use super::hub::Hub;
+    use super::*;
+    use crate::api::ServerMessage;
+
+    #[derive(Clone, Copy)]
+    enum Mode {
+        /// Every `send` blocks until `release()`.
+        Gate,
+        /// Every `send` awaits `pending()`.
+        NeverReady,
+    }
+
+    /// Cloneable fake: the loop owns one clone, the test keeps another as a probe.
+    #[derive(Clone)]
+    struct FakeSink {
+        mode: Mode,
+        sent: Arc<Mutex<Vec<Message>>>,
+        /// Notified (one permit) when the first blocked send begins.
+        started: Arc<Notify>,
+        signalled: Arc<AtomicBool>,
+        gate: Arc<watch::Sender<bool>>,
+    }
+
+    impl FakeSink {
+        fn new(mode: Mode) -> Self {
+            FakeSink {
+                mode,
+                sent: Default::default(),
+                started: Default::default(),
+                signalled: Default::default(),
+                gate: Arc::new(watch::channel(false).0),
+            }
+        }
+
+        fn release(&self) {
+            self.gate.send_replace(true);
+        }
+
+        fn sent(&self) -> Vec<Message> {
+            self.sent.lock().unwrap().clone()
+        }
+
+        fn signal_started(&self) {
+            if !self.signalled.swap(true, Ordering::SeqCst) {
+                self.started.notify_one();
+            }
+        }
+    }
+
+    impl WsSink for FakeSink {
+        async fn send(&mut self, msg: Message) -> Result<(), WsSendError> {
+            match self.mode {
+                Mode::Gate => {
+                    self.signal_started();
+                    let mut open = self.gate.subscribe();
+                    open.wait_for(|released| *released)
+                        .await
+                        .map_err(|_| WsSendError)?;
+                }
+                Mode::NeverReady => {
+                    self.signal_started();
+                    std::future::pending::<()>().await;
+                }
+            }
+            self.sent.lock().unwrap().push(msg);
+            Ok(())
+        }
+    }
+
+    fn event(i: i64) -> ServerMessage {
+        ServerMessage::ChannelDeleted { channel_id: i }
+    }
+
+    fn cfg(send_timeout: Duration) -> LoopConfig {
+        LoopConfig {
+            // Long, so neither pings nor the idle deadline fire during a test.
+            ping_interval: Duration::from_secs(3600),
+            idle_timeout: Duration::from_secs(3600),
+            send_timeout,
+        }
+    }
+
+    #[tokio::test]
+    async fn lagging_client_is_closed_for_resync() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            // The sender stays alive so the loop never sees the client close.
+            let (_incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+            ));
+
+            hub.send(event(0));
+            probe.started.notified().await; // the loop is stuck sending event 0
+            for i in 1..20 {
+                hub.send(event(i)); // capacity 4: the receiver lags
+            }
+            probe.release();
+
+            let exit = task.await.unwrap();
+            assert_eq!(exit, LoopExit::Resync);
+            match probe.sent().last() {
+                Some(Message::Close(Some(frame))) => assert_eq!(frame.code, 4003),
+                other => panic!("last message should be close 4003, got {other:?}"),
+            }
+        })
+        .await
+        .expect("test hung");
+    }
+
+    #[tokio::test]
+    async fn send_timeout_drops_client() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::NeverReady);
+            let (_incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_millis(100)),
+            ));
+
+            hub.send(event(0));
+            let exit = task.await.unwrap();
+            assert_eq!(exit, LoopExit::SendTimeout);
+        })
+        .await
+        .expect("test hung");
+    }
+}

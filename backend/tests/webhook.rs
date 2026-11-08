@@ -1,60 +1,9 @@
 mod common;
 
-use std::time::Duration;
-
-use backend::media::ParticipantInfo;
-use common::TestApp;
+use backend::api::ServerMessage;
+use common::{TestApp, WAIT, create_voice, joined, participant, register_admin, webhook};
 use serde_json::{Value, json};
 use tokio::time::timeout;
-
-const PW: &str = "correct-horse-battery";
-const WAIT: Duration = Duration::from_secs(5);
-
-async fn register_admin(app: &TestApp) -> (String, i64) {
-    let (status, body) = app.register("admin1", PW, None).await;
-    assert_eq!(status, 201, "{body}");
-    (
-        body["token"].as_str().unwrap().to_string(),
-        body["user"]["id"].as_i64().unwrap(),
-    )
-}
-
-async fn create_voice(app: &TestApp, token: &str) -> i64 {
-    let ch: Value = app
-        .client
-        .post(app.url("/api/channels"))
-        .bearer_auth(token)
-        .json(&json!({ "kind": "voice", "name": "Geral" }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    ch["id"].as_i64().unwrap()
-}
-
-async fn webhook(app: &TestApp, auth: &str, body: Value) -> reqwest::Response {
-    app.client
-        .post(app.url("/livekit/webhook"))
-        .header("authorization", auth)
-        .body(body.to_string())
-        .send()
-        .await
-        .unwrap()
-}
-
-fn joined(room: &str, user: i64, sid: &str) -> Value {
-    json!({ "event": "participant_joined", "room": room, "identity": user.to_string(), "sid": sid })
-}
-
-fn participant(user: i64, sid: &str, sharing: bool) -> ParticipantInfo {
-    ParticipantInfo {
-        identity: user.to_string(),
-        sid: sid.to_string(),
-        screen_sharing: sharing,
-    }
-}
 
 /// Flattened snapshot: (channel, user, sharing).
 fn flat(app: &TestApp) -> Vec<(i64, i64, bool)> {
@@ -214,7 +163,6 @@ async fn missing_authorization_header_401() {
     assert_eq!(json["code"], "invalid_signature");
 }
 
-// The hub is a no-op until Task 8; the VoiceLeft assertion for this case is added there.
 #[tokio::test]
 async fn reconcile_clears_presence_of_deleted_channel() {
     let app = TestApp::spawn().await;
@@ -223,8 +171,16 @@ async fn reconcile_clears_presence_of_deleted_channel() {
     let res = webhook(&app, "valid", joined("voice-42", uid, "PA_a")).await;
     assert_eq!(res.status(), 200);
     assert_eq!(flat(&app), vec![(42, uid, false)]);
+    let mut events = app.state.hub.subscribe();
     app.reconcile().await.unwrap();
     assert!(flat(&app).is_empty());
+    match timeout(WAIT, events.recv()).await {
+        Ok(Ok(ServerMessage::VoiceLeft {
+            channel_id,
+            user_id,
+        })) => assert_eq!((channel_id, user_id), (42, uid)),
+        other => panic!("expected VoiceLeft for the ghost channel, got {other:?}"),
+    }
 }
 
 #[tokio::test]

@@ -66,6 +66,7 @@ pub fn build_app(state: AppState) -> Router {
             "/api/channels/{id}/voice-token",
             post(channels::voice_token),
         )
+        .route("/ws", get(ws::ws_handler))
         .route("/livekit/webhook", post(webhook::livekit_webhook))
         .layer(cors)
         .with_state(state)

@@ -45,11 +45,12 @@ async fn main() -> anyhow::Result<()> {
         config.auth.max_failures_per_ip,
         config.auth.max_failures_per_account,
     ));
+    let hub_capacity = config.server.ws_hub_capacity;
     let state = AppState {
         pool,
         config: Arc::new(config),
         media,
-        hub: Arc::new(Default::default()),
+        hub: Arc::new(backend::ws::hub::Hub::new(hub_capacity)),
         registration_lock: Arc::new(tokio::sync::Mutex::new(())),
         limiter,
         presence: Default::default(),

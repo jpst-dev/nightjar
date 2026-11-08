@@ -6,9 +6,15 @@ use std::time::Duration;
 
 use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
+use backend::media::ParticipantInfo;
 use backend::media::fake::FakeMediaServer;
 use backend::state::AppState;
+use serde_json::{Value, json};
 use tempfile::TempDir;
+
+pub const PW: &str = "correct-horse-battery";
+/// Upper bound for any single wait in a test, so a bug fails instead of hanging.
+pub const WAIT: Duration = Duration::from_secs(5);
 
 pub struct TestApp {
     pub addr: SocketAddr,
@@ -41,11 +47,12 @@ impl TestApp {
             config.auth.max_failures_per_ip,
             config.auth.max_failures_per_account,
         ));
+        let hub_capacity = config.server.ws_hub_capacity;
         let state = AppState {
             pool: pool.clone(),
             config: Arc::new(config),
             media: media.clone(),
-            hub: Arc::new(Default::default()),
+            hub: Arc::new(backend::ws::hub::Hub::new(hub_capacity)),
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             limiter,
             presence: Default::default(),
@@ -137,5 +144,57 @@ impl TestApp {
 
     pub fn url(&self, path: &str) -> String {
         format!("http://{}{}", self.addr, path)
+    }
+}
+
+/// Registers the first user (admin); returns (token, user id).
+pub async fn register_admin(app: &TestApp) -> (String, i64) {
+    let (status, body) = app.register("admin1", PW, None).await;
+    assert_eq!(status, 201, "{body}");
+    (
+        body["token"].as_str().unwrap().to_string(),
+        body["user"]["id"].as_i64().unwrap(),
+    )
+}
+
+/// Admin creates a channel of `kind` ("voice" | "text"); returns its id.
+pub async fn create_channel(app: &TestApp, token: &str, kind: &str, name: &str) -> i64 {
+    let ch: Value = app
+        .client
+        .post(app.url("/api/channels"))
+        .bearer_auth(token)
+        .json(&json!({ "kind": kind, "name": name }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    ch["id"].as_i64().unwrap()
+}
+
+pub async fn create_voice(app: &TestApp, token: &str) -> i64 {
+    create_channel(app, token, "voice", "Geral").await
+}
+
+pub async fn webhook(app: &TestApp, auth: &str, body: Value) -> reqwest::Response {
+    app.client
+        .post(app.url("/livekit/webhook"))
+        .header("authorization", auth)
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap()
+}
+
+pub fn joined(room: &str, user: i64, sid: &str) -> Value {
+    json!({ "event": "participant_joined", "room": room, "identity": user.to_string(), "sid": sid })
+}
+
+pub fn participant(user: i64, sid: &str, sharing: bool) -> ParticipantInfo {
+    ParticipantInfo {
+        identity: user.to_string(),
+        sid: sid.to_string(),
+        screen_sharing: sharing,
     }
 }

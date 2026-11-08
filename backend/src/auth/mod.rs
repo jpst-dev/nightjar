@@ -198,22 +198,25 @@ pub async fn me(AuthUser(user): AuthUser) -> Json<User> {
     Json(user)
 }
 
+pub async fn list_all(pool: &sqlx::SqlitePool) -> Result<Vec<User>, ApiError> {
+    let rows: Vec<(i64, String, bool)> =
+        sqlx::query_as("SELECT id, username, is_admin FROM users ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .map_err(ApiError::internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, username, is_admin)| User {
+            id,
+            username,
+            is_admin,
+        })
+        .collect())
+}
+
 pub async fn list_users(
     State(state): State<AppState>,
     _user: AuthUser,
 ) -> Result<Json<Vec<User>>, ApiError> {
-    let rows: Vec<(i64, String, bool)> =
-        sqlx::query_as("SELECT id, username, is_admin FROM users ORDER BY id")
-            .fetch_all(&state.pool)
-            .await
-            .map_err(ApiError::internal)?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|(id, username, is_admin)| User {
-                id,
-                username,
-                is_admin,
-            })
-            .collect(),
-    ))
+    Ok(Json(list_all(&state.pool).await?))
 }

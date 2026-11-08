@@ -18,6 +18,9 @@ pub struct ServerConfig {
     pub data_dir: PathBuf,
     pub allowed_origins: Vec<String>,
     pub trust_forwarded_for: bool,
+    pub ws_hello_timeout_ms: u64,
+    pub ws_hub_capacity: usize,
+    pub ws_send_timeout_ms: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -80,6 +83,16 @@ impl Config {
                     "server.allowed_origins has an invalid entry: {origin:?}"
                 ));
             }
+        }
+        let server = &self.server;
+        if server.ws_hello_timeout_ms == 0 {
+            return Err("server.ws_hello_timeout_ms must be > 0".into());
+        }
+        if server.ws_hub_capacity == 0 {
+            return Err("server.ws_hub_capacity must be > 0".into());
+        }
+        if server.ws_send_timeout_ms == 0 {
+            return Err("server.ws_send_timeout_ms must be > 0".into());
         }
         if self.livekit.api_secret.is_empty() {
             return Err("livekit.api_secret is required".into());
@@ -175,7 +188,7 @@ mod tests {
     #[test]
     fn rejects_invalid_values() {
         type Case = (&'static str, fn(&mut Config));
-        let cases: [Case; 8] = [
+        let cases: [Case; 11] = [
             ("empty api_secret", |c| c.livekit.api_secret.clear()),
             ("reconcile_interval_secs = 4", |c| {
                 c.livekit.reconcile_interval_secs = 4
@@ -190,6 +203,13 @@ mod tests {
             }),
             ("default_fps = 45", |c| c.screen_share.default_fps = 45),
             ("max_fps = 45", |c| c.screen_share.max_fps = 45),
+            ("ws_hello_timeout_ms = 0", |c| {
+                c.server.ws_hello_timeout_ms = 0
+            }),
+            ("ws_hub_capacity = 0", |c| c.server.ws_hub_capacity = 0),
+            ("ws_send_timeout_ms = 0", |c| {
+                c.server.ws_send_timeout_ms = 0
+            }),
         ];
         for (name, mutate) in cases {
             let mut c = example();

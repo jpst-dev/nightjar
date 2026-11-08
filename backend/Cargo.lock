@@ -130,6 +130,7 @@ dependencies = [
  "argon2",
  "async-trait",
  "axum",
+ "futures-util",
  "hex",
  "livekit-api",
  "rand 0.10.3",

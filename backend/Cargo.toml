@@ -21,6 +21,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 anyhow = "1.0.104"
 async-trait = "0.1.92"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "alloc"] }
 
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }

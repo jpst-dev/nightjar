@@ -3,6 +3,9 @@ bind = "127.0.0.1:3100"
 data_dir = "./data"                       # sqlite: <data_dir>/app.db; relative paths resolve against this file's folder
 allowed_origins = ["http://tauri.localhost", "http://localhost:1420"]
 trust_forwarded_for = true                # true when behind tailscale serve / Caddy
+ws_hello_timeout_ms = 10000               # first websocket frame must be hello within this
+ws_hub_capacity = 256                     # per-client event backlog; a client that lags past it is told to resync
+ws_send_timeout_ms = 10000                # a websocket send that takes longer drops the client
 
 [auth]
 session_ttl_days = 180
