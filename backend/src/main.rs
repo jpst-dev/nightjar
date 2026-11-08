@@ -34,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
 
     let pool = backend::db::open(&config.server.data_dir).await?;
+    backend::auth::password::warm_dummy().await;
     warn!("LiveKit not wired yet");
     let media = Arc::new(FakeMediaServer::default());
     let bind = config.server.bind.clone();
