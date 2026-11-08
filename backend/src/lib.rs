@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod channels;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -11,7 +12,7 @@ pub mod ws;
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, Method, header};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::state::AppState;
@@ -50,6 +51,18 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/users", get(auth::list_users))
         .route("/api/invites", get(invites::list).post(invites::create))
         .route("/api/invites/{code}", delete(invites::revoke))
+        .route(
+            "/api/channels",
+            get(channels::list_handler).post(channels::create),
+        )
+        .route(
+            "/api/channels/{id}",
+            patch(channels::rename).delete(channels::remove),
+        )
+        .route(
+            "/api/channels/{id}/voice-token",
+            post(channels::voice_token),
+        )
         .layer(cors)
         .with_state(state)
 }

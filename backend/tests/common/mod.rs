@@ -16,6 +16,7 @@ pub struct TestApp {
     pub media: Arc<FakeMediaServer>,
     pub pool: sqlx::SqlitePool,
     pub _dir: TempDir,
+    public_url: String,
 }
 
 impl TestApp {
@@ -32,7 +33,8 @@ impl TestApp {
         tweak(&mut config);
 
         let pool = backend::db::open(&config.server.data_dir).await.unwrap();
-        let media = Arc::new(FakeMediaServer::default());
+        let public_url = config.livekit.public_url.clone();
+        let media = Arc::new(FakeMediaServer::new(public_url.clone()));
         let limiter = Arc::new(Limiter::new(
             Duration::from_secs(config.auth.login_window_secs),
             config.auth.max_failures_per_ip,
@@ -65,7 +67,13 @@ impl TestApp {
             media,
             pool,
             _dir: dir,
+            public_url,
         }
+    }
+
+    /// The `livekit.public_url` the app was configured (and the fake built) with.
+    pub fn media_public_url(&self) -> &str {
+        &self.public_url
     }
 
     /// POST /api/auth/register; returns the status and the JSON body.

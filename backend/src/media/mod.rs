@@ -56,3 +56,46 @@ pub trait MediaServer: Send + Sync {
     async fn delete_room(&self, room: &str) -> anyhow::Result<()>;
     fn verify_webhook(&self, body: &str, auth_header: &str) -> anyhow::Result<WebhookEvent>;
 }
+
+const ROOM_PREFIX: &str = "voice-";
+
+/// LiveKit room of a voice channel.
+pub fn room_name(channel_id: i64) -> String {
+    format!("{ROOM_PREFIX}{channel_id}")
+}
+
+/// Inverse of [`room_name`]. Only canonical names map back: a positive decimal id
+/// with no sign, no leading zeros (channel ids are AUTOINCREMENT, so start at 1).
+pub fn channel_id_from_room(room: &str) -> Option<i64> {
+    let digits = room.strip_prefix(ROOM_PREFIX)?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_name_roundtrip() {
+        assert_eq!(room_name(12), "voice-12");
+        assert_eq!(channel_id_from_room("voice-12"), Some(12));
+        assert_eq!(channel_id_from_room(&room_name(i64::MAX)), Some(i64::MAX));
+        for bad in [
+            "voice-x",
+            "other-1",
+            "voice-",
+            "voice-01",
+            "voice-+1",
+            "voice--1",
+            "voice-0",
+            "voice-1 ",
+            "voice-99999999999999999999",
+            "",
+        ] {
+            assert_eq!(channel_id_from_room(bad), None, "{bad:?}");
+        }
+    }
+}
