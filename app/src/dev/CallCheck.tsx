@@ -21,6 +21,36 @@ function errText(e: unknown): string {
 
 const f1 = (n: number) => n.toFixed(1);
 
+// C1 step 3 diagnostics: every getUserMedia call made by this page (and by mic.ts) is
+// logged with its constraints, how long it took, and the track it returned.
+const diag: string[] = [];
+const diagListeners = new Set<() => void>();
+const t0 = performance.now();
+function logDiag(line: string): void {
+  diag.push(`${((performance.now() - t0) / 1000).toFixed(2)}s ${line}`);
+  for (const fn of diagListeners) fn();
+}
+function trackText(t: MediaStreamTrack | undefined): string {
+  if (!t) return "(sem trilha)";
+  const s = t.getSettings();
+  return `id=${t.id.slice(0, 8)} EC=${String(s.echoCancellation)} NS=${String(s.noiseSuppression)} AGC=${String(s.autoGainControl)} dev=${(s.deviceId ?? "?").slice(0, 8)} state=${t.readyState}`;
+}
+let lastTrack: MediaStreamTrack | null = null; // last audio track getUserMedia returned
+const realGum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+navigator.mediaDevices.getUserMedia = async (c?: MediaStreamConstraints) => {
+  const start = performance.now();
+  logDiag(`gUM pedido ${JSON.stringify(c?.audio)}`);
+  try {
+    const st = await realGum(c);
+    lastTrack = st.getAudioTracks()[0] ?? lastTrack;
+    logDiag(`gUM ok em ${Math.round(performance.now() - start)} ms ${trackText(st.getAudioTracks()[0])}`);
+    return st;
+  } catch (e) {
+    logDiag(`gUM erro em ${Math.round(performance.now() - start)} ms ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
+    throw e;
+  }
+};
+
 const box: CSSProperties = {
   border: "1px solid var(--line)",
   borderRadius: "var(--radius-sm)",
@@ -49,6 +79,14 @@ export function CallCheck() {
   const [measuring, setMeasuring] = useState(false);
   const [debug, setDebug] = useState("");
   const [, setVolTick] = useState(0);
+  const [, setDiagTick] = useState(0);
+  useEffect(() => {
+    const fn = () => setDiagTick((n) => n + 1);
+    diagListeners.add(fn);
+    return () => {
+      diagListeners.delete(fn);
+    };
+  }, []);
 
   const latest = useRef<MeterValue | null>(null);
   const samples = useRef<number[] | null>(null);
@@ -137,9 +175,28 @@ export function CallCheck() {
 
   const applyInput = (next: Settings) =>
     run(async () => {
+      const m = call?.mic ?? null;
+      const before = m?.debugInfo().captureSettings ?? null;
+      const oldTrack = lastTrack;
+      logDiag(
+        `toggle: setInput(EC=${String(next.echoCancellation)} NS=${String(next.noiseSuppression)} AGC=${String(next.autoGainControl)} dev=${next.inputDeviceId ?? "padrão"}) mic=${m ? "sim" : "NULO"}; captura atual EC=${String(before?.echoCancellation)} NS=${String(before?.noiseSuppression)} AGC=${String(before?.autoGainControl)}; trilha antiga ${trackText(oldTrack ?? undefined)}`,
+      );
       setSettings(next);
       settingsRef.current = next;
-      await call?.mic?.setInput(next);
+      if (!m) return;
+      const pending = window.setTimeout(() => logDiag("setInput ainda pendente após 3 s"), 3000);
+      try {
+        await m.setInput(next);
+      } catch (e) {
+        logDiag(`setInput rejeitou: ${errText(e)}`);
+        throw e;
+      } finally {
+        window.clearTimeout(pending);
+      }
+      const now = m.debugInfo();
+      logDiag(
+        `setInput terminou; trilha antiga ${trackText(oldTrack ?? undefined)}; trilha nova ${lastTrack === oldTrack ? "(nenhum gUM novo)" : trackText(lastTrack ?? undefined)}; debugInfo EC=${String(now.captureSettings?.echoCancellation)} NS=${String(now.captureSettings?.noiseSuppression)} AGC=${String(now.captureSettings?.autoGainControl)} context=${now.contextState}`,
+      );
       refreshDebug();
     });
 
@@ -266,6 +323,13 @@ export function CallCheck() {
           ))}
         </div>
         <p style={{ fontFamily: "monospace" }}>{debug}</p>
+        <p>
+          diagnóstico ({diag.length} linhas){" "}
+          <button onClick={() => void navigator.clipboard.writeText(diag.join(String.fromCharCode(10)))}>copiar diagnóstico</button>
+        </p>
+        <pre style={{ fontFamily: "monospace", fontSize: 11, maxHeight: 220, overflow: "auto", whiteSpace: "pre-wrap" }}>
+          {diag.slice(-40).join(String.fromCharCode(10))}
+        </pre>
       </section>
 
       <section style={box}>
