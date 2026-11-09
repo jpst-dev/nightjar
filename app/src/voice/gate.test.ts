@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { NoiseGate, rmsDb } from "./gate";
+
+const WINDOW_MS = 10;
+
+/** Drives the gate with 10 ms windows at a constant level; returns the gains. */
+function run(gate: NoiseGate, levelDb: number, ms: number): number[] {
+  const gains: number[] = [];
+  for (let t = 0; t < ms; t += WINDOW_MS) gains.push(gate.step(levelDb, WINDOW_MS));
+  return gains;
+}
+
+describe("NoiseGate", () => {
+  it("opens_on_speech_and_holds_250ms", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    run(gate, -60, 1000);
+    expect(gate.step(-20, WINDOW_MS)).toBe(1);
+    const gains = run(gate, -70, 600);
+    // 250 ms of hold: 25 windows at gain 1.
+    for (let i = 0; i < 25; i++) expect(gains[i]).toBe(1);
+    // Reaches 0 within the next 80 ms (+1 window).
+    expect(gains[25]).toBeLessThan(1);
+    expect(gains[25 + 8]).toBe(0);
+    expect(gains[25 + 9]).toBe(0);
+    expect(gate.isOpen).toBe(false);
+  });
+
+  it("hysteresis_keeps_open_between_thresholds", () => {
+    const gate = new NoiseGate({ kind: "manual", thresholdDb: -40 });
+    expect(run(gate, -41, 100).every((g) => g === 0)).toBe(true);
+    expect(gate.step(-39, WINDOW_MS)).toBe(1);
+    // Between close (-44) and open (-40) thresholds: stays open forever.
+    expect(run(gate, -42, 2000).every((g) => g === 1)).toBe(true);
+    expect(gate.isOpen).toBe(true);
+    // Below the close threshold: closes after hold + release.
+    const gains = run(gate, -46, 600);
+    expect(gains[gains.length - 1]).toBe(0);
+  });
+
+  it("auto_floor_adapts_to_steady_noise", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    const gains = run(gate, -45, 5000);
+    // gain 0 from 1 s on through 5 s
+    for (let i = 100; i < gains.length; i++) expect(gains[i]).toBe(0);
+    expect(gate.thresholdDb).toBeGreaterThanOrEqual(-34);
+    expect(gate.step(-20, WINDOW_MS)).toBe(1);
+  });
+
+  it("speech_with_pauses_keeps_floor_low", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    run(gate, -60, 1000);
+    const gains: number[] = [];
+    for (let t = 0; t < 30000; t += 450) {
+      gains.push(...run(gate, -20, 300));
+      gains.push(...run(gate, -58, 150));
+    }
+    expect(gate.floorDb).toBeLessThanOrEqual(-56);
+    expect(gains.every((g) => g === 1)).toBe(true);
+  });
+
+  it("loud_steady_noise_eventually_closes", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    run(gate, -60, 2000);
+    const gains = run(gate, -32, 15000 - 2000);
+    // Opens right away: floor is still -60 (threshold -48).
+    expect(gains[0]).toBe(1);
+    const noiseMs = (i: number) => (i + 1) * WINDOW_MS;
+    const firstZero = gains.findIndex((g) => g === 0);
+    expect(firstZero).toBeGreaterThan(0);
+    expect(noiseMs(firstZero)).toBeLessThanOrEqual(9000);
+    console.log(`loud_steady_noise: closed at ${noiseMs(firstZero) / 1000} s after noise start`);
+    for (let i = firstZero; i < gains.length; i++) expect(gains[i]).toBe(0);
+    expect(gate.step(-15, WINDOW_MS)).toBe(1);
+  });
+
+  it("manual_threshold_respected_and_clamped", () => {
+    const gate = new NoiseGate({ kind: "manual", thresholdDb: -40 });
+    expect(gate.thresholdDb).toBe(-40);
+    expect(gate.step(-41, WINDOW_MS)).toBe(0);
+    expect(gate.step(-39, WINDOW_MS)).toBe(1);
+    gate.setMode({ kind: "manual", thresholdDb: -100 });
+    expect(gate.thresholdDb).toBe(-80);
+    gate.setMode({ kind: "manual", thresholdDb: 0 });
+    expect(gate.thresholdDb).toBe(-10);
+    // floor is still tracked in manual mode
+    const g2 = new NoiseGate({ kind: "manual", thresholdDb: -40 });
+    run(g2, -55, 200);
+    expect(g2.floorDb).toBeCloseTo(-55, 5);
+  });
+
+  it("rms_db_values", () => {
+    expect(rmsDb(new Float32Array(128))).toBe(-100);
+    expect(rmsDb(new Float32Array(0))).toBe(-100);
+    const sine = new Float32Array(4800);
+    for (let i = 0; i < sine.length; i++) sine[i] = Math.sin((2 * Math.PI * 480 * i) / 48000);
+    expect(rmsDb(sine)).toBeCloseTo(-3.01, 1);
+  });
+});
