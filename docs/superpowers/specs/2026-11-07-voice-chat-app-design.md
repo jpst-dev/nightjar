@@ -1,7 +1,9 @@
 # Voice & Screen-Share App for a Friend Group — Design
 
 Date: 2026-11-07
-Status: approved 2026-11-07 (builder check done; review rounds 1–3 incorporated)
+Status: approved 2026-11-07 (builder check done; review rounds 1–3 incorporated);
+amended 2026-11-08 for plan 3 (user-approved: spike results, voice/volume additions,
+user management, watching/detach, visual identity, plan 3 milestones)
 
 ## Intent and why
 
@@ -22,9 +24,8 @@ time), and use the text chat to share links and screenshots.
 1. Reliable, low-latency group voice calls in persistent voice channels
    (join/leave freely, like Discord voice channels).
 2. Screen sharing (screen or single window) that viewers opt into by clicking
-   "watch". v1 must support at least one simultaneous sharer; multiple sharers is a
-   desirable follow-up (the chosen media server supports it, so the UI should not
-   preclude it).
+   "assistir". v1 supports several people sharing at the same time (at most one share
+   per person); the normal case is two people sharing their games while others watch.
 3. Text channels with messages, links (with preview) and pasted/dragged images.
 4. **Measurably lighter than Discord** (targets, measured on Windows 11 release
    builds):
@@ -139,6 +140,60 @@ result). Reasons:
   Releases, or on another host that serves them without per-user auth (e.g. the
   backend itself, which then has to survive the VPS move).
 
+### Visual identity (plan 3; user-approved 2026-11-08)
+Chosen on the throwaway prototype `spikes/ui-prototype/` (identity "B", palette
+"Noite"). Spike code is not reused, so this section is the source of truth.
+- **Name:** "Pátio" is a provisional working name; the final name is open (user).
+  Name, logo and assets are original; the layout may feel familiar to Discord but
+  must not copy its look.
+- **Type:** Segoe UI Variable (`"Segoe UI Variable Text"` for body,
+  `"Segoe UI Variable Display"` for headings; fallback `"Segoe UI"`). Ships with
+  Windows 11; nothing is bundled. Headings weight 650, tracking −0.01em; body 400,
+  14 px base.
+- **Shapes:** radii 8 / 12 / 18 px (small controls / cards and menus / panels and
+  dialogs); control-dock buttons, chips and on-video controls are pills (999 px);
+  avatars are circles with initials.
+- **Layout:** no server rail (one installation = one group). Floating panels on the
+  background with a 10 px gap: left sidebar (~256 px: group name, voice channels with
+  presence, own-user bar with mic/deafen/settings) and the stage (channel header,
+  share grid with one focused share and a side rail, participant strip, control dock
+  with Microfone / Áudio / Compartilhar or "Trocar o que estou compartilhando" /
+  Sair da chamada). Settings and the share dialog are modal dialogs; admin is a page
+  in the stage area.
+- **Color tokens (palette "Noite"):**
+
+  | Token | Value | Use |
+  |---|---|---|
+  | `--bg` | `#0f0e13` | window background |
+  | `--panel` | `#16151c` | sidebar, cards, dialogs |
+  | `--raised` | `#1f1d27` | buttons, popovers, selected rows |
+  | `--hover` | `#282532` | hover |
+  | `--line` | `#312d3c` | borders |
+  | `--text` | `#ece9f3` | primary text |
+  | `--muted` | `#a9a4b8` | secondary text |
+  | `--faint` | `#89849c` | tertiary text (labels, scales) |
+  | `--accent` | `#a184ff` | primary buttons, selection, focus ring |
+  | `--accent-ink` | `#140b30` | text on `--accent` |
+  | `--speak` | `#4fe08a` | speaking halo, mic meter above the gate |
+  | `--ok` | = `--speak` | connection good, "Em <canal>" |
+  | `--live` | `#ff8a3d` | sharing / "ao vivo" marks |
+  | `--danger` | `#f0495c` | mute icon, destructive actions, errors |
+  | `--danger-ink` | `#2a050b` | text on `--danger` |
+
+- **Color rules:**
+  - The speaking color (`--speak`) is never the accent or the danger red: speaking
+    must not look like a button or a mute.
+  - "Ao vivo"/sharing (`--live`, orange) is always distinct from danger (red).
+  - Text contrast at least WCAG AA (4.5:1) on `--bg`, `--panel` and `--raised`.
+    Measured for Noite: text 16.0 / 15.1 / 13.9, muted 8.0 / 7.5 / 6.9, faint 5.3 /
+    5.0 / 4.6; accent-ink on accent 6.5; danger text on raised 4.6; danger-ink on
+    danger 5.2. Speaking halo on bg 11.3 (graphic, ≥ 3:1).
+  - Never rely on color alone: mute has an icon, sharing has a screen icon, speaking
+    has the halo shape, disabled options carry a reason in text.
+  - Avatar colors: a fixed set with white initials at ≥ 4.5:1, kept away from the
+    accent and speak hues (Claude's call; the prototype's purple avatar sits too
+    close to the violet accent).
+
 ### Backend (Rust)
 - Single binary + one config file + SQLite database + uploads directory, listening
   on `127.0.0.1` only; TLS is done by the front proxy. Moving hosts = copy these,
@@ -158,21 +213,73 @@ result). Reasons:
 - Channels: several text channels and several voice channels, created by an admin.
 - Accounts: username + password; joining requires an **invite link/code** generated
   by an admin. The first user created becomes admin.
+- **User management (plan 3, milestone a; user decisions 2026-11-08):**
+  - **Remove = disable, never delete** (`invites.created_by` has no `ON DELETE` and
+    foreign keys are on; plan 4 messages/uploads will reference authors). Migration
+    adds `users.disabled_at INTEGER NULL` (schema change approved in this form).
+  - **Disable** (admin, `POST /api/users/{id}/disable`): sets `disabled_at`, deletes
+    the user's sessions, refuses login, refuses voice tokens, and calls LiveKit
+    `RemoveParticipant` in any room the user is in (an already-issued token stays
+    valid until it expires). Claude's call: the user's open WebSockets are closed with
+    `4001` (unauthorized). The username stays reserved.
+  - **An admin can never be disabled** (backend rule; covers disabling yourself and a
+    future with several admins).
+  - **Enable** (admin, `POST /api/users/{id}/enable`): clears `disabled_at` and
+    broadcasts the existing `user_joined` event with the user.
+  - **Event `user_disabled { user_id }`** over the WebSocket; clients drop the user
+    from the visible lists and from voice presence.
+  - **`User` gets `disabled: bool`**, present in `hello_ok.users` and
+    `GET /api/users` (disabled users included); clients filter for display, so plan 4
+    keeps the same API shape for authors of old messages. The admin page reads the
+    same list (no separate route).
+  - **Own password change** in the app (`POST /api/me/password` with current + new).
+    Claude's call: it deletes the user's other sessions and keeps the current one.
+  - **Forgotten password:** backend command `--reset-password <username>`, run on the
+    host while the server is up. It runs in a `BEGIN IMMEDIATE` transaction, deletes
+    the user's sessions and prints a generated temporary password (Claude's call: no
+    console-password prompt, which would need a new dependency); the user changes it
+    in the app.
+  - Claude's call: login of a disabled account answers `403 {"code":
+    "account_disabled"}` only after the password verified (wrong password still gets
+    the normal error), and the app shows "Conta desativada. Fale com quem administra
+    o servidor."
+  - Claude's call: the API version stays 1 (no client has been released yet).
 
 ### Voice (must be excellent from v1)
-- **v1: open mic.** Mic track always published with **Opus DTX** enabled
-  (livekit-client enables DTX by default for mono tracks; voice is published mono),
-  so silence costs almost no bandwidth. WebRTC built-in echo cancellation, noise
-  suppression and auto gain enabled.
-- **Follow-up: sensitivity slider** — a local level gate that mutes the published
-  track below a user-set threshold (gives Discord-like "voice activity" behavior and
-  hides keyboard/background noise).
-- **Follow-up: better noise suppression** (e.g. RNNoise compiled to WASM).
-- **Push-to-talk:** opt-in in settings, with a user-chosen key. Needs press *and*
-  release events, so it uses Windows low-level keyboard/mouse hooks on the Rust
-  side; keyboard keys and mouse side buttons both bindable. Not in the first spike.
-- Speaking indicator, per-user volume, self mute/deafen.
-- Input/output device selection.
+Real-use input (spike, 2026-11-08): voice works, but the mic was too sensitive —
+keyboard, background noise and the fan came through. The gate below is therefore in
+milestone (a), not a follow-up.
+- **Open mic** with **Opus DTX** (livekit-client default for mono; voice is published
+  mono), WebRTC echo cancellation, noise suppression and auto gain on by default.
+- **Input sensitivity (noise gate) — milestone (a):** a local level gate in front of
+  the published track; below the threshold the track carries silence (so DTX saves
+  bandwidth), with attack/hold/release so word starts and ends are not clipped.
+  - **Automatic mode (default):** the threshold follows the measured background noise
+    floor plus a margin.
+  - **Manual mode:** a threshold slider.
+  - Both modes show a live **level meter** with the threshold marker; the bar turns
+    `--speak` when the voice passes.
+  - The gate is implemented in the app (Web Audio); it is not done by muting the
+    LiveKit track (mute/unmute signaling per word is not acceptable).
+- **Mic input gain — milestone (a):** slider (0–200 %). Auto gain control fights a
+  manual gain, so when the user changes the gain the app offers to turn AGC off (the
+  prototype shows it off with the reason).
+- **Per-participant volume — milestone (a):** 0–200 %, local only (others are not
+  affected), remembered per user id on this device. Above 100 % needs Web Audio gain
+  (livekit-client `setVolume` > 1 requires `webAudioMix`).
+- **Share-audio volume per participant — milestone (b):** separate from the voice
+  volume, on the `ScreenShareAudio` track, same 0–200 % range; in the participant's
+  volume popover and on the focused share.
+- **Better noise suppression (RNNoise, WASM in an AudioWorklet) — milestone (c),
+  evaluated:** a setting "Supressão de ruído: padrão / forte"; CPU measured. It is a
+  **new dependency and needs the user's approval** before it is added. Until then
+  the setting shows "forte" as coming in a later version.
+- **Push-to-talk — milestone (c):** opt-in in settings, with a user-chosen key. Needs
+  press *and* release events, so it uses Windows low-level keyboard/mouse hooks on the
+  Rust side; keyboard keys and mouse side buttons both bindable.
+- **Speaking indicator** (halo ring in `--speak` on the avatar), **self mute/deafen**.
+  Claude's call: deafen also mutes the mic; undeafen restores the previous mic state.
+- **Input/output device selection.**
 
 ### Voice presence (source of truth)
 - **LiveKit is the source of truth** for who is in each voice channel, not the
@@ -184,51 +291,101 @@ result). Reasons:
   backend also **reconciles** with RoomService `ListParticipants` on startup and
   periodically (e.g. every 30 s while a room is active). This prevents ghost users
   when an app crashes or a webhook is lost.
+- **Accepted limitation (user, 2026-11-08):** LiveKit sends no webhook for mute, so
+  mute/deafen state is visible only to people in the same call (read from the LiveKit
+  room). People outside the call see who is in each channel and who is sharing, not
+  who is muted.
 
 ### Screen share
 - Share a whole screen or a single window via WebView2 `getDisplayMedia`.
-- Viewers opt in by clicking "watch" (no bandwidth spent on people not watching).
-- **Quality choice (user decision):**
-  - Before calling `getDisplayMedia`, the app shows **its own share dialog** with
-    the quality choice — **30 or 60 fps** — because the browser's picker has no
-    such control. After confirming, the system picker opens to choose
-    screen/window.
-  - **Initial default comes from server config** (1080p30 on the home PC). After
-    the first share, the app **remembers each user's last choice** (Claude's call:
-    stored locally on the device, keyed by user id; not synced).
-  - **Server-defined ceiling** (max fps and max resolution/bitrate, e.g. block
-    60 fps on a low-bandwidth VPS). Options above the ceiling are shown
-    **disabled** in the dialog; a remembered choice above a newly lowered ceiling
-    falls back to the highest allowed option. The ceiling is enforced by the
-    app only (user decision: enough for this group). LiveKit has no per-track
-    publish cap for fps/resolution/bitrate — its `limit` settings are node-wide
-    totals and subscription counts — so a real server-side cap would need a
-    different mechanism and is out of scope.
-  - Default and ceiling are pushed to clients on connect (and on config change),
-    so they can be tuned per host without an app release.
-  - **Changing 30↔60 during an active share without stopping: out of v1**
-    (user decision, 2026-11-07, after the spike). The fps is chosen only when a
-    share starts; to change it, stop and share again. Spike result: switching via
-    `applyConstraints({frameRate})` + `RTCRtpSender.setParameters()` worked
-    without republishing, but the picture quality was visibly worse than choosing
-    the same fps before starting.
-- Set the video track's `contentHint`: `'detail'` (or `'text'`) for
-  desktop/documents, `'motion'` for games/video; user toggle in the share dialog,
-  default `'detail'`.
-- **Hardware encoding:** the browser engine, not the app, picks the encoder; the
-  app can only influence it through codec choice. Prefer H.264 for screen share
-  (most likely to use the GPU encoder on Windows), with LiveKit's fallback to
-  VP8. Verify actual GPU encoder use in the spike.
-- **System audio — known limitation:** Chromium offers system audio when sharing
-  a whole screen; capturing a single window's audio is not something we can
-  rely on (Chrome docs describe audio "alongside tabs and windows" ambiguously for
-  windows; treat it as unavailable until the spike proves otherwise). Whole-screen
-  system audio would also capture the other participants' voices coming out of
-  the speakers, causing echo for them. Mitigation candidate: the
-  `restrictOwnAudio` constraint (Chrome 140+, Windows/Mac), which filters out audio
-  produced by the capturing document. Whether it works inside WebView2 and
-  excludes LiveKit's remote-audio playback must be verified in the spike; if not,
-  system audio ships off by default with a warning.
+- **At most one share per person** (user, 2026-11-08). While sharing, the share
+  button becomes **"Trocar o que estou compartilhando"**: it stops the current share
+  and opens the share dialog again.
+- **Share dialog** (own dialog before the system picker, verified in the spike):
+  - **Fps: 30 or 60**, chosen only when a share starts. **Changing 30↔60 during an
+    active share: out of v1** (user decision, 2026-11-07: switching via
+    `applyConstraints` + `setParameters` worked, but quality was visibly worse than
+    choosing before starting).
+  - **Initial default from server config** (`ShareSettings.default_fps`); after the
+    first share the app **remembers each user's last choice** (stored locally, keyed by
+    user id; not synced).
+  - **Server ceiling** (`max_fps`, `max_height`, bitrate per fps). Options above it
+    are shown **disabled with the reason** ("o servidor permite até 30 fps"); a
+    remembered choice above a lowered ceiling falls back to the highest allowed
+    option. Enforced by the app only (user decision; LiveKit has no per-track publish
+    cap, so a server-side cap is out of scope). Default and ceiling arrive in
+    `hello_ok.share` on connect.
+  - **Content:** "Texto e detalhes" (`contentHint = 'detail'`, default) or
+    "Movimento" (`'motion'`).
+  - **Codec:** shows the user's current codec setting; changing it here saves the
+    setting (same value as in Configurações → Compartilhamento).
+  - **Incluir áudio** (see Share audio).
+- **Codec and encoding (spike decision, user 2026-11-08):** v1 uses **software
+  encoding** (the AMD MF H.264 hardware encoder on the host's RX 9070 XT stalls
+  silently and Chromium does not fall back). The codec is a **user setting: default
+  AV1 (libaom), alternative H.264 (OpenH264)**; a user who never chose gets the server
+  default (`ShareSettings.codec`). Shares publish with **backup codec on**
+  (livekit-client `backupCodec` default), so a viewer that cannot decode AV1 still
+  gets video. Bitrate comes from `bitrate_kbps_30` / `bitrate_kbps_60`, resolution is
+  capped at `max_height`.
+- **Encoder stall watchdog:** a stall is **the source still producing frames while
+  the encoder is not**: over the check window, the capture's `media-source` stats
+  `frames` keeps increasing but the sender's `outbound-rtp` `framesEncoded` does not,
+  **with at least one subscriber** (dynacast pauses encoding when nobody watches).
+  A still window or static screen produces no capture frames (the same reason
+  `freezeCount` misleads, plan 1 results, "Task 6"), so `framesEncoded` standing still
+  with the source also still is **not** a stall. On a stall the app republishes the
+  share with the other codec (AV1 ↔ H.264) and tells the sharer in pt-BR; if that also
+  stalls, the share stops with an explanation. Window, threshold and wording are for
+  the plan, with tests. Reason: on the host the hardware encoder stalled silently; on
+  the friend's RX 9060 XT an encoder stalled after use too.
+- **Share audio:**
+  - Window shares request **`windowAudio: 'window'`** (only that window's sound;
+    verified in WebView2 157, solo test). WASAPI process loopback is the fallback
+    only if this fails in some case (new dependency; not in v1 unless needed).
+  - **Full-screen shares carry the whole PC mix** (minus our app); the dialog says so:
+    "Tela inteira manda todo o som do PC. Para mandar só o som do jogo, compartilhe a
+    janela dele."
+  - `restrictOwnAudio: true` always (verified: the call voices do not echo back).
+  - The picker's own audio option is **off by default**: when "Incluir áudio" is
+    checked the dialog shows "No seletor do Windows que vai abrir, ligue também a
+    opção de áudio. Ela vem desligada."; if `getDisplayMedia` returns no audio track
+    while the box was checked, the app explains it in pt-BR and offers to restart the
+    share.
+  - Share audio is published **raw**: echo cancellation, noise suppression and AGC
+    off, `channelCount: 2`, `AudioPresets.musicHighQualityStereo`, `forceStereo`,
+    DTX and RED off (spike E6: sounded better than the defaults). Voice keeps
+    processing + DTX.
+- **Watching (milestone b).** Viewers opt in per share by clicking "assistir";
+  nothing is subscribed automatically, including in the grid. The call view shows
+  watched shares in a grid; clicking one focuses it (large, others small); any
+  watched share can go element-fullscreen (verified in WebView2: covers the whole
+  monitor including the taskbar). The player letterboxes (`object-fit: contain`) and
+  follows size changes mid-share (a window share's frame size follows the window).
+- **"Destacar" = Document Picture-in-Picture** (`documentPictureInPicture.requestWindow`,
+  verified in `spikes/popout/`, 2026-11-08: always on top over a borderless game,
+  resizable up to a full monitor, keeps playing with the main window minimized or
+  hidden; needs a user click). It runs in the main window's JS context, so the same
+  track is shown, with no second LiveKit connection. Chromium allows one Document PiP
+  window per page, so one share is detached at a time (detaching another replaces
+  it; confirm the replace behavior in implementation). Rejected: window.open popups
+  (not on top of games), video PiP (size capped, no own controls), a second LiveKit
+  connection (same identity would kick the main one).
+- **Minimized / hidden window stops video downloads.** In Tauri's WebView2 the page
+  keeps `visibilityState = visible` when the window is minimized or hidden (spike
+  finding), so livekit-client's `adaptiveStream` does not pause anything. The app
+  listens to Tauri window events and, on minimize/hide, unsubscribes the watched
+  share *video* tracks (`setSubscribed(false)`, not just pausing the element); on
+  restore it resubscribes them. Exception: the share shown in the Document PiP window
+  stays subscribed. Share audio and voice stay subscribed (user, 2026-11-08).
+- **Diagnostics panel with "copiar estatísticas" (milestone b):** the fields of
+  plan 1 results, "Diagnostics panel fields" (sender and viewer `outbound-rtp` /
+  `inbound-rtp` / `remote-inbound-rtp` counters, `encoderImplementation`,
+  `decoderImplementation`, `qualityLimitation*`, keyframes, PLI/FIR/NACK, loss,
+  jitter, freezes), plus share-audio `packetsLost` / `concealedSamples` and the share
+  log lines (share request, captured settings, audio settings, published). One click
+  copies everything as text, so problems in real use are reported with numbers. It is
+  how the plan 1 "observe in real use" items get checked.
 
 ### Chat
 - Plain text messages with link auto-detection and previews.
@@ -250,6 +407,27 @@ result). Reasons:
     dimmed, without a count.
   - Claude's call: any member can use `@todos` in v1 (small trusted group).
 
+### Client behavior (plan 3)
+- **Readable connection errors (pt-BR).** A failed request shows up as the browser's
+  generic `Failed to fetch` for server down, Tailscale off and host PC off alike
+  (spike F5). The app says: "Não foi possível falar com o servidor. Confira se o
+  Tailscale está ligado e conectado." Where it can tell cases apart (e.g. the name
+  does not resolve vs. the host answers but the server does not), it says so.
+- **WebSocket close codes** (`backend/src/ws/mod.rs`): `4000` version mismatch →
+  "update required" / "server is outdated" screen; `4001` unauthorized → back to
+  login; `4002` bad hello → bug, logged; `4003` resync → reconnect and rebuild state
+  from `hello_ok`. Any other drop → reconnect with backoff, state rebuilt from
+  `hello_ok`.
+- **Event rules inherited from plan 2** ("Not in this plan"):
+  - Voice events (`voice_joined`, `voice_left`, `screen_share_started`,
+    `screen_share_stopped`) for an unknown `channel_id` are ignored.
+  - `channel_updated` for an unknown channel id is ignored, **not upserted** (a
+    concurrent rename and delete can arrive as `channel_deleted` → `channel_updated`).
+  - `user_joined` upserts by user id (it also announces a re-enabled user);
+    `user_disabled` removes the user from visible lists and presence.
+- Voice tokens are short-lived (`token_ttl_secs`); the app fetches a fresh token for
+  every (re)connect to LiveKit.
+
 ### Security
 - **Passwords** hashed with Argon2id.
 - **Login rate limiting** per account and per source IP.
@@ -261,8 +439,8 @@ result). Reasons:
   (IPv4 and IPv6 equivalents), re-check after every redirect, cap response size
   and timeout, only fetch `http`/`https`.
 - **LiveKit tokens** are issued only for voice channels the user is allowed to
-  join, with a short TTL, the user's id as identity, and publish permissions
-  limited to mic + screen share.
+  join (never to a disabled user), with a short TTL, the user's id as identity, and
+  publish permissions limited to mic + screen share.
 - LiveKit webhooks are accepted only with a valid signature (verified with the
   LiveKit API key/secret).
 
@@ -353,9 +531,37 @@ result). Reasons:
 
   The PC's power plan must not sleep/hibernate while hosting.
 
+## Plan 3 milestones (user decisions 2026-11-08)
+One spec for the whole app; plans 3a/3b/3c are written one after the other, each
+when the previous one closes.
+
+| Milestone | Delivers |
+|---|---|
+| **(a) App + voice** | Tauri 2 + React app shell with the visual identity; login, register with invite, server address; readable connection errors; WebSocket client with the event rules above; voice channel list with presence; join/leave; open mic + DTX; **noise gate (automatic + manual with meter)**; mic gain; per-participant volume 0–200 %; mute/deafen; device selection; user management (backend + admin page: channels, invites, users, disabled) and own password change |
+| **(b) Screen share** | Share dialog (fps with default/ceiling/remembered choice, content hint, codec setting, audio hint and full-screen warning); one share per person with "trocar"; AV1/H.264 software encoding with backup codec; encoder watchdog; raw share audio with `windowAudio`; watching grid with focus, fullscreen and Document PiP "destacar"; unsubscribe on minimize/hide; share-audio volume; diagnostics panel with "copiar estatísticas" |
+| **(c) Extras** | RNNoise "forte" (new dependency, user approval first), push-to-talk hooks, system tray |
+
+**Mandatory checks:**
+- **End of milestone (a):** idle RAM measured on a **release** build (logged in,
+  not in a call; app process + all its `msedgewebview2.exe` children, private
+  working set via CIM) against the < 150 MB target — not deferred to plan 5.
+- **Milestone (b):** two people sharing at the same time (one screen each, AV1
+  1080p), a third PC watching both: viewer CPU % and RAM, plus `decoderImplementation`
+  for each share (hardware vs software AV1 decode).
+
+**Test-driven (at least):** the automatic noise gate (threshold tracking, hold and
+release); share fps ceiling fallback and remembered choice; WebSocket event handling
+(unknown channel ids ignored, `channel_updated` not upserted, `user_joined` /
+`user_disabled`); the encoder stall watchdog (including: a still window — source
+frames and `framesEncoded` both flat — does not trigger it; no subscriber does not
+trigger it); the backend user-management rules
+(disable/enable, admin cannot be disabled, reset-password transaction).
+
 ## Known risks (validate early)
 1. **The full media path on the real stack** — first milestone is a throwaway
-   spike, with two machines in a call and one sharing. Checklist:
+   spike, with two machines in a call and one sharing. **Closed 2026-11-08**
+   (results and the "observe in real use" items: plan 1 results, "Task 6"; the game
+   measurement was not run). Checklist as it stood:
    - [ ] Native LiveKit Windows binary running (manually started in the spike;
          the service mechanism is an open decision).
    - [ ] `tailscale serve` HTTPS on the MagicDNS name proxying to backend and
@@ -394,13 +600,20 @@ result). Reasons:
    forwarded UDP 41641 on the host's router; check `tailscale ping`/`status`
    (direct vs relay) when diagnosing a bad share; lower bitrate/30 fps for
    relayed peers; on a VPS this goes away (public IP).
+5. **Software AV1 encoding cost while gaming** (not measured in the spike): may cost
+   game fps or fall behind (`qualityLimitationReason = cpu`). Mitigations: the H.264
+   codec setting, the encoder watchdog, and the diagnostics panel to measure in real
+   use.
 
 ## Open decisions (user to decide)
 - How the backend and LiveKit run as services on the home PC (see Operations).
+- The app's final name ("Pátio" is provisional).
 
 ## Left to the builder
 - Exact crates/libraries (web framework, DB access layer, React state management),
   project layout, API shapes and DB schema.
-- UI layout and styling (user said visual polish comes later; a clean,
-  Discord-familiar layout is fine for v1, with original name/branding/assets).
-- Milestone order, except that the media-path spike (risk 1) comes first.
+- UI details within the Visual identity section; `spikes/ui-prototype/` shows the
+  screens (login/invite, call, share dialog, voice settings, admin) as a reference,
+  not as code to reuse.
+- Task order inside each plan. The plan order (roadmap) and the plan 3 milestones
+  are decided; the media-path spike (risk 1) came first.

@@ -4,7 +4,8 @@ Lightweight voice + screen-share app (Discord/TeamSpeak-like) for a small friend
 group on Windows. Success = voice calls and screen share that work well.
 
 ## Where things are
-- Spec (approved): `docs/superpowers/specs/2026-11-07-voice-chat-app-design.md`
+- Spec (approved; amended 2026-11-08 for plan 3):
+  `docs/superpowers/specs/2026-11-07-voice-chat-app-design.md`
 - Roadmap and plans: `docs/plans/` (roadmap: `docs/plans/2026-11-07-roadmap.md`)
 - Throwaway experiments: `spikes/` — never reuse spike code in the product without
   going back through design.
@@ -52,3 +53,22 @@ group on Windows. Success = voice calls and screen share that work well.
 - Servers run via the local start script (`deploy/start-local.ps1`, stop with
   `deploy/stop-local.ps1`), outside any Claude session; agents don't stop/restart
   LiveKit, backend or `tailscale serve` without asking.
+
+## Plan 3 (app)
+- Milestones: 3a app + voice (noise gate, user management), 3b screen share,
+  3c RNNoise/PTT/tray; each plan is written when the previous one closes.
+- Mandatory checks: idle RAM on a release build at the end of 3a (< 150 MB);
+  in 3b, viewer CPU/RAM + `decoderImplementation` with two AV1 1080p shares.
+- Visual identity: palette "Noite" and the color rules in the spec ("Visual
+  identity") are the source; `spikes/ui-prototype/` is reference only, never reused.
+  "Pátio" is a provisional name.
+- Remove user = disable (`users.disabled_at`); an admin is never disabled; `User`
+  carries `disabled: bool` and clients filter for display.
+- One share per person ("trocar" stops it and reopens the dialog). "Destacar" =
+  Document PiP, one at a time.
+- Minimize/hide unsubscribes watched share video (not just pausing): WebView2 keeps
+  `visibilityState = visible`. The detached share stays subscribed.
+- Encoder watchdog: stall = `media-source` frames rising while `framesEncoded` is
+  flat, with a subscriber; a still window is not a stall (media-source frames in
+  WebView2 not yet verified: check first in 3b; if missing, bring the decision to
+  the user).
