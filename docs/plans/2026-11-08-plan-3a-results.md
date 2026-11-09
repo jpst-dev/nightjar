@@ -11,8 +11,39 @@ Branch `plan-3/app`. Filled in as the manual checks run.
 - **Watch item:** if someone in the group starts using speakers, redo the plan's C1 Step 2 (speakers at normal volume vs headphones, volume 100 % and 200 %, plus the `webAudioMix` off data point) and bring any echo to the user before changing anything.
 - The Task 15 repeat (Step 2b) was removed from the plan for the same reason.
 
-### Gate levels
-_Pending (user sends the table)._
+### Gate levels (automatic mode, current values: floor = min over 8 s, +12 dB, threshold −65…−20)
+"medir 5 s" per person; levelDb min / median / max, then floorDb and thresholdDb at the end.
+
+| person | situation | levelDb min / median / max | floorDb | thresholdDb |
+|---|---|---|---|---|
+| user (fan on) | normal | −71.3 / −41.4 / −19.1 | −69.4 | −57.4 |
+| user | soft | −64.1 / −30.2 / −20.9 | −68.2 | −56.2 |
+| user | silent | −67.7 / −62.1 / −45.7 | −67.4 | −55.4 |
+| cri (room unknown) | normal | −91.6 / −26.5 / −14.5 | −97.5 | −65.0 |
+| cri | silent | −88.2 / −70.6 / −46.6 | −89.2 | −65.0 |
+
+In use: cri heard neither the user's keyboard nor the fan, and the user's voice arrived well. The user heard cri's keyboard a lot; cri's voice quality was good.
+Reading (user): voice passes with margin (the −20 dB ceiling fear did not materialize); the threshold is too low where silence is very clean — cri's floor of −97 makes the −65 lower bound rule, and his keyboard (peaks −46.6) passes ~18 dB above it. New gate values: **P3 approved by the user (2026-11-09)** and applied (Task 10b, `9761a9c`, `056aa59`):
+- floor = minimum over 8 s (unchanged), +12 dB, auto threshold clamp **[−55, −20]**;
+- opening needs **30 ms** (3 consecutive 10 ms windows) at or above the threshold, in auto and manual; HOLD→OPEN stays immediate;
+- **30 ms lookahead** (1440-sample output delay): word onsets come out at gain 1; cost +30 ms voice latency;
+- gain rises over 1 ms (48 samples) to avoid clicks (controller ruling; the brief's "keep the ramp limit" conflicted with "onset at gain 1");
+- side effect: the audible tail after speech is ~230 ms (was ~260 ms), because decisions now apply 30 ms earlier in the audio; hold stays 250 ms.
+- Accepted limit (user): typing while talking still passes, until RNNoise (3c).
+- With these numbers: user threshold ≈ −55 (silent and talking), cri −55 (was −65).
+
+#### Retest with P3 (2026-11-09, cri typing without speaking, "medir 5 s")
+| levelDb min / median / max | floorDb | thresholdDb |
+|---|---|---|
+| −75.5 / −39.2 / −23.5 | −73.4 | −55.0 |
+
+- The user heard all of it (keyboard and mouse clicks), as sensitive as before; cri's voice is normal; the 30 ms lookahead was not noticed.
+- Reading (user): cri's typing is at voice level (median −39 vs the user's speech at −41); hold and hysteresis keep the gate open during continuous typing, so the threshold and the 30 ms rule don't solve it. Suspect: AGC stuck on (bug below) amplifies the keyboard in the pauses. **Gate not changed now.**
+- Next: retest with AGC really off (after the fix) and the Windows mic level checked; manual mode in the call check. If it still leaks: bring the option of moving RNNoise earlier (cost, dependency) to the user.
 
 ### EC/NS/AGC toggles (`getSettings()` after each change)
-_Pending._
+- Observed (user): toggling EC, NS or AGC in a call does not change the debug line; it changes only after leaving and rejoining the channel.
+- **Root cause (proven):** with the previous capture of the same device still open, Chromium (WebView2/Edge 157) gives the new capture the open capture's NS/AGC processing when EC is unchanged; `mic.ts` `setInput` opened the new capture before closing the old one. The debug line had no bug.
+- Evidence, in the app (user's log, instrumented build `f29827d`): EC=false requested → EC=false (16 ms); NS=false → NS=true (6 ms); AGC=false → AGC=true (7 ms); old track still live in every case. Ruled out: stale settings in the handler; a hanging getUserMedia.
+- Evidence, Edge 157 + real mic (fifine): NS off with the old capture open → new track NS=true; old closed first → NS=false. Same for AGC off, and for NS+AGC back on. EC alone applies either way.
+- Fix (authorized by the user): EC/NS/AGC changes close the old capture before opening the new one; a device change still opens the new one first. Task 11b (`463d066`, `40b553d`): swap logic in `voice/input-swap.ts` with order tests; `setInput` calls are serialized so two quick toggles never overlap captures; a failed close-first open retries once with the previous settings. To verify in the app: NS=false and AGC=false must show in the debug line right after the toggle.
