@@ -46,6 +46,7 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
         new Map(Object.entries(m).map(([u, info]) => [Number(u), info] as const)),
       ]),
     ),
+    held: new Map(),
     share: {} as ServerState["share"],
   };
 }

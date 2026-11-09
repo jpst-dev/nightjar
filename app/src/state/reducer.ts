@@ -2,63 +2,110 @@ import type { Channel, ServerMessage, ShareSettings, User } from "@api/index";
 
 export type PresenceInfo = { screenSharing: boolean };
 
+type PresenceMap = Map<number, Map<number, PresenceInfo>>;
+
 export type ServerState = {
   me: User;
   users: Map<number, User>;
   channels: Map<number, Channel>;
-  /** channel id -> user id -> info */
-  presence: Map<number, Map<number, PresenceInfo>>;
+  /** channel id -> user id -> info; only known, enabled users */
+  presence: PresenceMap;
+  /**
+   * Same shape, for users that are unknown or disabled: never shown, but kept so a
+   * later user_joined (new account, re-enabled account still in the room) shows them
+   * without waiting for a resync.
+   */
+  held: PresenceMap;
   share: ShareSettings;
 };
 
-function withPresence(
+function isVisibleUser(s: { users: Map<number, User> }, userId: number): boolean {
+  const u = s.users.get(userId);
+  return u !== undefined && !u.disabled;
+}
+
+/** Copy-on-write edit of one channel's map; unknown channels are ignored. */
+function editChannel(
   s: ServerState,
+  which: "presence" | "held",
   channelId: number,
   edit: (m: Map<number, PresenceInfo>) => void,
 ): ServerState {
   if (!s.channels.has(channelId)) return s;
-  const current = s.presence.get(channelId);
-  const presence = new Map(s.presence);
-  const inner = new Map(current ?? []);
+  const outer = new Map(s[which]);
+  const inner = new Map(s[which].get(channelId) ?? []);
   edit(inner);
-  presence.set(channelId, inner);
-  return { ...s, presence };
+  outer.set(channelId, inner);
+  return { ...s, [which]: outer };
+}
+
+/** Moves every entry of `userId` from `from` to `to` (channels unchanged). */
+function moveUser(s: ServerState, userId: number, from: "presence" | "held"): ServerState {
+  const to = from === "presence" ? "held" : "presence";
+  const src: PresenceMap = new Map();
+  const dst: PresenceMap = new Map(s[to]);
+  let moved = false;
+  for (const [ch, m] of s[from]) {
+    const info = m.get(userId);
+    if (info === undefined) {
+      src.set(ch, m);
+      continue;
+    }
+    moved = true;
+    const rest = new Map(m);
+    rest.delete(userId);
+    src.set(ch, rest);
+    const target = new Map(dst.get(ch) ?? []);
+    target.set(userId, info);
+    dst.set(ch, target);
+  }
+  if (!moved) return s;
+  return { ...s, [from]: src, [to]: dst };
 }
 
 export function reduce(state: ServerState | null, msg: ServerMessage): ServerState | null {
   if (msg.type === "hello_ok") {
     const channels = new Map(msg.channels.map((c) => [c.id, c] as const));
-    const presence = new Map<number, Map<number, PresenceInfo>>();
+    const users = new Map(msg.users.map((u) => [u.id, u] as const));
+    const presence: PresenceMap = new Map();
+    const held: PresenceMap = new Map();
     for (const v of msg.voice) {
       if (!channels.has(v.channel_id)) continue;
-      presence.set(
-        v.channel_id,
-        new Map(v.participants.map((p) => [p.user_id, { screenSharing: p.screen_sharing }] as const)),
-      );
+      const shown = new Map<number, PresenceInfo>();
+      const hidden = new Map<number, PresenceInfo>();
+      for (const p of v.participants) {
+        (isVisibleUser({ users }, p.user_id) ? shown : hidden).set(p.user_id, {
+          screenSharing: p.screen_sharing,
+        });
+      }
+      presence.set(v.channel_id, shown);
+      if (hidden.size > 0) held.set(v.channel_id, hidden);
     }
-    return {
-      me: msg.user,
-      users: new Map(msg.users.map((u) => [u.id, u] as const)),
-      channels,
-      presence,
-      share: msg.share,
-    };
+    return { me: msg.user, users, channels, presence, held, share: msg.share };
   }
   if (!state) return null;
 
   switch (msg.type) {
-    case "voice_joined":
-      return withPresence(state, msg.channel_id, (m) => {
+    case "voice_joined": {
+      const which = isVisibleUser(state, msg.user_id) ? "presence" : "held";
+      return editChannel(state, which, msg.channel_id, (m) => {
         m.set(msg.user_id, m.get(msg.user_id) ?? { screenSharing: false });
       });
-    case "voice_left":
-      return withPresence(state, msg.channel_id, (m) => {
+    }
+    case "voice_left": {
+      const s = editChannel(state, "presence", msg.channel_id, (m) => {
         m.delete(msg.user_id);
       });
+      if (!state.held.get(msg.channel_id)?.has(msg.user_id)) return s;
+      return editChannel(s, "held", msg.channel_id, (m) => {
+        m.delete(msg.user_id);
+      });
+    }
     case "screen_share_started":
     case "screen_share_stopped": {
       const on = msg.type === "screen_share_started";
-      return withPresence(state, msg.channel_id, (m) => {
+      const which = state.held.get(msg.channel_id)?.has(msg.user_id) ? "held" : "presence";
+      return editChannel(state, which, msg.channel_id, (m) => {
         if (m.has(msg.user_id)) m.set(msg.user_id, { screenSharing: on });
       });
     }
@@ -78,27 +125,30 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       channels.delete(msg.channel_id);
       const presence = new Map(state.presence);
       presence.delete(msg.channel_id);
-      return { ...state, channels, presence };
+      const held = new Map(state.held);
+      held.delete(msg.channel_id);
+      return { ...state, channels, presence, held };
     }
     case "user_joined": {
       const users = new Map(state.users);
       users.set(msg.user.id, msg.user);
-      return { ...state, users };
+      const s = { ...state, users };
+      return msg.user.disabled ? moveUser(s, msg.user.id, "presence") : moveUser(s, msg.user.id, "held");
     }
     case "user_disabled": {
       const existing = state.users.get(msg.user_id);
       const users = new Map(state.users);
       if (existing) users.set(existing.id, { ...existing, disabled: true });
-      const presence = new Map<number, Map<number, PresenceInfo>>();
-      for (const [ch, m] of state.presence) {
-        const inner = new Map(m);
-        inner.delete(msg.user_id);
-        presence.set(ch, inner);
-      }
-      return { ...state, users, presence };
+      return moveUser({ ...state, users }, msg.user_id, "presence");
     }
-    default:
+    case "version_mismatch":
+    case "unauthorized":
       return state;
+    default: {
+      const unhandled: never = msg;
+      void unhandled;
+      return state;
+    }
   }
 }
 

@@ -153,6 +153,76 @@ describe("reduce", () => {
   });
 });
 
+describe("reduce: presence of unknown or disabled users", () => {
+  const join = (ch: number, u: number) => ({ type: "voice_joined", channel_id: ch, user_id: u }) as ServerMessage;
+  const left = (ch: number, u: number) => ({ type: "voice_left", channel_id: ch, user_id: u }) as ServerMessage;
+  const joinedUser = (u: User) => ({ type: "user_joined", user: u }) as ServerMessage;
+
+  it("voice_joined_for_unknown_user_is_not_presence", () => {
+    const s = reduce(start(), join(1, 9))!;
+    expect(presenceIds(s, 1)).toEqual([]);
+    expect(channelOf(s, 9)).toBeNull();
+  });
+
+  it("voice_joined_for_disabled_user_is_not_presence", () => {
+    let s = reduce(start(), { type: "user_disabled", user_id: 2 } as ServerMessage)!;
+    s = reduce(s, join(1, 2))!;
+    expect(presenceIds(s, 1)).toEqual([]);
+  });
+
+  it("hello_ok_snapshot_skips_unknown_and_disabled_participants", () => {
+    const s = reduce(
+      null,
+      {
+        ...(hello([channel(1, "a")]) as Hello),
+        users: [user(1, "ana"), user(2, "bia", true)],
+        voice: [
+          {
+            channel_id: 1,
+            participants: [
+              { user_id: 1, screen_sharing: false },
+              { user_id: 2, screen_sharing: false },
+              { user_id: 9, screen_sharing: false },
+            ],
+          },
+        ],
+      } as ServerMessage,
+    )!;
+    expect(presenceIds(s, 1)).toEqual([1]);
+  });
+
+  it("a_later_user_joined_shows_the_user_in_the_channel", () => {
+    let s = reduce(start(), join(2, 9))!;
+    s = reduce(s, { type: "screen_share_started", channel_id: 2, user_id: 9 } as ServerMessage)!;
+    s = reduce(s, joinedUser(user(9, "zeca")))!;
+    expect(channelOf(s, 9)).toBe(2);
+    expect(s.presence.get(2)?.get(9)?.screenSharing).toBe(true);
+  });
+
+  it("re_enabled_user_still_in_the_room_reappears", () => {
+    let s = reduce(start(), join(1, 2))!;
+    s = reduce(s, { type: "user_disabled", user_id: 2 } as ServerMessage)!;
+    expect(channelOf(s, 2)).toBeNull();
+    s = reduce(s, joinedUser(user(2, "bia")))!;
+    expect(channelOf(s, 2)).toBe(1);
+  });
+
+  it("a_user_who_left_before_user_joined_is_not_shown", () => {
+    let s = reduce(start(), join(1, 9))!;
+    s = reduce(s, left(1, 9))!;
+    s = reduce(s, joinedUser(user(9, "zeca")))!;
+    expect(channelOf(s, 9)).toBeNull();
+  });
+
+  it("held_presence_of_a_deleted_channel_is_dropped", () => {
+    let s = reduce(start(), join(1, 9))!;
+    s = reduce(s, { type: "channel_deleted", channel_id: 1 } as ServerMessage)!;
+    s = reduce(s, { type: "channel_created", channel: channel(1, "a") } as ServerMessage)!;
+    s = reduce(s, joinedUser(user(9, "zeca")))!;
+    expect(channelOf(s, 9)).toBeNull();
+  });
+});
+
 describe("selectors", () => {
   it("voiceChannels sorts by position then id and filters kind", () => {
     const s = start([channel(3, "c", 1), channel(1, "a", 2), channel(2, "b", 1)]);
