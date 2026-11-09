@@ -8,6 +8,10 @@ class FakeTrack extends EventTarget {
   readyState: "live" | "ended" = "live";
   contentHint = "";
   stops = 0;
+  settings: Record<string, unknown> = {};
+  getSettings() {
+    return this.settings;
+  }
   constructor(readonly kind: "video" | "audio") {
     super();
   }
@@ -78,6 +82,7 @@ function setup() {
       unpublished.push(pub);
     }),
     senderOf: (pub: Pub) => pub.sender,
+    sid: (pub: Pub) => `TR_${pub.id}`,
     log: new ShareLog(),
   };
   const session = new ShareSession<Pub>(deps);
@@ -112,6 +117,23 @@ describe("ShareSession", () => {
     expect(session.state).toEqual({ status: "live", codec: "av1", audio: true });
     expect(session.previewTrack()).toBe(c.video);
     expect(session.videoSender()).toBe(published[0]!.sender);
+  });
+
+  it("log_has_captured_audio_and_published_lines", async () => {
+    const { session, deps, pickers } = setup();
+    const c = fakeStream(true);
+    c.video.settings = { width: 1920, height: 1080, frameRate: 60, displaySurface: "window" };
+    c.audio!.settings = { channelCount: 2, restrictOwnAudio: true };
+    const result = session.start(opts());
+    pickers[0]!.resolve(c.stream);
+    await result;
+    const text = deps.log.lines().join(" ");
+    expect(text).toContain("captured 1920x1080@60 surface=window");
+    expect(text).toContain("audio getSettings channelCount=2 restrictOwnAudio=true");
+    expect(text).toContain("published video sid=TR_1 codec=av1");
+    expect(text).toContain("published audio sid=TR_2");
+    await session.republish("h264");
+    expect(deps.log.lines().join(" ")).toContain("published video sid=TR_3 codec=h264");
   });
 
   it("cancelled_picker_publishes_nothing", async () => {

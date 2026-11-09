@@ -1259,6 +1259,7 @@ html.pip-doc body {
   font-family: "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
+  user-select: text;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

@@ -119,6 +119,7 @@ export class Call {
         if (pub.track) await room.localParticipant.unpublishTrack(pub.track, false);
       },
       senderOf: ({ pub }) => pub.track?.sender ?? null,
+      sid: ({ pub }) => pub.trackSid,
       log: this.shareLog,
     });
     this.view = this.buildView();

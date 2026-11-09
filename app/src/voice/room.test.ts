@@ -417,6 +417,7 @@ describe("Call", () => {
     const video = {
       kind: "video",
       label: "",
+      getSettings: () => ({}),
       contentHint: "",
       stopped: false,
       stop() {

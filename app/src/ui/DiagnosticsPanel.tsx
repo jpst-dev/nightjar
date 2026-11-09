@@ -28,9 +28,10 @@ async function appVersion(): Promise<string> {
 /** Share diagnostics, refreshed every 2 s, with a one-click copy. Same modal behavior as ShareDialog. */
 export function DiagnosticsPanel({ role, person, getReport, getLog, onClose }: DiagnosticsPanelProps) {
   const [text, setText] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const copyRef = useRef<HTMLButtonElement>(null);
+  const textRef = useRef<HTMLPreElement>(null);
   const source = useRef({ getReport, getLog });
   source.current = { getReport, getLog };
   useEscapeLayer(onClose);
@@ -73,14 +74,22 @@ export function DiagnosticsPanel({ role, person, getReport, getLog, onClose }: D
 
   useEffect(() => {
     if (!copied) return;
-    const id = setTimeout(() => setCopied(false), 2000);
+    const id = setTimeout(() => setCopied(null), copied === "ok" ? 2000 : 6000);
     return () => clearTimeout(id);
   }, [copied]);
 
+  const selectAll = () => {
+    const el = textRef.current;
+    if (el) window.getSelection()?.selectAllChildren(el);
+  };
+
   const doCopy = () => {
     navigator.clipboard.writeText(text).then(
-      () => setCopied(true),
-      () => {},
+      () => setCopied("ok"),
+      () => {
+        setCopied("failed");
+        selectAll();
+      },
     );
   };
 
@@ -105,13 +114,13 @@ export function DiagnosticsPanel({ role, person, getReport, getLog, onClose }: D
           <h2 id="diag-title">{copy.diagnostics.title}</h2>
         </header>
         <section>
-          <pre className="diag-text" tabIndex={0} aria-label={copy.diagnostics.title}>
+          <pre ref={textRef} className="diag-text" tabIndex={0} onFocus={selectAll} aria-label={copy.diagnostics.title}>
             {text}
           </pre>
         </section>
         <div className="dialog-actions">
           <span className="diag-copied" role="status">
-            {copied ? copy.diagnostics.copied : ""}
+            {copied === "ok" ? copy.diagnostics.copied : copied === "failed" ? copy.diagnostics.copyFailed : ""}
           </span>
           <button ref={copyRef} type="button" className="btn" onClick={doCopy}>
             {copy.diagnostics.copy}

@@ -28,6 +28,8 @@ export type ShareDeps<P> = {
   unpublish(pub: P): Promise<void>;
   /** The primary video sender of a publication (watchdog stats). */
   senderOf(pub: P): RTCRtpSender | null;
+  /** The publication's track sid (share log). */
+  sid(pub: P): string;
   log: ShareLog;
 };
 
@@ -150,7 +152,14 @@ export class ShareSession<P> {
     };
     this.cur = cap;
     video.addEventListener("ended", cap.onEnded);
-    log.add(`capture ${video.label || "video"}${audio ? " + audio" : ""}${missing ? " (audio missing)" : ""}`);
+    const vs = video.getSettings();
+    log.add(
+      `captured ${vs.width ?? "?"}x${vs.height ?? "?"}@${vs.frameRate ?? "?"} surface=${vs.displaySurface ?? "?"} ${video.label || "video"}${audio ? " + audio" : ""}${missing ? " (audio missing)" : ""}`,
+    );
+    if (audio) {
+      const as = audio.getSettings() as MediaTrackSettings & { restrictOwnAudio?: boolean };
+      log.add(`audio getSettings channelCount=${as.channelCount ?? "?"} restrictOwnAudio=${as.restrictOwnAudio ?? "?"}`);
+    }
 
     try {
       const vp = await this.deps.publish(video, videoPublishOptions({ codec: o.codec, encoding: o.encoding }));
@@ -159,6 +168,7 @@ export class ShareSession<P> {
         return "cancelled";
       }
       cap.videoPub = vp;
+      log.add(`published video sid=${this.deps.sid(vp)} codec=${o.codec}`);
       if (audio) {
         const ap = await this.deps.publish(audio, audioPublishOptions());
         if (this.cur !== cap) {
@@ -166,6 +176,7 @@ export class ShareSession<P> {
           return "cancelled";
         }
         cap.audioPub = ap;
+        log.add(`published audio sid=${this.deps.sid(ap)}`);
       }
     } catch (e) {
       log.add(`publish failed: ${String(e)}`);
@@ -226,6 +237,7 @@ export class ShareSession<P> {
         return;
       }
       cap.videoPub = vp;
+      this.deps.log.add(`published video sid=${this.deps.sid(vp)} codec=${codec}`);
     } catch (e) {
       this.deps.log.add(`republish failed: ${String(e)}`);
       if (this.cur === cap) await this.stop("republish-failed");

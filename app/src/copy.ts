@@ -133,6 +133,7 @@ export const copy = {
     title: "Estatísticas do compartilhamento",
     copy: "copiar estatísticas",
     copied: "Copiado",
+    copyFailed: "Não foi possível copiar. Selecione o texto e use Ctrl+C.",
   },
   settings: {
     title: "Configurações",
