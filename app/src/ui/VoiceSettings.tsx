@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { copy } from "../copy";
 import { setMicGain, type Settings, type SettingsStore } from "../settings/settings";
-import { applyAllToMic, applyToMic, createMicTarget, withInputFallback } from "../voice/apply-settings";
+import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
@@ -97,8 +97,13 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
     let alive = true;
     let running: Mic | null = null;
     setPreview({ state: "starting" });
-    withInputFallback(settings.get(), startMic, (fb) => {
-      if (alive) onFallback(fb);
+    const startedWith = settings.get();
+    withInputFallback(startedWith, startMic, (fb) => {
+      if (alive) return onFallback(fb);
+      // Closed while starting: still save it, or the next join shows the notice again.
+      const missing = startedWith.inputDeviceId;
+      const late = missing === null ? null : lateFallback(settings.get(), missing);
+      if (late) settings.save(late);
     })
       .then((m) => {
         if (!alive) return m.stop();

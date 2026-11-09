@@ -8,6 +8,8 @@ export const copy = {
   update: {
     appOutdated: "Este app precisa ser atualizado para falar com o servidor.",
     serverOutdated: "O servidor está desatualizado para este app.",
+    retry: "Tentar de novo",
+    logout: "Sair",
   },
   login: {
     title: "Entrar",

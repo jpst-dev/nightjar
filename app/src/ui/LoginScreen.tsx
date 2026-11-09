@@ -8,6 +8,7 @@ import { messageFor, type AppError } from "../lib/errors";
 import { normalizeServerUrl } from "../lib/server-url";
 import type { Session } from "../settings/settings";
 import { Banner } from "./Banner";
+import { createSetupCheck } from "./login-model";
 
 const card: CSSProperties = {
   width: 360,
@@ -58,7 +59,11 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
   const [needsFirstUser, setNeedsFirstUser] = useState(false);
   const [error, setError] = useState<string | null>(notice);
   const [busy, setBusy] = useState(false);
-  const checked = useRef<string | null>(null);
+  const setup = useRef(
+    createSetupCheck((http) => new Api(http, null, () => {}).get<SetupStatus>("/api/setup")),
+  ).current;
+  /** The address as typed now: a blur check for an older one must not show its error. */
+  const typed = useRef(server);
 
   const firstAccount = mode === "register" && needsFirstUser;
 
@@ -66,29 +71,37 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
     setError(isAppError(e) ? messageFor(e) : copy.errors.unknown("exception"));
   }
 
-  /** GET /api/setup for the typed address; returns the normalized origin or null. */
+  /**
+   * GET /api/setup for the typed address; returns the normalized origin or null. Never
+   * clears the error (only edits, a tab switch and a new submit do), so a check that
+   * overlaps a submit cannot wipe the submit's error; overlapping checks share one request.
+   */
   async function checkServer(): Promise<{ http: string; ws: string } | null> {
-    const urls = normalizeServerUrl(server);
+    const asked = server;
+    const urls = normalizeServerUrl(asked);
     if (!urls) {
       setError(copy.login.invalidServer);
       return null;
     }
-    if (checked.current === urls.http) return urls;
     try {
-      const status = await new Api(urls.http, null, () => {}).get<SetupStatus>("/api/setup");
-      checked.current = urls.http;
-      setNeedsFirstUser(status.needs_first_user);
+      const status = await setup.check(urls.http);
+      if (typed.current === asked) setNeedsFirstUser(status.needs_first_user);
       return urls;
     } catch (e) {
-      checked.current = null;
-      fail(e);
+      if (typed.current === asked) fail(e);
       return null;
     }
   }
 
+  function edited<T>(set: (v: T) => void): (v: T) => void {
+    return (v) => {
+      set(v);
+      setError(null);
+    };
+  }
+
   async function onBlur() {
     if (!server.trim() || busy) return;
-    setError(null);
     await checkServer();
   }
 
@@ -122,7 +135,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
       // The invite field depends on the setup state, which may have changed (first user
       // created elsewhere): forget the cache and re-query so the field can reappear.
       if (mode === "register" && isAppError(e) && e.kind === "api" && e.code === "invite_required") {
-        checked.current = null;
+        setup.forget();
         await checkServer();
         setError(messageFor(e));
       }
@@ -169,7 +182,10 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
             style={input}
             value={server}
             placeholder={copy.login.serverPlaceholder}
-            onChange={(e) => setServer(e.target.value)}
+            onChange={(e) => {
+              typed.current = e.target.value;
+              edited(setServer)(e.target.value);
+            }}
             onBlur={() => void onBlur()}
             autoComplete="url"
             spellCheck={false}
@@ -180,7 +196,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
           <input
             style={input}
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            onChange={(e) => edited(setUsername)(e.target.value)}
             autoComplete="username"
             spellCheck={false}
           />
@@ -191,7 +207,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
             style={input}
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => edited(setPassword)(e.target.value)}
             autoComplete={mode === "login" ? "current-password" : "new-password"}
           />
         </label>
@@ -201,7 +217,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
             <input
               style={input}
               value={invite}
-              onChange={(e) => setInvite(e.target.value)}
+              onChange={(e) => edited(setInvite)(e.target.value)}
               autoComplete="off"
               spellCheck={false}
             />

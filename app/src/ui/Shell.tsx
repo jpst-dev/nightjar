@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Api } from "../lib/api";
 import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
@@ -12,7 +12,16 @@ import { startMic } from "../voice/mic";
 import { Call } from "../voice/room";
 import { AdminPage } from "./AdminPage";
 import { SettingsDialog } from "./SettingsDialog";
-import { joinErrorText, meLocation, sidebarChannels, stageStatus, stageTiles } from "./shell-model";
+import {
+  callChannelName,
+  joinErrorText,
+  meLocation,
+  rememberChannel,
+  sidebarChannels,
+  stageStatus,
+  stageTiles,
+  type ChannelMemo,
+} from "./shell-model";
 import { Sidebar } from "./Sidebar";
 import { Stage } from "./Stage";
 import "./shell.css";
@@ -68,7 +77,9 @@ export function Shell(props: ShellProps) {
     disabled: false,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
-  const channel = inCall && state ? (state.channels.get(view.channelId!) ?? null) : null;
+  // Kept while the call is up if its channel is deleted mid-call (idempotent per render).
+  const channelMemo = useRef<ChannelMemo | null>(null);
+  channelMemo.current = rememberChannel(channelMemo.current, state, view);
 
   const applyAudio = (next: Audio) => {
     setAudio(next);
@@ -95,7 +106,7 @@ export function Shell(props: ShellProps) {
       <Sidebar
         channels={state ? sidebarChannels(state, view) : []}
         me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
-        location={meLocation(state, view)}
+        location={meLocation(state, view, channelMemo.current)}
         audio={audio}
         onJoin={join}
         onToggleMute={() => applyAudio(toggleMute(audio))}
@@ -114,7 +125,7 @@ export function Shell(props: ShellProps) {
       ) : (
         <Stage
           inCall={inCall}
-          channelName={channel?.name ?? null}
+          channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
           status={stageStatus(props.status, view.status)}
           tiles={state ? stageTiles(state, view, me.id) : []}
           error={error}

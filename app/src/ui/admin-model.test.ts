@@ -4,6 +4,7 @@ import { copy } from "../copy";
 import {
   AdminApi,
   adminErrorText,
+  applyInviteChange,
   channelNameError,
   inviteExpiryText,
   inviteUsesText,
@@ -186,7 +187,7 @@ describe("AdminApi", () => {
     const list = [invite({ code: "NEWCODE234" })];
     const { t, calls } = fakeTransport({ "GET /api/invites": list });
     const got = await new AdminApi(t).createInvite({ max_uses: 3, expires_in_hours: 24 });
-    expect(got).toEqual(list);
+    expect(got).toEqual({ list, added: null, removed: null, error: null });
     expect(calls).toEqual([
       ["POST", "/api/invites", { max_uses: 3, expires_in_hours: 24 }],
       ["GET", "/api/invites"],
@@ -195,7 +196,7 @@ describe("AdminApi", () => {
 
   it("refetches the invite list after revoking one (code is path-encoded)", async () => {
     const { t, calls } = fakeTransport({ "GET /api/invites": [] });
-    expect(await new AdminApi(t).revokeInvite("AB/CD")).toEqual([]);
+    expect(await new AdminApi(t).revokeInvite("AB/CD")).toEqual({ list: [], added: null, removed: null, error: null });
     expect(calls).toEqual([
       ["DELETE", "/api/invites/AB%2FCD"],
       ["GET", "/api/invites"],
@@ -222,5 +223,74 @@ describe("AdminApi", () => {
       del: () => Promise.reject(err),
     };
     await expect(new AdminApi(t).disableUser(1)).rejects.toEqual(err);
+  });
+});
+
+describe("invite changes that fail", () => {
+  const notFound = { kind: "api", status: 404, code: "not_found" };
+  const unreachable = { kind: "unreachable" };
+
+  function transport(o: { post?: () => Promise<unknown>; del?: () => Promise<void>; get?: () => Promise<unknown> }) {
+    const calls: string[] = [];
+    const t: AdminTransport = {
+      get: <T,>(p: string) => {
+        calls.push(`GET ${p}`);
+        return (o.get ?? (async () => []))() as Promise<T>;
+      },
+      post: <T,>(p: string) => {
+        calls.push(`POST ${p}`);
+        return (o.post ?? (async () => undefined))() as Promise<T>;
+      },
+      patch: () => Promise.reject(new Error("unused")),
+      del: (p: string) => {
+        calls.push(`DELETE ${p}`);
+        return (o.del ?? (async () => {}))();
+      },
+    };
+    return { t, calls };
+  }
+
+  it("a failed create still refetches the list", async () => {
+    const list = [invite({ code: "OTHER" })];
+    const { t, calls } = transport({ post: () => Promise.reject(unreachable), get: async () => list });
+    const r = await new AdminApi(t).createInvite({ max_uses: 1, expires_in_hours: 1 });
+    expect(calls).toEqual(["POST /api/invites", "GET /api/invites"]);
+    expect(r).toEqual({ list, added: null, removed: null, error: unreachable });
+  });
+
+  it("create ok + refetch failed keeps the created invite (no duplicate on retry)", async () => {
+    const created = invite({ code: "NEW" });
+    const { t } = transport({ post: async () => created, get: () => Promise.reject(unreachable) });
+    const r = await new AdminApi(t).createInvite({ max_uses: 1, expires_in_hours: 1 });
+    expect(r).toEqual({ list: null, added: created, removed: null, error: unreachable });
+    const prev = [invite({ code: "OLD" })];
+    expect(applyInviteChange(prev, r)!.map((i) => i.code)).toEqual(["OLD", "NEW"]);
+  });
+
+  it("revoke 404 refetches, so the stale row disappears", async () => {
+    const { t, calls } = transport({ del: () => Promise.reject(notFound), get: async () => [] });
+    const r = await new AdminApi(t).revokeInvite("GONE");
+    expect(calls).toEqual(["DELETE /api/invites/GONE", "GET /api/invites"]);
+    expect(applyInviteChange([invite({ code: "GONE" })], r)).toEqual([]);
+    expect(r.error).toEqual(notFound);
+  });
+
+  it("revoke 404 with the refetch failing still drops the row", async () => {
+    const { t } = transport({ del: () => Promise.reject(notFound), get: () => Promise.reject(unreachable) });
+    const r = await new AdminApi(t).revokeInvite("GONE");
+    const prev = [invite({ code: "GONE" }), invite({ code: "KEEP" })];
+    expect(applyInviteChange(prev, r)!.map((i) => i.code)).toEqual(["KEEP"]);
+  });
+
+  it("a failed revoke that is not a 404 keeps the row when the refetch fails", async () => {
+    const { t } = transport({ del: () => Promise.reject(unreachable), get: () => Promise.reject(unreachable) });
+    const r = await new AdminApi(t).revokeInvite("X");
+    expect(applyInviteChange([invite({ code: "X" })], r)!.map((i) => i.code)).toEqual(["X"]);
+    expect(r.error).toEqual(unreachable);
+  });
+
+  it("applyInviteChange does not add an invite twice", () => {
+    const created = invite({ code: "NEW" });
+    expect(applyInviteChange([created], { list: null, added: created, removed: null, error: null })).toEqual([created]);
   });
 });

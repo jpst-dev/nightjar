@@ -5,6 +5,7 @@ import type { Api } from "../lib/api";
 import {
   AdminApi,
   adminErrorText,
+  applyInviteChange,
   channelNameError,
   INVITE_HOURS,
   INVITE_USES,
@@ -13,6 +14,7 @@ import {
   MAX_CHANNEL_NAME,
   parseInviteForm,
   splitUsers,
+  type InviteChange,
 } from "./admin-model";
 import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
@@ -238,11 +240,17 @@ function InvitesCard({ admin }: { admin: AdminApi }) {
     return () => clearTimeout(id);
   }, [copied]);
 
+  /** Shows the list after a change (failed ones included), then reports its error. */
+  function applyChange(c: InviteChange) {
+    setInvites((prev) => applyInviteChange(prev, c));
+    if (c.error !== null) throw c.error;
+  }
+
   async function create(e: FormEvent) {
     e.preventDefault();
     const parsed = parseInviteForm({ uses, hours });
     if (!parsed.ok) return setError(parsed.error);
-    await run(async () => setInvites(await admin.createInvite(parsed.req)));
+    await run(async () => applyChange(await admin.createInvite(parsed.req)));
   }
 
   async function copyCode(code: string) {
@@ -280,7 +288,7 @@ function InvitesCard({ admin }: { admin: AdminApi }) {
                 type="button"
                 className="btn btn-danger"
                 disabled={busy}
-                onClick={() => run(async () => setInvites(await admin.revokeInvite(inv.code)))}
+                onClick={() => run(async () => applyChange(await admin.revokeInvite(inv.code)))}
               >
                 {t.revoke}
               </button>

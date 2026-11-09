@@ -73,8 +73,33 @@ export function adminErrorText(e: unknown): string {
 }
 
 /**
+ * Outcome of an invite change. The list is refetched even when the change failed; when
+ * that refetch fails too, `added`/`removed` say what is known to have happened.
+ */
+export type InviteChange = {
+  list: Invite[] | null;
+  added: Invite | null;
+  removed: string | null;
+  /** The change's error (or the refetch's when only that failed); null on success. */
+  error: unknown;
+};
+
+/** The list to show after `c`, starting from what was shown. */
+export function applyInviteChange(prev: Invite[] | null, c: InviteChange): Invite[] | null {
+  if (c.list) return c.list;
+  let next = prev ?? [];
+  if (c.removed !== null) next = next.filter((i) => i.code !== c.removed);
+  if (c.added && !next.some((i) => i.code === c.added!.code)) next = [...next, c.added];
+  return prev === null && next.length === 0 ? null : next;
+}
+
+function isNotFound(e: unknown): boolean {
+  return isAppError(e) && e.kind === "api" && e.status === 404;
+}
+
+/**
  * Admin REST calls. Channels and users refresh through WS events (the store); invites
- * have no events, so mutating calls return the refetched list.
+ * have no events, so mutating calls refetch the list (also after a failure).
  */
 export class AdminApi {
   constructor(private readonly api: AdminTransport) {}
@@ -95,14 +120,36 @@ export class AdminApi {
     return this.api.get<Invite[]>("/api/invites");
   }
 
-  async createInvite(req: CreateInviteRequest): Promise<Invite[]> {
-    await this.api.post<Invite>("/api/invites", req);
-    return this.listInvites();
+  async createInvite(req: CreateInviteRequest): Promise<InviteChange> {
+    let added: Invite | null = null;
+    let error: unknown = null;
+    try {
+      added = (await this.api.post<Invite>("/api/invites", req)) ?? null;
+    } catch (e) {
+      error = e;
+    }
+    return this.refetch(added, null, error);
   }
 
-  async revokeInvite(code: string): Promise<Invite[]> {
-    await this.api.del(`/api/invites/${encodeURIComponent(code)}`);
-    return this.listInvites();
+  async revokeInvite(code: string): Promise<InviteChange> {
+    let removed: string | null = code;
+    let error: unknown = null;
+    try {
+      await this.api.del(`/api/invites/${encodeURIComponent(code)}`);
+    } catch (e) {
+      error = e;
+      // 404: already gone, so the row goes away either way.
+      if (!isNotFound(e)) removed = null;
+    }
+    return this.refetch(null, removed, error);
+  }
+
+  private async refetch(added: Invite | null, removed: string | null, error: unknown): Promise<InviteChange> {
+    try {
+      return { list: await this.listInvites(), added: null, removed: null, error };
+    } catch (e) {
+      return { list: null, added, removed, error: error ?? e };
+    }
   }
 
   async disableUser(id: number): Promise<void> {

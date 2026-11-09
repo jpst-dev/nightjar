@@ -22,7 +22,7 @@ const serverStore = createStore<ServerState | null>(null);
 type Screen =
   | { name: "login"; notice: string | null }
   | { name: "main"; session: Session; username: string | null }
-  | { name: "update-required"; text: string };
+  | { name: "update-required"; text: string; session: Session; username: string | null };
 
 function initialScreen(): Screen {
   const d = decideStartup(loadSession(storage), false);
@@ -57,7 +57,12 @@ export function App() {
       onUnauthorized,
       onVersionMismatch: (min, max) => {
         serverStore.set(null);
-        setScreen({ name: "update-required", text: versionScreenText(APP_API_VERSION, min, max) });
+        setScreen((cur) => ({
+          name: "update-required",
+          text: versionScreenText(APP_API_VERSION, min, max),
+          session,
+          username: cur.name === "main" ? cur.username : null,
+        }));
       },
       onStatus: setStatus,
     });
@@ -69,6 +74,22 @@ export function App() {
       <main style={{ padding: 24 }}>
         <h1>{copy.appName}</h1>
         <p>{screen.text}</p>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              // Back to main: a new connection redoes the version check (hello).
+              setStatus("connecting");
+              setScreen({ name: "main", session: screen.session, username: screen.username });
+            }}
+          >
+            {copy.update.retry}
+          </button>
+          <button type="button" className="btn" onClick={() => toLogin(null)}>
+            {copy.update.logout}
+          </button>
+        </div>
       </main>
     );
   }

@@ -75,6 +75,15 @@ export async function withInputFallback<T>(
 }
 
 /**
+ * A missing-device fallback found after whoever asked went away (settings dialog closed
+ * while its preview Mic was starting): the current settings without the missing device,
+ * or null when another device was picked meanwhile.
+ */
+export function lateFallback(current: Settings, missingDeviceId: string): Settings | null {
+  return current.inputDeviceId === missingDeviceId ? { ...current, inputDeviceId: null } : null;
+}
+
+/**
  * Everything at once, for a Mic the settings were not applied to yet (e.g. the call's Mic
  * started from older settings while the dialog was open). `setInput` with the capture
  * settings the Mic already has is a no-op (see createInputSwapper).

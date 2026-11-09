@@ -6,9 +6,11 @@ import type { CallView } from "../voice/room";
 import {
   AVATAR_COLORS,
   avatarColor,
+  callChannelName,
   initials,
   joinErrorText,
   meLocation,
+  rememberChannel,
   sidebarChannels,
   stageStatus,
   stageTiles,
@@ -239,5 +241,35 @@ describe("avatar", () => {
       expect(dist(h, hue("#a184ff")!)).toBeGreaterThanOrEqual(40);
       expect(dist(h, hue("#4fe08a")!)).toBeGreaterThanOrEqual(40);
     }
+  });
+});
+
+describe("channel deleted mid-call", () => {
+  const deleted = () => {
+    const s = state();
+    s.channels.delete(10);
+    return s;
+  };
+
+  it("remembers the call's channel while it is known", () => {
+    expect(rememberChannel(null, state(), inCall(10, {}))).toEqual({ id: 10, name: "Geral" });
+    const memo = { id: 10, name: "Geral" };
+    expect(rememberChannel(memo, deleted(), inCall(10, {}))).toBe(memo);
+    expect(rememberChannel(memo, state(), idle)).toBeNull();
+    expect(rememberChannel(memo, state(), inCall(11, {}))).toEqual({ id: 11, name: "Jogando" });
+  });
+
+  it("stage header keeps the last known name while the call is up", () => {
+    const memo = { id: 10, name: "Geral" };
+    expect(callChannelName(deleted(), inCall(10, {}), memo)).toBe("Geral");
+    expect(callChannelName(state(), inCall(10, {}), null)).toBe("Geral");
+    expect(callChannelName(deleted(), inCall(10, {}), { id: 11, name: "Jogando" })).toBeNull();
+    expect(callChannelName(state(), idle, memo)).toBeNull();
+  });
+
+  it("own-user bar keeps the last known name while the call is up", () => {
+    const memo = { id: 10, name: "Geral" };
+    expect(meLocation(deleted(), inCall(10, {}), memo)).toEqual({ text: "Em Geral", inCall: true });
+    expect(meLocation(deleted(), idle, memo)).toEqual({ text: copy.shell.outOfCall, inCall: false });
   });
 });

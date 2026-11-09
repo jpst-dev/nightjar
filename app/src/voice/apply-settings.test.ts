@@ -6,6 +6,7 @@ import {
   createMicTarget,
   gateModeOf,
   isMissingDevice,
+  lateFallback,
   rampGain,
   withInputFallback,
   type MicControls,
@@ -209,5 +210,17 @@ describe("rampGain", () => {
     rampGain(param, 12.5, 150);
     expect(param.cancelScheduledValues).toHaveBeenCalledWith(12.5);
     expect(param.setTargetAtTime).toHaveBeenCalledWith(1.5, 12.5, 0.01);
+  });
+});
+
+describe("lateFallback", () => {
+  it("drops the missing device from the current settings when they still name it", () => {
+    const current = { ...base, inputDeviceId: "gone", micGainPct: 140 };
+    expect(lateFallback(current, "gone")).toEqual({ ...current, inputDeviceId: null });
+  });
+
+  it("leaves a device picked meanwhile alone", () => {
+    expect(lateFallback({ ...base, inputDeviceId: "other" }, "gone")).toBeNull();
+    expect(lateFallback({ ...base, inputDeviceId: null }, "gone")).toBeNull();
   });
 });

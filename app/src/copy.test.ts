@@ -7,4 +7,9 @@ describe("copy", () => {
       "Não foi possível falar com o servidor. Confira se o Tailscale está ligado e conectado.",
     );
   });
+
+  it("has retry and logout on the update-required screen", () => {
+    expect(copy.update.retry).toBe("Tentar de novo");
+    expect(copy.update.logout).toBe("Sair");
+  });
 });

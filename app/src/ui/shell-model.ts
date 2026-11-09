@@ -63,11 +63,38 @@ export function sidebarChannels(s: ServerState, call: CallView): SidebarChannel[
   });
 }
 
-/** Own-user bar status line: "Em <canal>" while in (or entering) a call. */
-export function meLocation(s: ServerState | null, call: CallView): { text: string; inCall: boolean } {
+/** The call's channel as last seen in the server state. */
+export type ChannelMemo = { id: number; name: string };
+
+/**
+ * Updates the memo of the call's channel: follows the live channel, and is kept while
+ * the call is up after the channel was deleted (the room drops a moment later).
+ */
+export function rememberChannel(memo: ChannelMemo | null, s: ServerState | null, call: CallView): ChannelMemo | null {
   const id = inCallChannel(call);
-  const ch = id === null ? undefined : s?.channels.get(id);
-  return ch ? { text: copy.shell.inChannel(ch.name), inCall: true } : { text: copy.shell.outOfCall, inCall: false };
+  if (id === null) return null;
+  const ch = s?.channels.get(id);
+  if (!ch) return memo?.id === id ? memo : null;
+  return memo?.id === id && memo.name === ch.name ? memo : { id, name: ch.name };
+}
+
+/** Name of the call's channel: the live one, else the last known one (deleted mid-call). */
+export function callChannelName(s: ServerState | null, call: CallView, memo: ChannelMemo | null): string | null {
+  const id = inCallChannel(call);
+  if (id === null) return null;
+  return s?.channels.get(id)?.name ?? (memo?.id === id ? memo.name : null);
+}
+
+/** Own-user bar status line: "Em <canal>" while in (or entering) a call. */
+export function meLocation(
+  s: ServerState | null,
+  call: CallView,
+  memo: ChannelMemo | null = null,
+): { text: string; inCall: boolean } {
+  const name = callChannelName(s, call, memo);
+  return name !== null
+    ? { text: copy.shell.inChannel(name), inCall: true }
+    : { text: copy.shell.outOfCall, inCall: false };
 }
 
 /** Participant tiles: me first, then the others by name. */
