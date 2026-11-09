@@ -3,6 +3,10 @@ import type { ShareCodec } from "@api/ShareCodec";
 import { audioMissing, audioPublishOptions, displayMediaOptions, videoPublishOptions } from "./capture";
 import type { ShareLog } from "./log";
 import type { ContentHint, Fps } from "./options";
+import { nextStallAction, SAMPLE_MS, StallDetector } from "./watchdog";
+
+/** What the watchdog did; the UI turns it into a notice / error. */
+export type StallEvent = { kind: "switched"; from: ShareCodec; to: ShareCodec } | { kind: "stopped" };
 
 export type ShareState = { status: "idle" | "picking" | "live"; codec: ShareCodec | null; audio: boolean };
 export type ShareResult = "live" | "cancelled" | "audio-missing";
@@ -57,6 +61,11 @@ export class ShareSession<P> {
   /** Unpublishes of a stop still running; a new start waits for them (never two shares at once). */
   private stopping: Promise<void> | null = null;
   private readonly listeners = new Set<(s: ShareState) => void>();
+  private readonly stallListeners = new Set<(e: StallEvent) => void>();
+  private readonly detector = new StallDetector();
+  private watchdog: ReturnType<typeof setInterval> | null = null;
+  private stalls = 0;
+  private sampling = false;
 
   constructor(private readonly deps: ShareDeps<P>) {}
 
@@ -68,6 +77,13 @@ export class ShareSession<P> {
     this.listeners.add(fn);
     return () => {
       this.listeners.delete(fn);
+    };
+  }
+
+  onStall(fn: (e: StallEvent) => void): () => void {
+    this.stallListeners.add(fn);
+    return () => {
+      this.stallListeners.delete(fn);
     };
   }
 
@@ -160,6 +176,7 @@ export class ShareSession<P> {
     }
     this.set({ status: "live", codec: o.codec, audio: cap.audioPub !== null });
     log.add(`live codec=${o.codec}`);
+    this.startWatchdog(cap);
     return missing ? "audio-missing" : "live";
   }
 
@@ -169,6 +186,7 @@ export class ShareSession<P> {
     if (!cap && this.stateValue.status === "idle") return this.stopping ?? Promise.resolve();
     this.gen++;
     this.cur = null;
+    this.stopWatchdog();
     this.set(IDLE);
     if (!cap) {
       this.deps.log.add(`stop reason=${reason} (picker)`);
@@ -216,6 +234,66 @@ export class ShareSession<P> {
     this.deps.log.add(`republish codec=${cap.codec} -> ${codec}`);
     cap.codec = codec;
     this.set({ ...this.stateValue, codec });
+    // New sender and encoder: counters restart and the start-up grace applies again.
+    this.detector.reset();
+  }
+
+  private startWatchdog(cap: Capture<P>): void {
+    this.stopWatchdog();
+    this.stalls = 0;
+    this.detector.reset();
+    this.watchdog = setInterval(() => void this.sample(cap), SAMPLE_MS);
+  }
+
+  private stopWatchdog(): void {
+    if (this.watchdog !== null) clearInterval(this.watchdog);
+    this.watchdog = null;
+  }
+
+  private async sample(cap: Capture<P>): Promise<void> {
+    if (this.sampling || this.cur !== cap) return;
+    this.sampling = true;
+    try {
+      const sender = this.videoSender();
+      if (!sender) return;
+      let sourceFrames = 0;
+      let framesEncoded = 0;
+      (await sender.getStats()).forEach((r: Record<string, unknown>) => {
+        if (r.kind !== "video") return;
+        if (r.type === "media-source") sourceFrames = Number(r.frames ?? 0);
+        else if (r.type === "outbound-rtp") framesEncoded += Number(r.framesEncoded ?? 0);
+      });
+      const active = sender.getParameters().encodings.some((e) => e.active !== false);
+      if (this.cur !== cap) return;
+      if (this.detector.push({ t: Date.now(), sourceFrames, framesEncoded, active }) === "stall") {
+        await this.onStallDetected(cap);
+      }
+    } catch (e) {
+      this.deps.log.add(`watchdog sample failed: ${String(e)}`);
+    } finally {
+      this.sampling = false;
+    }
+  }
+
+  private async onStallDetected(cap: Capture<P>): Promise<void> {
+    const { log } = this.deps;
+    if (nextStallAction(this.stalls++) === "stop") {
+      log.add("watchdog stall: second stall, stopping");
+      void this.stop("stall");
+      this.emitStall({ kind: "stopped" });
+      return;
+    }
+    const from = cap.codec;
+    const to: ShareCodec = from === "av1" ? "h264" : "av1";
+    await this.republish(to);
+    if (this.cur !== cap) return;
+    this.detector.reset();
+    log.add(`watchdog stall codec=${from} -> ${to}`);
+    this.emitStall({ kind: "switched", from, to });
+  }
+
+  private emitStall(e: StallEvent): void {
+    for (const fn of [...this.stallListeners]) fn(e);
   }
 
   videoSender(): RTCRtpSender | null {

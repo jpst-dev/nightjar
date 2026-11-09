@@ -108,6 +108,10 @@ export const copy = {
       "O compartilhamento está sem som: a opção de áudio do seletor do Windows ficou desligada. Reinicie e ligue essa opção.",
     restart: "Reiniciar compartilhamento",
     startFailed: "Não foi possível começar o compartilhamento. Tente de novo.",
+    stallSwitched: (oldName: string, newName: string) =>
+      `O codificador ${oldName} travou. O compartilhamento continuou com ${newName}.`,
+    stallStopped:
+      "O compartilhamento parou porque o vídeo travou duas vezes. Tente de novo ou troque o codec em Configurações → Compartilhamento.",
   },
   settings: {
     title: "Configurações",

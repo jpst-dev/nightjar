@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShareCodec } from "@api/ShareCodec";
 import { ShareLog } from "./log";
 import { ShareSession, type ShareStart } from "./session";
@@ -46,6 +46,8 @@ function deferred<T>() {
 
 function setup() {
   let nextId = 1;
+  /** What the fake sender reports; tests move the counters. */
+  const probe = { source: 0, encoded: 0, active: true };
   const pickers: ReturnType<typeof deferred<MediaStream>>[] = [];
   const published: Pub[] = [];
   const unpublished: Pub[] = [];
@@ -60,7 +62,14 @@ function setup() {
         id: nextId++,
         track: track as unknown as FakeTrack,
         codec: opts.videoCodec,
-        sender: { id: nextId } as unknown as RTCRtpSender,
+        sender: {
+          getStats: async () =>
+            new Map<string, unknown>([
+              ["m", { type: "media-source", kind: "video", frames: probe.source }],
+              ["o", { type: "outbound-rtp", kind: "video", framesEncoded: probe.encoded }],
+            ]),
+          getParameters: () => ({ encodings: [{ active: probe.active }] }),
+        } as unknown as RTCRtpSender,
       };
       published.push(pub);
       return pub;
@@ -72,7 +81,7 @@ function setup() {
     log: new ShareLog(),
   };
   const session = new ShareSession<Pub>(deps);
-  return { session, deps, pickers, published, unpublished };
+  return { session, deps, pickers, published, unpublished, probe };
 }
 
 const opts = (o: Partial<ShareStart> = {}): ShareStart => ({
@@ -238,5 +247,68 @@ describe("ShareSession", () => {
     expect(deps.getDisplayMedia).toHaveBeenCalledTimes(2);
     pickers[1]!.resolve(fakeStream(false).stream);
     expect(await r2).toBe("live");
+  });
+});
+
+describe("ShareSession stall watchdog", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("stall_republishes_with_other_codec_then_stops", async () => {
+    vi.useFakeTimers();
+    const { session, deps, pickers, published, probe } = setup();
+    const events: unknown[] = [];
+    session.onStall((e) => events.push(e));
+    const c = fakeStream(false);
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await result).toBe("live");
+
+    // Source keeps moving, encoder flat: the first stall switches AV1 -> H.264.
+    const advance = async (ms: number) => {
+      for (let t = 0; t < ms; t += 2000) {
+        probe.source += 10;
+        await vi.advanceTimersByTimeAsync(2000);
+      }
+    };
+    await advance(22_000);
+    expect(published.map((p) => p.codec)).toEqual(["av1", "h264"]);
+    expect(session.state.codec).toBe("h264");
+    expect(events).toEqual([{ kind: "switched", from: "av1", to: "h264" }]);
+    expect(deps.log.lines().some((l) => l.includes("watchdog stall codec=av1 -> h264"))).toBe(true);
+
+    // The second stall stops the share.
+    await advance(22_000);
+    expect(session.state.status).toBe("idle");
+    expect(events[1]).toEqual({ kind: "stopped" });
+    expect(c.video.stops).toBe(1);
+    expect(deps.log.lines().some((l) => l.includes("stop reason=stall"))).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("no_timer_left_after_stop", async () => {
+    vi.useFakeTimers();
+    const { session, pickers } = setup();
+    const c = fakeStream(false);
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await vi.advanceTimersByTimeAsync(0);
+    await result;
+    expect(vi.getTimerCount()).toBe(1);
+    await session.stop("user");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("no_timer_left_when_window_closes", async () => {
+    vi.useFakeTimers();
+    const { session, pickers } = setup();
+    const c = fakeStream(false);
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await vi.advanceTimersByTimeAsync(0);
+    await result;
+    c.video.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

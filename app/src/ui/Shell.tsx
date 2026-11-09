@@ -106,6 +106,15 @@ export function Shell(props: ShellProps) {
       }),
     [call],
   );
+  useEffect(
+    () =>
+      call.shareSession.onStall((e) => {
+        const name = (c: string) => (c === "av1" ? copy.share.codecAv1 : copy.share.codecH264);
+        if (e.kind === "switched") setNotice(copy.share.stallSwitched(name(e.from), name(e.to)));
+        else setError(copy.share.stallStopped);
+      }),
+    [call],
+  );
   const [page, setPage] = useState<"stage" | "admin">("stage");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
