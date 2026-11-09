@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createInputSwapper, OPEN_TIMEOUT_MS, openWithTimeout, swapInput, type CaptureSettings } from "./input-swap";
+import {
+  createEndedRecovery,
+  createInputSwapper,
+  OPEN_TIMEOUT_MS,
+  openWithTimeout,
+  swapInput,
+  watchEnded,
+  type CaptureSettings,
+} from "./input-swap";
 
 const base: CaptureSettings = {
   inputDeviceId: "dev-a",
@@ -315,5 +323,99 @@ describe("openWithTimeout", () => {
   it("passes_an_open_failure_through", async () => {
     const p = openWithTimeout(Promise.reject(new Error("denied")), 10_000, vi.fn());
     await expect(p).rejects.toThrow("denied");
+  });
+});
+
+/** A capture track: an EventTarget with a readyState, like MediaStreamTrack. */
+function fakeTrack() {
+  const t = new EventTarget() as EventTarget & { readyState: "live" | "ended" };
+  t.readyState = "live";
+  return Object.assign(t, {
+    end() {
+      t.readyState = "ended";
+      t.dispatchEvent(new Event("ended"));
+    },
+  });
+}
+
+describe("watchEnded", () => {
+  it("calls_back_once_when_the_track_ends", () => {
+    const track = fakeTrack();
+    const onEnded = vi.fn();
+    watchEnded(track, onEnded);
+    track.end();
+    track.end();
+    expect(onEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it("does_nothing_after_unwatch_which_is_what_a_swap_or_stop_does", () => {
+    const track = fakeTrack();
+    const onEnded = vi.fn();
+    const unwatch = watchEnded(track, onEnded);
+    unwatch();
+    track.end();
+    expect(onEnded).not.toHaveBeenCalled();
+  });
+});
+
+describe("createEndedRecovery", () => {
+  function recoverySetup(opts: { failOpen?: boolean; stopped?: boolean } = {}) {
+    const log: string[] = [];
+    const seen: CaptureSettings[] = [];
+    let stopped = opts.stopped ?? false;
+    let dropped = false;
+    const swap = createInputSwapper<Fake>({
+      current: () => (dropped ? null : { name: "dead" }),
+      settings: () => base,
+      stopped: () => stopped,
+      open: async (s) => {
+        seen.push(s);
+        log.push("open");
+        await Promise.resolve();
+        if (opts.failOpen) throw new Error("no default mic");
+        return { name: "fresh" };
+      },
+      close: () => {},
+      attach: (c) => log.push(`attach:${c.name}`),
+    });
+    const onFallback = vi.fn();
+    const onError = vi.fn();
+    const recover = createEndedRecovery({
+      stopped: () => stopped,
+      settings: () => base,
+      dropCurrent: () => {
+        dropped = true;
+        log.push("drop");
+      },
+      swap,
+      onFallback,
+      onError,
+    });
+    return { log, seen, recover, onFallback, onError, stop: () => (stopped = true) };
+  }
+
+  it("ended_active_track_reopens_once_on_the_default_device_keeping_processing", async () => {
+    const t = recoverySetup();
+    await t.recover();
+    expect(t.log).toEqual(["drop", "open", "attach:fresh"]);
+    expect(t.seen).toEqual([{ ...base, inputDeviceId: null }]);
+    expect(t.onFallback).toHaveBeenCalledTimes(1);
+    expect(t.onFallback).toHaveBeenCalledWith({ ...base, inputDeviceId: null });
+    expect(t.onError).not.toHaveBeenCalled();
+  });
+
+  it("reopen_failure_reports_the_error_and_no_fallback", async () => {
+    const t = recoverySetup({ failOpen: true });
+    await t.recover();
+    expect(t.onError).toHaveBeenCalledTimes(1);
+    expect(t.onFallback).not.toHaveBeenCalled();
+  });
+
+  it("after_stop_nothing_happens", async () => {
+    const t = recoverySetup({ stopped: true });
+    await t.recover();
+    expect(t.log).toEqual([]);
+    expect(t.onFallback).not.toHaveBeenCalled();
+    expect(t.onError).not.toHaveBeenCalled();
   });
 });

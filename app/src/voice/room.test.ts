@@ -88,6 +88,7 @@ function fakeMic(): Mic {
     setGain: () => {},
     setGateMode: () => {},
     onMeter: () => () => {},
+    onInputLost: () => () => {},
     stop: () => {},
     debugInfo: () => ({ captureSettings: null, contextState: "running" }),
   };

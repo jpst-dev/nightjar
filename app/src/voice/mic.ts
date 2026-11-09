@@ -1,7 +1,14 @@
 import type { Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
 import { gateModeOf, rampGain } from "./apply-settings";
-import { createInputSwapper, OPEN_TIMEOUT_MS, openWithTimeout, type CaptureSettings } from "./input-swap";
+import {
+  createEndedRecovery,
+  createInputSwapper,
+  OPEN_TIMEOUT_MS,
+  openWithTimeout,
+  watchEnded,
+  type CaptureSettings,
+} from "./input-swap";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
 export type MeterValue = { levelDb: number; floorDb: number; thresholdDb: number; open: boolean };
@@ -13,12 +20,17 @@ export type Mic = {
   setGain(pct: number): void;
   setGateMode(m: GateMode): void;
   onMeter(fn: (m: MeterValue) => void): () => void;
+  /**
+   * The capture device went away mid-call: `fallback` is the capture now in use (system
+   * default), or null if reopening failed and there is no capture left.
+   */
+  onInputLost(fn: (fallback: CaptureSettings | null) => void): () => void;
   stop(): void;
   /** Dev diagnostics: the capture track's actual settings and the AudioContext state. */
   debugInfo(): { captureSettings: MediaTrackSettings | null; contextState: AudioContextState };
 };
 
-type Capture = { stream: MediaStream; source: MediaStreamAudioSourceNode };
+type Capture = { stream: MediaStream; source: MediaStreamAudioSourceNode; unwatch: () => void };
 
 function capture(s: CaptureSettings): Promise<MediaStream> {
   return navigator.mediaDevices.getUserMedia({
@@ -76,19 +88,26 @@ export async function startMic(s: Settings): Promise<Mic> {
 
     let stopped = false;
     let capSettings = captureOf(s);
-    const first: Capture = { stream, source };
-    let current: Capture | null = first;
+    let current: Capture | null = null;
+    const lostListeners = new Set<(fallback: CaptureSettings | null) => void>();
+    const watch = (st: MediaStream): (() => void) => {
+      const track = st.getAudioTracks()[0];
+      return track ? watchEnded(track, () => void recover()) : () => {};
+    };
+    const first: Capture = { stream, source, unwatch: watch(stream) };
+    current = first;
 
     const open = async (cs: CaptureSettings): Promise<Capture> => {
       const st = await openWithTimeout(capture(cs), OPEN_TIMEOUT_MS, stopStream);
       try {
-        return { stream: st, source: ctx.createMediaStreamSource(st) };
+        return { stream: st, source: ctx.createMediaStreamSource(st), unwatch: watch(st) };
       } catch (err) {
         stopStream(st);
         throw err;
       }
     };
     const close = (c: Capture): void => {
+      c.unwatch(); // stopped on purpose: not a lost device
       c.source.disconnect();
       stopStream(c.stream);
       if (current === c) current = null;
@@ -105,6 +124,21 @@ export async function startMic(s: Settings): Promise<Mic> {
       open,
       close,
       attach,
+    });
+
+    const recover = createEndedRecovery({
+      stopped: () => stopped,
+      settings: () => capSettings,
+      dropCurrent: () => {
+        if (current) close(current);
+      },
+      swap: (next) => swap(next),
+      onFallback: (next) => {
+        for (const fn of lostListeners) fn(next);
+      },
+      onError: () => {
+        for (const fn of lostListeners) fn(null);
+      },
     });
 
     return {
@@ -124,11 +158,18 @@ export async function startMic(s: Settings): Promise<Mic> {
           listeners.delete(fn);
         };
       },
+      onInputLost(fn) {
+        lostListeners.add(fn);
+        return () => {
+          lostListeners.delete(fn);
+        };
+      },
       stop() {
         if (stopped) return;
         stopped = true;
         swap.stop();
         listeners.clear();
+        lostListeners.clear();
         gate.port.onmessage = null;
         if (current) close(current);
         dest.stream.getTracks().forEach((t) => t.stop());

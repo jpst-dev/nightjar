@@ -140,3 +140,51 @@ export function createInputSwapper<C>(deps: SwapperDeps<C>): InputSwapper {
   };
   return Object.assign(swap, { stop: () => release() });
 }
+
+/** The part of a MediaStreamTrack the ended watcher needs. */
+export type EndedTrack = Pick<MediaStreamTrack, "addEventListener" | "removeEventListener">;
+
+/**
+ * Calls `onEnded` once when the track ends by itself (device unplugged). Call the returned
+ * function before stopping a track on purpose (swap, stop()), so that never counts.
+ */
+export function watchEnded(track: EndedTrack, onEnded: () => void): () => void {
+  const fn = () => {
+    track.removeEventListener("ended", fn);
+    onEnded();
+  };
+  track.addEventListener("ended", fn);
+  return () => track.removeEventListener("ended", fn);
+}
+
+export type EndedRecoveryDeps = {
+  stopped(): boolean;
+  /** Capture settings of the attached (dead) capture. */
+  settings(): CaptureSettings;
+  /** Closes the dead capture so the swap reopens even with unchanged settings. */
+  dropCurrent(): void;
+  /** The serialized swap. */
+  swap(next: CaptureSettings): Promise<void>;
+  /** Reopened on the system default: the caller saves it and tells the user. */
+  onFallback(next: CaptureSettings): void;
+  onError(err: unknown): void;
+};
+
+/**
+ * What to do when the active capture ends by itself: reopen on the system default (same
+ * EC/NS/AGC) through the serialized swap, then report. The Mic's published track is untouched.
+ */
+export function createEndedRecovery(deps: EndedRecoveryDeps): () => Promise<void> {
+  return async () => {
+    if (deps.stopped()) return;
+    const next: CaptureSettings = { ...deps.settings(), inputDeviceId: null };
+    deps.dropCurrent();
+    try {
+      await deps.swap(next);
+    } catch (err) {
+      if (!deps.stopped()) deps.onError(err);
+      return;
+    }
+    if (!deps.stopped()) deps.onFallback(next);
+  };
+}

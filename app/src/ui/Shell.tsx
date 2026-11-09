@@ -54,6 +54,17 @@ export function Shell(props: ShellProps) {
       withInputFallback(settings.get(), startMic, (fb) => {
         settings.save(fb);
         setNotice(copy.voiceSettings.deviceGone);
+      }).then((m) => {
+        // The device going away mid-call: same fallback and notice as at start.
+        m.onInputLost((lost) => {
+          if (lost) {
+            settings.save({ ...settings.get(), inputDeviceId: null });
+            setNotice(copy.voiceSettings.deviceGone);
+          } else {
+            setError(copy.stage.micLost);
+          }
+        });
+        return m;
       });
     const c = new Call({ api, startMic: start, storage });
     return { api, call: c, settings };
