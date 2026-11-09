@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Popout Spike</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; margin: 0; background: #1b1d22; color: #e6e6e6; }
+      header { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: #25282f; }
+      header span { width: 100%; font-weight: 600; margin-top: 4px; }
+      button { font: inherit; padding: 6px 10px; border: 0; border-radius: 6px; background: #3b4250; color: inherit; cursor: pointer; }
+      button:hover { background: #4b5466; }
+      main { display: grid; grid-template-columns: 1fr 460px; gap: 8px; padding: 8px; height: calc(100vh - 140px); }
+      video { width: 100%; height: 100%; background: #000; object-fit: contain; }
+      pre { margin: 0; overflow: auto; height: 100%; font-size: 12px; background: #111; padding: 6px; white-space: pre-wrap; }
+    </style>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <span>1. Fonte</span>
+      <button id="src-screen">Capturar tela (seletor)</button>
+      <button id="src-canvas">Canvas animado</button>
+      <span>2. Destacar</span>
+      <button id="fullscreen">Tela cheia (elemento)</button>
+      <button id="pip-video">PiP de vídeo</button>
+      <button id="pip-doc">Document PiP</button>
+      <button id="popup-default">Popup (WebView2 padrão)</button>
+      <button id="popup-tauri">Popup (janela Tauri)</button>
+      <span>3. Testes</span>
+      <button id="test-minimize">Minimizar principal 6 s</button>
+      <button id="test-hide">Esconder principal 6 s</button>
+      <button id="fps5">Medir fps 5 s</button>
+      <button id="mark">Marcar no log</button>
+    </header>
+    <main>
+      <video id="main-video" autoplay muted playsinline></video>
+      <pre id="log"></pre>
+    </main>
+  </body>
+</html>
