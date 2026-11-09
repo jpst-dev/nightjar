@@ -5,7 +5,6 @@ import {
   Track,
   type DisconnectReason,
   type LocalTrack,
-  type LocalTrackPublication,
   type RemoteParticipant,
   type RemoteTrack,
   type RemoteVideoTrack,
@@ -92,7 +91,11 @@ export class Call {
   private room: Room | null = null;
   /** The room a join is still connecting/publishing (not yet `room`). */
   private pendingRoom: Room | null = null;
-  private micPub: LocalTrackPublication | null = null;
+  /**
+   * The published mic LocalTrack (not its publication: a full LiveKit reconnect republishes
+   * the same track under a new publication and clears the old one's track).
+   */
+  private micTrack: LocalTrack | null = null;
   private micPromise: Promise<Mic> | null = null;
   private micValue: Mic | null = null;
   private channelId: number | null = null;
@@ -214,8 +217,8 @@ export class Call {
         dtx: true,
       });
       if (!this.seq.isCurrent(ticket)) return; // superseded: the newer op tore the room down
-      this.micPub = pub;
-      if (this.micMuted) await pub.mute();
+      this.micTrack = pub.track ?? null;
+      if (this.micMuted) await this.micTrack?.mute();
       if (!this.seq.isCurrent(ticket)) return;
       this.status = "connected";
       void room.startAudio().catch(() => {});
@@ -225,7 +228,7 @@ export class Call {
         if (this.pendingRoom === room) this.pendingRoom = null;
         if (this.room === room) {
           this.room = null;
-          this.micPub = null;
+          this.micTrack = null;
         }
         await room.disconnect(false).catch(() => {});
       }
@@ -280,16 +283,16 @@ export class Call {
 
   setMicMuted(b: boolean): void {
     this.micMuted = b;
-    const pub = this.micPub;
-    if (pub) {
+    const track = this.micTrack;
+    if (track) {
       const request = ++this.muteRequest;
-      void (b ? pub.mute() : pub.unmute())
+      void (b ? track.mute() : track.unmute())
         .catch((e: unknown) => {
           console.warn(`call: ${b ? "mute" : "unmute"} failed`, e);
           // A newer request (or another room) decides the state; this one is moot.
-          if (request !== this.muteRequest || this.micPub !== pub) return;
+          if (request !== this.muteRequest || this.micTrack !== track) return;
           // Never show a state others don't get (e.g. an open mic they cannot hear).
-          this.micMuted = pub.isMuted;
+          this.micMuted = track.isMuted;
           for (const fn of [...this.muteFailedListeners]) fn(this.micMuted);
         })
         .finally(() => this.emit());
@@ -386,10 +389,10 @@ export class Call {
   /** Disconnects the current room and a still-connecting one; detaches both synchronously. */
   private async teardownRoom(): Promise<void> {
     const room = this.room;
-    const pub = this.micPub;
+    const micTrack = this.micTrack;
     const pending = this.pendingRoom;
     this.room = null;
-    this.micPub = null;
+    this.micTrack = null;
     this.pendingRoom = null;
     // The share goes before the room does (also cancels a picker still open).
     const shareGone = this.shareSession.stop("room-teardown");
@@ -401,7 +404,7 @@ export class Call {
     }
     await shareGone;
     try {
-      if (pub?.track) await room.localParticipant.unpublishTrack(pub.track, false);
+      if (micTrack) await room.localParticipant.unpublishTrack(micTrack, false);
     } catch {
       // disconnect below unpublishes anyway
     }
@@ -598,7 +601,7 @@ export class Call {
         }
         this.lastDrop = dropReason(reason);
         this.room = null;
-        this.micPub = null;
+        this.micTrack = null;
         this.seq.cancel();
         this.channelId = null;
         this.status = "idle";
@@ -632,7 +635,7 @@ export class Call {
       if (localId !== null) {
         participants.set(localId, {
           speaking: local.isSpeaking,
-          micMuted: this.micPub?.isMuted ?? this.micMuted,
+          micMuted: this.micTrack?.isMuted ?? this.micMuted,
           sharing: this.shareSession.state.status === "live",
           shareAudio: false,
         });

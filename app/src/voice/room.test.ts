@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A minimal stand-in for livekit-client: rooms whose connect() stays pending until the
-// test resolves it, and publications whose mute()/unmute() can be made to fail.
+// test resolves it, and mic tracks whose mute()/unmute() can be made to fail. As in LiveKit,
+// a publication mutes through its track, and a full reconnect clears that track.
 const fake = vi.hoisted(() => {
   type Deferred = { resolve(): void; reject(e: unknown): void };
   const rooms: FakeRoom[] = [];
 
-  class FakePub {
+  class FakeLocalTrack {
     isMuted = false;
-    track = {};
     fail = false;
     async mute() {
       if (this.fail) throw new Error("mute failed");
@@ -17,6 +17,20 @@ const fake = vi.hoisted(() => {
     async unmute() {
       if (this.fail) throw new Error("unmute failed");
       this.isMuted = false;
+    }
+  }
+
+  class FakePub {
+    trackSid = "TR_mic";
+    constructor(public track: FakeLocalTrack | undefined = new FakeLocalTrack()) {}
+    get isMuted() {
+      return this.track?.isMuted ?? false;
+    }
+    async mute() {
+      return this.track?.mute();
+    }
+    async unmute() {
+      return this.track?.unmute();
     }
   }
 
@@ -81,7 +95,7 @@ const fake = vi.hoisted(() => {
     async startAudio() {}
   }
 
-  return { rooms, FakeRoom };
+  return { rooms, FakeRoom, FakePub };
 });
 
 vi.mock("livekit-client", () => ({
@@ -255,7 +269,7 @@ describe("Call", () => {
     await tick();
     fake.rooms[0]!.pending!.resolve();
     await join;
-    fake.rooms[0]!.pub.fail = true;
+    fake.rooms[0]!.pub.track!.fail = true;
     call.setMicMuted(true);
     call.setMicMuted(false);
     await tick();
@@ -272,14 +286,14 @@ describe("Call", () => {
     await tick();
     fake.rooms[0]!.pending!.resolve();
     await join;
-    fake.rooms[0]!.pub.fail = true;
+    fake.rooms[0]!.pub.track!.fail = true;
     call.setMicMuted(true);
     await tick();
     expect(failed).toHaveBeenCalledTimes(1);
     expect(failed).toHaveBeenCalledWith(false); // the mic is still open
     expect(call.current.participants.get(1)?.micMuted).toBe(false);
     // The reverted state is what the next publish uses.
-    fake.rooms[0]!.pub.fail = false;
+    fake.rooms[0]!.pub.track!.fail = false;
     const rejoin = call.join(2);
     await tick();
     fake.rooms[1]!.pending!.resolve();
@@ -296,15 +310,41 @@ describe("Call", () => {
     await tick();
     fake.rooms[0]!.pending!.resolve();
     await join;
-    const pub = fake.rooms[0]!.pub;
+    const track = fake.rooms[0]!.pub.track!;
     let rejectMute!: (e: unknown) => void;
-    pub.mute = () => new Promise<void>((_r, rej) => (rejectMute = rej));
+    track.mute = () => new Promise<void>((_r, rej) => (rejectMute = rej));
     call.setMicMuted(true);
     call.setMicMuted(false); // succeeds
     await tick();
     rejectMute(new Error("late"));
     await tick();
     expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("mute_acts_on_the_mic_track_republished_by_a_full_reconnect", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    // republishAllTracks: the old publication loses its track, the same LocalTrack gets a
+    // new publication.
+    const track = room.pub.track!;
+    room.pub.track = undefined;
+    room.pub = new fake.FakePub(track);
+    call.setMicMuted(true);
+    await tick();
+    expect(track.isMuted).toBe(true);
+    expect(call.current.participants.get(1)?.micMuted).toBe(true);
+    call.setMicMuted(false);
+    await tick();
+    expect(track.isMuted).toBe(false);
+  });
+
+  it("leave_unpublishes_the_mic_track", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    const track = room.pub.track!;
+    room.pub.track = undefined; // a full reconnect republished it
+    await call.leave();
+    expect(room.unpublished).toEqual([track]);
   });
 
   it("shares_are_subscribed_only_while_watched_and_visible", async () => {
