@@ -48,7 +48,11 @@ group on Windows. Success = voice calls and screen share that work well.
 - Rules for the plan-3 client (ignore events for unknown channel ids;
   `channel_updated` is not an upsert): `docs/plans/2026-11-08-plan-2-minimal-backend.md`,
   "Not in this plan".
-- Local dev stack: `backend/README.md`, "Local stack". E2E admin password in
+- Local dev stack: `backend/README.md`, "Local stack". Two databases: definitive
+  (`backend/config.local.toml`, `data/main`, default of `deploy/start-local.ps1`) and test
+  (`backend/config.e2e.local.toml`, `data/e2e`). `backend/scripts/e2e.ps1` and every agent
+  check (visual checks, logins) run only against the test stack; agents never log into
+  real accounts. Only one backend runs at a time (reconcile). E2E admin password in
   `backend/e2e-password.local.txt` (git-ignored); tokens via `backend/scripts/e2e.ps1`.
 - Servers run via the local start script (`deploy/start-local.ps1`, stop with
   `deploy/stop-local.ps1`), outside any Claude session; agents don't stop/restart
