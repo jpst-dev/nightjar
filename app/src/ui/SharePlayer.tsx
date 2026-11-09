@@ -15,18 +15,25 @@ export type SharePlayerProps = {
   onVolume(pct: number): void;
   onFocus(): void;
   onUnwatch(): void;
-  /** Main window only: send the share to Document PiP. Absent when the API is missing. */
+  /** This share is in picture-in-picture: the card shows "Destacado" over the video. */
+  detached: boolean;
+  /** This player's video entered picture-in-picture ("Destacar"). Absent: no button. */
   onDetach?(): void;
-  /** Main window only: open the diagnostics panel for this share. */
+  /** This player's picture-in-picture closed (the user, "Trazer de volta", or unmounted). */
+  onPipLeave(): void;
+  /** Open the diagnostics panel for this share. */
   onStats?(): void;
-  /** Rendered inside the PiP window: only the name, sound and "Voltar para o app". */
-  onBack?(): void;
 };
+
+function exitPip() {
+  if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {});
+}
 
 /**
  * A watched share. The video is attached with `track.attach` (adaptive stream sees the element)
  * and letterboxed with `object-fit: contain`, so it follows frame-size changes by itself.
- * Fullscreen is the player element, so the controls stay in it.
+ * Fullscreen is the player element, so the controls stay in it. "Destacar" sends this same
+ * `<video>` to video picture-in-picture, so the element must stay mounted while detached.
  */
 export function SharePlayer(p: SharePlayerProps) {
   const box = useRef<HTMLDivElement>(null);
@@ -39,6 +46,8 @@ export function SharePlayer(p: SharePlayerProps) {
   useEffect(() => setPct(p.initialVolume), [p.initialVolume]);
   const compact = p.compact && !full;
   const { track } = p;
+  const pipLeave = useRef(p.onPipLeave);
+  pipLeave.current = p.onPipLeave;
 
   useEffect(() => {
     const el = video.current;
@@ -68,6 +77,24 @@ export function SharePlayer(p: SharePlayerProps) {
       fr.style.removeProperty("--ar");
     };
   }, [track]);
+  // Picture-in-picture closed. Not reported when another video replaced this one (Chromium's
+  // implicit replace): that one is the detached share now. Unmounted while in it: close it.
+  useEffect(() => {
+    const el = video.current;
+    if (!el) return;
+    const onLeave = () => {
+      const cur = document.pictureInPictureElement;
+      if (cur === null || cur === el) pipLeave.current();
+    };
+    el.addEventListener("leavepictureinpicture", onLeave);
+    return () => {
+      el.removeEventListener("leavepictureinpicture", onLeave);
+      if (document.pictureInPictureElement === el) {
+        exitPip();
+        pipLeave.current();
+      }
+    };
+  }, []);
   useEffect(() => {
     const onChange = () => setFull(document.fullscreenElement === box.current);
     document.addEventListener("fullscreenchange", onChange);
@@ -78,11 +105,21 @@ export function SharePlayer(p: SharePlayerProps) {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void box.current?.requestFullscreen().catch(() => {});
   };
+  // Called from the click: picture-in-picture needs the user activation.
+  const detach = () => {
+    const el = video.current;
+    const onDetach = p.onDetach;
+    if (!el || !onDetach) return;
+    el.requestPictureInPicture().then(
+      () => onDetach(),
+      (e: unknown) => console.warn("picture-in-picture failed", e),
+    );
+  };
 
   return (
     <div
       ref={box}
-      className={`player${p.onBack ? " pip" : ""}${compact ? " compact" : ""}${full ? " full" : ""}`}
+      className={`player${p.detached ? " detached" : ""}${compact ? " compact" : ""}${full ? " full" : ""}`}
     >
       <div ref={frame} className="player-frame">
         <video
@@ -92,54 +129,58 @@ export function SharePlayer(p: SharePlayerProps) {
           playsInline
           muted
         />
-        {compact && (
-          <button
-            type="button"
-            className="player-hit"
-            aria-label={copy.share.focusOf(p.name)}
-            onClick={p.onFocus}
-          />
-        )}
-        <span className="player-name">
-          <span className="live-mark">
-            <Icon name="screen" size={13} />
-            {copy.share.live}
-          </span>
-          {p.name}
-        </span>
-        <div
-          className="pcontrols"
-          role="group"
-          aria-label={copy.share.playerOf(p.name)}
-        >
-          {p.audio && !compact && (
-            <label className="pill vol" htmlFor={sliderId}>
-              <span>{copy.share.sound}</span>
-              <input
-                id={sliderId}
-                type="range"
-                min={0}
-                max={200}
-                step={1}
-                value={pct}
-                aria-valuetext={copy.volume.pct(pct)}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setPct(v);
-                  p.onVolume(v);
-                }}
-              />
-              <output htmlFor={sliderId}>{copy.volume.pct(pct)}</output>
-            </label>
-          )}
-          {p.onBack ? (
-            <button type="button" className="pill" onClick={p.onBack}>
-              {copy.share.backToApp}
+        {p.detached ? (
+          <div className="player-detached">
+            <span className="nm">{p.name}</span>
+            <span className="detached-note">{copy.share.detached}</span>
+            <button type="button" className="pill" onClick={exitPip}>
+              {copy.share.bringBack}
             </button>
-          ) : (
-            <>
+          </div>
+        ) : (
+          <>
+            {compact && (
+              <button
+                type="button"
+                className="player-hit"
+                aria-label={copy.share.focusOf(p.name)}
+                onClick={p.onFocus}
+              />
+            )}
+            <span className="player-name">
+              <span className="live-mark">
+                <Icon name="screen" size={13} />
+                {copy.share.live}
+              </span>
+              {p.name}
+            </span>
+            <div
+              className="pcontrols"
+              role="group"
+              aria-label={copy.share.playerOf(p.name)}
+            >
+              {p.audio && !compact && (
+                <label className="pill vol" htmlFor={sliderId}>
+                  <span>{copy.share.sound}</span>
+                  <input
+                    id={sliderId}
+                    type="range"
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={pct}
+                    aria-valuetext={copy.volume.pct(pct)}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setPct(v);
+                      p.onVolume(v);
+                    }}
+                  />
+                  <output htmlFor={sliderId}>{copy.volume.pct(pct)}</output>
+                </label>
+              )}
               {p.onDetach && (
-                <button type="button" className="pill" onClick={p.onDetach}>
+                <button type="button" className="pill" onClick={detach}>
                   {copy.share.detach}
                 </button>
               )}
@@ -154,9 +195,9 @@ export function SharePlayer(p: SharePlayerProps) {
               <button type="button" className="pill" onClick={p.onUnwatch}>
                 {copy.share.unwatch}
               </button>
-            </>
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

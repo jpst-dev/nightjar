@@ -46,7 +46,7 @@ export type StageProps = {
   onWatch(userId: number): void;
   onUnwatch(userId: number): void;
   onFocusShare(userId: number): void;
-  /** The share shown in Document PiP (null = none). */
+  /** The share in video picture-in-picture (null = none). */
   detachedId: number | null;
   onDetach(userId: number | null): void;
   /** Opens the diagnostics panel: a watched share (user id) or my own (null). */

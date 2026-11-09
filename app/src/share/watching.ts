@@ -6,7 +6,7 @@ export type Watch = {
   /** In the order of the clicks. */
   watched: number[];
   focused: number | null;
-  /** The share shown in Document PiP; it stays subscribed while the window is hidden. */
+  /** The share in video picture-in-picture; it stays subscribed while the window is hidden. */
   detached: number | null;
 };
 

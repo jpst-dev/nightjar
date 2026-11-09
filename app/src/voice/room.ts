@@ -338,7 +338,7 @@ export class Call {
     this.setWatch(focusWatch(this.watchState, userId));
   }
 
-  /** The share shown in Document PiP (null = none); it stays subscribed while hidden. */
+  /** The share in video picture-in-picture (null = none); it stays subscribed while hidden. */
   detach(userId: number | null): void {
     this.setWatch(detachWatch(this.watchState, userId));
   }

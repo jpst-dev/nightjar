@@ -199,8 +199,38 @@ export function shareCards(s: ServerState, call: CallView, meId: number): ShareC
 /** How long a detached share may be gone (a republish, a reconnect) before its PiP closes. */
 export const PIP_GRACE_MS = 5000;
 
+export type ShareSlot = {
+  card: ShareCard;
+  /** The large area: the focused watched share (or the first watched). */
+  main: boolean;
+  /** Shown after the watched shares in the rail (not watched, or my own). */
+  later: boolean;
+};
+
+export type ShareLayout = {
+  /** "cards-only": nothing watched; "solo": the main share alone; "split": main + rail. */
+  mode: "cards-only" | "solo" | "split";
+  /** In DOM order: by name, then id. */
+  slots: ShareSlot[];
+};
+
 /**
- * The Document PiP of the detached share: "show" it live, keep it through a "grace" period
+ * The share grid as one flat list whose order never follows focus or watching (CSS places main
+ * and orders the rail), so React never moves or remounts a player when the focus changes: a
+ * detached share's `<video>` is in video picture-in-picture and must stay the same element.
+ */
+export function shareLayout(cards: ShareCard[]): ShareLayout {
+  const watched = cards.filter((c) => c.watched);
+  const main = watched.find((c) => c.focused) ?? watched[0] ?? null;
+  const mode = main === null ? "cards-only" : cards.length === 1 ? "solo" : "split";
+  const slots = [...cards]
+    .sort((a, b) => byName(a, b) || a.id - b.id)
+    .map((card) => ({ card, main: card === main, later: !card.watched }));
+  return { mode, slots };
+}
+
+/**
+ * The picture-in-picture of the detached share: "show" it live, keep it through a "grace" period
  * while the share is gone (a republish is unpublish then publish; a reconnect empties the
  * call for a moment), or "close" it once nothing is detached (unwatched, left the call, leave).
  */

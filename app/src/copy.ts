@@ -105,7 +105,6 @@ export const copy = {
     detach: "Destacar",
     detached: "Destacado",
     bringBack: "Trazer de volta",
-    backToApp: "Voltar para o app",
     fullscreen: "Tela cheia",
     exitFullscreen: "Sair da tela cheia",
     focusOf: (name: string) => `Ver a tela de ${name} em destaque`,

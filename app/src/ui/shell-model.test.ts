@@ -18,6 +18,7 @@ import {
   meLocation,
   rememberChannel,
   shareCards,
+  shareLayout,
   sidebarChannels,
   stageStatus,
   statusMarks,
@@ -497,5 +498,66 @@ describe("pipPhase", () => {
     // Unwatched, left the call (pruned) or my leave: the detached id is cleared.
     expect(pipPhase(null, card())).toBe("close");
     expect(pipPhase(null, undefined)).toBe("close");
+  });
+});
+
+describe("shareLayout", () => {
+  const card = (id: number, name: string, o: Partial<ShareCard> = {}): ShareCard => ({
+    id,
+    name,
+    watched: false,
+    focused: false,
+    isMe: false,
+    sharing: true,
+    audio: false,
+    ...o,
+  });
+  const ids = (l: ReturnType<typeof shareLayout>) => l.slots.map((s) => s.card.id);
+  const mainId = (l: ReturnType<typeof shareLayout>) => l.slots.find((s) => s.main)?.card.id ?? null;
+
+  it("is_empty_without_cards", () => {
+    expect(shareLayout([])).toEqual({ mode: "cards-only", slots: [] });
+  });
+
+  it("shows_cards_only_when_nothing_is_watched", () => {
+    const l = shareLayout([card(1, "bia"), card(2, "ana", { isMe: true })]);
+    expect(l.mode).toBe("cards-only");
+    expect(mainId(l)).toBeNull();
+    expect(l.slots.every((s) => s.later)).toBe(true);
+  });
+
+  it("puts_the_focused_share_in_main", () => {
+    const l = shareLayout([card(3, "caio", { watched: true, focused: true }), card(1, "ana", { watched: true })]);
+    expect(l.mode).toBe("split");
+    expect(mainId(l)).toBe(3);
+  });
+
+  it("is_solo_with_only_the_main_card", () => {
+    expect(shareLayout([card(1, "ana", { watched: true, focused: true })]).mode).toBe("solo");
+  });
+
+  it("keeps_the_dom_order_by_name_whatever_the_focus", () => {
+    // A detached player's <video> must never move in the DOM (React would move or remount it).
+    const a = shareLayout([card(2, "bia", { watched: true, focused: true }), card(1, "ana", { watched: true })]);
+    const b = shareLayout([card(1, "ana", { watched: true, focused: true }), card(2, "bia", { watched: true })]);
+    expect(ids(a)).toEqual([1, 2]);
+    expect(ids(b)).toEqual([1, 2]);
+    expect(mainId(a)).toBe(2);
+    expect(mainId(b)).toBe(1);
+  });
+
+  it("orders_same_names_by_id", () => {
+    expect(ids(shareLayout([card(5, "ana"), card(4, "ana")]))).toEqual([4, 5]);
+  });
+
+  it("shows_unwatched_cards_after_the_watched_in_the_rail", () => {
+    const l = shareLayout([
+      card(3, "caio", { watched: true, focused: true }),
+      card(2, "bia", { watched: true }),
+      card(1, "ana"),
+      card(4, "duda", { isMe: true }),
+    ]);
+    const later = Object.fromEntries(l.slots.map((s) => [s.card.id, s.later]));
+    expect(later).toEqual({ 1: true, 2: false, 3: false, 4: true });
   });
 });
