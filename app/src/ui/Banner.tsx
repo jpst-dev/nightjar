@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 const base: CSSProperties = {
   display: "flex",
@@ -30,7 +30,16 @@ const tones = {
 } satisfies Record<string, { color: string; style: CSSProperties }>;
 
 /** Message with an icon plus text, never color alone. Danger is an alert, info a status. */
-export function Banner({ text, tone = "danger" }: { text: string; tone?: "danger" | "info" }) {
+export function Banner({
+  text,
+  tone = "danger",
+  action,
+}: {
+  text: string;
+  tone?: "danger" | "info";
+  /** A button after the text (e.g. "Reiniciar compartilhamento"). */
+  action?: ReactNode;
+}) {
   const t = tones[tone];
   return (
     <div role={tone === "danger" ? "alert" : "status"} style={t.style}>
@@ -38,6 +47,7 @@ export function Banner({ text, tone = "danger" }: { text: string; tone?: "danger
         {tone === "danger" ? "!" : "i"}
       </span>
       <span>{text}</span>
+      {action && <span className="banner-action">{action}</span>}
     </div>
   );
 }

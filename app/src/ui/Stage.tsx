@@ -4,7 +4,7 @@ import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
 import { Icon } from "./icons";
-import { statusMarks, type Tile, type Tone } from "./shell-model";
+import { statusMarks, type DockShareButton, type Tile, type Tone } from "./shell-model";
 import { DeafenButton, MicButton } from "./Sidebar";
 import { VolumePopover } from "./VolumePopover";
 
@@ -23,6 +23,13 @@ export type StageProps = {
   onToggleMute(): void;
   onToggleDeafen(): void;
   onLeave(): void;
+  shareButtons: DockShareButton[];
+  /** False until the server's share settings arrive. */
+  canShare: boolean;
+  onShareAction(action: DockShareButton["action"]): void;
+  /** Asked for audio but the picker gave none: the share runs video-only. */
+  shareAudioMissing: boolean;
+  onRestartShare(): void;
 };
 
 export function Stage(p: StageProps) {
@@ -64,6 +71,19 @@ export function Stage(p: StageProps) {
         {p.notice && (
           <div className="stage-banner">
             <Banner tone="info" text={p.notice} />
+          </div>
+        )}
+        {p.shareAudioMissing && (
+          <div className="stage-banner">
+            <Banner
+              tone="info"
+              text={copy.share.audioMissing}
+              action={
+                <button type="button" className="btn" onClick={p.onRestartShare}>
+                  {copy.share.restart}
+                </button>
+              }
+            />
           </div>
         )}
         {!p.inCall ? (
@@ -109,6 +129,18 @@ export function Stage(p: StageProps) {
             className="btn"
             label={copy.stage.dock.audio}
           />
+          {p.shareButtons.map((b) => (
+            <button
+              key={b.action}
+              type="button"
+              className={`btn${b.live ? " live" : ""}`}
+              disabled={b.disabled || (b.action === "start" && !p.canShare)}
+              onClick={() => p.onShareAction(b.action)}
+            >
+              <Icon name="screen" />
+              {b.label}
+            </button>
+          ))}
           <button type="button" className="btn leave" onClick={p.onLeave}>
             <Icon name="leave" />
             {copy.stage.dock.leave}
@@ -150,6 +182,12 @@ function TileCard({
       <Avatar id={tile.id} name={tile.name} size="lg" speaking={tile.speaking} />
       <span className="nm">{tile.name}</span>
       <span className="st">{status}</span>
+      {tile.sharing && (
+        <span className="st sharing">
+          <Icon name="screen" size={13} />
+          {copy.shell.sharing}
+        </span>
+      )}
     </>
   );
   // Your own tile has no volume (you don't hear yourself).

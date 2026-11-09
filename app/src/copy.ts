@@ -62,7 +62,14 @@ export const copy = {
       connecting: "Entrando na chamada...",
       reconnecting: "Reconectando à chamada...",
     },
-    dock: { mic: "Microfone", audio: "Áudio", leave: "Sair da chamada" },
+    dock: {
+      mic: "Microfone",
+      audio: "Áudio",
+      leave: "Sair da chamada",
+      share: "Compartilhar",
+      swapShare: "Trocar o que estou compartilhando",
+      stopShare: "Parar de compartilhar",
+    },
     joinFailed: "Não foi possível entrar na chamada. Tente de novo.",
     muteFailed: "Não foi possível mudar o microfone. Tente de novo.",
     micLost: "O microfone parou de funcionar e não foi possível usar o padrão do sistema. Saia da chamada e entre de novo.",
@@ -96,6 +103,10 @@ export const copy = {
     cancel: "Cancelar",
     codecExplain: "AV1 tem imagem melhor com menos banda. Use H.264 se o compartilhamento travar ou pesar no seu PC.",
     waitingServer: "Aguardando o servidor para carregar as opções de compartilhamento...",
+    audioMissing:
+      "O compartilhamento está sem som: a opção de áudio do seletor do Windows ficou desligada. Reinicie e ligue essa opção.",
+    restart: "Reiniciar compartilhamento",
+    startFailed: "Não foi possível começar o compartilhamento. Tente de novo.",
   },
   settings: {
     title: "Configurações",

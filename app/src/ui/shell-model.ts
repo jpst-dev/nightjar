@@ -2,6 +2,7 @@
 import { copy } from "../copy";
 import { messageFor, type AppError } from "../lib/errors";
 import type { ConnectionStatus } from "../lib/ws";
+import type { ShareState } from "../share/session";
 import { voiceChannels, type ServerState } from "../state/reducer";
 import type { CallStatus, CallView } from "../voice/room";
 
@@ -15,7 +16,15 @@ export type SidebarPerson = {
   deafened: boolean;
 };
 export type SidebarChannel = { id: number; name: string; here: boolean; people: SidebarPerson[] };
-export type Tile = { id: number; name: string; isMe: boolean; speaking: boolean; micMuted: boolean; deafened: boolean };
+export type Tile = {
+  id: number;
+  name: string;
+  isMe: boolean;
+  speaking: boolean;
+  micMuted: boolean;
+  deafened: boolean;
+  sharing: boolean;
+};
 export type Tone = "ok" | "muted" | "danger";
 
 /**
@@ -136,9 +145,36 @@ export function stageTiles(s: ServerState, call: CallView, meId: number, deafene
     const name = displayName(s, id);
     if (name === null) continue;
     const isMe = id === meId;
-    tiles.push({ id, name, isMe, speaking: isSpeaking(p), micMuted: p.micMuted, deafened: isMe && deafened });
+    tiles.push({
+      id,
+      name,
+      isMe,
+      speaking: isSpeaking(p),
+      micMuted: p.micMuted,
+      deafened: isMe && deafened,
+      sharing: p.sharing,
+    });
   }
   return tiles.sort((a, b) => Number(b.isMe) - Number(a.isMe) || byName(a, b));
+}
+
+export type DockShareButton = {
+  action: "start" | "swap" | "stop";
+  label: string;
+  /** Sharing is live: the `--live` pill (always with the screen icon). */
+  live: boolean;
+  disabled: boolean;
+};
+
+/** "Compartilhar" when idle (disabled while the picker is open); "Trocar…" and "Parar…" while live. */
+export function dockShareButtons(share: ShareState): DockShareButton[] {
+  if (share.status === "live") {
+    return [
+      { action: "swap", label: copy.stage.dock.swapShare, live: true, disabled: false },
+      { action: "stop", label: copy.stage.dock.stopShare, live: true, disabled: false },
+    ];
+  }
+  return [{ action: "start", label: copy.stage.dock.share, live: false, disabled: share.status === "picking" }];
 }
 
 /** Stage header status: a lost server connection first, then call progress, then the server status. */

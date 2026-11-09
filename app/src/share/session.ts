@@ -1,0 +1,213 @@
+import type { TrackPublishOptions } from "livekit-client";
+import type { ShareCodec } from "@api/ShareCodec";
+import { audioMissing, audioPublishOptions, displayMediaOptions, videoPublishOptions } from "./capture";
+import type { ShareLog } from "./log";
+import type { ContentHint, Fps } from "./options";
+
+export type ShareState = { status: "idle" | "picking" | "live"; codec: ShareCodec | null; audio: boolean };
+export type ShareResult = "live" | "cancelled" | "audio-missing";
+export type ShareEncoding = { maxFramerate: number; maxBitrate: number };
+export type ShareStart = {
+  fps: Fps;
+  contentHint: ContentHint;
+  includeAudio: boolean;
+  codec: ShareCodec;
+  encoding: ShareEncoding;
+  maxHeight: number;
+};
+
+export type ShareDeps<P> = {
+  getDisplayMedia(o: DisplayMediaStreamOptions): Promise<MediaStream>;
+  /** Publishes into the current room; throws when there is none. */
+  publish(track: MediaStreamTrack, opts: TrackPublishOptions): Promise<P>;
+  /** Unpublishes without stopping the capture track (the session stops it). */
+  unpublish(pub: P): Promise<void>;
+  /** The primary video sender of a publication (watchdog stats). */
+  senderOf(pub: P): RTCRtpSender | null;
+  log: ShareLog;
+};
+
+/** One running capture and what is published of it. */
+type Capture<P> = {
+  stream: MediaStream;
+  video: MediaStreamTrack;
+  audio: MediaStreamTrack | null;
+  encoding: ShareEncoding;
+  codec: ShareCodec;
+  videoPub: P | null;
+  audioPub: P | null;
+  onEnded(): void;
+};
+
+const IDLE: ShareState = { status: "idle", codec: null, audio: false };
+
+function isCancel(e: unknown): boolean {
+  return e instanceof DOMException && e.name === "NotAllowedError";
+}
+
+/**
+ * The local screen share: at most one at a time. Every start/stop bumps `gen`, so an
+ * operation that resumes after a newer one (picker or publish still pending) undoes
+ * itself instead of publishing.
+ */
+export class ShareSession<P> {
+  private gen = 0;
+  private cur: Capture<P> | null = null;
+  private stateValue: ShareState = IDLE;
+  private readonly listeners = new Set<(s: ShareState) => void>();
+
+  constructor(private readonly deps: ShareDeps<P>) {}
+
+  get state(): ShareState {
+    return this.stateValue;
+  }
+
+  onChange(fn: (s: ShareState) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  /** Opens the picker and publishes; a running share is stopped first (one per person). */
+  async start(o: ShareStart): Promise<ShareResult> {
+    if (this.stateValue.status !== "idle" || this.cur) await this.stop("restart");
+    const gen = ++this.gen;
+    this.set({ status: "picking", codec: null, audio: false });
+    const { log } = this.deps;
+    log.add(`start fps=${o.fps} hint=${o.contentHint} audio=${o.includeAudio} codec=${o.codec}`);
+
+    let stream: MediaStream;
+    try {
+      stream = await this.deps.getDisplayMedia(
+        displayMediaOptions({ fps: o.fps, maxHeight: o.maxHeight, includeAudio: o.includeAudio }),
+      );
+    } catch (e) {
+      if (gen === this.gen) this.set(IDLE);
+      if (isCancel(e)) {
+        log.add("picker cancelled");
+        return "cancelled";
+      }
+      log.add(`picker failed: ${String(e)}`);
+      throw e;
+    }
+    if (gen !== this.gen) {
+      for (const t of stream.getTracks()) t.stop();
+      log.add("picker result arrived after stop: tracks stopped");
+      return "cancelled";
+    }
+
+    const video = stream.getVideoTracks()[0];
+    if (!video) {
+      for (const t of stream.getTracks()) t.stop();
+      this.set(IDLE);
+      throw new Error("display capture has no video track");
+    }
+    const missing = audioMissing(o.includeAudio, stream);
+    const audio = o.includeAudio ? (stream.getAudioTracks()[0] ?? null) : null;
+    // Never publish audio that was not asked for.
+    for (const t of stream.getAudioTracks()) if (t !== audio) t.stop();
+    video.contentHint = o.contentHint;
+
+    const cap: Capture<P> = {
+      stream,
+      video,
+      audio,
+      encoding: o.encoding,
+      codec: o.codec,
+      videoPub: null,
+      audioPub: null,
+      // Window closed or Windows' "stop sharing" bar: once, and only for this capture.
+      onEnded: () => {
+        if (this.cur === cap) void this.stop("ended");
+      },
+    };
+    this.cur = cap;
+    video.addEventListener("ended", cap.onEnded);
+    log.add(`capture ${video.label || "video"}${audio ? " + audio" : ""}${missing ? " (audio missing)" : ""}`);
+
+    try {
+      const vp = await this.deps.publish(video, videoPublishOptions({ codec: o.codec, encoding: o.encoding }));
+      if (this.cur !== cap) {
+        await this.deps.unpublish(vp).catch(() => {});
+        return "cancelled";
+      }
+      cap.videoPub = vp;
+      if (audio) {
+        const ap = await this.deps.publish(audio, audioPublishOptions());
+        if (this.cur !== cap) {
+          await this.deps.unpublish(ap).catch(() => {});
+          return "cancelled";
+        }
+        cap.audioPub = ap;
+      }
+    } catch (e) {
+      log.add(`publish failed: ${String(e)}`);
+      if (this.cur === cap) await this.stop("publish-failed");
+      throw e;
+    }
+    this.set({ status: "live", codec: o.codec, audio: cap.audioPub !== null });
+    log.add(`live codec=${o.codec}`);
+    return missing ? "audio-missing" : "live";
+  }
+
+  /** Ends the share (or cancels a pending start): capture tracks stopped, both tracks unpublished. */
+  async stop(reason: string): Promise<void> {
+    const cap = this.cur;
+    if (!cap && this.stateValue.status === "idle") return;
+    this.gen++;
+    this.cur = null;
+    this.set(IDLE);
+    if (!cap) {
+      this.deps.log.add(`stop reason=${reason} (picker)`);
+      return;
+    }
+    cap.video.removeEventListener("ended", cap.onEnded);
+    // Tracks first: the capture indicator goes away even if an unpublish hangs.
+    for (const t of cap.stream.getTracks()) t.stop();
+    this.deps.log.add(`stop reason=${reason}`);
+    for (const pub of [cap.videoPub, cap.audioPub]) {
+      if (pub !== null) await this.deps.unpublish(pub).catch(() => {});
+    }
+  }
+
+  /** Publishes the same capture again with another codec (the watchdog's fallback). */
+  async republish(codec: ShareCodec): Promise<void> {
+    const cap = this.cur;
+    if (!cap || !cap.videoPub || this.stateValue.status !== "live") return;
+    const old = cap.videoPub;
+    cap.videoPub = null;
+    await this.deps.unpublish(old).catch(() => {});
+    if (this.cur !== cap) return;
+    try {
+      const vp = await this.deps.publish(cap.video, videoPublishOptions({ codec, encoding: cap.encoding }));
+      if (this.cur !== cap) {
+        await this.deps.unpublish(vp).catch(() => {});
+        return;
+      }
+      cap.videoPub = vp;
+    } catch (e) {
+      this.deps.log.add(`republish failed: ${String(e)}`);
+      if (this.cur === cap) await this.stop("republish-failed");
+      throw e;
+    }
+    this.deps.log.add(`republish codec=${cap.codec} -> ${codec}`);
+    cap.codec = codec;
+    this.set({ ...this.stateValue, codec });
+  }
+
+  videoSender(): RTCRtpSender | null {
+    const pub = this.cur?.videoPub;
+    return pub ? this.deps.senderOf(pub) : null;
+  }
+
+  /** The local capture track itself (self-preview: drawn only, never encoded again). */
+  previewTrack(): MediaStreamTrack | null {
+    return this.cur?.video ?? null;
+  }
+
+  private set(s: ShareState): void {
+    this.stateValue = s;
+    for (const fn of [...this.listeners]) fn(s);
+  }
+}

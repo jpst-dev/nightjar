@@ -4,6 +4,14 @@ import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
 import { getVolume } from "../settings/volumes";
+import {
+  effectiveCodec,
+  encodingFor,
+  loadSharePrefs,
+  resolveSharePrefs,
+  saveSharePrefs,
+  type SharePrefs,
+} from "../share/options";
 import { voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
@@ -12,8 +20,10 @@ import { startMic } from "../voice/mic";
 import { Call } from "../voice/room";
 import { AdminPage } from "./AdminPage";
 import { SettingsDialog } from "./SettingsDialog";
+import { ShareDialog } from "./ShareDialog";
 import {
   callChannelName,
+  dockShareButtons,
   joinAction,
   joinErrorText,
   meLocation,
@@ -22,6 +32,7 @@ import {
   stageStatus,
   stageTiles,
   type ChannelMemo,
+  type DockShareButton,
 } from "./shell-model";
 import { Sidebar } from "./Sidebar";
 import { Stage } from "./Stage";
@@ -98,6 +109,11 @@ export function Shell(props: ShellProps) {
   const [page, setPage] = useState<"stage" | "admin">("stage");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  // The share dialog belongs to the call it was opened in (a switch or leave closes it).
+  const [shareDialogFor, setShareDialogFor] = useState<number | null>(null);
+  const closeShareDialog = useCallback(() => setShareDialogFor(null), []);
+  const [shareAudioMissing, setShareAudioMissing] = useState(false);
+  const settingsValue = useSyncExternalStore(settings.subscribe, settings.get);
 
   const me = state?.me ?? {
     id: session.userId,
@@ -106,6 +122,9 @@ export function Shell(props: ShellProps) {
     disabled: false,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
+  const shareSettings = state?.share ?? null;
+  const shareDialogOpen = shareDialogFor !== null && shareDialogFor === view.channelId && view.status !== "idle";
+  if (shareDialogFor !== null && !shareDialogOpen) setShareDialogFor(null);
   // Kept while the call is up if its channel is deleted mid-call (idempotent per render).
   const channelMemo = useRef<ChannelMemo | null>(null);
   channelMemo.current = rememberChannel(channelMemo.current, state, view);
@@ -122,6 +141,41 @@ export function Shell(props: ShellProps) {
     setError(null);
     setNotice(null);
     call.join(channelId).catch((e: unknown) => setError(joinErrorText(e)));
+  };
+
+  const openShareDialog = () => {
+    if (shareSettings && view.channelId !== null) setShareDialogFor(view.channelId);
+  };
+
+  const startShare = (prefs: SharePrefs) => {
+    setShareDialogFor(null);
+    if (!shareSettings) return;
+    saveSharePrefs(storage, me.id, prefs);
+    setShareAudioMissing(false);
+    call
+      .startShare({
+        ...prefs,
+        codec: effectiveCodec(settings.get().shareCodec, shareSettings),
+        encoding: encodingFor(shareSettings, prefs.fps),
+        maxHeight: shareSettings.max_height,
+      })
+      .then((r) => setShareAudioMissing(r === "audio-missing"))
+      .catch((e: unknown) => {
+        console.warn("share: start failed", e);
+        setError(copy.share.startFailed);
+      });
+  };
+
+  // "Trocar" and "Reiniciar": the current share stops, then the dialog opens again.
+  const restartShare = () => {
+    void call.stopShare();
+    openShareDialog();
+  };
+
+  const onShareAction = (action: DockShareButton["action"]) => {
+    if (action === "start") openShareDialog();
+    else if (action === "swap") restartShare();
+    else void call.stopShare();
   };
 
   const leave = () => {
@@ -165,6 +219,21 @@ export function Shell(props: ShellProps) {
           onToggleMute={() => applyAudio(toggleMute(audio))}
           onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
           onLeave={leave}
+          shareButtons={dockShareButtons(view.share)}
+          canShare={shareSettings !== null && view.status !== "connecting"}
+          onShareAction={onShareAction}
+          shareAudioMissing={shareAudioMissing && view.share.status === "live"}
+          onRestartShare={restartShare}
+        />
+      )}
+      {shareDialogOpen && shareSettings && (
+        <ShareDialog
+          share={shareSettings}
+          prefs={resolveSharePrefs(shareSettings, loadSharePrefs(storage, me.id))}
+          codec={effectiveCodec(settingsValue.shareCodec, shareSettings)}
+          onCodec={(c) => settings.save({ ...settings.get(), shareCodec: c })}
+          onStart={startShare}
+          onClose={closeShareDialog}
         />
       )}
       {settingsOpen && (

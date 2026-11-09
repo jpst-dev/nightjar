@@ -71,7 +71,7 @@ vi.mock("livekit-client", () => ({
   ConnectionState: { Connected: "connected" },
   Room: fake.FakeRoom,
   RoomEvent: new Proxy({}, { get: (_t, k) => String(k) }),
-  Track: { Source: { Microphone: "microphone" }, Kind: { Audio: "audio" } },
+  Track: { Source: { Microphone: "microphone", ScreenShare: "screen_share" }, Kind: { Audio: "audio" } },
 }));
 
 import { Call, type CallView } from "./room";
@@ -94,12 +94,13 @@ function fakeMic(): Mic {
   };
 }
 
-function setup() {
+function setup(getDisplayMedia?: () => Promise<MediaStream>) {
   const api = { post: vi.fn(async () => ({ url: "wss://lk", token: "t" })) };
   const call = new Call({
     api: api as never,
     startMic: async () => fakeMic(),
     storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    getDisplayMedia,
   });
   const views: CallView[] = [];
   call.onChange((v) => views.push(v));
@@ -215,5 +216,51 @@ describe("Call", () => {
     rejectMute(new Error("late"));
     await tick();
     expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("leave_stops_the_share_before_the_room_goes", async () => {
+    const video = {
+      kind: "video",
+      label: "",
+      contentHint: "",
+      stopped: false,
+      stop() {
+        this.stopped = true;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const stream = { getVideoTracks: () => [video], getAudioTracks: () => [], getTracks: () => [video] };
+    const { call } = setup(async () => stream as unknown as MediaStream);
+    const join = call.join(1);
+    await tick();
+    const room = fake.rooms[0]!;
+    room.pending!.resolve();
+    await join;
+    const order: string[] = [];
+    room.localParticipant.unpublishTrack = async () => {
+      order.push("unpublish");
+    };
+    const disconnect = room.disconnect.bind(room);
+    room.disconnect = async () => {
+      order.push("disconnect");
+      await disconnect();
+    };
+    const result = await call.startShare({
+      fps: 30,
+      contentHint: "detail",
+      includeAudio: false,
+      codec: "av1",
+      encoding: { maxFramerate: 30, maxBitrate: 3_000_000 },
+      maxHeight: 1080,
+    });
+    expect(result).toBe("live");
+    expect(call.current.share.status).toBe("live");
+    expect(call.current.participants.get(1)?.sharing).toBe(true);
+    await call.leave();
+    expect(video.stopped).toBe(true);
+    // The share (video), then the mic, then the room.
+    expect(order).toEqual(["unpublish", "unpublish", "disconnect"]);
+    expect(call.current.share.status).toBe("idle");
   });
 });

@@ -464,6 +464,22 @@ button.ptile:hover {
   background: var(--danger);
   filter: brightness(1.08);
 }
+/* My share is live: the --live pill, always with the screen icon. */
+.dock .btn.live {
+  background: color-mix(in srgb, var(--live) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--live) 55%, var(--panel));
+}
+.dock .btn.live:hover {
+  background: color-mix(in srgb, var(--live) 22%, var(--panel));
+}
+.dock .btn.live .icon,
+.ptile .st.sharing .icon {
+  color: var(--live);
+}
+.banner-action {
+  margin-left: auto;
+  align-self: center;
+}
 
 /* ---------- dialog / pages ---------- */
 .scrim {

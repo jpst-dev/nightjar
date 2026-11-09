@@ -3,11 +3,13 @@ import type { Channel, User } from "@api/index";
 import { copy } from "../copy";
 import tokensCss from "../theme/tokens.css?raw";
 import type { PresenceInfo, ServerState } from "../state/reducer";
+import type { ShareState } from "../share/session";
 import type { CallView } from "../voice/room";
 import {
   AVATAR_COLORS,
   avatarColor,
   callChannelName,
+  dockShareButtons,
   initials,
   joinAction,
   joinErrorText,
@@ -56,16 +58,20 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
   };
 }
 
-const idle: CallView = { channelId: null, status: "idle", participants: new Map() };
+const idleShare: ShareState = { status: "idle", codec: null, audio: false };
+const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare };
 function inCall(
   channelId: number,
-  participants: Record<number, { speaking: boolean; micMuted: boolean }>,
+  participants: Record<number, { speaking: boolean; micMuted: boolean; sharing?: boolean }>,
   status: CallView["status"] = "connected",
 ): CallView {
   return {
     channelId,
     status,
-    participants: new Map(Object.entries(participants).map(([u, p]) => [Number(u), p] as const)),
+    participants: new Map(
+      Object.entries(participants).map(([u, p]) => [Number(u), { sharing: false, ...p }] as const),
+    ),
+    share: idleShare,
   };
 }
 
@@ -186,9 +192,20 @@ describe("stageTiles", () => {
       1: { speaking: false, micMuted: false },
     });
     expect(stageTiles(state(), call, 1)).toEqual([
-      { id: 1, name: "ana", isMe: true, speaking: false, micMuted: false, deafened: false },
-      { id: 2, name: "bia", isMe: false, speaking: true, micMuted: false, deafened: false },
-      { id: 3, name: "caio", isMe: false, speaking: false, micMuted: true, deafened: false },
+      { id: 1, name: "ana", isMe: true, speaking: false, micMuted: false, deafened: false, sharing: false },
+      { id: 2, name: "bia", isMe: false, speaking: true, micMuted: false, deafened: false, sharing: false },
+      { id: 3, name: "caio", isMe: false, speaking: false, micMuted: true, deafened: false, sharing: false },
+    ]);
+  });
+
+  it("carries who is sharing", () => {
+    const call = inCall(10, {
+      1: { speaking: false, micMuted: false, sharing: true },
+      2: { speaking: false, micMuted: false },
+    });
+    expect(stageTiles(state(), call, 1).map((t) => [t.name, t.sharing])).toEqual([
+      ["ana", true],
+      ["bia", false],
     ]);
   });
 
@@ -376,5 +393,21 @@ describe("statusMarks", () => {
       icons: ["headOff"],
       text: copy.shell.audioOff,
     });
+  });
+});
+
+describe("dock share buttons", () => {
+  it("dock_share_button_reflects_state", () => {
+    expect(dockShareButtons({ status: "idle", codec: null, audio: false })).toEqual([
+      { action: "start", label: copy.stage.dock.share, live: false, disabled: false },
+    ]);
+    // The picker is open: no second dialog, no stop yet (closing the picker cancels).
+    expect(dockShareButtons({ status: "picking", codec: null, audio: false })).toEqual([
+      { action: "start", label: copy.stage.dock.share, live: false, disabled: true },
+    ]);
+    expect(dockShareButtons({ status: "live", codec: "av1", audio: true })).toEqual([
+      { action: "swap", label: copy.stage.dock.swapShare, live: true, disabled: false },
+      { action: "stop", label: copy.stage.dock.stopShare, live: true, disabled: false },
+    ]);
   });
 });

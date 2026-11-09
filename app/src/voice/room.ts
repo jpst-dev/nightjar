@@ -11,17 +11,26 @@ import type { VoiceToken } from "@api/VoiceToken";
 import type { Api } from "../lib/api";
 import type { StorageLike } from "../settings/settings";
 import { getVolume, setVolume as saveVolume } from "../settings/volumes";
+import { ShareLog } from "../share/log";
+import { ShareSession, type ShareResult, type ShareStart, type ShareState } from "../share/session";
 import { effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic } from "./call-state";
 import type { Mic } from "./mic";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
 
+export type CallParticipant = { speaking: boolean; micMuted: boolean; sharing: boolean };
+
 /** `participants` holds the remote participants plus the local user, all keyed by user id. */
 export type CallView = {
   channelId: number | null;
   status: CallStatus;
-  participants: Map<number, { speaking: boolean; micMuted: boolean }>;
+  participants: Map<number, CallParticipant>;
+  /** My own screen share. */
+  share: ShareState;
 };
+
+/** A share publication and the room it went into (it is unpublished from that room). */
+type SharePub = { room: Room; pub: LocalTrackPublication };
 
 export type CallDeps = {
   api: Api;
@@ -29,6 +38,8 @@ export type CallDeps = {
   storage: StorageLike;
   /** Applies on the next join. Default true. */
   webAudioMix?: boolean;
+  /** Default: `navigator.mediaDevices.getDisplayMedia`. */
+  getDisplayMedia?: (o: DisplayMediaStreamOptions) => Promise<MediaStream>;
 };
 
 /** LiveKit identity is the user id as a decimal string; anything else is ignored. */
@@ -53,12 +64,32 @@ export class Call {
   private micMuted = false;
   private deafened = false;
   private outputDeviceId: string | null = null;
-  private view: CallView = { channelId: null, status: "idle", participants: new Map() };
   private audioHost: HTMLElement | null = null;
   webAudioMix: boolean;
+  /** Diagnostics of this session's shares. */
+  readonly shareLog = new ShareLog();
+  /** My screen share; it only publishes into the current, connected room. */
+  readonly shareSession: ShareSession<SharePub>;
+  private view: CallView;
 
   constructor(private readonly deps: CallDeps) {
     this.webAudioMix = deps.webAudioMix ?? true;
+    this.shareSession = new ShareSession<SharePub>({
+      getDisplayMedia: deps.getDisplayMedia ?? ((o) => navigator.mediaDevices.getDisplayMedia(o)),
+      publish: async (track, opts) => {
+        const room = this.room;
+        if (!room || this.status === "connecting") throw new Error("not in a call");
+        return { room, pub: await room.localParticipant.publishTrack(track, opts) };
+      },
+      // Never stops the capture: the session does (and a republish reuses it).
+      unpublish: async ({ room, pub }) => {
+        if (pub.track) await room.localParticipant.unpublishTrack(pub.track, false);
+      },
+      senderOf: ({ pub }) => pub.track?.sender ?? null,
+      log: this.shareLog,
+    });
+    this.view = { channelId: null, status: "idle", participants: new Map(), share: this.shareSession.state };
+    this.shareSession.onChange(() => this.emit());
   }
 
   /** The running Mic (started on the first join; stopped by `leave` or a call drop), or null. */
@@ -179,6 +210,16 @@ export class Call {
     }
   }
 
+  /** Starts a screen share in the current call (a running one is stopped first). */
+  startShare(o: ShareStart): Promise<ShareResult> {
+    if (!this.room || this.status === "connecting") return Promise.reject(new Error("not in a call"));
+    return this.shareSession.start(o);
+  }
+
+  stopShare(): Promise<void> {
+    return this.shareSession.stop("user");
+  }
+
   /** Called with the real mute state when a mute/unmute of the published mic failed. */
   onMicMuteFailed(fn: (muted: boolean) => void): () => void {
     this.muteFailedListeners.add(fn);
@@ -267,12 +308,15 @@ export class Call {
     this.room = null;
     this.micPub = null;
     this.pendingRoom = null;
+    // The share goes before the room does (also cancels a picker still open).
+    const shareGone = this.shareSession.stop("room-teardown");
     // Its join then sees a stale ticket (or the rejected connect) and stops on its own.
     const pendingGone = pending && pending !== room ? pending.disconnect(false).catch(() => {}) : null;
     if (!room) {
-      await pendingGone;
+      await Promise.all([shareGone, pendingGone]);
       return;
     }
+    await shareGone;
     try {
       if (pub?.track) await room.localParticipant.unpublishTrack(pub.track, false);
     } catch {
@@ -362,19 +406,25 @@ export class Call {
         this.seq.cancel();
         this.channelId = null;
         this.status = "idle";
+        // Capture tracks stopped; the unpublish into the dead room is a no-op.
+        void this.shareSession.stop("disconnected");
         this.emit();
       });
   }
 
   private buildView(): CallView {
-    const participants = new Map<number, { speaking: boolean; micMuted: boolean }>();
+    const participants = new Map<number, CallParticipant>();
     const room = this.room;
     if (room && this.status !== "connecting") {
       for (const p of room.remoteParticipants.values()) {
         const id = userIdOf(p.identity);
         if (id === null) continue;
         const pub = p.getTrackPublication(Track.Source.Microphone);
-        participants.set(id, { speaking: p.isSpeaking, micMuted: pub?.isMuted ?? false });
+        participants.set(id, {
+          speaking: p.isSpeaking,
+          micMuted: pub?.isMuted ?? false,
+          sharing: p.getTrackPublication(Track.Source.ScreenShare) !== undefined,
+        });
       }
       const local = room.localParticipant;
       const localId = userIdOf(local.identity);
@@ -382,10 +432,11 @@ export class Call {
         participants.set(localId, {
           speaking: local.isSpeaking,
           micMuted: this.micPub?.isMuted ?? this.micMuted,
+          sharing: this.shareSession.state.status === "live",
         });
       }
     }
-    return { channelId: this.channelId, status: this.status, participants };
+    return { channelId: this.channelId, status: this.status, participants, share: this.shareSession.state };
   }
 
   private emit(): void {
