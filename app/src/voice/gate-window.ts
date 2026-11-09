@@ -5,6 +5,7 @@ import type { NoiseGate } from "./gate";
 import { rmsDb } from "./gate";
 
 const WINDOW_MS = 10;
+const RISE_SAMPLES = 48; // gain rises over 1 ms at 48 kHz
 const LOOKAHEAD_WINDOWS = 3; // output is delayed 30 ms relative to the analysis
 
 export class GateWindow {
@@ -42,8 +43,8 @@ export class GateWindow {
 
   /**
    * The audio is delayed by 3 windows, so a decision reaches the audio that built it up.
-   * Gain falls with a linear ramp over the window following the decision; a rise snaps
-   * to the target, so the first 30 ms of a word (already past the gate's persistence)
+   * Gain falls with a linear ramp over the window following the decision; a rise ramps
+   * over RISE_SAMPLES, so the first 30 ms of a word (already past the gate's persistence)
    * are not attenuated.
    */
   process(input: Float32Array, output: Float32Array): void {
@@ -60,12 +61,8 @@ export class GateWindow {
         this.fill = 0;
         this.level = rmsDb(this.buf);
         this.target = this.gate.step(this.level, WINDOW_MS);
-        if (this.target > this.gain) {
-          this.gain = this.target;
-          this.delta = 0;
-        } else {
-          this.delta = (this.target - this.gain) / this.size;
-        }
+        const span = this.target > this.gain ? RISE_SAMPLES : this.size;
+        this.delta = (this.target - this.gain) / span;
       }
     }
   }

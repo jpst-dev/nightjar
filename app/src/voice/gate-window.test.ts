@@ -43,6 +43,11 @@ describe("GateWindow", () => {
     let maxDrop = 0;
     for (let i = 1; i < out.length; i++) maxDrop = Math.max(maxDrop, out[i - 1] - out[i]);
     expect(maxDrop).toBeGreaterThan(0);
+    // the rise at the start reaches unity within 48 samples, in steps of at most 1/48
+    let maxRise = 0;
+    for (let i = 1; i < out.length; i++) maxRise = Math.max(maxRise, out[i] - out[i - 1]);
+    expect(maxRise).toBeLessThanOrEqual(amp / 48 + 1e-6);
+    expect(out[1440 + 48]).toBeCloseTo(amp, 5);
     expect(maxDrop).toBeLessThanOrEqual(amp / 480 + 1e-6);
     expect(out[out.length - 1]).toBe(0);
   });
@@ -51,21 +56,32 @@ describe("GateWindow", () => {
     const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
     const out = run(w, loud, 480 * 10);
     for (let i = 0; i < 1440; i++) expect(out[i]).toBe(0);
-    for (let i = 1440; i < out.length; i++) expect(out[i]).toBeCloseTo(Math.fround(loud(i - 1440)), 5);
+    for (let i = 1440 + 48; i < out.length; i++) expect(out[i]).toBeCloseTo(Math.fround(loud(i - 1440)), 5);
   });
 
   it("does not cut the onset of a burst after silence", () => {
     const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
     const start = 4800;
     const out = run(w, (i) => (i < start ? 0 : 0.5), start + 480 * 10);
-    for (let i = start + 1440; i < start + 1440 + 200; i++) expect(out[i]).toBeCloseTo(0.5, 5);
     for (let i = 0; i < start + 1440; i++) expect(out[i]).toBe(0);
+    for (let i = start + 1440 + 48; i < out.length; i++) expect(out[i]).toBeGreaterThanOrEqual(0.99 * 0.5);
+  });
+
+  it("handles a burst starting off a window boundary", () => {
+    const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
+    const start = 4800 + 200;
+    const out = run(w, (i) => (i < start ? 0 : 0.5), start + 480 * 10);
+    for (let i = start + 1440 + 1; i < out.length; i++) {
+      expect(Math.abs(out[i] - out[i - 1])).toBeLessThanOrEqual(0.5 / 48 + 1e-6);
+    }
+    // 3rd full window after the start ends at 4800 + 480 * 4; its decision is applied from there
+    for (let i = 4800 + 480 * 4 + 48; i < out.length; i++) expect(out[i]).toBeCloseTo(0.5, 5);
   });
 
   it("passes loud input at unity gain after open", () => {
     const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
     const out = run(w, () => 0.5, 480 * 10);
-    for (let i = 480 * 3; i < out.length; i++) expect(out[i]).toBeCloseTo(0.5, 5);
+    for (let i = 480 * 3 + 48; i < out.length; i++) expect(out[i]).toBeCloseTo(0.5, 5);
   });
 
   it("stays silent after close", () => {

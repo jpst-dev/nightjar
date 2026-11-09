@@ -122,6 +122,27 @@ describe("NoiseGate", () => {
     expect(gate.thresholdDb).toBe(-55);
   });
 
+  it("release_needs_3_windows_to_reopen", () => {
+    const gate = new NoiseGate({ kind: "manual", thresholdDb: -40 });
+    run(gate, -39, 30);
+    const gains = run(gate, -50, 260); // 250 ms hold, then release begins
+    expect(gains[24]).toBe(1);
+    const mid = gains[25];
+    expect(mid).toBeLessThan(1);
+    const a = gate.step(-39, WINDOW_MS);
+    const b = gate.step(-39, WINDOW_MS);
+    expect(a).toBeLessThan(mid);
+    expect(b).toBeLessThan(a);
+    expect(gate.step(-39, WINDOW_MS)).toBe(1);
+  });
+
+  it("set_mode_resets_persistence", () => {
+    const gate = new NoiseGate({ kind: "manual", thresholdDb: -40 });
+    expect(run(gate, -39, 20)).toEqual([0, 0]);
+    gate.setMode({ kind: "manual", thresholdDb: -40 });
+    expect(gate.step(-39, WINDOW_MS)).toBe(0);
+  });
+
   it("rms_db_values", () => {
     expect(rmsDb(new Float32Array(128))).toBe(-100);
     expect(rmsDb(new Float32Array(0))).toBe(-100);

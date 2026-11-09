@@ -52,6 +52,7 @@ export class NoiseGate {
 
   setMode(mode: GateMode): void {
     this.mode = mode;
+    this.aboveCount = 0;
   }
 
   get floorDb(): number {
