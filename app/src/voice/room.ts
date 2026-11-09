@@ -405,6 +405,28 @@ export class Call {
     return undefined;
   }
 
+  /**
+   * Stats for the diagnostics panel: my share's sender (userId = null), or the receivers of a
+   * watched share (video and share audio) merged into one report. Null when nothing to read.
+   */
+  async shareStats(userId: number | null): Promise<RTCStatsReport | null> {
+    const parts: Promise<RTCStatsReport>[] = [];
+    if (userId === null) {
+      const sender = this.shareSession.videoSender();
+      if (sender) parts.push(sender.getStats());
+    } else {
+      const p = this.findRemote(userId);
+      for (const src of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+        const r = (p?.getTrackPublication(src)?.track as RemoteTrack | undefined)?.receiver;
+        if (r) parts.push(r.getStats());
+      }
+    }
+    if (parts.length === 0) return null;
+    const merged = new Map<string, unknown>();
+    for (const rep of await Promise.all(parts)) rep.forEach((v, k) => merged.set(k, v));
+    return merged as unknown as RTCStatsReport;
+  }
+
   private applyVolume(room: Room, p: RemoteParticipant): void {
     const id = userIdOf(p.identity);
     if (id === null) return;

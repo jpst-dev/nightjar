@@ -17,6 +17,8 @@ export type SharePlayerProps = {
   onUnwatch(): void;
   /** Main window only: send the share to Document PiP. Absent when the API is missing. */
   onDetach?(): void;
+  /** Main window only: open the diagnostics panel for this share. */
+  onStats?(): void;
   /** Rendered inside the PiP window: only the name, sound and "Voltar para o app". */
   onBack?(): void;
 };
@@ -139,6 +141,11 @@ export function SharePlayer(p: SharePlayerProps) {
               {p.onDetach && (
                 <button type="button" className="pill" onClick={p.onDetach}>
                   {copy.share.detach}
+                </button>
+              )}
+              {p.onStats && (
+                <button type="button" className="pill" onClick={p.onStats}>
+                  {copy.share.stats}
                 </button>
               )}
               <button type="button" className="pill" onClick={toggleFullscreen}>

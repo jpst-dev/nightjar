@@ -47,6 +47,8 @@ export type StageProps = {
   /** The share shown in Document PiP (null = none). */
   detachedId: number | null;
   onDetach(userId: number | null): void;
+  /** Opens the diagnostics panel: a watched share (user id) or my own (null). */
+  onStats(userId: number | null): void;
 };
 
 export function Stage(p: StageProps) {
@@ -130,6 +132,7 @@ export function Stage(p: StageProps) {
               onFocus={p.onFocusShare}
               detachedId={p.detachedId}
               onDetach={p.onDetach}
+              onStats={p.onStats}
             />
             <ul className={`tiles${p.shareCards.some((c) => c.watched) ? " strip" : ""}`}>
               {p.tiles.map((t) => (
@@ -184,6 +187,11 @@ export function Stage(p: StageProps) {
               {b.label}
             </button>
           ))}
+          {p.shareButtons.some((b) => b.live) && (
+            <button type="button" className="btn" onClick={() => p.onStats(null)}>
+              {copy.share.stats}
+            </button>
+          )}
           <button type="button" className="btn leave" onClick={p.onLeave}>
             <Icon name="leave" />
             {copy.stage.dock.leave}

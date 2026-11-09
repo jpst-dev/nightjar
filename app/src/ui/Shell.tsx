@@ -19,6 +19,7 @@ import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice
 import { withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { Call } from "../voice/room";
+import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdminPage } from "./AdminPage";
 import { SettingsDialog } from "./SettingsDialog";
 import { ShareDialog } from "./ShareDialog";
@@ -125,6 +126,9 @@ export function Shell(props: ShellProps) {
   // The share dialog belongs to the call it was opened in (a switch or leave closes it).
   const [shareDialogFor, setShareDialogFor] = useState<number | null>(null);
   const closeShareDialog = useCallback(() => setShareDialogFor(null), []);
+  // Diagnostics panel: a watched person's id, or "me" for my own share.
+  const [statsFor, setStatsFor] = useState<number | "me" | null>(null);
+  const closeStats = useCallback(() => setStatsFor(null), []);
   const [shareAudioMissing, setShareAudioMissing] = useState(false);
   const settingsValue = useSyncExternalStore(settings.subscribe, settings.get);
 
@@ -248,6 +252,7 @@ export function Shell(props: ShellProps) {
           onUnwatch={(id) => call.unwatch(id)}
           detachedId={view.watch.detached}
           onDetach={(id) => call.detach(id)}
+          onStats={(id) => setStatsFor(id ?? "me")}
         />
       )}
       {shareDialogOpen && shareSettings && (
@@ -258,6 +263,16 @@ export function Shell(props: ShellProps) {
           onCodec={(c) => settings.save({ ...settings.get(), shareCodec: c })}
           onStart={startShare}
           onClose={closeShareDialog}
+        />
+      )}
+      {statsFor !== null && inCall && (
+        <DiagnosticsPanel
+          key={statsFor}
+          role={statsFor === "me" ? "sharer" : "viewer"}
+          person={statsFor === "me" ? me.username : (state?.users.get(statsFor)?.username ?? `#${statsFor}`)}
+          getReport={() => call.shareStats(statsFor === "me" ? null : statsFor)}
+          getLog={() => call.shareLog.lines()}
+          onClose={closeStats}
         />
       )}
       {settingsOpen && (

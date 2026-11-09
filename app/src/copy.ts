@@ -125,8 +125,14 @@ export const copy = {
     startFailed: "Não foi possível começar o compartilhamento. Tente de novo.",
     stallSwitched: (oldName: string, newName: string) =>
       `O codificador ${oldName} travou. O compartilhamento continuou com ${newName}.`,
+    stats: "Estatísticas",
     stallStopped:
       "O compartilhamento parou porque o vídeo travou duas vezes. Tente de novo ou troque o codec em Configurações → Compartilhamento.",
+  },
+  diagnostics: {
+    title: "Estatísticas do compartilhamento",
+    copy: "copiar estatísticas",
+    copied: "Copiado",
   },
   settings: {
     title: "Configurações",

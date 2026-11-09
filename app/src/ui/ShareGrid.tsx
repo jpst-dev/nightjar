@@ -21,6 +21,7 @@ export type ShareGridProps = {
   /** The share shown in Document PiP (null = none). */
   detachedId: number | null;
   onDetach(userId: number | null): void;
+  onStats(userId: number): void;
 };
 
 const PIP_SIZE = { width: 960, height: 540 };
@@ -132,6 +133,7 @@ export function ShareGrid(p: ShareGridProps) {
         onFocus={() => p.onFocus(c.id)}
         onUnwatch={() => p.onUnwatch(c.id)}
         onDetach={canDetach ? () => pip.open(c.id) : undefined}
+        onStats={() => p.onStats(c.id)}
       />
     );
   };
