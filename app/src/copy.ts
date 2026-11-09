@@ -77,6 +77,12 @@ export const copy = {
     pct: (n: number) => `${n} %`,
     hint: "Só muda o que você ouve. Os outros não são afetados.",
   },
+  share: {
+    fpsCeiling: (max: number) => `o servidor permite até ${max} fps`,
+    codecAv1: "AV1",
+    codecH264: "H.264",
+    defaultSuffix: " (padrão)",
+  },
   settings: {
     title: "Configurações",
     voice: "Voz e áudio",

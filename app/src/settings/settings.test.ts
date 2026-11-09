@@ -39,7 +39,17 @@ describe("settings", () => {
       autoGainControl: true,
       echoCancellation: true,
       noiseSuppression: true,
+      shareCodec: null,
     });
+  });
+
+  it("share_codec_defaults_to_null_and_rejects_garbage", () => {
+    const s = fakeStorage();
+    expect(loadSettings(s).shareCodec).toBeNull();
+    for (const [v, want] of [["h264", "h264"], ["av1", "av1"], ["vp9", null], [5, null], [null, null]] as const) {
+      s.setItem("settings.v1", JSON.stringify({ shareCodec: v }));
+      expect(loadSettings(s).shareCodec).toBe(want);
+    }
   });
 
   it("round_trips_and_fills_missing_fields", () => {

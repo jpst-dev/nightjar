@@ -1,3 +1,5 @@
+import type { ShareCodec } from "@api/ShareCodec";
+
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export type Settings = {
@@ -10,6 +12,8 @@ export type Settings = {
   autoGainControl: boolean;
   echoCancellation: boolean;
   noiseSuppression: boolean;
+  /** Screen-share codec chosen by the user; null follows the server's default. */
+  shareCodec: ShareCodec | null;
 };
 
 export type Session = { serverUrl: string; token: string; userId: number };
@@ -24,6 +28,7 @@ export const defaultSettings: Settings = {
   autoGainControl: true,
   echoCancellation: true,
   noiseSuppression: true,
+  shareCodec: null,
 };
 
 const SETTINGS_KEY = "settings.v1";
@@ -69,6 +74,7 @@ export function loadSettings(storage: StorageLike): Settings {
     autoGainControl: bool(r.autoGainControl, d.autoGainControl),
     echoCancellation: bool(r.echoCancellation, d.echoCancellation),
     noiseSuppression: bool(r.noiseSuppression, d.noiseSuppression),
+    shareCodec: r.shareCodec === "av1" || r.shareCodec === "h264" ? r.shareCodec : d.shareCodec,
   };
 }
 
