@@ -494,6 +494,7 @@ button.ptile:hover {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 220px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 12px;
 }
 .share-grid.solo {
@@ -510,6 +511,7 @@ button.ptile:hover {
   min-width: 0;
   min-height: 0;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
 }
 .share-rail {
   min-height: 0;
@@ -561,10 +563,19 @@ button.ptile:hover {
   position: relative;
   min-width: 0;
   min-height: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   overflow: hidden;
+}
+/* Sized to the video's aspect ratio (--ar, set from the video size), so the overlays sit on the picture. */
+.player-frame {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ar, 16 / 9));
+  aspect-ratio: var(--ar, 16 / 9);
 }
 .player-video {
   position: absolute;
@@ -584,6 +595,11 @@ button.ptile:hover {
 .player-hit:hover {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
+.player-hit:focus-visible,
+.pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
 .player-name {
   position: absolute;
   top: 8px;
@@ -594,7 +610,7 @@ button.ptile:hover {
   max-width: calc(100% - 16px);
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
   font-size: 12.5px;
   pointer-events: none;
   overflow: hidden;
@@ -612,6 +628,10 @@ button.ptile:hover {
   gap: 8px;
   opacity: 0;
   transition: opacity 0.12s;
+  pointer-events: none;
+}
+.pcontrols > * {
+  pointer-events: auto;
 }
 .player:hover .pcontrols,
 .player:focus-within .pcontrols {
@@ -665,8 +685,18 @@ button.pill:hover {
   flex-direction: row;
   min-width: 0;
   width: auto;
-  padding: 6px 12px 6px 6px;
+  padding: 10px 14px 10px 10px;
   gap: 8px;
+}
+.tiles.strip .avatar-lg {
+  width: 40px;
+  height: 40px;
+  font-size: 16px;
+}
+.tiles.strip .avatar-lg.speaking {
+  box-shadow:
+    0 0 0 2px var(--panel),
+    0 0 0 4px var(--speak);
 }
 
 /* ---------- dialog / pages ---------- */
@@ -1177,17 +1207,4 @@ button.pill:hover {
   gap: 10px;
   padding: 14px 24px 20px;
   border-top: 1px solid var(--line);
-}
-.tiles.strip .avatar-lg {
-  width: 40px;
-  height: 40px;
-  font-size: 16px;
-}
-.tiles.strip .avatar-lg.speaking {
-  box-shadow:
-    0 0 0 2px var(--panel),
-    0 0 0 4px var(--speak);
-}
-.tiles.strip .ptile {
-  padding: 10px 14px 10px 10px;
 }

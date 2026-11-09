@@ -48,6 +48,12 @@ export type StageProps = {
 
 export function Stage(p: StageProps) {
   const [openId, setOpenId] = useState<number | null>(null);
+  // Share volume is stored outside React: a re-render keeps the player slider and the popover in step.
+  const [, bumpVolume] = useState(0);
+  const setShareVolume = (id: number, pct: number) => {
+    p.onShareVolume(id, pct);
+    bumpVolume((n) => n + 1);
+  };
   const tileRefs = useRef(new Map<number, HTMLButtonElement>());
   const openIdRef = useRef<number | null>(null);
   openIdRef.current = openId;
@@ -115,39 +121,39 @@ export function Stage(p: StageProps) {
               windowHidden={p.windowHidden}
               previewTrack={p.previewTrack}
               getShareVolume={p.getShareVolume}
-              onShareVolume={p.onShareVolume}
+              onShareVolume={setShareVolume}
               onWatch={p.onWatch}
               onUnwatch={p.onUnwatch}
               onFocus={p.onFocusShare}
             />
-          <ul className={`tiles${p.shareCards.some((c) => c.watched) ? " strip" : ""}`}>
-            {p.tiles.map((t) => (
-              <li key={t.id} className="ptile-wrap">
-                <TileCard
-                  tile={t}
-                  open={open?.id === t.id}
-                  buttonRef={(el) => {
-                    if (el) tileRefs.current.set(t.id, el);
-                    else tileRefs.current.delete(t.id);
-                  }}
-                  onClick={() => setOpenId(open?.id === t.id ? null : t.id)}
-                />
-                {open?.id === t.id && (
-                  <VolumePopover
-                    name={t.name}
-                    initialPct={p.getVolume(t.id)}
-                    onChange={(pct) => p.onVolume(t.id, pct)}
-                    share={
-                      p.shareCards.some((c) => c.id === t.id && c.sharing && c.audio)
-                        ? { initialPct: p.getShareVolume(t.id), onChange: (pct) => p.onShareVolume(t.id, pct) }
-                        : undefined
-                    }
-                    onClose={close}
+            <ul className={`tiles${p.shareCards.some((c) => c.watched) ? " strip" : ""}`}>
+              {p.tiles.map((t) => (
+                <li key={t.id} className="ptile-wrap">
+                  <TileCard
+                    tile={t}
+                    open={open?.id === t.id}
+                    buttonRef={(el) => {
+                      if (el) tileRefs.current.set(t.id, el);
+                      else tileRefs.current.delete(t.id);
+                    }}
+                    onClick={() => setOpenId(open?.id === t.id ? null : t.id)}
                   />
-                )}
-              </li>
-            ))}
-          </ul>
+                  {open?.id === t.id && (
+                    <VolumePopover
+                      name={t.name}
+                      initialPct={p.getVolume(t.id)}
+                      onChange={(pct) => p.onVolume(t.id, pct)}
+                      share={
+                        p.shareCards.some((c) => c.id === t.id && c.sharing && c.audio)
+                          ? { initialPct: p.getShareVolume(t.id), onChange: (pct) => setShareVolume(t.id, pct) }
+                          : undefined
+                      }
+                      onClose={close}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
           </>
 
         )}
