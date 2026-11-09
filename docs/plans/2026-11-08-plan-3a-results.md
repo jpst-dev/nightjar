@@ -55,3 +55,9 @@ Stack restarted by the user with the Task 1–4 backend; migration 0002 applied 
 ## Task 15 — release build and idle RAM (2026-11-09)
 - Release build: NSIS `Patio_0.1.0_x64-setup.exe` 1,560,500 bytes (1.49 MiB); `patio.exe` 4,429,312 bytes. `tauri.conf.json` has `bundle.active: false`: the installer was produced with a one-off `--config` override (plan 5 must turn bundling on).
 - **Idle RAM (mandatory, < 150 MB): ✅ PASS.** `app/scripts/measure-idle-ram.ps1`, release exe, 60 s warmup, 25 samples over 60 s, app + WebView2 tree (7 processes), private working set via CIM: **min 97.7 / median 98.2 / max 98.8 MB**. Session restored from the saved `session.v1` (test DB), not in a call. Verdict on the median (controller ruling; max printed with a warning when over).
+
+## Before the first real call (2026-11-09)
+- Pendings classified by the user: **A** (can show up in a real call) fixed before 2b — P6, P7, P8 (guards), P10 (NaN), P11, P12, P14, P15, P16, P17, P21, P22, plus the inverted version-screen text (plan text had the pairing swapped), idempotent invite revoke and mute-failure state (`dc4cfa8`, `8e902d9`, `2b4c3fa`, `877d313`, `8a3ea83`). **B** (cleanup/tests: P1–P5, P8 test, P9, P10 tests, P13, P18, P19, P20, P23, P24, P25) after 2b, before the final review.
+- Known risk (v1): if the mic driver hangs during a same-device swap, the swap times out after 10 s, the fallback reopen on the same device can time out too → silent mic with a generic error; leave and rejoin.
+- Definitive database: `backend/config.local.toml` (`data/main`), default of `deploy/start-local.ps1`; test database stays on `config.e2e.local.toml` (`data/e2e`). `e2e.ps1` refuses to create the first user without `-AllowFirstUser` (`096fd2b`).
+- Release installer for the user and cri: `Patio_0.1.0_x64-setup.exe` built from `8a3ea83`, 1,562,097 bytes, SHA-256 `6CBB63D3A6F54B903A592155F4FC15921047FEC17C755D23C64C618EF3A8042B`.
