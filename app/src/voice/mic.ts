@@ -1,5 +1,6 @@
 import type { Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
+import { swapInput, type CaptureSettings } from "./input-swap";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
 export type MeterValue = { levelDb: number; floorDb: number; thresholdDb: number; open: boolean };
@@ -20,7 +21,9 @@ export function gateModeOf(s: Settings): GateMode {
   return s.gateMode === "auto" ? { kind: "auto" } : { kind: "manual", thresholdDb: s.manualThresholdDb };
 }
 
-function capture(s: Settings): Promise<MediaStream> {
+type Capture = { stream: MediaStream; source: MediaStreamAudioSourceNode };
+
+function capture(s: CaptureSettings): Promise<MediaStream> {
   return navigator.mediaDevices.getUserMedia({
     audio: {
       ...(s.inputDeviceId !== null ? { deviceId: { exact: s.inputDeviceId } } : {}),
@@ -55,7 +58,7 @@ export async function startMic(s: Settings): Promise<Mic> {
     dest.channelCount = 1;
     gate.port.postMessage({ type: "mode", mode: gateModeOf(s) });
 
-    let source = ctx.createMediaStreamSource(stream);
+    const source = ctx.createMediaStreamSource(stream);
     source.connect(gain);
     gain.connect(gate);
     gate.connect(dest);
@@ -67,22 +70,34 @@ export async function startMic(s: Settings): Promise<Mic> {
 
     let stopped = false;
     let inputSeq = 0;
+    let capSettings: CaptureSettings = s;
+    const first: Capture = { stream, source };
+    let current: Capture | null = first;
+
+    const open = async (cs: CaptureSettings): Promise<Capture> => {
+      const st = await capture(cs);
+      return { stream: st, source: ctx.createMediaStreamSource(st) };
+    };
+    const close = (c: Capture): void => {
+      c.source.disconnect();
+      stopStream(c.stream);
+      if (current === c) current = null;
+    };
+    const attach = (c: Capture, cs: CaptureSettings): void => {
+      c.source.connect(gain);
+      current = c;
+      capSettings = cs;
+    };
 
     return {
       track: dest.stream.getAudioTracks()[0],
       async setInput(next) {
         const seq = ++inputSeq;
-        const fresh = await capture(next); // on failure the old source stays connected
-        if (stopped || seq !== inputSeq) {
-          stopStream(fresh); // superseded or stopped while pending: last call wins
-          return;
-        }
-        const newSource = ctx.createMediaStreamSource(fresh);
-        newSource.connect(gain);
-        source.disconnect();
-        if (stream) stopStream(stream);
-        source = newSource;
-        stream = fresh;
+        await swapInput<Capture>(
+          { current: () => current, open, close, attach, superseded: () => stopped || seq !== inputSeq },
+          capSettings,
+          next,
+        );
       },
       setGain(pct) {
         gain.gain.value = pct / 100;
@@ -102,15 +117,14 @@ export async function startMic(s: Settings): Promise<Mic> {
         inputSeq++;
         listeners.clear();
         gate.port.onmessage = null;
-        if (stream) stopStream(stream);
+        if (current) close(current);
         dest.stream.getTracks().forEach((t) => t.stop());
-        source.disconnect();
         gain.disconnect();
         gate.disconnect();
         void ctx.close();
       },
       debugInfo() {
-        const t = stream?.getAudioTracks()[0];
+        const t = current?.stream.getAudioTracks()[0];
         return { captureSettings: t ? t.getSettings() : null, contextState: ctx.state };
       },
     };
