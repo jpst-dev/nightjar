@@ -51,3 +51,7 @@ Reading (user): voice passes with margin (the −20 dB ceiling fear did not mate
 ## Task 13 — login / session (manual check, user, 2026-11-09)
 Stack restarted by the user with the Task 1–4 backend; migration 0002 applied (`disabled_at` NULL for e2e-admin, e2e-member, cri).
 ✅ wrong password → "Usuário ou senha incorretos."; ✅ wrong host → unreachable message; ✅ login → main with "conectando" then "online"; ✅ reopen → straight in; ✅ "Sair" → login; ✅ "Criar conta" requires an invite.
+
+## Task 15 — release build and idle RAM (2026-11-09)
+- Release build: NSIS `Patio_0.1.0_x64-setup.exe` 1,560,500 bytes (1.49 MiB); `patio.exe` 4,429,312 bytes. `tauri.conf.json` has `bundle.active: false`: the installer was produced with a one-off `--config` override (plan 5 must turn bundling on).
+- **Idle RAM (mandatory, < 150 MB): ✅ PASS.** `app/scripts/measure-idle-ram.ps1`, release exe, 60 s warmup, 25 samples over 60 s, app + WebView2 tree (7 processes), private working set via CIM: **min 97.7 / median 98.2 / max 98.8 MB**. Session restored from the saved `session.v1` (test DB), not in a call. Verdict on the median (controller ruling; max printed with a warning when over).
