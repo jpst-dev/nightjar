@@ -130,7 +130,14 @@ function TileCard({
   buttonRef(el: HTMLButtonElement | null): void;
   onClick(): void;
 }) {
-  const status = tile.micMuted ? (
+  const status = tile.deafened ? (
+    <>
+      <span className="icon-off">
+        <Icon name="headOff" size={13} />
+      </span>
+      {copy.shell.audioOff}
+    </>
+  ) : tile.micMuted ? (
     <>
       <span className="icon-off">
         <Icon name="micOff" size={13} />

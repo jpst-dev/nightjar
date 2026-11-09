@@ -31,10 +31,16 @@ const paths: Record<IconName, ReactNode> = {
   ),
   headOff: (
     <>
-      <path d="M4 15v-3a8 8 0 0 1 13.7-5.6M20 12v3" />
-      <rect x="3" y="14" width="4" height="6" rx="1.5" />
-      <rect x="17" y="14" width="4" height="6" rx="1.5" />
-      <path d="M3 3l18 18" />
+      <mask id="head-off-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+        <rect width="24" height="24" fill="#fff" />
+        <path d="M3 3l18 18" stroke="#000" strokeWidth="5.2" />
+      </mask>
+      <g mask="url(#head-off-cut)">
+        <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+        <rect x="3" y="14" width="4" height="6" rx="1.5" />
+        <rect x="17" y="14" width="4" height="6" rx="1.5" />
+      </g>
+      <path d="M3 3l18 18" strokeWidth="2.6" />
     </>
   ),
   screen: (

@@ -105,6 +105,21 @@ describe("sidebarChannels", () => {
     ]);
   });
 
+  it("marks deafened only on my own row", () => {
+    const s = state({ 10: { 1: off, 2: off } });
+    const call = inCall(10, {
+      1: { speaking: false, micMuted: true },
+      2: { speaking: false, micMuted: true },
+    });
+    const [geral] = sidebarChannels(s, call, { id: 1, deafened: true });
+    expect(geral!.people.map((p) => [p.name, p.deafened])).toEqual([
+      ["ana", true],
+      ["bia", false],
+    ]);
+    const [notDeaf] = sidebarChannels(s, call, { id: 1, deafened: false });
+    expect(notDeaf!.people.map((p) => p.deafened)).toEqual([false, false]);
+  });
+
   it("is not here when the call is idle", () => {
     const model = sidebarChannels(state(), { ...idle, channelId: 10 });
     expect(model[0]!.here).toBe(false);
@@ -139,9 +154,21 @@ describe("stageTiles", () => {
       1: { speaking: false, micMuted: false },
     });
     expect(stageTiles(state(), call, 1)).toEqual([
-      { id: 1, name: "ana", isMe: true, speaking: false, micMuted: false },
-      { id: 2, name: "bia", isMe: false, speaking: true, micMuted: false },
-      { id: 3, name: "caio", isMe: false, speaking: false, micMuted: true },
+      { id: 1, name: "ana", isMe: true, speaking: false, micMuted: false, deafened: false },
+      { id: 2, name: "bia", isMe: false, speaking: true, micMuted: false, deafened: false },
+      { id: 3, name: "caio", isMe: false, speaking: false, micMuted: true, deafened: false },
+    ]);
+  });
+
+  it("carries deafened on my tile only, alongside the mute", () => {
+    const call = inCall(10, {
+      1: { speaking: false, micMuted: true },
+      2: { speaking: false, micMuted: true },
+    });
+    const tiles = stageTiles(state(), call, 1, true);
+    expect(tiles.map((t) => [t.name, t.micMuted, t.deafened])).toEqual([
+      ["ana", true, true],
+      ["bia", true, false],
     ]);
   });
 

@@ -48,6 +48,7 @@ export const copy = {
     undeafen: "Ligar áudio",
     sharing: "compartilhando tela",
     micOff: "microfone desligado",
+    audioOff: "áudio desligado",
     you: "você",
     speaking: "falando",
     inVoice: "na chamada",

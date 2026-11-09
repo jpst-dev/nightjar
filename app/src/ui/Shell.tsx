@@ -112,7 +112,7 @@ export function Shell(props: ShellProps) {
   return (
     <div className="shell">
       <Sidebar
-        channels={state ? sidebarChannels(state, view) : []}
+        channels={state ? sidebarChannels(state, view, { id: me.id, deafened: audio.deafened }) : []}
         me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
         location={meLocation(state, view, channelMemo.current)}
         audio={audio}
@@ -135,7 +135,7 @@ export function Shell(props: ShellProps) {
           inCall={inCall}
           channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
           status={stageStatus(props.status, view.status)}
-          tiles={state ? stageTiles(state, view, me.id) : []}
+          tiles={state ? stageTiles(state, view, me.id, audio.deafened) : []}
           error={error}
           notice={notice}
           audio={audio}

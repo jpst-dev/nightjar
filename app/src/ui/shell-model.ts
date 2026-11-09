@@ -11,9 +11,11 @@ export type SidebarPerson = {
   screenSharing: boolean;
   speaking: boolean;
   micMuted: boolean;
+  /** Only known for me; remote participants' deafen isn't published. */
+  deafened: boolean;
 };
 export type SidebarChannel = { id: number; name: string; here: boolean; people: SidebarPerson[] };
-export type Tile = { id: number; name: string; isMe: boolean; speaking: boolean; micMuted: boolean };
+export type Tile = { id: number; name: string; isMe: boolean; speaking: boolean; micMuted: boolean; deafened: boolean };
 export type Tone = "ok" | "muted" | "danger";
 
 /**
@@ -41,8 +43,15 @@ function displayName(s: ServerState, id: number): string | null {
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
-/** Voice channels with presence. Mute/speaking come from the call, only for its channel. */
-export function sidebarChannels(s: ServerState, call: CallView): SidebarChannel[] {
+/**
+ * Voice channels with presence. Mute/speaking come from the call, only for its channel;
+ * `local` carries my own deafen state (not known for the others).
+ */
+export function sidebarChannels(
+  s: ServerState,
+  call: CallView,
+  local: { id: number; deafened: boolean } | null = null,
+): SidebarChannel[] {
   const here = inCallChannel(call);
   return voiceChannels(s).map((ch) => {
     const isHere = ch.id === here;
@@ -57,6 +66,7 @@ export function sidebarChannels(s: ServerState, call: CallView): SidebarChannel[
         screenSharing: info.screenSharing,
         speaking: live?.speaking ?? false,
         micMuted: live?.micMuted ?? false,
+        deafened: isHere && local?.id === id && local.deafened,
       });
     }
     return { id: ch.id, name: ch.name, here: isHere, people: people.sort(byName) };
@@ -98,13 +108,14 @@ export function meLocation(
 }
 
 /** Participant tiles: me first, then the others by name. */
-export function stageTiles(s: ServerState, call: CallView, meId: number): Tile[] {
+export function stageTiles(s: ServerState, call: CallView, meId: number, deafened = false): Tile[] {
   if (inCallChannel(call) === null) return [];
   const tiles: Tile[] = [];
   for (const [id, p] of call.participants) {
     const name = displayName(s, id);
     if (name === null) continue;
-    tiles.push({ id, name, isMe: id === meId, speaking: p.speaking, micMuted: p.micMuted });
+    const isMe = id === meId;
+    tiles.push({ id, name, isMe, speaking: p.speaking, micMuted: p.micMuted, deafened: isMe && deafened });
   }
   return tiles.sort((a, b) => Number(b.isMe) - Number(a.isMe) || byName(a, b));
 }

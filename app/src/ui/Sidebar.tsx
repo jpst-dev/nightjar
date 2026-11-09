@@ -67,10 +67,16 @@ export function Sidebar(p: SidebarProps) {
                         <Icon name="screen" size={15} label={copy.shell.sharing} />
                       </span>
                     )}
-                    {person.micMuted && (
+                    {person.deafened ? (
                       <span className="icon-off">
-                        <Icon name="micOff" size={15} label={copy.shell.micOff} />
+                        <Icon name="headOff" size={15} label={copy.shell.audioOff} />
                       </span>
+                    ) : (
+                      person.micMuted && (
+                        <span className="icon-off">
+                          <Icon name="micOff" size={15} label={copy.shell.micOff} />
+                        </span>
+                      )
                     )}
                   </li>
                 ))}
