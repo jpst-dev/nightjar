@@ -32,11 +32,21 @@ const fake = vi.hoisted(() => {
       for (const fn of this.handlers.get(ev) ?? []) fn(...args);
     }
     pub = new FakePub();
+    /** Share publications, in publish order; each wraps its own LocalTrack. */
+    sharePubs: { trackSid: string; track: { mst: unknown; sender: object } | undefined }[] = [];
+    unpublished: unknown[] = [];
     localParticipant = {
       identity: "1",
       isSpeaking: false,
-      publishTrack: async () => this.pub,
-      unpublishTrack: async () => {},
+      publishTrack: async (mst: unknown, opts?: { source?: string }) => {
+        if (opts?.source === "microphone") return this.pub;
+        const pub = { trackSid: `TR_${this.sharePubs.length}`, track: { mst, sender: {} } };
+        this.sharePubs.push(pub);
+        return pub;
+      },
+      unpublishTrack: async (track: unknown, _stop?: boolean) => {
+        this.unpublished.push(track);
+      },
     };
     constructor(opts: { webAudioMix: boolean }) {
       this.options = opts;
@@ -134,6 +144,32 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+function captureStream() {
+  const video = {
+    kind: "video",
+    label: "",
+    getSettings: () => ({}),
+    contentHint: "",
+    stopped: false,
+    stop() {
+      this.stopped = true;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const stream = { getVideoTracks: () => [video], getAudioTracks: () => [], getTracks: () => [video] };
+  return { video, stream: stream as unknown as MediaStream };
+}
+
+const shareStart = {
+  fps: 30,
+  contentHint: "detail",
+  includeAudio: false,
+  codec: "av1",
+  encoding: { maxFramerate: 30, maxBitrate: 3_000_000 },
+  maxHeight: 1080,
+} as const;
 
 function fakePub() {
   return {
@@ -364,6 +400,18 @@ describe("Call", () => {
     expect(pubs.screen_share.isDesired).toBe(true);
   });
 
+  /**
+   * LiveKit's full reconnect (`handleRestarting`): every participant is disconnected
+   * synchronously while the state is still Connected (or SignalReconnecting), and only
+   * then the state becomes Reconnecting and `Reconnecting` is emitted.
+   */
+  function restart(room: InstanceType<typeof fake.FakeRoom>, remote: unknown) {
+    room.remoteParticipants.clear();
+    room.emit("ParticipantDisconnected", remote);
+    room.state = "reconnecting";
+    room.emit("Reconnecting");
+  }
+
   it("watch_survives_a_full_reconnect", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     const pubs = { microphone: fakePub(), screen_share: fakePub() };
@@ -371,19 +419,37 @@ describe("Call", () => {
     const { call } = setup();
     const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
     call.watch(2);
-    vi.useFakeTimers();
-    // A full LiveKit reconnect drops everyone, then they come back.
-    room.emit("Reconnecting");
-    room.remoteParticipants.clear();
-    room.emit("ParticipantDisconnected", remote);
-    vi.advanceTimersByTime(30_000);
+    restart(room, remote);
+    await tick();
+    expect(call.current.watch.watched).toEqual([2]);
+    expect(call.current.status).toBe("reconnecting");
     room.remoteParticipants.set("PA_2", remote);
+    room.state = "connected";
     room.emit("Reconnected");
     expect(call.current.watch.watched).toEqual([2]);
     // Someone who really left the call is dropped.
     room.remoteParticipants.clear();
     room.emit("ParticipantDisconnected", remote);
+    await tick();
     expect(call.current.watch.watched).toEqual([]);
+  });
+
+  it("watch_survives_a_resume_escalated_to_a_full_reconnect", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const remote = fakeRemote({ microphone: fakePub(), screen_share: fakePub() });
+    const { call } = setup();
+    const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
+    call.watch(2);
+    room.state = "signalReconnecting";
+    room.emit("SignalReconnecting");
+    expect(call.current.status).toBe("reconnecting");
+    restart(room, remote);
+    await tick();
+    expect(call.current.watch.watched).toEqual([2]);
+    room.remoteParticipants.set("PA_2", remote);
+    room.state = "connected";
+    room.emit("Reconnected");
+    expect(call.current).toMatchObject({ status: "connected", watch: { watched: [2] } });
   });
 
   it("reconnected_drops_who_did_not_come_back", async () => {
@@ -392,10 +458,10 @@ describe("Call", () => {
     const { call } = setup();
     const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
     call.watch(2);
-    room.emit("Reconnecting");
-    room.remoteParticipants.clear();
-    room.emit("ParticipantDisconnected", remote);
+    restart(room, remote);
+    await tick();
     expect(call.current.watch.watched).toEqual([2]);
+    room.state = "connected";
     room.emit("Reconnected");
     expect(call.current.watch.watched).toEqual([]);
   });
@@ -439,6 +505,23 @@ describe("Call", () => {
     await call.leave();
     fake.rooms[0]!.emit("Disconnected", "CLIENT_INITIATED");
     expect(call.current.lastDrop).toBeNull();
+  });
+
+  it("stop_share_unpublishes_the_track_republished_by_a_full_reconnect", async () => {
+    const { video, stream } = captureStream();
+    const { call } = setup(async () => stream);
+    const room = await joined(call);
+    expect(await call.startShare(shareStart)).toBe("live");
+    const pub = room.sharePubs[0]!;
+    const localTrack = pub.track!;
+    // republishAllTracks: the old publication loses its track, the same LocalTrack gets a
+    // new publication and a new sender.
+    pub.track = undefined;
+    localTrack.sender = { renewed: true };
+    expect(call.shareSession.videoSender()).toBe(localTrack.sender);
+    await call.stopShare();
+    expect(video.stopped).toBe(true);
+    expect(room.unpublished).toEqual([localTrack]);
   });
 
   it("leave_stops_the_share_before_the_room_goes", async () => {

@@ -4,6 +4,7 @@ import {
   RoomEvent,
   Track,
   type DisconnectReason,
+  type LocalTrack,
   type LocalTrackPublication,
   type RemoteParticipant,
   type RemoteTrack,
@@ -60,9 +61,12 @@ export type CallView = {
   lastDrop: DropReason | null;
 };
 
-
-/** A share publication and the room it went into (it is unpublished from that room). */
-type SharePub = { room: Room; pub: LocalTrackPublication };
+/**
+ * A published share track and the room it went into (it is unpublished from that room).
+ * The LocalTrack, not its publication: a full LiveKit reconnect republishes the same
+ * LocalTrack under a new publication and clears the old one's track.
+ */
+type SharePub = { room: Room; track: LocalTrack; sid: string };
 
 export type CallDeps = {
   api: Api;
@@ -116,14 +120,16 @@ export class Call {
       publish: async (track, opts) => {
         const room = this.room;
         if (!room || this.status === "connecting") throw new Error("not in a call");
-        return { room, pub: await room.localParticipant.publishTrack(track, opts) };
+        const pub = await room.localParticipant.publishTrack(track, opts);
+        if (!pub.track) throw new Error("published share has no track");
+        return { room, track: pub.track, sid: pub.trackSid };
       },
       // Never stops the capture: the session does (and a republish reuses it).
-      unpublish: async ({ room, pub }) => {
-        if (pub.track) await room.localParticipant.unpublishTrack(pub.track, false);
+      unpublish: async ({ room, track }) => {
+        await room.localParticipant.unpublishTrack(track, false);
       },
-      senderOf: ({ pub }) => pub.track?.sender ?? null,
-      sid: ({ pub }) => pub.trackSid,
+      senderOf: ({ track }) => track.sender ?? null,
+      sid: ({ sid }) => sid,
       log: this.shareLog,
     });
     this.view = this.buildView();
@@ -459,11 +465,13 @@ export class Call {
   }
 
   /**
-   * Unwatches whoever left the call. Not while reconnecting: a full LiveKit reconnect
-   * disconnects everyone first; `Reconnected` re-checks against who is back.
+   * Unwatches whoever left the call. Only while the room is connected: a full LiveKit
+   * reconnect disconnects everyone synchronously before it even reports Reconnecting
+   * (callers on ParticipantDisconnected defer to a microtask, by which time the state
+   * says so); `Reconnected` re-checks against who is back.
    */
   private pruneLeft(room: Room): void {
-    if (this.room !== room || this.status === "reconnecting") return;
+    if (this.room !== room || room.state !== ConnectionState.Connected) return;
     const inCall = new Set<number>();
     for (const p of room.remoteParticipants.values()) {
       const id = userIdOf(p.identity);
@@ -544,7 +552,7 @@ export class Call {
       })
       .on(RoomEvent.ParticipantDisconnected, () => {
         resubscribe();
-        this.pruneLeft(room);
+        queueMicrotask(() => this.pruneLeft(room));
         refresh();
       })
       .on(RoomEvent.TrackPublished, () => {
@@ -559,6 +567,12 @@ export class Call {
       .on(RoomEvent.TrackMuted, refresh)
       .on(RoomEvent.TrackUnmuted, refresh)
       .on(RoomEvent.ActiveSpeakersChanged, refresh)
+      // A resume (SignalReconnecting) may escalate to a full reconnect (Reconnecting).
+      .on(RoomEvent.SignalReconnecting, () => {
+        if (!mine()) return;
+        this.status = "reconnecting";
+        this.emit();
+      })
       .on(RoomEvent.Reconnecting, () => {
         if (!mine()) return;
         this.status = "reconnecting";
