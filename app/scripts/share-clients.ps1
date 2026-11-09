@@ -3,9 +3,11 @@
 # honour that flag, so its picker is driven by pick-source.ps1 (UI Automation).
 #
 #   pwsh app/scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<source title>"]
-#                                      [-ExePath <patio.exe>] [-TargetQuery "?still=1"]
+#                                      [-ExePath <patio.exe>] [-TargetQuery "?still=1"] [-RealMedia]
 #   pwsh app/scripts/share-clients.ps1 -Stop
 #
+# -RealMedia drops the fake media device: it also replaces getDisplayMedia's loopback audio with a beep, so
+# share-audio checks need it (real mics are used: mute them).
 # Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
 # Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
@@ -16,6 +18,7 @@ param(
   [ValidateSet('tauri', 'exe')][string]$App = 'tauri',
   [string]$Capture = 'Patio share target',
   [switch]$FakeUi,
+  [switch]$RealMedia,
   [string]$ExePath = (Join-Path $PSScriptRoot '..\src-tauri\target\release\patio.exe'),
   [string]$TargetQuery = ''
 )
@@ -50,7 +53,6 @@ function Track($name, $proc) {
 
 # Flags for both clients (Global Constraints).
 $flags = @(  # common flags
-  '--use-fake-device-for-media-stream',
   # Grants mic/camera without a prompt. Without it, getUserMedia in client A waits forever on
   # WebView2's own permission popup for the dev origin (http://localhost:1420 has no stored grant),
   # which CDP cannot answer. Unlike fake UI it leaves getDisplayMedia's real picker alone.
@@ -58,6 +60,7 @@ $flags = @(  # common flags
 )
 # --use-fake-ui-for-media-stream auto-grants mic/camera, but it also makes getDisplayMedia return
 # Chromium's FAKE screen ("screen:-3:0") instead of honouring auto-select, so it is opt-in.
+if (-not $RealMedia) { $flags += '--use-fake-device-for-media-stream' }
 if ($FakeUi) { $flags += '--use-fake-ui-for-media-stream' }
 
 try {
