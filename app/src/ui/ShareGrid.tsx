@@ -30,8 +30,6 @@ export function ShareGrid(p: ShareGridProps) {
   const phase = pipPhase(p.detachedId, detached);
   const onDetach = useRef(p.onDetach);
   onDetach.current = p.onDetach;
-  const detachedId = useRef(p.detachedId);
-  detachedId.current = p.detachedId;
   // The share gone (a republish, a reconnect): the PiP waits PIP_GRACE_MS, then closes unless the
   // share came back. Unwatched / left the call / my leave: the player unmounts and closes it.
   useEffect(() => {
@@ -67,9 +65,7 @@ export function ShareGrid(p: ShareGridProps) {
         onUnwatch={() => p.onUnwatch(c.id)}
         detached={isDetached}
         onDetach={canDetach ? () => p.onDetach(c.id) : undefined}
-        onPipLeave={() => {
-          if (detachedId.current === c.id) onDetach.current(null);
-        }}
+        onPipLeave={() => p.onDetach(null)}
         onStats={() => p.onStats(c.id)}
       />
     );

@@ -1232,6 +1232,15 @@ button.pill:hover {
 .player.detached {
   border-color: color-mix(in srgb, var(--live) 55%, var(--panel));
 }
+/* In PiP the video is sized like the PiP window (adaptive stream reads the element size), clipped
+   by .player and hidden under the overlay; without the vars it keeps the frame size. */
+.player.detached .player-frame {
+  overflow: hidden;
+}
+.player.detached .player-video {
+  width: var(--pip-w, 100%);
+  height: var(--pip-h, 100%);
+}
 /* Over the still-playing video: the PiP window shows this same element. */
 .player-detached {
   position: absolute;

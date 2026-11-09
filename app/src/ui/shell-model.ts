@@ -239,6 +239,25 @@ export function pipPhase(detachedId: number | null, card: ShareCard | undefined)
   return card && card.watched && card.sharing && !card.isMe ? "show" : "grace";
 }
 
+/**
+ * A `leavepictureinpicture` belongs to this player unless another video is already in PiP
+ * (Chromium's implicit replace: that one is the detached share now). Decided at event time.
+ */
+export function pipLeaveIsMine<T>(pipElement: T | null, el: T): boolean {
+  return pipElement === null || pipElement === el;
+}
+
+/**
+ * CSS sizes for a video in PiP, from the PiP window: adaptive stream picks the received layer
+ * from the element's own size, so the element takes the window's size while it is in PiP.
+ */
+export function pipSizeVars(win: { width: number; height: number }): { "--pip-w": string; "--pip-h": string } | null {
+  const w = Math.round(win.width);
+  const h = Math.round(win.height);
+  if (w <= 0 || h <= 0) return null;
+  return { "--pip-w": `${w}px`, "--pip-h": `${h}px` };
+}
+
 export type DockShareButton = {
   action: "start" | "swap" | "stop";
   label: string;

@@ -11,7 +11,9 @@ import {
   avatarColor,
   callChannelName,
   dockShareButtons,
+  pipLeaveIsMine,
   pipPhase,
+  pipSizeVars,
   initials,
   joinAction,
   joinErrorText,
@@ -559,5 +561,38 @@ describe("shareLayout", () => {
     ]);
     const later = Object.fromEntries(l.slots.map((s) => [s.card.id, s.later]));
     expect(later).toEqual({ 1: true, 2: false, 3: false, 4: true });
+  });
+});
+
+describe("pipLeaveIsMine", () => {
+  const a = { el: "a" };
+  const b = { el: "b" };
+
+  it("reports_when_nothing_is_in_pip_any_more", () => {
+    expect(pipLeaveIsMine(null, a)).toBe(true);
+  });
+
+  it("reports_when_this_element_is_still_the_pip_element", () => {
+    // Unmounted while in PiP: the exit is async, the element is still the PiP one.
+    expect(pipLeaveIsMine(a, a)).toBe(true);
+  });
+
+  it("ignores_the_old_video_after_another_replaced_it", () => {
+    expect(pipLeaveIsMine(b, a)).toBe(false);
+  });
+});
+
+describe("pipSizeVars", () => {
+  it("sizes_the_video_like_the_pip_window", () => {
+    expect(pipSizeVars({ width: 960, height: 540 })).toEqual({ "--pip-w": "960px", "--pip-h": "540px" });
+  });
+
+  it("rounds_fractional_sizes", () => {
+    expect(pipSizeVars({ width: 640.4, height: 359.6 })).toEqual({ "--pip-w": "640px", "--pip-h": "360px" });
+  });
+
+  it("is_null_for_an_empty_window", () => {
+    // Not laid out yet: keep the grid size rather than a 0x0 element (lowest layer).
+    expect(pipSizeVars({ width: 0, height: 360 })).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
 import { Icon } from "./icons";
+import { pipLeaveIsMine, pipSizeVars } from "./shell-model";
 
 export type SharePlayerProps = {
   name: string;
@@ -77,18 +78,41 @@ export function SharePlayer(p: SharePlayerProps) {
       fr.style.removeProperty("--ar");
     };
   }, [track]);
-  // Picture-in-picture closed. Not reported when another video replaced this one (Chromium's
-  // implicit replace): that one is the detached share now. Unmounted while in it: close it.
+  // In PiP the video takes the PiP window's size (CSS --pip-w/--pip-h, clipped by the player and
+  // under the "Destacado" overlay): adaptive stream observes the element's size with a
+  // ResizeObserver and picks the received layer from it. The leave is reported unless another
+  // video already replaced this one. Unmounted while in PiP: close it.
   useEffect(() => {
     const el = video.current;
     if (!el) return;
-    const onLeave = () => {
-      const cur = document.pictureInPictureElement;
-      if (cur === null || cur === el) pipLeave.current();
+    let win: PictureInPictureWindow | null = null;
+    const size = () => {
+      const vars = win && pipSizeVars(win);
+      if (!vars) return;
+      for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v);
     };
+    const unsize = () => {
+      win?.removeEventListener("resize", size);
+      win = null;
+      el.style.removeProperty("--pip-w");
+      el.style.removeProperty("--pip-h");
+    };
+    const onEnter = (e: PictureInPictureEvent) => {
+      unsize();
+      win = e.pictureInPictureWindow;
+      win.addEventListener("resize", size);
+      size();
+    };
+    const onLeave = () => {
+      unsize();
+      if (pipLeaveIsMine(document.pictureInPictureElement, el)) pipLeave.current();
+    };
+    el.addEventListener("enterpictureinpicture", onEnter);
     el.addEventListener("leavepictureinpicture", onLeave);
     return () => {
+      el.removeEventListener("enterpictureinpicture", onEnter);
       el.removeEventListener("leavepictureinpicture", onLeave);
+      unsize();
       if (document.pictureInPictureElement === el) {
         exitPip();
         pipLeave.current();
