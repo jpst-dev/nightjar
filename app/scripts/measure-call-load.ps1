@@ -79,7 +79,7 @@ do {
   $r = Get-TreeLoad $rootId
   # The root may have exited while we were sampling: discard that sample.
   if (-not (Get-Process -Id $rootId -ErrorAction SilentlyContinue)) { $exited = $true; break }
-  if ($r.Count -eq 0) { Write-Warning "sample matched 0 processes for pid $rootId; ignoring it"; continue }
+  if ($r.Count -eq 0) { Write-Warning "sample matched 0 processes for pid $rootId; ignoring it"; Start-Sleep -Seconds $IntervalSeconds; continue }
   $cpuSamples.Add($r.Cpu)
   $memSamples.Add($r.Mb)
   Write-Host ("{0}  cpu {1} %  ram {2} MB  ({3} processes)" -f (Get-Date).ToString('HH:mm:ss'), (Format-Num $r.Cpu), (Format-Num $r.Mb), $r.Count)
@@ -91,7 +91,7 @@ if ($exited) {
   Write-Host "FAIL: app exited during measurement (pid $rootId, $($cpuSamples.Count) valid samples before exit)"
   exit 1
 }
-if ($cpuSamples.Count -lt 1) { Write-Host 'FAIL: no samples collected'; exit 1 }
+if ($cpuSamples.Count -lt 1) { Write-Host "FAIL: no samples matched the app's processes (pid $rootId)"; exit 1 }
 $c = Get-Stats $cpuSamples.ToArray()
 $m = Get-Stats $memSamples.ToArray()
 Write-Host ''
