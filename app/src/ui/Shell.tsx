@@ -4,7 +4,7 @@ import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
 import { getVolume } from "../settings/volumes";
-import type { ServerState } from "../state/reducer";
+import { voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
 import { toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
@@ -104,7 +104,13 @@ export function Shell(props: ShellProps) {
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
       />
       {page === "admin" && me.is_admin ? (
-        <AdminPage onClose={() => setPage("stage")} />
+        <AdminPage
+          api={api}
+          channels={state ? voiceChannels(state) : []}
+          users={state ? [...state.users.values()] : []}
+          inCall={inCall}
+          onClose={() => setPage("stage")}
+        />
       ) : (
         <Stage
           inCall={inCall}

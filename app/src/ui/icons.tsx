@@ -9,7 +9,8 @@ export type IconName =
   | "leave"
   | "gear"
   | "speaker"
-  | "mark";
+  | "mark"
+  | "plus";
 
 const paths: Record<IconName, ReactNode> = {
   mic: (
@@ -51,6 +52,7 @@ const paths: Record<IconName, ReactNode> = {
   ),
   speaker: <path d="M11 5 6 9H3v6h3l5 4z" />,
   mark: <path d="M3 12h2l2-5 3 10 3-14 3 12 2-3h3" />,
+  plus: <path d="M12 5v14M5 12h14" />,
 };
 
 /** Stroke icon (24-unit grid). Decorative unless `label` is given. */
