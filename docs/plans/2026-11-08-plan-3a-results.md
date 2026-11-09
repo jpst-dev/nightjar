@@ -68,3 +68,19 @@ Stack restarted by the user with the Task 1–4 backend; migration 0002 applied 
 - Installer for the real call: `Patio_0.1.0_x64-setup.exe` from `5a9ae53`, 1,562,261 bytes, SHA-256 `83D3EDF1E60871229392954DB596780016DC9086763765CD2A4F4C11A86A4524` (supersedes the 8a3ea83 one).
 - User correction: muted + deafened must show both — mic-off left, crossed headphones right (row and tile; tile text "microfone e áudio desligados"). The deafen brief had wrongly made deafened replace mute. Fixed in `b37de53`.
 - Installer for the real call (final): `Patio_0.1.0_x64-setup.exe` from `b37de53`, 1,562,219 bytes, SHA-256 `994DC4AB2C5BAA2DEE5598C72977FC068D0489A76DD2353C688C0B8E341AF0EC` (supersedes 5a9ae53's).
+
+## Task 15 Step 2b — first real call with cri (user, 2026-11-09, definitive database, installer b37de53)
+- ✅ Both hear each other well.
+- ✅ Speaking halo follows the speaker; slight delay to appear when someone starts talking (LiveKit ActiveSpeakers).
+- ✅ cri's mute shows on his tile and in the sidebar; no halo while muted.
+- ✅ Deafen on the host: cri confirmed the host stopped reaching him.
+- ✅ cri's volume at 0 / 100 / 200 % works on the host.
+- ✅ Escape with the volume popover open closes only the popover.
+- ✅ A channel created by the host appeared for cri.
+- ✅ Changing the microphone and toggling NS/AGC while talking: voice came back quickly; the host never left cri's sidebar.
+- ✅ cri closed the app → left the channel within 30 s.
+- Gate: cri's keyboard stopped leaking after he adjusted the gate (mode and threshold not recorded). RNNoise (3c) stays as an improvement.
+
+### Improvements for later (not pendings)
+- Faster speaking halo: drive it from the local/received audio level instead of only LiveKit's ActiveSpeakers.
+- RNNoise (3c) for keyboard noise while talking.
