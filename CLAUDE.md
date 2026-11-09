@@ -18,6 +18,13 @@ group on Windows. Success = voice calls and screen share that work well.
   truth for voice presence (webhooks + periodic `ListParticipants` reconcile).
 - API types: generated from Rust with `ts-rs`; generated files are committed.
 - Hosting now: user's home PC, friends via Tailscale.
+- Backend errors are always `{"code": "..."}` (incl. 404/405 fallbacks); every
+  JSON-body route uses `ApiJson<T>` (bad body → `400 invalid_body`).
+- SQLite: every transaction that reads then writes uses `BEGIN IMMEDIATE`.
+- Reconcile deletes `voice-<id>` rooms its DB doesn't know: run only one backend
+  per LiveKit server.
+- Webhooks: signature is always required; on protocol skew (unknown enum in
+  LiveKit's JSON) the backend decodes leniently and logs "webhook decoded leniently".
 
 ## Conventions
 - UI text in Portuguese (pt-BR), no i18n framework in v1. Code, identifiers,
@@ -34,3 +41,11 @@ group on Windows. Success = voice calls and screen share that work well.
 - Decided: share audio isolation via `windowAudio: 'window'` for window shares;
   WASAPI process loopback only as fallback. Share audio is published without voice
   processing (raw, stereo); voice keeps processing + DTX.
+- Approved backend deps: the Tech Stack table in
+  `docs/plans/2026-11-08-plan-2-minimal-backend.md` plus `futures-util` 0.3.34
+  (`sink`, `alloc`; WebSocket split). Anything else: ask.
+- Rules for the plan-3 client (ignore events for unknown channel ids;
+  `channel_updated` is not an upsert): `docs/plans/2026-11-08-plan-2-minimal-backend.md`,
+  "Not in this plan".
+- Local dev stack: `backend/README.md`, "Local stack". E2E admin password in
+  `backend/e2e-password.local.txt` (git-ignored); tokens via `backend/scripts/e2e.ps1`.
