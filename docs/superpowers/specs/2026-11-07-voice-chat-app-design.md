@@ -362,21 +362,23 @@ milestone (a), not a follow-up.
   watched share can go element-fullscreen (verified in WebView2: covers the whole
   monitor including the taskbar). The player letterboxes (`object-fit: contain`) and
   follows size changes mid-share (a window share's frame size follows the window).
-- **"Destacar" = Document Picture-in-Picture** (`documentPictureInPicture.requestWindow`,
-  verified in `spikes/popout/`, 2026-11-08: always on top over a borderless game,
-  resizable up to a full monitor, keeps playing with the main window minimized or
-  hidden; needs a user click). It runs in the main window's JS context, so the same
-  track is shown, with no second LiveKit connection. Chromium allows one Document PiP
-  window per page, so one share is detached at a time (detaching another replaces
-  it; confirm the replace behavior in implementation). Rejected: window.open popups
-  (not on top of games), video PiP (size capped, no own controls), a second LiveKit
-  connection (same identity would kick the main one).
+- **"Destacar" = video Picture-in-Picture** (`HTMLVideoElement.requestPictureInPicture`,
+  verified in `spikes/popout/`, 2026-11-08: always on top over a borderless game, keeps
+  playing with the main window minimized or hidden; needs a user click). The browser's
+  native PiP window shows the share's `<video>` (same track, no second LiveKit
+  connection), with only the browser's own controls; share volume stays in the app.
+  Size is capped by Chromium (max ~1980×1114 on a 2560-wide monitor); full monitor is
+  the "Tela cheia" button. One PiP per page: detaching another share replaces it.
+  Amended 2026-11-09 (user, after M1): Document PiP replaced — in the product's
+  WebView2 it opened as a normal window (not on top), and the user prefers the native
+  video PiP's look. Rejected: Document PiP (see above), window.open / Tauri popups (not
+  on top of games), a second LiveKit connection (same identity would kick the main one).
 - **Minimized / hidden window stops video downloads.** In Tauri's WebView2 the page
   keeps `visibilityState = visible` when the window is minimized or hidden (spike
   finding), so livekit-client's `adaptiveStream` does not pause anything. The app
   listens to Tauri window events and, on minimize/hide, unsubscribes the watched
   share *video* tracks (`setSubscribed(false)`, not just pausing the element); on
-  restore it resubscribes them. Exception: the share shown in the Document PiP window
+  restore it resubscribes them. Exception: the share shown in the video PiP window
   stays subscribed. Share audio and voice stay subscribed (user, 2026-11-08).
 - **Diagnostics panel with "copiar estatísticas" (milestone b):** the fields of
   plan 1 results, "Diagnostics panel fields" (sender and viewer `outbound-rtp` /
@@ -538,7 +540,7 @@ when the previous one closes.
 | Milestone | Delivers |
 |---|---|
 | **(a) App + voice** | Tauri 2 + React app shell with the visual identity; login, register with invite, server address; readable connection errors; WebSocket client with the event rules above; voice channel list with presence; join/leave; open mic + DTX; **noise gate (automatic + manual with meter)**; mic gain; per-participant volume 0–200 %; mute/deafen; device selection; user management (backend + admin page: channels, invites, users, disabled) and own password change |
-| **(b) Screen share** | Share dialog (fps with default/ceiling/remembered choice, content hint, codec setting, audio hint and full-screen warning); one share per person with "trocar"; AV1/H.264 software encoding with backup codec; encoder watchdog; raw share audio with `windowAudio`; watching grid with focus, fullscreen and Document PiP "destacar"; unsubscribe on minimize/hide; share-audio volume; diagnostics panel with "copiar estatísticas" |
+| **(b) Screen share** | Share dialog (fps with default/ceiling/remembered choice, content hint, codec setting, audio hint and full-screen warning); one share per person with "trocar"; AV1/H.264 software encoding with backup codec; encoder watchdog; raw share audio with `windowAudio`; watching grid with focus, fullscreen and video PiP "destacar"; unsubscribe on minimize/hide; share-audio volume; diagnostics panel with "copiar estatísticas" |
 | **(c) Extras** | RNNoise "forte" (new dependency, user approval first), push-to-talk hooks, system tray |
 
 **Mandatory checks:**

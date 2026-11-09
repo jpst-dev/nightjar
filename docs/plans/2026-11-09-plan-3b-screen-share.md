@@ -298,6 +298,24 @@ From `docs/plans/2026-11-08-plan-3a-results.md` "Carry into 3b" (the plan-4 item
 - [ ] **Step 6 🤖:** Fill the results file with every check (✅/⚠️/❌), raw numbers, and anything to carry into 3c. Run all checks: app `npm run check` + `npm run build`; backend `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (unchanged backend, must still pass). Confirm `app/src/dev/` is gone and the definitive stack is running.
 - [ ] **Step 7: Commit:** `docs(plan-3b): results and share load measurement`
 
+### Task 12: "Destacar" becomes video Picture-in-Picture (added 2026-11-09 after M1)
+
+M1 found that Document PiP opens as a normal window in the product (not on top); the user chose the
+browser's native **video PiP** instead (spec "Screen share", "Destacar", amended 2026-11-09). This
+replaces Task 8's Document PiP and the M1 fixes `e7afaa8` (Tauri `Create` window) and `34a1931`
+(portal kept while cards are empty), which stop applying.
+
+**Files:** Modify `ui/ShareGrid.tsx`, `ui/SharePlayer.tsx`, `ui/shell-model.ts` (+ test), `share/dom-extras.d.ts`, `copy.ts`, `ui/shell.css`, `src-tauri/src/lib.rs`
+
+**Interfaces:**
+- Consumes: Task 6 `Call.detach` / `detachedId` (unchanged: the detached share stays subscribed while minimized/hidden), Task 7 player, `pipPhase` / `PIP_GRACE_MS`.
+- Produces: "Destacar" (needs the click: call `video.requestPictureInPicture()` on that player's own `<video>` directly in the click handler) → the browser's PiP window shows that share; in the grid the card shows "Destacado" with "Trazer de volta" (`document.exitPictureInPicture()`). The detached player's `<video>` element **stays mounted** (same element, not re-created) while detached — including the grace phase of a sharer republish — so the PiP is not closed by a re-render; the card overlays "Destacado" on it. `leavepictureinpicture` on that element → `detach(null)`, unless another share has already become the detached one (detaching a second share replaces the first: Chromium's implicit replace is fine for video PiP; the old element's leave event must not clear the new id). The person stops sharing / you leave / unwatch → exit PiP (grace rule unchanged: share gone → wait `PIP_GRACE_MS`, then exit unless it came back). `document.pictureInPictureEnabled` false → the button is not shown. Remove the Document PiP code entirely (`usePip`, `copyStyles`, the portal, `pip-doc` CSS, `documentPictureInPicture` declarations, the in-PiP "Voltar para o app" copy if unused).
+- `lib.rs`: no app window is ever opened by the page any more → `on_new_window` returns `Deny` for every URL (keep the handler: without it WebView2 opens its default popup). Remove the `about:blank` allow and the `pip-` label code; keep a unit test that a URL (e.g. `about:blank`, `https://example.com/`) is denied by the decision fn.
+- [ ] **Step 1:** Implement; tests for any `shell-model` / pure logic changed (`pipPhase` keeps its tests). `npm run check`, `npm run build`; in `app/src-tauri`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` → PASS.
+- [ ] **Step 2 🤖: Check (harness, test stack, client A = release exe, `-RealMedia` not needed):** CDP `click` on "Destacar" → `document.pictureInPictureElement` is that share's `<video>` and its frames advance; minimize the main window → frames keep advancing; destacar a second share → `pictureInPictureElement` is the second, the first card is back to normal; `document.exitPictureInPicture()` → card back to normal, `detachedId` null; sharer stops → PiP exits; `window.open('https://example.com/')` → no new window/target. Record in the results file (Task 8 section, "replaced by Task 12").
+- [ ] **Step 3 👤 (M1 test 2, redo):** PiP stays on top of a borderless game, resizes smoothly, the browser's "back to tab" / close return the share to the grid.
+- [ ] **Step 4: Commit:** `feat(app): detach a share to video picture-in-picture`
+
 ---
 
 ## Not in this plan
