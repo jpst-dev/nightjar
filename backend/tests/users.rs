@@ -404,7 +404,22 @@ async fn hash_of(app: &TestApp, id: i64) -> String {
 async fn reset_password_replaces_hash_and_deletes_sessions() {
     let app = TestApp::spawn().await;
     let (admin, _) = register_admin(&app).await;
-    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    let session_count = |user: i64| {
+        let pool = app.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions WHERE user_id = ?")
+                .bind(user)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(
+        session_count(bob).await > 0,
+        "bob has a session before the reset"
+    );
+    assert_eq!(app.get_authed("/api/me", &bob_token).await.status(), 200);
 
     let temp = backend::users::reset_password(&app.pool, "bob")
         .await
@@ -412,12 +427,10 @@ async fn reset_password_replaces_hash_and_deletes_sessions() {
     assert_eq!(temp.len(), 16);
     assert!(temp.chars().all(|c| c.is_ascii_alphanumeric()), "{temp}");
 
-    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ?")
-        .bind(bob)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
-    assert_eq!(sessions, 0);
+    assert_eq!(session_count(bob).await, 0);
+    assert_eq!(app.get_authed("/api/me", &bob_token).await.status(), 401);
+    // Another user's session survives.
+    assert_eq!(app.get_authed("/api/me", &admin).await.status(), 200);
     let (status, _) = app.login("bob", PW).await;
     assert_eq!(status, 401);
     let (status, body) = app.login("bob", &temp).await;

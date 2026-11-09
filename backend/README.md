@@ -17,8 +17,9 @@ cargo run --manifest-path backend/Cargo.toml -- --config <path to config.toml>
   (`[A-Za-z0-9]`), deletes that user's sessions, prints
   `temporary password for <username>: <pw>` and exits 0 without starting the server.
   It works for disabled users (they stay disabled). Unknown user: error and exit code 1.
-  It opens the same database (and runs pending migrations), so stop the backend or
-  accept that SQLite is shared; a running backend picks up the new hash on next login.
+  It is safe to run while the backend is running: the write uses `BEGIN IMMEDIATE`, so
+  it waits for the lock instead of corrupting anything, and the running backend picks up
+  the new hash on the next login. It also applies any pending migrations to the database.
 - Copy `backend/config.example.toml` to a `*.local.toml` file (git-ignored) and set
   `livekit.api_secret`.
 - A relative `server.data_dir` resolves against the config file's folder, not the

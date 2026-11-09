@@ -140,3 +140,27 @@ async fn blocked_ip_gets_429_before_validation() {
         .unwrap();
     assert_eq!(res.status(), 429);
 }
+
+#[tokio::test]
+async fn wrong_current_password_counts_toward_login_limiter() {
+    let app = spawn_with_trust(true).await;
+    let (status, body) = app.login("ana", PW).await;
+    assert_eq!(status, 200, "{body}");
+    let token = body["token"].as_str().unwrap().to_string();
+    let change = |current: &'static str| {
+        let req = app
+            .client
+            .post(app.url("/api/me/password"))
+            .bearer_auth(&token)
+            .json(&json!({ "current_password": current, "new_password": "brand-new-password" }));
+        async move { req.send().await.unwrap() }
+    };
+    for _ in 0..3 {
+        assert_eq!(change("wrong-password").await.status(), 401);
+    }
+    let res = change("wrong-password").await;
+    assert_eq!(res.status(), 429);
+    assert_eq!(res.json::<Value>().await.unwrap()["code"], "rate_limited");
+    // The shared account counter now blocks login too, even with the right password.
+    assert_eq!(app.login("ana", PW).await.0, 429);
+}

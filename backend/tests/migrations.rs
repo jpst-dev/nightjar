@@ -48,3 +48,43 @@ async fn migration_0002_adds_nullable_disabled_at() {
         .unwrap();
     assert_eq!(disabled_at, None);
 }
+
+#[tokio::test]
+async fn migration_0002_leaves_existing_users_enabled() {
+    use sqlx::sqlite::SqliteConnectOptions;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = sqlx::SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(dir.path().join("app.db"))
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+
+    // Apply only 0001, insert a user, then apply the rest (0002).
+    let mut first_only = sqlx::migrate!();
+    first_only.migrations = first_only
+        .migrations
+        .iter()
+        .filter(|m| m.version == 1)
+        .cloned()
+        .collect();
+    assert_eq!(first_only.migrations.len(), 1);
+    first_only.run(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('old', 'x', 0, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::migrate!().run(&pool).await.unwrap();
+
+    let disabled_at: Option<i64> =
+        sqlx::query_scalar("SELECT disabled_at FROM users WHERE username = 'old'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(disabled_at, None);
+}
