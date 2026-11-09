@@ -7,7 +7,7 @@ import { normalizeServerUrl } from "../lib/server-url";
 import { loadSettings, type Settings } from "../settings/settings";
 import { getVolume } from "../settings/volumes";
 import { toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
-import { startMic, type MeterValue, type Mic } from "../voice/mic";
+import { gateModeOf, startMic, type MeterValue, type Mic } from "../voice/mic";
 import { Call, type CallView } from "../voice/room";
 
 const storage = window.localStorage;
@@ -200,6 +200,12 @@ export function CallCheck() {
       refreshDebug();
     });
 
+  const applyGate = (next: Settings) => {
+    setSettings(next);
+    settingsRef.current = next; // a rejoin starts the mic with these
+    call?.mic?.setGateMode(gateModeOf(next));
+  };
+
   const startMeasure = () => {
     samples.current = [];
     setMeasuring(true);
@@ -334,7 +340,42 @@ export function CallCheck() {
 
       <section style={box}>
         <h3>Gate</h3>
+        <div>
+          <label style={{ marginRight: 12 }}>
+            <input
+              type="radio"
+              name="gate-mode"
+              checked={settings.gateMode === "auto"}
+              onChange={() => applyGate({ ...settings, gateMode: "auto" })}
+            />{" "}
+            Automático
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="gate-mode"
+              checked={settings.gateMode === "manual"}
+              onChange={() => applyGate({ ...settings, gateMode: "manual" })}
+            />{" "}
+            Manual
+          </label>
+        </div>
+        {settings.gateMode === "manual" && (
+          <div>
+            limiar:{" "}
+            <input
+              type="range"
+              min={-80}
+              max={-10}
+              step={1}
+              value={settings.manualThresholdDb}
+              onChange={(e) => applyGate({ ...settings, manualThresholdDb: Number(e.target.value) })}
+            />{" "}
+            {settings.manualThresholdDb} dB
+          </div>
+        )}
         <p style={{ fontFamily: "monospace" }}>
+          modo {settings.gateMode === "auto" ? "automático" : `manual (${settings.manualThresholdDb} dB)`} ·{" "}
           {meter
             ? `levelDb ${f1(meter.levelDb)} · floorDb ${f1(meter.floorDb)} · thresholdDb ${f1(meter.thresholdDb)} · ${meter.open ? "aberto" : "fechado"}`
             : "(sem medidor)"}
