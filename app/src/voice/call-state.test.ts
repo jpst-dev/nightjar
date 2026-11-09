@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { JoinSequencer, toggleDeafen, toggleMute, type Audio } from "./call-state";
+import { effectiveVolume, JoinSequencer, toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 const base: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
 
@@ -25,5 +25,13 @@ describe("call-state", () => {
     const t2 = seq.begin(2);
     expect(seq.isCurrent(t1)).toBe(false);
     expect(seq.isCurrent(t2)).toBe(true);
+  });
+
+  it("effective_volume_caps_at_100_without_web_audio_mix", () => {
+    expect(effectiveVolume(200, false, true)).toBe(2);
+    expect(effectiveVolume(200, false, false)).toBe(1);
+    expect(effectiveVolume(50, false, false)).toBe(0.5);
+    expect(effectiveVolume(150, true, true)).toBe(0);
+    expect(effectiveVolume(150, true, false)).toBe(0);
   });
 });

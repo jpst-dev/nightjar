@@ -10,7 +10,7 @@ import type { VoiceToken } from "@api/VoiceToken";
 import type { Api } from "../lib/api";
 import type { StorageLike } from "../settings/settings";
 import { getVolume, setVolume as saveVolume } from "../settings/volumes";
-import { JoinSequencer } from "./call-state";
+import { effectiveVolume, JoinSequencer } from "./call-state";
 import type { Mic } from "./mic";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
@@ -108,7 +108,7 @@ export class Call {
 
       this.room = room;
       // Deafen may have changed while this room was not yet current.
-      for (const p of room.remoteParticipants.values()) this.applyVolume(p);
+      for (const p of room.remoteParticipants.values()) this.applyVolume(room, p);
       if (this.outputDeviceId !== null) {
         await room.switchActiveDevice("audiooutput", this.outputDeviceId).catch(() => false);
       }
@@ -175,7 +175,7 @@ export class Call {
   setDeafened(b: boolean): void {
     this.deafened = b;
     if (this.room) {
-      for (const p of this.room.remoteParticipants.values()) this.applyVolume(p);
+      for (const p of this.room.remoteParticipants.values()) this.applyVolume(this.room, p);
     }
     this.emit();
   }
@@ -184,7 +184,7 @@ export class Call {
   setVolume(userId: number, pct: number): void {
     saveVolume(this.deps.storage, userId, pct);
     const p = this.findRemote(userId);
-    if (p) this.applyVolume(p);
+    if (p && this.room) this.applyVolume(this.room, p);
   }
 
   /** Output device for remote audio (null = system default). Never touches the input. */
@@ -231,11 +231,15 @@ export class Call {
     return undefined;
   }
 
-  private applyVolume(p: RemoteParticipant): void {
+  private applyVolume(room: Room, p: RemoteParticipant): void {
     const id = userIdOf(p.identity);
     if (id === null) return;
-    const pct = this.deafened ? 0 : getVolume(this.deps.storage, id);
-    p.setVolume(pct / 100, Track.Source.Microphone);
+    const volume = effectiveVolume(
+      getVolume(this.deps.storage, id),
+      this.deafened,
+      Boolean(room.options.webAudioMix),
+    );
+    p.setVolume(volume, Track.Source.Microphone);
   }
 
   private host(): HTMLElement {
@@ -254,8 +258,9 @@ export class Call {
     };
     room
       .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant) => {
+        // Volume first: attach() applies LiveKit's stored element volume.
+        this.applyVolume(room, participant);
         if (track.kind === Track.Kind.Audio) this.host().appendChild(track.attach());
-        this.applyVolume(participant);
         refresh();
       })
       .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
@@ -263,7 +268,7 @@ export class Call {
         refresh();
       })
       .on(RoomEvent.ParticipantConnected, (p) => {
-        this.applyVolume(p);
+        this.applyVolume(room, p);
         refresh();
       })
       .on(RoomEvent.ParticipantDisconnected, refresh)

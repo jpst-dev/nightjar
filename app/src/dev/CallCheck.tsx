@@ -231,6 +231,7 @@ export function CallCheck() {
               }}
             />{" "}
             {getVolume(storage, id)} %
+            {!webAudioMix && <small> (sem webAudioMix: acima de 100 % fica em 100 %)</small>}
           </div>
         ))}
       </section>

@@ -12,6 +12,15 @@ export function toggleDeafen(a: Audio): Audio {
   return { micMuted: true, deafened: true, mutedBeforeDeafen: a.micMuted };
 }
 
+/**
+ * LiveKit volume for a remote mic (pct 0-200). Without webAudioMix LiveKit sets
+ * HTMLMediaElement.volume, which throws above 1, so it is capped at 100 %.
+ */
+export function effectiveVolume(pct: number, deafened: boolean, webAudioMix: boolean): number {
+  if (deafened) return 0;
+  return (webAudioMix ? pct : Math.min(pct, 100)) / 100;
+}
+
 /** The latest `begin` wins; `cancel` invalidates every ticket (leave while joining). */
 export class JoinSequencer {
   private seq = 0;
