@@ -48,17 +48,18 @@ export class Api {
       const text = await res.text();
       return (text ? JSON.parse(text) : undefined) as T;
     }
-    // 401 without a token (login) is a normal API error, not a lost session.
-    if (res.status === 401 && this.token) {
-      this.onUnauthorized();
-      throw { kind: "unauthorized" } satisfies AppError;
-    }
     let code = "unknown";
     try {
       const parsed = (await res.json()) as { code?: unknown };
       if (typeof parsed.code === "string") code = parsed.code;
     } catch {
       // non-JSON body: keep "unknown"
+    }
+    // 401 without a token (login) is a normal API error, not a lost session; so is
+    // invalid_credentials with one (wrong current password on a password change).
+    if (res.status === 401 && this.token && code !== "invalid_credentials") {
+      this.onUnauthorized();
+      throw { kind: "unauthorized" } satisfies AppError;
     }
     throw { kind: "api", status: res.status, code } satisfies AppError;
   }

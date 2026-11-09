@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Api } from "../lib/api";
 import type { ConnectionStatus } from "../lib/ws";
-import { loadSettings, type Session } from "../settings/settings";
+import { copy } from "../copy";
+import { loadSettings, saveSettings, type Session } from "../settings/settings";
 import { getVolume } from "../settings/volumes";
 import type { ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
 import { toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
+import { withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { Call } from "../voice/room";
 import { AdminPage } from "./AdminPage";
@@ -31,12 +33,19 @@ export type ShellProps = {
 export function Shell(props: ShellProps) {
   const { session, onUnauthorized } = props;
   const state = useStore(props.serverStore);
-  const call = useMemo(() => {
+  const [notice, setNotice] = useState<string | null>(null);
+  const { api, call } = useMemo(() => {
     const api = new Api(session.serverUrl, session.token, onUnauthorized);
-    // Settings are read at join time, so a change before the next join applies.
-    const c = new Call({ api, startMic: () => startMic(loadSettings(storage)), storage });
+    // Settings are read at join time, so a change before the next join applies. A saved
+    // mic that is gone falls back to the system default (saved) with a notice.
+    const start = () =>
+      withInputFallback(loadSettings(storage), startMic, (fb) => {
+        saveSettings(storage, fb);
+        setNotice(copy.voiceSettings.deviceGone);
+      });
+    const c = new Call({ api, startMic: start, storage });
     void c.setOutputDevice(loadSettings(storage).outputDeviceId);
-    return c;
+    return { api, call: c };
   }, [session, onUnauthorized]);
   const view = useSyncExternalStore(
     useCallback((fn: () => void) => call.onChange(fn), [call]),
@@ -69,11 +78,13 @@ export function Shell(props: ShellProps) {
     setPage("stage");
     if (inCall && view.channelId === channelId) return;
     setError(null);
+    setNotice(null);
     call.join(channelId).catch((e: unknown) => setError(joinErrorText(e)));
   };
 
   const leave = () => {
     setError(null);
+    setNotice(null);
     void call.leave();
   };
 
@@ -99,6 +110,7 @@ export function Shell(props: ShellProps) {
           status={stageStatus(props.status, view.status)}
           tiles={state ? stageTiles(state, view, me.id) : []}
           error={error}
+          notice={notice}
           audio={audio}
           getVolume={(id) => getVolume(storage, id)}
           onVolume={(id, pct) => call.setVolume(id, pct)}
@@ -109,6 +121,9 @@ export function Shell(props: ShellProps) {
       )}
       {settingsOpen && (
         <SettingsDialog
+          call={call}
+          api={api}
+          storage={storage}
           onClose={closeSettings}
           onLogout={() => {
             setSettingsOpen(false);

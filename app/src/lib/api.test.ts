@@ -37,6 +37,26 @@ describe("Api", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
+  it("authenticated 401 invalid_credentials (wrong current password) does not log out", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(401, { code: "invalid_credentials" })));
+    const onUnauthorized = vi.fn();
+    const api = new Api("https://x.ts.net", "t", onUnauthorized);
+    await expect(api.post("/api/me/password", { a: 1 })).rejects.toEqual({
+      kind: "api",
+      status: 401,
+      code: "invalid_credentials",
+    });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("authenticated 401 with a non-JSON body is still a lost session", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("nope", { status: 401 })));
+    const onUnauthorized = vi.fn();
+    const api = new Api("https://x.ts.net", "t", onUnauthorized);
+    await expect(api.get("/api/channels")).rejects.toEqual({ kind: "unauthorized" });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
   it("api_error_code_is_kept", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(409, { code: "username_taken" })));
     const api = new Api("https://x.ts.net", "t", () => {});

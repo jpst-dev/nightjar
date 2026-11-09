@@ -1,23 +1,41 @@
 import type { CSSProperties } from "react";
 
-const style: CSSProperties = {
+const base: CSSProperties = {
   display: "flex",
   alignItems: "flex-start",
   gap: 8,
   padding: "10px 12px",
   borderRadius: "var(--radius-sm)",
-  border: "1px solid var(--danger)",
-  background: "color-mix(in srgb, var(--danger) 16%, var(--panel))",
   color: "var(--text)",
   lineHeight: 1.4,
 };
 
-/** Danger-tinted message: an icon plus text, never color alone. */
-export function Banner({ text }: { text: string }) {
+const tones = {
+  danger: {
+    color: "var(--danger)",
+    style: {
+      ...base,
+      border: "1px solid var(--danger)",
+      background: "color-mix(in srgb, var(--danger) 16%, var(--panel))",
+    },
+  },
+  info: {
+    color: "var(--accent)",
+    style: {
+      ...base,
+      border: "1px solid var(--line)",
+      background: "var(--raised)",
+    },
+  },
+} satisfies Record<string, { color: string; style: CSSProperties }>;
+
+/** Message with an icon plus text, never color alone. Danger is an alert, info a status. */
+export function Banner({ text, tone = "danger" }: { text: string; tone?: "danger" | "info" }) {
+  const t = tones[tone];
   return (
-    <div role="alert" style={style}>
-      <span aria-hidden="true" style={{ color: "var(--danger)", fontWeight: 700 }}>
-        !
+    <div role={tone === "danger" ? "alert" : "status"} style={t.style}>
+      <span aria-hidden="true" style={{ color: t.color, fontWeight: 700 }}>
+        {tone === "danger" ? "!" : "i"}
       </span>
       <span>{text}</span>
     </div>

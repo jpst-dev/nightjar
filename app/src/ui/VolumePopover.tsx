@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { copy } from "../copy";
+import { useEscapeLayer } from "./layers";
 
 export type VolumePopoverProps = {
   name: string;
@@ -8,29 +9,25 @@ export type VolumePopoverProps = {
   onClose(): void;
 };
 
-/** Per-person voice volume (0-200 %). Closes on Escape or a click outside. */
+/** Per-person voice volume (0-200 %). Closes on Escape or a click outside. `onClose` must be stable. */
 export function VolumePopover({ name, initialPct, onChange, onClose }: VolumePopoverProps) {
   const [pct, setPct] = useState(initialPct);
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const outId = useId();
 
+  useEscapeLayer(onClose);
   useEffect(() => {
     inputRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
+  }, []);
+  useEffect(() => {
     const onDown = (e: PointerEvent) => {
       // The tile that opened it handles its own click (toggle), so ignore its wrapper.
       const wrap = ref.current?.parentElement;
       if (wrap && !wrap.contains(e.target as Node)) onClose();
     };
-    window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onDown);
-    };
+    return () => window.removeEventListener("pointerdown", onDown);
   }, [onClose]);
 
   return (

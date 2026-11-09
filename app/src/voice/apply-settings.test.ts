@@ -1,0 +1,163 @@
+import { describe, expect, it, vi } from "vitest";
+import { defaultSettings, type Settings } from "../settings/settings";
+import { applyToMic, gateModeOf, isMissingDevice, withInputFallback, type MicControls } from "./apply-settings";
+
+function fakeMic(): MicControls & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    setInput: vi.fn(async (s: Settings) => {
+      calls.push(`input:${s.inputDeviceId}:${s.echoCancellation}:${s.noiseSuppression}:${s.autoGainControl}`);
+    }),
+    setGain: vi.fn((pct: number) => {
+      calls.push(`gain:${pct}`);
+    }),
+    setGateMode: vi.fn((m) => {
+      calls.push(m.kind === "auto" ? "gate:auto" : `gate:manual:${m.thresholdDb}`);
+    }),
+  };
+}
+
+const base: Settings = { ...defaultSettings, inputDeviceId: "a" };
+
+function overconstrained(): Error {
+  const e = new Error("constraint deviceId");
+  e.name = "OverconstrainedError";
+  return e;
+}
+
+describe("gateModeOf", () => {
+  it("maps auto and manual", () => {
+    expect(gateModeOf(base)).toEqual({ kind: "auto" });
+    expect(gateModeOf({ ...base, gateMode: "manual", manualThresholdDb: -42 })).toEqual({
+      kind: "manual",
+      thresholdDb: -42,
+    });
+  });
+});
+
+describe("applyToMic", () => {
+  it("does nothing when nothing changed", async () => {
+    const mic = fakeMic();
+    await applyToMic(mic, base, { ...base });
+    expect(mic.calls).toEqual([]);
+  });
+
+  it("gain only calls setGain", async () => {
+    const mic = fakeMic();
+    await applyToMic(mic, base, { ...base, micGainPct: 130 });
+    expect(mic.calls).toEqual(["gain:130"]);
+  });
+
+  it("device, EC, NS and AGC each go through setInput with the full settings", async () => {
+    for (const patch of [
+      { inputDeviceId: "b" },
+      { echoCancellation: false },
+      { noiseSuppression: false },
+      { autoGainControl: false },
+    ] satisfies Partial<Settings>[]) {
+      const mic = fakeMic();
+      const next = { ...base, ...patch };
+      await applyToMic(mic, base, next);
+      expect(mic.setInput).toHaveBeenCalledTimes(1);
+      expect(mic.setInput).toHaveBeenCalledWith(next);
+      expect(mic.setGain).not.toHaveBeenCalled();
+    }
+  });
+
+  it("gate mode switch and manual threshold change call setGateMode", async () => {
+    const mic = fakeMic();
+    const manual = { ...base, gateMode: "manual" as const, manualThresholdDb: -50 };
+    await applyToMic(mic, base, manual);
+    await applyToMic(mic, manual, { ...manual, manualThresholdDb: -30 });
+    await applyToMic(mic, manual, base);
+    expect(mic.calls).toEqual(["gate:manual:-50", "gate:manual:-30", "gate:auto"]);
+  });
+
+  it("threshold change in auto mode does not touch the gate", async () => {
+    const mic = fakeMic();
+    await applyToMic(mic, base, { ...base, manualThresholdDb: -30 });
+    expect(mic.calls).toEqual([]);
+  });
+
+  it("output device and server url never touch the mic", async () => {
+    const mic = fakeMic();
+    await applyToMic(mic, base, { ...base, outputDeviceId: "spk", serverUrl: "https://x" });
+    expect(mic.calls).toEqual([]);
+  });
+
+  it("gain that turned AGC off sets the gain and swaps the input", async () => {
+    const mic = fakeMic();
+    await applyToMic(mic, base, { ...base, micGainPct: 150, autoGainControl: false });
+    expect(mic.calls).toEqual(["gain:150", "input:a:true:true:false"]);
+  });
+
+  it("propagates setInput errors", async () => {
+    const mic = fakeMic();
+    mic.setInput = vi.fn().mockRejectedValue(overconstrained());
+    await expect(applyToMic(mic, base, { ...base, inputDeviceId: "b" })).rejects.toMatchObject({
+      name: "OverconstrainedError",
+    });
+  });
+});
+
+describe("isMissingDevice", () => {
+  it("is true only for OverconstrainedError", () => {
+    expect(isMissingDevice(overconstrained())).toBe(true);
+    expect(isMissingDevice(new DOMException("x", "NotAllowedError"))).toBe(false);
+    expect(isMissingDevice(new DOMException("x", "OverconstrainedError"))).toBe(true);
+    expect(isMissingDevice({ name: "OverconstrainedError" })).toBe(true);
+    expect(isMissingDevice(null)).toBe(false);
+    expect(isMissingDevice("OverconstrainedError")).toBe(false);
+  });
+});
+
+describe("withInputFallback", () => {
+  it("returns the result without falling back on success", async () => {
+    const run = vi.fn().mockResolvedValue("mic");
+    const onFallback = vi.fn();
+    await expect(withInputFallback(base, run, onFallback)).resolves.toBe("mic");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(base);
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it("missing saved device retries with the default device and reports the new settings", async () => {
+    const run = vi.fn().mockRejectedValueOnce(overconstrained()).mockResolvedValueOnce("mic");
+    const onFallback = vi.fn();
+    await expect(withInputFallback(base, run, onFallback)).resolves.toBe("mic");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![0]).toEqual({ ...base, inputDeviceId: null });
+    expect(onFallback).toHaveBeenCalledWith({ ...base, inputDeviceId: null });
+  });
+
+  it("reports the fallback before the retry, so it is saved even if the retry fails", async () => {
+    const order: string[] = [];
+    const run = vi.fn(async (s: Settings) => {
+      order.push(`run:${s.inputDeviceId}`);
+      throw s.inputDeviceId === null ? new DOMException("x", "NotFoundError") : overconstrained();
+    });
+    await expect(withInputFallback(base, run, () => order.push("fallback"))).rejects.toMatchObject({
+      name: "NotFoundError",
+    });
+    expect(order).toEqual(["run:a", "fallback", "run:null"]);
+  });
+
+  it("does not retry other errors", async () => {
+    const err = new DOMException("x", "NotAllowedError");
+    const run = vi.fn().mockRejectedValue(err);
+    const onFallback = vi.fn();
+    await expect(withInputFallback(base, run, onFallback)).rejects.toBe(err);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it("does not retry when already on the default device", async () => {
+    const err = overconstrained();
+    const run = vi.fn().mockRejectedValue(err);
+    const onFallback = vi.fn();
+    await expect(withInputFallback({ ...base, inputDeviceId: null }, run, onFallback)).rejects.toBe(err);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+});

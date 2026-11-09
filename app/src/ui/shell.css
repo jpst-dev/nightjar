@@ -531,11 +531,194 @@ button.ptile:hover {
   font-size: 21px;
   margin: 0;
 }
+.set-body {
+  min-width: 0;
+}
 .set-body section {
   padding: 14px 24px;
   display: grid;
   gap: 10px;
-  justify-items: start;
+}
+.set-body section + section {
+  border-top: 1px solid var(--line);
+}
+.set-body section > .btn,
+.set-body form > .btn {
+  justify-self: start;
+}
+
+/* ---------- settings controls ---------- */
+.legend {
+  font-weight: 600;
+  font-size: 14px;
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.field > span {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.field select,
+.field input {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  width: 100%;
+  min-width: 0;
+}
+.set-body form {
+  display: grid;
+  gap: 10px;
+  max-width: 360px;
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.seg {
+  display: inline-flex;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 3px;
+  gap: 3px;
+  flex: none;
+}
+.seg button {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+.seg button:hover {
+  color: var(--text);
+}
+.seg button[aria-checked="true"] {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.meter {
+  --lvl: 0%;
+  --thr: 50%;
+  --floor: 0%;
+  position: relative;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.meter .floor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--floor);
+  background: repeating-linear-gradient(135deg, #ffffff0a 0 6px, transparent 6px 12px);
+  border-right: 1px dashed var(--faint);
+}
+/* Full-width gradient (faint below the threshold, speak above) clipped to the level. */
+.meter .lvl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 5px;
+  bottom: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--faint) 0 var(--thr), var(--speak) var(--thr));
+  clip-path: inset(0 calc(100% - var(--lvl)) 0 0 round 999px);
+}
+.meter .thr {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: calc(var(--thr) - 1px);
+  width: 3px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+.meter.idle .lvl,
+.meter.idle .thr,
+.meter.idle .floor {
+  display: none;
+}
+.meter-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.gain-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+}
+.gain-row input {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.gain-row output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.gain-row.disabled {
+  opacity: 0.5;
+}
+.toggle {
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--line);
+  position: relative;
+  flex: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.toggle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: left 0.12s;
+}
+.toggle[aria-checked="true"] {
+  background: var(--accent);
+}
+.toggle[aria-checked="true"]::after {
+  left: 19px;
+  background: var(--accent-ink);
+}
+.small {
+  font-size: 12.5px;
+}
+.ok-text {
+  color: var(--ok);
+  margin: 0;
 }
 .page {
   overflow: auto;

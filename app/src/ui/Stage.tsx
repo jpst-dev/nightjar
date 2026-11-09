@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
@@ -15,6 +15,8 @@ export type StageProps = {
   status: { text: string; tone: Tone };
   tiles: Tile[];
   error: string | null;
+  /** Non-error note (e.g. the saved mic was gone and the default is in use). */
+  notice: string | null;
   audio: Audio;
   getVolume(userId: number): number;
   onVolume(userId: number, pct: number): void;
@@ -25,9 +27,22 @@ export type StageProps = {
 
 export function Stage(p: StageProps) {
   const [openId, setOpenId] = useState<number | null>(null);
-  const close = useCallback(() => setOpenId(null), []);
-  // A tile that left the call takes its popover with it.
+  const tileRefs = useRef(new Map<number, HTMLButtonElement>());
+  const openIdRef = useRef<number | null>(null);
+  openIdRef.current = openId;
+  // Escape or a click outside: back to the tile that opened it, unless the click focused
+  // something else (checked after the click's own focus change).
+  const close = useCallback(() => {
+    const tile = openIdRef.current === null ? undefined : tileRefs.current.get(openIdRef.current);
+    setOpenId(null);
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (tile?.isConnected && (a === null || a === document.body)) tile.focus();
+    }, 0);
+  }, []);
+  // A tile that left the call (or the call ending) takes its popover with it for good.
   const open = p.tiles.find((t) => t.id === openId && !t.isMe) ?? null;
+  if (openId !== null && open === null) setOpenId(null);
 
   return (
     <main className="stage" aria-label={p.channelName ?? copy.stage.noCall}>
@@ -46,6 +61,11 @@ export function Stage(p: StageProps) {
             <Banner text={p.error} />
           </div>
         )}
+        {p.notice && (
+          <div className="stage-banner">
+            <Banner tone="info" text={p.notice} />
+          </div>
+        )}
         {!p.inCall ? (
           <div className="empty">
             <span className="mark" aria-hidden="true">
@@ -57,7 +77,15 @@ export function Stage(p: StageProps) {
           <ul className="tiles">
             {p.tiles.map((t) => (
               <li key={t.id} className="ptile-wrap">
-                <TileCard tile={t} open={open?.id === t.id} onClick={() => setOpenId(open?.id === t.id ? null : t.id)} />
+                <TileCard
+                  tile={t}
+                  open={open?.id === t.id}
+                  buttonRef={(el) => {
+                    if (el) tileRefs.current.set(t.id, el);
+                    else tileRefs.current.delete(t.id);
+                  }}
+                  onClick={() => setOpenId(open?.id === t.id ? null : t.id)}
+                />
                 {open?.id === t.id && (
                   <VolumePopover
                     name={t.name}
@@ -91,7 +119,17 @@ export function Stage(p: StageProps) {
   );
 }
 
-function TileCard({ tile, open, onClick }: { tile: Tile; open: boolean; onClick(): void }) {
+function TileCard({
+  tile,
+  open,
+  buttonRef,
+  onClick,
+}: {
+  tile: Tile;
+  open: boolean;
+  buttonRef(el: HTMLButtonElement | null): void;
+  onClick(): void;
+}) {
   const status = tile.micMuted ? (
     <>
       <span className="icon-off">
@@ -115,6 +153,7 @@ function TileCard({ tile, open, onClick }: { tile: Tile; open: boolean; onClick(
   if (tile.isMe) return <div className="ptile">{body}</div>;
   return (
     <button
+      ref={buttonRef}
       type="button"
       className={`ptile${open ? " open" : ""}`}
       aria-expanded={open}

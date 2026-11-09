@@ -1,5 +1,6 @@
 import type { Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
+import { gateModeOf } from "./apply-settings";
 import { createInputSwapper, type CaptureSettings } from "./input-swap";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
@@ -16,10 +17,6 @@ export type Mic = {
   /** Dev diagnostics: the capture track's actual settings and the AudioContext state. */
   debugInfo(): { captureSettings: MediaTrackSettings | null; contextState: AudioContextState };
 };
-
-export function gateModeOf(s: Settings): GateMode {
-  return s.gateMode === "auto" ? { kind: "auto" } : { kind: "manual", thresholdDb: s.manualThresholdDb };
-}
 
 type Capture = { stream: MediaStream; source: MediaStreamAudioSourceNode };
 

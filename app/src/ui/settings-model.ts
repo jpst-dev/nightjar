@@ -1,0 +1,57 @@
+// View models for the settings dialog (pure).
+import { copy } from "../copy";
+import { messageFor, type AppError } from "../lib/errors";
+
+export type DeviceInfo = Pick<MediaDeviceInfo, "kind" | "deviceId" | "label">;
+export type DeviceOption = { value: string; label: string };
+
+/** Meter and manual-threshold range: the bar and the slider share one scale. */
+export const METER_MIN_DB = -80;
+export const METER_MAX_DB = -10;
+
+/** dB -> 0..100 % along the meter. */
+export function meterPct(db: number): number {
+  if (Number.isNaN(db)) return 0;
+  const pct = ((db - METER_MIN_DB) / (METER_MAX_DB - METER_MIN_DB)) * 100;
+  return Math.min(100, Math.max(0, pct));
+}
+
+export function formatDb(db: number): string {
+  const n = Math.round(db);
+  return `${n < 0 ? "−" : ""}${Math.abs(n)} dB`;
+}
+
+/**
+ * Select options: "" is the system default (settings null). Chromium's "default" alias is
+ * left out (that is what "" means); a saved device that is gone stays, marked.
+ */
+export function deviceOptions(devices: DeviceInfo[], kind: MediaDeviceKind, saved: string | null): DeviceOption[] {
+  const list = devices.filter((d) => d.kind === kind && d.deviceId !== "default" && d.deviceId !== "");
+  const unnamed = kind === "audiooutput" ? copy.voiceSettings.unnamedOutput : copy.voiceSettings.unnamedInput;
+  const options: DeviceOption[] = [
+    { value: "", label: copy.voiceSettings.systemDefault },
+    ...list.map((d, i) => ({ value: d.deviceId, label: d.label || unnamed(i + 1) })),
+  ];
+  if (saved !== null && !list.some((d) => d.deviceId === saved)) {
+    options.push({ value: saved, label: copy.voiceSettings.disconnected });
+  }
+  return options;
+}
+
+export type PasswordForm = { current: string; next: string; confirm: string };
+
+export function passwordFormError(f: PasswordForm): string | null {
+  if (!f.current || !f.next || !f.confirm) return copy.account.missingFields;
+  if (f.next !== f.confirm) return copy.account.mismatch;
+  return null;
+}
+
+function isAppError(e: unknown): e is AppError {
+  return typeof e === "object" && e !== null && "kind" in e;
+}
+
+export function passwordErrorText(e: unknown): string {
+  if (!isAppError(e)) return copy.errors.unknown("unknown");
+  if (e.kind === "api" && e.code === "invalid_credentials") return copy.account.wrongCurrent;
+  return messageFor(e);
+}
