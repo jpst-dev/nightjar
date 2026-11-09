@@ -135,6 +135,7 @@ export const copy = {
     stats: "Estatísticas",
     stallStopped:
       "O compartilhamento parou porque o vídeo travou duas vezes. Tente de novo ou troque o codec em Configurações → Compartilhamento.",
+    switchFailed: "O compartilhamento parou: não deu para trocar de codec. Tente compartilhar de novo.",
   },
   diagnostics: {
     title: "Estatísticas do compartilhamento",

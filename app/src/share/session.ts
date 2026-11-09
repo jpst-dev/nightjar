@@ -6,7 +6,10 @@ import type { ContentHint, Fps } from "./options";
 import { nextStallAction, SAMPLE_MS, StallDetector } from "./watchdog";
 
 /** What the watchdog did; the UI turns it into a notice / error. */
-export type StallEvent = { kind: "switched"; from: ShareCodec; to: ShareCodec } | { kind: "stopped" };
+export type StallEvent =
+  | { kind: "switched"; from: ShareCodec; to: ShareCodec }
+  /** "stall": stalled again after a switch; "switch-failed": the codec switch did not publish. */
+  | { kind: "stopped"; reason: "stall" | "switch-failed" };
 
 export type ShareState = { status: "idle" | "picking" | "live"; codec: ShareCodec | null; audio: boolean };
 export type ShareResult = "live" | "cancelled" | "audio-missing";
@@ -222,7 +225,10 @@ export class ShareSession<P> {
     await prev;
   }
 
-  /** Publishes the same capture again with another codec (the watchdog's fallback). */
+  /**
+   * Publishes the same capture again with another codec (the watchdog's fallback). A failed
+   * publish stops the share and throws; superseded (a stop or new start meanwhile), it is silent.
+   */
   async republish(codec: ShareCodec): Promise<void> {
     const cap = this.cur;
     if (!cap || !cap.videoPub || this.stateValue.status !== "live") return;
@@ -240,7 +246,8 @@ export class ShareSession<P> {
       this.deps.log.add(`published video sid=${this.deps.sid(vp)} codec=${codec}`);
     } catch (e) {
       this.deps.log.add(`republish failed: ${String(e)}`);
-      if (this.cur === cap) await this.stop("republish-failed");
+      if (this.cur !== cap) return;
+      await this.stop("republish-failed");
       throw e;
     }
     this.deps.log.add(`republish codec=${cap.codec} -> ${codec}`);
@@ -292,12 +299,19 @@ export class ShareSession<P> {
     if (nextStallAction(this.stalls++) === "stop") {
       log.add("watchdog stall: second stall, stopping");
       void this.stop("stall");
-      this.emitStall({ kind: "stopped" });
+      this.emitStall({ kind: "stopped", reason: "stall" });
       return;
     }
     const from = cap.codec;
     const to: ShareCodec = from === "av1" ? "h264" : "av1";
-    await this.republish(to);
+    try {
+      await this.republish(to);
+    } catch {
+      // republish logged the failure and stopped the share.
+      log.add(`watchdog stall: switch codec=${from} -> ${to} failed, stopped`);
+      this.emitStall({ kind: "stopped", reason: "switch-failed" });
+      return;
+    }
     if (this.cur !== cap) return;
     this.detector.reset();
     log.add(`watchdog stall codec=${from} -> ${to}`);

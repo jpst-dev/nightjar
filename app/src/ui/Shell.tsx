@@ -119,7 +119,7 @@ export function Shell(props: ShellProps) {
       call.shareSession.onStall((e) => {
         const name = (c: string) => (c === "av1" ? copy.share.codecAv1 : copy.share.codecH264);
         if (e.kind === "switched") setNotice(copy.share.stallSwitched(name(e.from), name(e.to)));
-        else setError(copy.share.stallStopped);
+        else setError(e.reason === "switch-failed" ? copy.share.switchFailed : copy.share.stallStopped);
       }),
     [call],
   );

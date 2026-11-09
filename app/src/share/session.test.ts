@@ -302,9 +302,31 @@ describe("ShareSession stall watchdog", () => {
     // The second stall stops the share.
     await advance(22_000);
     expect(session.state.status).toBe("idle");
-    expect(events[1]).toEqual({ kind: "stopped" });
+    expect(events[1]).toEqual({ kind: "stopped", reason: "stall" });
     expect(c.video.stops).toBe(1);
     expect(deps.log.lines().some((l) => l.includes("stop reason=stall"))).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("failed_codec_switch_stops_with_its_own_reason", async () => {
+    vi.useFakeTimers();
+    const { session, deps, pickers, probe } = setup();
+    const events: unknown[] = [];
+    session.onStall((e) => events.push(e));
+    const c = fakeStream(false);
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await result).toBe("live");
+    deps.publish.mockRejectedValueOnce(new Error("publish timed out"));
+    for (let t = 0; t < 22_000; t += 2000) {
+      probe.source += 10;
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(session.state.status).toBe("idle");
+    expect(c.video.stops).toBe(1);
+    expect(events).toEqual([{ kind: "stopped", reason: "switch-failed" }]);
+    expect(deps.log.lines().some((l) => l.includes("stop reason=republish-failed"))).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
 
