@@ -12,6 +12,8 @@ export type Mic = {
   setGateMode(m: GateMode): void;
   onMeter(fn: (m: MeterValue) => void): () => void;
   stop(): void;
+  /** Dev diagnostics: the capture track's actual settings and the AudioContext state. */
+  debugInfo(): { captureSettings: MediaTrackSettings | null; contextState: AudioContextState };
 };
 
 export function gateModeOf(s: Settings): GateMode {
@@ -106,6 +108,10 @@ export async function startMic(s: Settings): Promise<Mic> {
         gain.disconnect();
         gate.disconnect();
         void ctx.close();
+      },
+      debugInfo() {
+        const t = stream?.getAudioTracks()[0];
+        return { captureSettings: t ? t.getSettings() : null, contextState: ctx.state };
       },
     };
   } catch (err) {
