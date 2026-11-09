@@ -39,14 +39,26 @@ export class Api {
     let res: Response;
     try {
       res = await fetch(this.base + path, init);
-    } catch (e) {
-      if (e instanceof TypeError) throw { kind: "unreachable" } satisfies AppError;
-      throw e;
+    } catch {
+      // TypeError (network down) and anything else fetch rejects with (AbortError,
+      // DOMException, ...): the request never got an answer.
+      throw { kind: "unreachable" } satisfies AppError;
     }
 
     if (res.ok) {
-      const text = await res.text();
-      return (text ? JSON.parse(text) : undefined) as T;
+      let text: string;
+      try {
+        text = await res.text();
+      } catch {
+        throw { kind: "unreachable" } satisfies AppError;
+      }
+      if (!text) return undefined as T;
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        // e.g. an HTML page from a proxy in front of the backend
+        throw { kind: "api", status: res.status, code: "invalid_response" } satisfies AppError;
+      }
     }
     let code = "unknown";
     try {

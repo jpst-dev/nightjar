@@ -90,4 +90,34 @@ describe("Api", () => {
     const api = new Api("https://x.ts.net", "t", () => {});
     await expect(api.get("/x")).rejects.toEqual({ kind: "api", status: 502, code: "unknown" });
   });
+  it("non-TypeError fetch failures (AbortError, DOMException) are unreachable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new DOMException("The operation was aborted.", "AbortError")),
+    );
+    const api = new Api("https://x.ts.net", "t", () => {});
+    await expect(api.get("/api/channels")).rejects.toEqual({ kind: "unreachable" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("weird")));
+    await expect(api.get("/api/channels")).rejects.toEqual({ kind: "unreachable" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue("not even an error"));
+    await expect(api.get("/api/channels")).rejects.toEqual({ kind: "unreachable" });
+  });
+
+  it("a non-JSON 2xx body is an api error with invalid_response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>proxy</html>", { status: 200 })));
+    const api = new Api("https://x.ts.net", "t", () => {});
+    await expect(api.get("/api/channels")).rejects.toEqual({
+      kind: "api",
+      status: 200,
+      code: "invalid_response",
+    });
+  });
+
+  it("a body that fails while being read is unreachable", async () => {
+    const res = new Response("{}", { status: 200 });
+    vi.spyOn(res, "text").mockRejectedValue(new DOMException("aborted", "AbortError"));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(res));
+    const api = new Api("https://x.ts.net", "t", () => {});
+    await expect(api.get("/api/channels")).rejects.toEqual({ kind: "unreachable" });
+  });
 });

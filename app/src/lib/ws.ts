@@ -98,13 +98,18 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
 
     sock.onmessage = (ev) => {
       if (!live()) return;
-      let msg: ServerMessage;
+      let parsed: unknown;
       try {
-        msg = JSON.parse(String(ev.data)) as ServerMessage;
+        parsed = JSON.parse(String(ev.data));
       } catch (e) {
         console.error("ws: ignoring invalid JSON frame", e);
         return;
       }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        console.error("ws: ignoring a frame that is not an object");
+        return;
+      }
+      const msg = parsed as ServerMessage;
       if (msg.type === "unauthorized") {
         stop();
         opts.onStatus("offline");
@@ -121,7 +126,12 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
         backoffIndex = 0;
         opts.onStatus("online");
       }
-      opts.onMessage(msg);
+      try {
+        opts.onMessage(msg);
+      } catch (e) {
+        // A bug in one handler must not take the socket down with it.
+        console.error("ws: onMessage handler threw", e);
+      }
     };
 
     sock.onerror = () => {

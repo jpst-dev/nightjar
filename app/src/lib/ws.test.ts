@@ -212,4 +212,31 @@ describe("connectEvents", () => {
     expect(cb.onMessage).not.toHaveBeenCalled();
     err.mockRestore();
   });
+  it("ignores_frames_that_are_not_plain_objects", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { sockets, cb } = setup();
+    for (const data of ["null", "[]", "[1,2]", "42", '"hi"', "true"]) {
+      expect(() => sockets[0]!.onmessage?.({ data })).not.toThrow();
+    }
+    expect(cb.onMessage).not.toHaveBeenCalled();
+    sockets[0]!.say(helloOk);
+    expect(cb.onMessage).toHaveBeenCalledTimes(1);
+    err.mockRestore();
+  });
+
+  it("a_throwing_on_message_handler_is_contained", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { sockets, cb, t } = setup();
+    cb.onMessage.mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+    sockets[0]!.open();
+    expect(() => sockets[0]!.say(helloOk)).not.toThrow();
+    expect(err).toHaveBeenCalled();
+    sockets[0]!.say({ type: "user_joined" });
+    expect(cb.onMessage).toHaveBeenCalledTimes(2);
+    expect(sockets[0]!.closed).toBe(false);
+    expect(t.pending.size).toBe(0);
+    err.mockRestore();
+  });
 });
