@@ -44,6 +44,9 @@ export type StageProps = {
   onWatch(userId: number): void;
   onUnwatch(userId: number): void;
   onFocusShare(userId: number): void;
+  /** The share shown in Document PiP (null = none). */
+  detachedId: number | null;
+  onDetach(userId: number | null): void;
 };
 
 export function Stage(p: StageProps) {
@@ -125,6 +128,8 @@ export function Stage(p: StageProps) {
               onWatch={p.onWatch}
               onUnwatch={p.onUnwatch}
               onFocus={p.onFocusShare}
+              detachedId={p.detachedId}
+              onDetach={p.onDetach}
             />
             <ul className={`tiles${p.shareCards.some((c) => c.watched) ? " strip" : ""}`}>
               {p.tiles.map((t) => (
@@ -155,7 +160,6 @@ export function Stage(p: StageProps) {
               ))}
             </ul>
           </>
-
         )}
       </div>
 

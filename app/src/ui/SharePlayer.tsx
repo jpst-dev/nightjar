@@ -15,6 +15,10 @@ export type SharePlayerProps = {
   onVolume(pct: number): void;
   onFocus(): void;
   onUnwatch(): void;
+  /** Main window only: send the share to Document PiP. Absent when the API is missing. */
+  onDetach?(): void;
+  /** Rendered inside the PiP window: only the name, sound and "Voltar para o app". */
+  onBack?(): void;
 };
 
 /**
@@ -51,6 +55,7 @@ export function SharePlayer(p: SharePlayerProps) {
     const sync = () => {
       if (el.videoWidth > 0 && el.videoHeight > 0)
         fr.style.setProperty("--ar", `${el.videoWidth} / ${el.videoHeight}`);
+      else fr.style.removeProperty("--ar");
     };
     el.addEventListener("loadedmetadata", sync);
     el.addEventListener("resize", sync);
@@ -58,6 +63,7 @@ export function SharePlayer(p: SharePlayerProps) {
     return () => {
       el.removeEventListener("loadedmetadata", sync);
       el.removeEventListener("resize", sync);
+      fr.style.removeProperty("--ar");
     };
   }, [track]);
   useEffect(() => {
@@ -74,7 +80,7 @@ export function SharePlayer(p: SharePlayerProps) {
   return (
     <div
       ref={box}
-      className={`player${compact ? " compact" : ""}${full ? " full" : ""}`}
+      className={`player${p.onBack ? " pip" : ""}${compact ? " compact" : ""}${full ? " full" : ""}`}
     >
       <div ref={frame} className="player-frame">
         <video
@@ -124,12 +130,25 @@ export function SharePlayer(p: SharePlayerProps) {
               <output htmlFor={sliderId}>{copy.volume.pct(pct)}</output>
             </label>
           )}
-          <button type="button" className="pill" onClick={toggleFullscreen}>
-            {full ? copy.share.exitFullscreen : copy.share.fullscreen}
-          </button>
-          <button type="button" className="pill" onClick={p.onUnwatch}>
-            {copy.share.unwatch}
-          </button>
+          {p.onBack ? (
+            <button type="button" className="pill" onClick={p.onBack}>
+              {copy.share.backToApp}
+            </button>
+          ) : (
+            <>
+              {p.onDetach && (
+                <button type="button" className="pill" onClick={p.onDetach}>
+                  {copy.share.detach}
+                </button>
+              )}
+              <button type="button" className="pill" onClick={toggleFullscreen}>
+                {full ? copy.share.exitFullscreen : copy.share.fullscreen}
+              </button>
+              <button type="button" className="pill" onClick={p.onUnwatch}>
+                {copy.share.unwatch}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

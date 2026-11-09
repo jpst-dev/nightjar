@@ -239,3 +239,18 @@ t=6.0 media-source frames=87 fps=1 size=3840x2160 | outbound-rtp framesEncoded=0
 t=13.0 media-source frames=94 fps=1 size=3840x2160 | outbound-rtp framesEncoded=0 active=true encoder=MediaFoundationVideoEncodeAccelerator (AMDh264Encoder) limit=none
 t=21.0 media-source frames=102 fps=1 size=3840x2160 | outbound-rtp framesEncoded=0 active=true encoder=MediaFoundationVideoEncodeAccelerator (AMDh264Encoder) limit=none
 ```
+
+## Task 8 — Document PiP
+
+- Needed a Rust change not in the plan: `documentPictureInPicture.requestWindow` in the Patio WebView2 window failed
+  with `InvalidStateError: Internal error: no window` (same in Edge: works). Cause: Tauri/wry only forwards WebView2's
+  new-window request to the app when the window has an `on_new_window` handler (the popout spike had one; the product did
+  not). Fix: the main window is now built in `app/src-tauri/src/lib.rs` (`create: false` in `tauri.conf.json`,
+  `WebviewWindowBuilder::from_config` + `on_new_window(... Allow)`). Side effect: any `window.open` is also allowed.
+- Replace behavior (tested on the test stack, A = Tauri viewer, B and C sharing): detaching a second share closes the
+  current PiP window first (our code, `pagehide` of the old one is ignored), then requests a new one. Result: one PiP
+  target only, the first share returns to the grid, the second shows "Destacado" in the grid.
+- Other checks: CDP click on "Destacar" works as the gesture (PiP target `about:blank` appears); `<video>` frames advance
+  (301 -> 363 in 2 s); main minimized: PiP frames keep advancing; `window.close()` in the PiP returns the share to the
+  grid; "Trazer de volta" closes it; the sharer stopping closes the PiP and the grid shows "parou de compartilhar".
+- "On top of a game" remains for the user (M1).

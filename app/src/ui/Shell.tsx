@@ -246,6 +246,8 @@ export function Shell(props: ShellProps) {
           shareTracks={view.shareTracks}
           onWatch={(id) => call.watch(id)}
           onUnwatch={(id) => call.unwatch(id)}
+          detachedId={view.watch.detached}
+          onDetach={(id) => call.detach(id)}
         />
       )}
       {shareDialogOpen && shareSettings && (
