@@ -1,0 +1,10 @@
+import { describe, expect, it } from "vitest";
+import { copy } from "./copy";
+
+describe("copy", () => {
+  it("has the spec text for an unreachable server", () => {
+    expect(copy.connection.unreachable).toBe(
+      "Não foi possível falar com o servidor. Confira se o Tailscale está ligado e conectado.",
+    );
+  });
+});
