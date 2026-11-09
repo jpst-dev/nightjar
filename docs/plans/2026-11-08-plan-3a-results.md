@@ -84,3 +84,15 @@ Stack restarted by the user with the Task 1–4 backend; migration 0002 applied 
 ### Improvements for later (not pendings)
 - Faster speaking halo: drive it from the local/received audio level instead of only LiveKit's ActiveSpeakers.
 - RNNoise (3c) for keyboard noise while talking.
+
+## Closing (2026-11-09)
+- Pendings B (P1–P5, P8 test, P9, P10 tests, P13, P18–P20, P23–P27) fixed in `d91129b`, `9d06a00`, `3e688ab`, `0e4babc` — incl. P27: the speaking ring never shows for anyone whose mic is off (view-model rule), and P25: a mute that fails while deafening undoes the deafen too.
+- Final whole-branch review: no Critical. Fixed: capture device ending mid-call (USB headset unplugged) now falls back to the system default with the "device gone" notice (`e01b94c`); meter colour follows the gate state, not the bar position (`cda0ff5`).
+- Final checks: backend fmt/clippy clean, 157 tests; app 265 tests, build ok.
+
+### Carry into 3b
+- Recovery race (rare): unplug the mic and change a voice setting within the ~1 s reopen → the recovery reports a fallback it didn't attach; the user's swap to the dead device fails → silent mic until leave/rejoin. Also: an `ended` during your own A→B switch lands on the default and overwrites B; no rate limit on ended→reopen; no integrated swapper+recovery test; the settings preview mic has no `ended` handling.
+- Call drop shows no reason ("Fora de chamada" after a LiveKit restart, deleted channel, or failed reconnect).
+- Before plan 4 (chat over WS): password change and `--reset-password` must also close the user's other WebSocket sessions.
+- Minors: muteFailed copy doesn't say the deafen was cancelled; invite expiry 48–59 h reads "2 dias".
+- Improvements: faster speaking halo from the audio level; RNNoise (3c).
