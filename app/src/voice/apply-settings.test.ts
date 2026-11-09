@@ -6,6 +6,7 @@ import {
   createMicTarget,
   gateModeOf,
   isMissingDevice,
+  rampGain,
   withInputFallback,
   type MicControls,
 } from "./apply-settings";
@@ -199,5 +200,14 @@ describe("createMicTarget", () => {
     expect(t.set(null)).toBe(false);
     expect(t.current()).toBeNull();
     expect(t.set(b)).toBe(true); // came back after going away: apply again
+  });
+});
+
+describe("rampGain", () => {
+  it("glides_to_the_new_gain_instead_of_jumping", () => {
+    const param = { setTargetAtTime: vi.fn(), cancelScheduledValues: vi.fn() };
+    rampGain(param, 12.5, 150);
+    expect(param.cancelScheduledValues).toHaveBeenCalledWith(12.5);
+    expect(param.setTargetAtTime).toHaveBeenCalledWith(1.5, 12.5, 0.01);
   });
 });

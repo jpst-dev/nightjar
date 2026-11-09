@@ -150,4 +150,16 @@ describe("NoiseGate", () => {
     for (let i = 0; i < sine.length; i++) sine[i] = Math.sin((2 * Math.PI * 480 * i) / 48000);
     expect(rmsDb(sine)).toBeCloseTo(-3.01, 1);
   });
+
+  it("nan_level_counts_as_silence", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    const gains = run(gate, Number.NaN, 2000);
+    expect(gains.every((g) => g === 0)).toBe(true);
+    expect(Number.isNaN(gate.floorDb)).toBe(false);
+    expect(gate.floorDb).toBe(-100);
+    expect(Number.isNaN(gate.thresholdDb)).toBe(false);
+    expect(gate.isOpen).toBe(false);
+    // and speech afterwards still opens it
+    expect(run(gate, -20, 40).at(-1)).toBe(1);
+  });
 });

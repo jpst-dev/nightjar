@@ -1,7 +1,7 @@
 import type { Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
-import { gateModeOf } from "./apply-settings";
-import { createInputSwapper, type CaptureSettings } from "./input-swap";
+import { gateModeOf, rampGain } from "./apply-settings";
+import { createInputSwapper, OPEN_TIMEOUT_MS, openWithTimeout, type CaptureSettings } from "./input-swap";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
 export type MeterValue = { levelDb: number; floorDb: number; thresholdDb: number; open: boolean };
@@ -49,7 +49,7 @@ export async function startMic(s: Settings): Promise<Mic> {
   const ctx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
   let stream: MediaStream | null = null;
   try {
-    void ctx.resume();
+    ctx.resume().catch(() => {});
     await ctx.audioWorklet.addModule(workletUrl);
     stream = await capture(s);
 
@@ -80,7 +80,7 @@ export async function startMic(s: Settings): Promise<Mic> {
     let current: Capture | null = first;
 
     const open = async (cs: CaptureSettings): Promise<Capture> => {
-      const st = await capture(cs);
+      const st = await openWithTimeout(capture(cs), OPEN_TIMEOUT_MS, stopStream);
       try {
         return { stream: st, source: ctx.createMediaStreamSource(st) };
       } catch (err) {
@@ -113,7 +113,7 @@ export async function startMic(s: Settings): Promise<Mic> {
         await swap(captureOf(next));
       },
       setGain(pct) {
-        gain.gain.value = pct / 100;
+        rampGain(gain.gain, ctx.currentTime, pct);
       },
       setGateMode(m) {
         gate.port.postMessage({ type: "mode", mode: m });
@@ -127,6 +127,7 @@ export async function startMic(s: Settings): Promise<Mic> {
       stop() {
         if (stopped) return;
         stopped = true;
+        swap.stop();
         listeners.clear();
         gate.port.onmessage = null;
         if (current) close(current);

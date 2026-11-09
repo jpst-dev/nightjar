@@ -37,6 +37,19 @@ export async function applyToMic(mic: MicControls, prev: Settings, next: Setting
   if (captureChanged(prev, next)) await mic.setInput(next);
 }
 
+/** Time constant of a mic gain change: short, but long enough not to click. */
+const GAIN_TIME_CONSTANT_S = 0.01;
+
+/** Moves a gain param to `pct` % smoothly (a step change clicks on the live mic). */
+export function rampGain(
+  param: Pick<AudioParam, "setTargetAtTime" | "cancelScheduledValues">,
+  now: number,
+  pct: number,
+): void {
+  param.cancelScheduledValues(now);
+  param.setTargetAtTime(pct / 100, now, GAIN_TIME_CONSTANT_S);
+}
+
 /** getUserMedia's error for an `exact` deviceId that is no longer connected. */
 export function isMissingDevice(e: unknown): boolean {
   return typeof e === "object" && e !== null && (e as { name?: unknown }).name === "OverconstrainedError";

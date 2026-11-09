@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createInputSwapper, swapInput, type CaptureSettings } from "./input-swap";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createInputSwapper, OPEN_TIMEOUT_MS, openWithTimeout, swapInput, type CaptureSettings } from "./input-swap";
 
 const base: CaptureSettings = {
   inputDeviceId: "dev-a",
@@ -247,5 +247,73 @@ describe("createInputSwapper", () => {
     await t.release(0);
     await p;
     expect(t.log).toEqual(["close:old", "open#1", "attach:fresh#1"]);
+  });
+
+  it("set_input_after_stop_does_not_open", async () => {
+    const t = gated();
+    const swap = createInputSwapper(t.deps);
+    t.stop();
+    await swap({ ...base, noiseSuppression: false });
+    expect(t.log).toEqual([]);
+  });
+
+  it("stop_releases_calls_queued_behind_a_hung_open", async () => {
+    const t = gated();
+    const swap = createInputSwapper(t.deps);
+    void swap({ ...base, noiseSuppression: false }).catch(() => {});
+    await tick();
+    expect(t.log).toEqual(["close:old", "open#1"]); // open#1 never settles
+    let done = false;
+    const p2 = swap({ ...base, autoGainControl: false }).then(() => (done = true));
+    await tick();
+    expect(done).toBe(false);
+    t.stop();
+    swap.stop();
+    await tick();
+    expect(done).toBe(true);
+    await p2;
+    expect(t.log.filter((l) => l.startsWith("open"))).toEqual(["open#1"]);
+  });
+});
+
+describe("openWithTimeout", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is_ten_seconds", () => {
+    expect(OPEN_TIMEOUT_MS).toBe(10_000);
+  });
+
+  it("resolves_with_a_capture_that_arrives_in_time", async () => {
+    vi.useFakeTimers();
+    const close = vi.fn();
+    const p = openWithTimeout(Promise.resolve("cap"), 10_000, close);
+    await expect(p).resolves.toBe("cap");
+    vi.advanceTimersByTime(20_000);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("rejects_a_hung_open_and_closes_it_if_it_arrives_later", async () => {
+    vi.useFakeTimers();
+    let resolveLate!: (v: string) => void;
+    const late = new Promise<string>((r) => (resolveLate = r));
+    const close = vi.fn();
+    const p = openWithTimeout(late, 10_000, close);
+    const e = p.catch((x: unknown) => x);
+    vi.advanceTimersByTime(9_999);
+    await Promise.resolve();
+    expect(close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    const err = await e;
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).name).toBe("TimeoutError");
+    resolveLate("cap");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledWith("cap");
+  });
+
+  it("passes_an_open_failure_through", async () => {
+    const p = openWithTimeout(Promise.reject(new Error("denied")), 10_000, vi.fn());
+    await expect(p).rejects.toThrow("denied");
   });
 });

@@ -76,19 +76,60 @@ export type SwapperDeps<C> = Omit<SwapDeps<C>, "superseded"> & {
   stopped(): boolean;
 };
 
+/** How long an open (getUserMedia) may take before the swap gives up on it. */
+export const OPEN_TIMEOUT_MS = 10_000;
+
+/**
+ * Rejects with a TimeoutError if `opening` has not settled within `ms`, so a
+ * getUserMedia that never settles cannot hold the swap queue forever. A capture that
+ * arrives after the timeout is closed.
+ */
+export function openWithTimeout<C>(opening: Promise<C>, ms: number, close: (c: C) => void): Promise<C> {
+  return new Promise<C>((resolve, reject) => {
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      reject(new DOMException("opening the microphone timed out", "TimeoutError"));
+    }, ms);
+    opening.then(
+      (c) => {
+        if (timedOut) {
+          close(c);
+          return;
+        }
+        clearTimeout(timer);
+        resolve(c);
+      },
+      (err: unknown) => {
+        if (timedOut) return;
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+export type InputSwapper = ((next: CaptureSettings) => Promise<void>) & {
+  /** Resolves every queued call at once, without opening (even behind a hung open). */
+  stop(): void;
+};
+
 /**
  * Serializes swaps: a call waits for the previous one to settle (success or failure)
  * before touching captures, so two captures of one device are never open during a
  * getUserMedia. A queued call that is no longer the latest (or after stop) does nothing,
- * and so does one whose settings equal the attached capture's.
+ * and so does one whose settings equal the attached capture's. `stop()` lets queued
+ * calls through at once (they find the owner stopped and do nothing).
  */
-export function createInputSwapper<C>(deps: SwapperDeps<C>): (next: CaptureSettings) => Promise<void> {
+export function createInputSwapper<C>(deps: SwapperDeps<C>): InputSwapper {
   let seq = 0;
   let tail: Promise<void> = Promise.resolve();
-  return (next) => {
+  let release!: () => void;
+  const released = new Promise<void>((r) => (release = r));
+  const swap = (next: CaptureSettings): Promise<void> => {
     const mine = ++seq;
     const superseded = () => deps.stopped() || mine !== seq;
-    const run = tail.then(async () => {
+    const run = Promise.race([tail, released]).then(async () => {
       if (superseded()) return;
       // Nothing to change: keep the running capture (no reopen, no gap in the audio).
       if (deps.current() !== null && sameCapture(deps.settings(), next)) return;
@@ -97,4 +138,5 @@ export function createInputSwapper<C>(deps: SwapperDeps<C>): (next: CaptureSetti
     tail = run.catch(() => undefined);
     return run;
   };
+  return Object.assign(swap, { stop: () => release() });
 }

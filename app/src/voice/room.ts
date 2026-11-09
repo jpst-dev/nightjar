@@ -41,6 +41,8 @@ export class Call {
   private readonly seq = new JoinSequencer();
   private readonly listeners = new Set<(v: CallView) => void>();
   private room: Room | null = null;
+  /** The room a join is still connecting/publishing (not yet `room`). */
+  private pendingRoom: Room | null = null;
   private micPub: LocalTrackPublication | null = null;
   private micPromise: Promise<Mic> | null = null;
   private micValue: Mic | null = null;
@@ -75,11 +77,12 @@ export class Call {
 
   async join(channelId: number): Promise<void> {
     const ticket = this.seq.begin(channelId);
-    await this.teardownRoom();
-    if (!this.seq.isCurrent(ticket)) return;
     this.channelId = channelId;
     this.status = "connecting";
+    const teardown = this.teardownRoom(); // detaches the old room synchronously
     this.emit();
+    await teardown;
+    if (!this.seq.isCurrent(ticket)) return;
 
     let room: Room | null = null;
     try {
@@ -95,6 +98,7 @@ export class Call {
         stopLocalTrackOnUnpublish: false,
       });
       this.wire(room);
+      this.pendingRoom = room;
       await room.connect(vt.url, vt.token);
       if (!this.seq.isCurrent(ticket)) {
         await room.disconnect(false);
@@ -115,6 +119,7 @@ export class Call {
       if (go === "abort-release") throw new Error("room disconnected before publish");
 
       this.room = room;
+      if (this.pendingRoom === room) this.pendingRoom = null;
       // Deafen may have changed while this room was not yet current.
       for (const p of room.remoteParticipants.values()) this.applyVolume(room, p);
       if (this.outputDeviceId !== null) {
@@ -135,6 +140,7 @@ export class Call {
       this.emit();
     } catch (e) {
       if (room) {
+        if (this.pendingRoom === room) this.pendingRoom = null;
         if (this.room === room) {
           this.room = null;
           this.micPub = null;
@@ -175,7 +181,9 @@ export class Call {
     this.micMuted = b;
     const pub = this.micPub;
     if (pub) {
-      void (b ? pub.mute() : pub.unmute()).finally(() => this.emit());
+      void (b ? pub.mute() : pub.unmute())
+        .catch((e: unknown) => console.warn(`call: ${b ? "mute" : "unmute"} failed`, e))
+        .finally(() => this.emit());
     } else if (this.micValue) {
       // Not published: keep the track state consistent for the next publish.
       this.micValue.track.enabled = !b;
@@ -233,18 +241,27 @@ export class Call {
     return this.micPromise;
   }
 
+  /** Disconnects the current room and a still-connecting one; detaches both synchronously. */
   private async teardownRoom(): Promise<void> {
     const room = this.room;
     const pub = this.micPub;
+    const pending = this.pendingRoom;
     this.room = null;
     this.micPub = null;
-    if (!room) return;
+    this.pendingRoom = null;
+    // Its join then sees a stale ticket (or the rejected connect) and stops on its own.
+    const pendingGone = pending && pending !== room ? pending.disconnect(false).catch(() => {}) : null;
+    if (!room) {
+      await pendingGone;
+      return;
+    }
     try {
       if (pub?.track) await room.localParticipant.unpublishTrack(pub.track, false);
     } catch {
       // disconnect below unpublishes anyway
     }
     await room.disconnect(false).catch(() => {});
+    await pendingGone;
   }
 
   private findRemote(userId: number): RemoteParticipant | undefined {

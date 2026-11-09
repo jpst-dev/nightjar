@@ -72,7 +72,8 @@ export class NoiseGate {
 
   /** Feeds one window's RMS level (dBFS) and length; returns the gain (0..1) at its end. */
   step(levelDb: number, ms: number): number {
-    const level = Math.max(MIN_LEVEL_DB, levelDb);
+    // Written so that NaN (fails every comparison) also counts as silence.
+    const level = levelDb >= MIN_LEVEL_DB ? levelDb : MIN_LEVEL_DB;
     this.trackFloor(level, ms);
 
     const threshold = this.thresholdDb;
