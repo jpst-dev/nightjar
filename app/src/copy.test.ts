@@ -16,6 +16,10 @@ describe("copy", () => {
     expect(copy.stage.muteFailed).toBe("Não foi possível mudar o microfone. Tente de novo.");
   });
 
+  it("explains_a_call_dropped_by_the_same_account_joining_elsewhere", () => {
+    expect(copy.stage.drop.elsewhere).toBe("A chamada caiu porque sua conta entrou de outro lugar.");
+  });
+
   it("has retry and logout on the update-required screen", () => {
     expect(copy.update.retry).toBe("Tentar de novo");
     expect(copy.update.logout).toBe("Sair");

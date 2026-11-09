@@ -106,6 +106,7 @@ describe("dropReason", () => {
     expect(dropReason(DisconnectReason.SERVER_SHUTDOWN)).toBe("server-restart");
     expect(dropReason(DisconnectReason.ROOM_DELETED)).toBe("channel-deleted");
     expect(dropReason(DisconnectReason.PARTICIPANT_REMOVED)).toBe("removed");
+    expect(dropReason(DisconnectReason.DUPLICATE_IDENTITY)).toBe("elsewhere");
     expect(dropReason(DisconnectReason.SIGNAL_CLOSE)).toBe("reconnect-failed");
     expect(dropReason(DisconnectReason.JOIN_FAILURE)).toBe("reconnect-failed");
     expect(dropReason(DisconnectReason.UNKNOWN_REASON)).toBe("reconnect-failed");

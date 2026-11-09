@@ -179,7 +179,11 @@ export function Shell(props: ShellProps) {
         encoding: encodingFor(shareSettings, prefs.fps),
         maxHeight: shareSettings.max_height,
       })
-      .then((r) => setShareAudioMissing(r === "audio-missing"))
+      .then((r) => {
+        setShareAudioMissing(r === "audio-missing");
+        // A banner from before (e.g. a failed start) must not sit over the live share.
+        if (r !== "cancelled") setError(null);
+      })
       .catch((e: unknown) => {
         console.warn("share: start failed", e);
         setError(copy.share.startFailed);

@@ -75,7 +75,8 @@ export function publishDecision(s: { roomConnected: boolean; ticketCurrent: bool
   return s.roomConnected ? "publish" : "abort-release";
 }
 
-export type DropReason = "server-restart" | "channel-deleted" | "reconnect-failed" | "removed";
+/** "elsewhere": the same account joined the call from another place (LiveKit's duplicate identity). */
+export type DropReason = "server-restart" | "channel-deleted" | "reconnect-failed" | "removed" | "elsewhere";
 
 /** Why an unrequested disconnect happened, from LiveKit's reason (anything unknown is a failed reconnect). */
 export function dropReason(reason: DisconnectReason | undefined): DropReason {
@@ -86,6 +87,8 @@ export function dropReason(reason: DisconnectReason | undefined): DropReason {
       return "channel-deleted";
     case DisconnectReason.PARTICIPANT_REMOVED:
       return "removed";
+    case DisconnectReason.DUPLICATE_IDENTITY:
+      return "elsewhere";
     default:
       return "reconnect-failed";
   }

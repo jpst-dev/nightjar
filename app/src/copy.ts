@@ -78,6 +78,7 @@ export const copy = {
       "channel-deleted": "A chamada terminou porque o canal foi apagado.",
       "reconnect-failed": "A chamada caiu e não foi possível reconectar. Entre de novo no canal.",
       removed: "Você foi removido da chamada.",
+      elsewhere: "A chamada caiu porque sua conta entrou de outro lugar.",
     },
     micLost: "O microfone parou de funcionar e não foi possível usar o padrão do sistema. Saia da chamada e entre de novo.",
     micDenied: "O microfone foi bloqueado. Libere o acesso ao microfone nas configurações do Windows.",

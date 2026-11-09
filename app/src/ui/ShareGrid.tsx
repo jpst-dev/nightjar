@@ -56,8 +56,8 @@ function usePip(onDetach: (id: number | null) => void) {
   const report = useRef(onDetach);
   report.current = onDetach;
 
-  // `reset`: also clear the detached id, so it never stays stale (not on unmount, nor when a new
-  // window replaces this one: `open` sets the new id itself).
+  // `reset`: also clear the detached id, so it never stays stale (not when a new window replaces
+  // this one: `open` sets the new id itself).
   const close = useCallback((reset = true) => {
     const w = cur.current;
     cur.current = null;
@@ -95,7 +95,9 @@ function usePip(onDetach: (id: number | null) => void) {
     [close],
   );
 
-  useEffect(() => () => close(false), [close]);
+  // Unmounted (e.g. the admin page replaces the stage): the PiP closes and nothing stays
+  // detached, so a minimized window does not keep that share's video subscribed.
+  useEffect(() => () => close(), [close]);
   return { win, open, close };
 }
 
