@@ -50,7 +50,11 @@ function Track($name, $proc) {
 
 # Flags for both clients (Global Constraints).
 $flags = @(  # common flags
-  '--use-fake-device-for-media-stream'
+  '--use-fake-device-for-media-stream',
+  # Grants mic/camera without a prompt. Without it, getUserMedia in client A waits forever on
+  # WebView2's own permission popup for the dev origin (http://localhost:1420 has no stored grant),
+  # which CDP cannot answer. Unlike fake UI it leaves getDisplayMedia's real picker alone.
+  '--auto-accept-camera-and-microphone-capture'
 )
 # --use-fake-ui-for-media-stream auto-grants mic/camera, but it also makes getDisplayMedia return
 # Chromium's FAKE screen ("screen:-3:0") instead of honouring auto-select, so it is opt-in.
@@ -67,6 +71,8 @@ try {
 
   # 2. Client A (Tauri) with CDP on 9222.
   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (@('--remote-debugging-port=9222') + $flags) -join ' '
+  # Own WebView2 profile: test sessions and permission grants never touch the app's real profile.
+  $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $scratch 'webview2-profile'
   if ($App -eq 'tauri') {
     $p = Start-Process cmd -WindowStyle Hidden -WorkingDirectory $appDir -PassThru `
       -ArgumentList '/c', 'npm run tauri dev' `
@@ -75,7 +81,7 @@ try {
     $p = Start-Process $ExePath -PassThru
   }
   Track 'clientA-tauri' $p
-  Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+  Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, Env:\WEBVIEW2_USER_DATA_FOLDER
 
   # 3. vite on 1420: tauri dev starts its own; for -App exe start it here.
   if ($App -eq 'exe') {

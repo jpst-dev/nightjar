@@ -40,6 +40,10 @@ manual clicks. Needs Windows, Edge, Node (no npm dependencies) and PowerShell 7 
   client A starts without it: start `pwsh scripts/pick-source.ps1 -Title "Patio share target"` (window) or
   `-Screen -Title "Tela 1"` (entire screen; pt-BR names) in the background, then click "capturar". It drives the
   picker through UI Automation and only touches the window of client A's process tree.
+- Both clients get `--auto-accept-camera-and-microphone-capture`: without it, client A's `getUserMedia` waits on
+  WebView2's own permission popup for the dev origin (`http://localhost:1420` has no stored grant), which CDP
+  cannot answer. It does not touch `getDisplayMedia` (the real picker still opens). Client A uses its own
+  WebView2 profile (`%TEMP%\patio-share-harness\webview2-profile`), never the app's real one.
 - `--use-fake-ui-for-media-stream` is opt-in (`-FakeUi`): it makes `getDisplayMedia` return a fake screen.
 - `node scripts/cdp.mjs <port> [--target <url substring>] eval "<js>" | click "<selector>" | screenshot <out.png> | wait "<js>" [ms] | targets`
   (`click` sends real mouse events, so user-activation APIs work).
