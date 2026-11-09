@@ -119,7 +119,6 @@ export function ShareGrid(p: ShareGridProps) {
     const t = setTimeout(() => closePip(), PIP_GRACE_MS);
     return () => clearTimeout(t);
   }, [phase, closePip]);
-  if (p.cards.length === 0) return null;
   const watched = p.cards.filter((c) => c.watched);
   const main = watched.find((c) => c.focused) ?? watched[0] ?? null;
   const rail = p.cards.filter((c) => c !== main);
@@ -171,6 +170,9 @@ export function ShareGrid(p: ShareGridProps) {
           pip.win.document.body,
         )
       : null;
+
+  // My own full reconnect empties the cards: the open PiP still shows its StoppedCard meanwhile.
+  if (p.cards.length === 0) return portal;
 
   if (main === null) {
     return (
