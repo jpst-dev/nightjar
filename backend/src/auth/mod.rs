@@ -142,6 +142,7 @@ pub async fn register(
                 id,
                 username: req.username,
                 is_admin,
+                disabled: false,
             },
             token,
         )
@@ -167,14 +168,15 @@ pub async fn login(
         .check(ip, Some(&req.username))
         .map_err(ApiError::rate_limited)?;
     // `users.username` is COLLATE NOCASE, so this comparison is case-insensitive.
-    let row: Option<(i64, String, bool, String)> = sqlx::query_as(
-        "SELECT id, username, is_admin, password_hash FROM users WHERE username = ?",
+    let row: Option<(i64, String, bool, String, bool)> = sqlx::query_as(
+        "SELECT id, username, is_admin, password_hash, disabled_at IS NOT NULL
+         FROM users WHERE username = ?",
     )
     .bind(&req.username)
     .fetch_optional(&state.pool)
     .await
     .map_err(ApiError::internal)?;
-    let Some((id, username, is_admin, hash)) = row else {
+    let Some((id, username, is_admin, hash, disabled)) = row else {
         password::verify_dummy(req.password).await;
         state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
@@ -184,6 +186,10 @@ pub async fn login(
         return Err(invalid());
     }
     state.limiter.record_success(&req.username);
+    // Only after the password verified, so this does not reveal that the account exists.
+    if disabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
+    }
 
     if let Err(e) = session::prune_expired(&state.pool, now()).await {
         tracing::warn!("pruning expired sessions failed: {}", e.code);
@@ -196,6 +202,7 @@ pub async fn login(
             id,
             username,
             is_admin,
+            disabled: false,
         },
     }))
 }
@@ -217,17 +224,19 @@ pub async fn me(AuthUser(user): AuthUser) -> Json<User> {
 }
 
 pub async fn list_all(pool: &sqlx::SqlitePool) -> Result<Vec<User>, ApiError> {
-    let rows: Vec<(i64, String, bool)> =
-        sqlx::query_as("SELECT id, username, is_admin FROM users ORDER BY id")
-            .fetch_all(pool)
-            .await
-            .map_err(ApiError::internal)?;
+    let rows: Vec<(i64, String, bool, bool)> = sqlx::query_as(
+        "SELECT id, username, is_admin, disabled_at IS NOT NULL FROM users ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(ApiError::internal)?;
     Ok(rows
         .into_iter()
-        .map(|(id, username, is_admin)| User {
+        .map(|(id, username, is_admin, disabled)| User {
             id,
             username,
             is_admin,
+            disabled,
         })
         .collect())
 }

@@ -45,7 +45,7 @@ pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, 
     let row: Option<(i64, String, bool)> = sqlx::query_as(
         "SELECT u.id, u.username, u.is_admin FROM sessions s
          JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ? AND s.expires_at > ?",
+         WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL",
     )
     .bind(hash_token(raw_token))
     .bind(now())
@@ -56,6 +56,7 @@ pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, 
         id,
         username,
         is_admin,
+        disabled: false,
     }))
 }
 

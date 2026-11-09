@@ -19,6 +19,7 @@ pub struct User {
     pub id: i64,
     pub username: String,
     pub is_admin: bool,
+    pub disabled: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
