@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { StorageLike } from "./settings";
-import { getVolume, setVolume } from "./volumes";
+import { getShareVolume, getVolume, setShareVolume, setVolume } from "./volumes";
 
 function fakeStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -40,6 +40,19 @@ describe("volumes", () => {
     expect(getVolume(s, 1)).toBe(40);
     s.setItem("volumes.v1", JSON.stringify({ "1": "loud" }));
     expect(getVolume(s, 1)).toBe(100);
+  });
+
+  it("share_volume_is_separate_from_voice", () => {
+    const s = fakeStorage();
+    expect(getShareVolume(s, 1)).toBe(100);
+    setShareVolume(s, 1, 30);
+    setVolume(s, 1, 180);
+    expect(getShareVolume(s, 1)).toBe(30);
+    expect(getVolume(s, 1)).toBe(180);
+    setShareVolume(s, 1, 500);
+    expect(getShareVolume(s, 1)).toBe(200);
+    expect(getVolume(s, 1)).toBe(180);
+    expect(s.getItem("share-volumes.v1")).toBe(JSON.stringify({ "1": 200 }));
   });
 });
 

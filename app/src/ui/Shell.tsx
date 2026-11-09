@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Api } from "../lib/api";
+import { watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
@@ -89,6 +90,8 @@ export function Shell(props: ShellProps) {
     () => call.current,
   );
   useEffect(() => () => void call.leave(), [call]);
+  // Minimized/hidden: watched share video is unsubscribed (WebView2 stays "visible").
+  useEffect(() => watchWindowHidden((hidden) => call.setWindowHidden(hidden)), [call]);
 
   const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
   const audioRef = useRef(audio);
@@ -233,6 +236,10 @@ export function Shell(props: ShellProps) {
           onShareAction={onShareAction}
           shareAudioMissing={shareAudioMissing && view.share.status === "live"}
           onRestartShare={restartShare}
+          watched={view.watch.watched}
+          shareTracks={view.shareTracks}
+          onWatch={(id) => call.watch(id)}
+          onUnwatch={(id) => call.unwatch(id)}
         />
       )}
       {shareDialogOpen && shareSettings && (

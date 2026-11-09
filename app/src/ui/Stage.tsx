@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
@@ -30,6 +31,12 @@ export type StageProps = {
   /** Asked for audio but the picker gave none: the share runs video-only. */
   shareAudioMissing: boolean;
   onRestartShare(): void;
+  /** User ids whose share I watch. */
+  watched: number[];
+  /** Subscribed share video per user id. */
+  shareTracks: Map<number, RemoteVideoTrack>;
+  onWatch(userId: number): void;
+  onUnwatch(userId: number): void;
 };
 
 export function Stage(p: StageProps) {
@@ -106,6 +113,18 @@ export function Stage(p: StageProps) {
                   }}
                   onClick={() => setOpenId(open?.id === t.id ? null : t.id)}
                 />
+                {/* Temporary "Assistir" control (Task 7 replaces it). */}
+                {!t.isMe && t.sharing && (
+                  <button
+                    type="button"
+                    className="btn watch-btn"
+                    onClick={() => (p.watched.includes(t.id) ? p.onUnwatch(t.id) : p.onWatch(t.id))}
+                  >
+                    <Icon name="screen" size={14} />
+                    {p.watched.includes(t.id) ? copy.share.unwatch : copy.share.watch}
+                  </button>
+                )}
+                {p.shareTracks.has(t.id) && <ShareVideo track={p.shareTracks.get(t.id)!} />}
                 {open?.id === t.id && (
                   <VolumePopover
                     name={t.name}
@@ -149,6 +168,20 @@ export function Stage(p: StageProps) {
       )}
     </main>
   );
+}
+
+/** Attached with `track.attach` so adaptive stream sees the element (size, visibility). */
+function ShareVideo({ track }: { track: RemoteVideoTrack }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    track.attach(el);
+    return () => {
+      track.detach(el);
+    };
+  }, [track]);
+  return <video ref={ref} className="share-video" autoPlay playsInline muted />;
 }
 
 function TileCard({

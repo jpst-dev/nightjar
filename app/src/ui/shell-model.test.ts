@@ -4,6 +4,7 @@ import { copy } from "../copy";
 import tokensCss from "../theme/tokens.css?raw";
 import type { PresenceInfo, ServerState } from "../state/reducer";
 import type { ShareState } from "../share/session";
+import { NO_WATCH } from "../share/watching";
 import type { CallView } from "../voice/room";
 import {
   AVATAR_COLORS,
@@ -59,7 +60,8 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
 }
 
 const idleShare: ShareState = { status: "idle", codec: null, audio: false };
-const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare };
+const viewExtras = { watch: NO_WATCH, shareTracks: new Map(), windowHidden: false };
+const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare, ...viewExtras };
 function inCall(
   channelId: number,
   participants: Record<number, { speaking: boolean; micMuted: boolean; sharing?: boolean }>,
@@ -72,6 +74,7 @@ function inCall(
       Object.entries(participants).map(([u, p]) => [Number(u), { sharing: false, ...p }] as const),
     ),
     share: idleShare,
+    ...viewExtras,
   };
 }
 

@@ -87,6 +87,8 @@ export const copy = {
   share: {
     fpsCeiling: (max: number) => `o servidor permite até ${max} fps`,
     codecAv1: "AV1",
+    watch: "Assistir",
+    unwatch: "Parar de assistir",
     codecH264: "H.264",
     defaultSuffix: " (padrão)",
     dialogTitle: "Compartilhar tela",

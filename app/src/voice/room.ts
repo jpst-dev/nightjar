@@ -6,13 +6,29 @@ import {
   type LocalTrackPublication,
   type RemoteParticipant,
   type RemoteTrack,
+  type RemoteVideoTrack,
 } from "livekit-client";
 import type { VoiceToken } from "@api/VoiceToken";
 import type { Api } from "../lib/api";
 import type { StorageLike } from "../settings/settings";
-import { getVolume, setVolume as saveVolume } from "../settings/volumes";
+import {
+  getShareVolume,
+  getVolume,
+  setShareVolume as saveShareVolume,
+  setVolume as saveVolume,
+} from "../settings/volumes";
 import { ShareLog } from "../share/log";
 import { ShareSession, type ShareResult, type ShareStart, type ShareState } from "../share/session";
+import {
+  desiredSubscriptions,
+  detach as detachWatch,
+  focus as focusWatch,
+  NO_WATCH,
+  prune,
+  unwatch as unwatchShare,
+  watch as watchShare,
+  type Watch,
+} from "../share/watching";
 import { effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic } from "./call-state";
 import type { Mic } from "./mic";
 
@@ -27,7 +43,16 @@ export type CallView = {
   participants: Map<number, CallParticipant>;
   /** My own screen share. */
   share: ShareState;
+  /** Whose shares I watch (reset by leave/switch). */
+  watch: Watch;
+  /** Subscribed share video per user id (absent while minimized, unless detached). */
+  shareTracks: Map<number, RemoteVideoTrack>;
+  /** The app window is minimized or hidden. */
+  windowHidden: boolean;
 };
+
+/** A person who stops sharing is unwatched after this; a republish (codec switch) is quicker. */
+const PRUNE_GRACE_MS = 3000;
 
 /** A share publication and the room it went into (it is unpublished from that room). */
 type SharePub = { room: Room; pub: LocalTrackPublication };
@@ -65,6 +90,11 @@ export class Call {
   private deafened = false;
   private outputDeviceId: string | null = null;
   private audioHost: HTMLElement | null = null;
+  private watchState: Watch = NO_WATCH;
+  private windowHidden = false;
+  /** Last logged share subscription per user id ("video=... audio=..."). */
+  private readonly subLogged = new Map<number, string>();
+  private pruneTimer: ReturnType<typeof setTimeout> | null = null;
   webAudioMix: boolean;
   /** Diagnostics of this session's shares. */
   readonly shareLog = new ShareLog();
@@ -88,7 +118,7 @@ export class Call {
       senderOf: ({ pub }) => pub.track?.sender ?? null,
       log: this.shareLog,
     });
-    this.view = { channelId: null, status: "idle", participants: new Map(), share: this.shareSession.state };
+    this.view = this.buildView();
     this.shareSession.onChange(() => this.emit());
   }
 
@@ -112,6 +142,7 @@ export class Call {
     const ticket = this.seq.begin(channelId);
     this.channelId = channelId;
     this.status = "connecting";
+    this.resetWatch();
     const teardown = this.teardownRoom(); // detaches the old room synchronously
     this.emit();
     await teardown;
@@ -132,11 +163,14 @@ export class Call {
       });
       this.wire(room);
       this.pendingRoom = room;
-      await room.connect(vt.url, vt.token);
+      // Shares are opt-in ("Assistir"); mics are subscribed explicitly (applySubscriptions).
+      await room.connect(vt.url, vt.token, { autoSubscribe: false });
       if (!this.seq.isCurrent(ticket)) {
         await room.disconnect(false);
         return;
       }
+      // Participants already in the room raise no TrackPublished.
+      this.applySubscriptions(room);
 
       const mic = await this.ensureMic();
       const go = publishDecision({
@@ -197,6 +231,7 @@ export class Call {
     this.seq.cancel();
     this.channelId = null;
     this.status = "idle";
+    this.resetWatch();
     const micPromise = this.micPromise;
     this.micPromise = null;
     this.micValue = null;
@@ -263,6 +298,39 @@ export class Call {
     saveVolume(this.deps.storage, userId, pct);
     const p = this.findRemote(userId);
     if (p && this.room) this.applyVolume(this.room, p);
+  }
+
+  /** Persists the per-user share-audio volume (0-200 %, separate from voice); deafen silences it too. */
+  setShareVolume(userId: number, pct: number): void {
+    saveShareVolume(this.deps.storage, userId, pct);
+    const p = this.findRemote(userId);
+    if (p && this.room) this.applyVolume(this.room, p);
+  }
+
+  /** Starts watching `userId`'s share ("Assistir") and focuses it. */
+  watch(userId: number): void {
+    this.setWatch(watchShare(this.watchState, userId));
+  }
+
+  unwatch(userId: number): void {
+    this.setWatch(unwatchShare(this.watchState, userId));
+  }
+
+  focus(userId: number): void {
+    this.setWatch(focusWatch(this.watchState, userId));
+  }
+
+  /** The share shown in Document PiP (null = none); it stays subscribed while hidden. */
+  detach(userId: number | null): void {
+    this.setWatch(detachWatch(this.watchState, userId));
+  }
+
+  /** Minimized/hidden window: watched share video is unsubscribed (audio and voice stay). */
+  setWindowHidden(hidden: boolean): void {
+    if (hidden === this.windowHidden) return;
+    this.windowHidden = hidden;
+    if (this.room) this.applySubscriptions(this.room);
+    this.emit();
   }
 
   /** Output device for remote audio (null = system default). Never touches the input. */
@@ -337,12 +405,79 @@ export class Call {
   private applyVolume(room: Room, p: RemoteParticipant): void {
     const id = userIdOf(p.identity);
     if (id === null) return;
-    const volume = effectiveVolume(
-      getVolume(this.deps.storage, id),
-      this.deafened,
-      Boolean(room.options.webAudioMix),
+    const webAudioMix = Boolean(room.options.webAudioMix);
+    const storage = this.deps.storage;
+    p.setVolume(effectiveVolume(getVolume(storage, id), this.deafened, webAudioMix), Track.Source.Microphone);
+    p.setVolume(
+      effectiveVolume(getShareVolume(storage, id), this.deafened, webAudioMix),
+      Track.Source.ScreenShareAudio,
     );
-    p.setVolume(volume, Track.Source.Microphone);
+  }
+
+  private setWatch(next: Watch): void {
+    if (next === this.watchState) return;
+    this.watchState = next;
+    if (this.room) this.applySubscriptions(this.room);
+    this.emit();
+  }
+
+  /** Leave/switch/drop: nobody is watched any more. */
+  private resetWatch(): void {
+    this.watchState = NO_WATCH;
+    this.subLogged.clear();
+    if (this.pruneTimer !== null) clearTimeout(this.pruneTimer);
+    this.pruneTimer = null;
+  }
+
+  /** After a grace, unwatches whoever no longer shares (a republish is back by then). */
+  private schedulePrune(room: Room): void {
+    if (this.pruneTimer !== null) clearTimeout(this.pruneTimer);
+    this.pruneTimer = setTimeout(() => {
+      this.pruneTimer = null;
+      if (this.room !== room) return;
+      const sharing = new Set<number>();
+      for (const p of room.remoteParticipants.values()) {
+        const id = userIdOf(p.identity);
+        if (id !== null && p.getTrackPublication(Track.Source.ScreenShare)) sharing.add(id);
+      }
+      this.setWatch(prune(this.watchState, sharing));
+    }, PRUNE_GRACE_MS);
+  }
+
+  /**
+   * Mics: always subscribed. Shares (`ScreenShare` / `ScreenShareAudio`): only what
+   * `desiredSubscriptions` asks for. Idempotent; called on every change that matters.
+   */
+  private applySubscriptions(room: Room): void {
+    const desired = desiredSubscriptions(this.watchState, this.windowHidden);
+    const seen = new Set<number>();
+    for (const p of room.remoteParticipants.values()) {
+      const id = userIdOf(p.identity);
+      if (id === null) continue;
+      const mic = p.getTrackPublication(Track.Source.Microphone);
+      if (mic && !mic.isDesired) mic.setSubscribed(true);
+      const want = desired.get(id) ?? { video: false, audio: false };
+      const video = p.getTrackPublication(Track.Source.ScreenShare);
+      const audio = p.getTrackPublication(Track.Source.ScreenShareAudio);
+      if (video && video.isDesired !== want.video) video.setSubscribed(want.video);
+      if (audio && audio.isDesired !== want.audio) audio.setSubscribed(want.audio);
+      seen.add(id);
+      this.logSubscription(id, Boolean(video) && want.video, Boolean(audio) && want.audio);
+    }
+    for (const id of [...this.subLogged.keys()]) {
+      if (!seen.has(id)) this.logSubscription(id, false, false);
+    }
+  }
+
+  /** One line per change: `share: subscribe <id> video=... audio=...` (console and share log). */
+  private logSubscription(id: number, video: boolean, audio: boolean): void {
+    const state = `video=${video} audio=${audio}`;
+    const prev = this.subLogged.get(id) ?? "video=false audio=false";
+    if (!video && !audio) this.subLogged.delete(id);
+    else this.subLogged.set(id, state);
+    if (state === prev) return;
+    console.info(`share: subscribe ${id} ${state}`);
+    this.shareLog.add(`subscribe ${id} ${state}`);
   }
 
   private host(): HTMLElement {
@@ -359,6 +494,10 @@ export class Call {
     const refresh = () => {
       if (mine()) this.emit();
     };
+    // Also while joining (pendingRoom): mics must be subscribed before the room is current.
+    const resubscribe = () => {
+      if (mine() || this.pendingRoom === room) this.applySubscriptions(room);
+    };
     room
       .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant) => {
         // Volume first: attach() applies LiveKit's stored element volume.
@@ -372,11 +511,23 @@ export class Call {
       })
       .on(RoomEvent.ParticipantConnected, (p) => {
         this.applyVolume(room, p);
+        resubscribe();
         refresh();
       })
-      .on(RoomEvent.ParticipantDisconnected, refresh)
-      .on(RoomEvent.TrackPublished, refresh)
-      .on(RoomEvent.TrackUnpublished, refresh)
+      .on(RoomEvent.ParticipantDisconnected, () => {
+        resubscribe();
+        if (mine()) this.schedulePrune(room);
+        refresh();
+      })
+      .on(RoomEvent.TrackPublished, () => {
+        resubscribe();
+        refresh();
+      })
+      .on(RoomEvent.TrackUnpublished, () => {
+        resubscribe();
+        if (mine()) this.schedulePrune(room);
+        refresh();
+      })
       .on(RoomEvent.TrackMuted, refresh)
       .on(RoomEvent.TrackUnmuted, refresh)
       .on(RoomEvent.ActiveSpeakersChanged, refresh)
@@ -406,6 +557,7 @@ export class Call {
         this.seq.cancel();
         this.channelId = null;
         this.status = "idle";
+        this.resetWatch();
         // Capture tracks stopped; the unpublish into the dead room is a no-op.
         void this.shareSession.stop("disconnected");
         this.emit();
@@ -414,17 +566,20 @@ export class Call {
 
   private buildView(): CallView {
     const participants = new Map<number, CallParticipant>();
+    const shareTracks = new Map<number, RemoteVideoTrack>();
     const room = this.room;
     if (room && this.status !== "connecting") {
       for (const p of room.remoteParticipants.values()) {
         const id = userIdOf(p.identity);
         if (id === null) continue;
         const pub = p.getTrackPublication(Track.Source.Microphone);
+        const sharePub = p.getTrackPublication(Track.Source.ScreenShare);
         participants.set(id, {
           speaking: p.isSpeaking,
           micMuted: pub?.isMuted ?? false,
-          sharing: p.getTrackPublication(Track.Source.ScreenShare) !== undefined,
+          sharing: sharePub !== undefined,
         });
+        if (sharePub?.isSubscribed && sharePub.videoTrack) shareTracks.set(id, sharePub.videoTrack as RemoteVideoTrack);
       }
       const local = room.localParticipant;
       const localId = userIdOf(local.identity);
@@ -436,7 +591,15 @@ export class Call {
         });
       }
     }
-    return { channelId: this.channelId, status: this.status, participants, share: this.shareSession.state };
+    return {
+      channelId: this.channelId,
+      status: this.status,
+      participants,
+      share: this.shareSession.state,
+      watch: this.watchState,
+      shareTracks,
+      windowHidden: this.windowHidden,
+    };
   }
 
   private emit(): void {

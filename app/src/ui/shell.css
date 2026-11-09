@@ -480,6 +480,21 @@ button.ptile:hover {
   margin-left: auto;
   align-self: center;
 }
+/* Temporary watch control and share video (final layout in Task 7). */
+.watch-btn {
+  margin-top: 8px;
+  width: 100%;
+  justify-content: center;
+}
+.share-video {
+  display: block;
+  margin-top: 8px;
+  width: 480px;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: var(--radius-md);
+}
 
 /* ---------- dialog / pages ---------- */
 .scrim {

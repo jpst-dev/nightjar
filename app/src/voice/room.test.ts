@@ -26,6 +26,7 @@ const fake = vi.hoisted(() => {
     remoteParticipants = new Map();
     disconnects = 0;
     pending: Deferred | null = null;
+    connectOpts: unknown = null;
     pub = new FakePub();
     localParticipant = {
       identity: "1",
@@ -40,7 +41,8 @@ const fake = vi.hoisted(() => {
     on() {
       return this;
     }
-    connect(): Promise<void> {
+    connect(_url: string, _token: string, opts?: unknown): Promise<void> {
+      this.connectOpts = opts;
       return new Promise<void>((resolve, reject) => {
         this.pending = {
           resolve: () => {
@@ -71,7 +73,10 @@ vi.mock("livekit-client", () => ({
   ConnectionState: { Connected: "connected" },
   Room: fake.FakeRoom,
   RoomEvent: new Proxy({}, { get: (_t, k) => String(k) }),
-  Track: { Source: { Microphone: "microphone", ScreenShare: "screen_share" }, Kind: { Audio: "audio" } },
+  Track: {
+    Source: { Microphone: "microphone", ScreenShare: "screen_share", ScreenShareAudio: "screen_share_audio" },
+    Kind: { Audio: "audio" },
+  },
 }));
 
 import { Call, type CallView } from "./room";
@@ -94,12 +99,21 @@ function fakeMic(): Mic {
   };
 }
 
-function setup(getDisplayMedia?: () => Promise<MediaStream>) {
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+  };
+}
+
+function setup(getDisplayMedia?: () => Promise<MediaStream>, storage = memoryStorage()) {
   const api = { post: vi.fn(async () => ({ url: "wss://lk", token: "t" })) };
   const call = new Call({
     api: api as never,
     startMic: async () => fakeMic(),
-    storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    storage,
     getDisplayMedia,
   });
   const views: CallView[] = [];
@@ -216,6 +230,68 @@ describe("Call", () => {
     rejectMute(new Error("late"));
     await tick();
     expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("shares_are_subscribed_only_while_watched_and_visible", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    // A remote participant already in the room (no TrackPublished for it), with mic + share.
+    const pub = () => ({
+      isDesired: false,
+      setSubscribed(b: boolean) {
+        this.isDesired = b;
+      },
+    });
+    const pubs: Record<string, ReturnType<typeof pub>> = {
+      microphone: pub(),
+      screen_share: pub(),
+      screen_share_audio: pub(),
+    };
+    const remote = {
+      identity: "2",
+      isSpeaking: false,
+      trackPublications: new Map(),
+      getTrackPublication: (s: string) => pubs[s],
+      setVolume: vi.fn(),
+    };
+    const { call } = setup();
+    const join = call.join(1);
+    await tick();
+    const room = fake.rooms[0]!;
+    room.remoteParticipants.set("PA_2", remote);
+    room.pending!.resolve();
+    await join;
+    expect(room.connectOpts).toEqual({ autoSubscribe: false });
+    expect(pubs.microphone!.isDesired).toBe(true);
+    expect(pubs.screen_share!.isDesired).toBe(false);
+    expect(pubs.screen_share_audio!.isDesired).toBe(false);
+
+    call.watch(2);
+    expect(call.current.watch.watched).toEqual([2]);
+    expect(pubs.screen_share!.isDesired).toBe(true);
+    expect(pubs.screen_share_audio!.isDesired).toBe(true);
+
+    call.setWindowHidden(true);
+    expect(call.current.windowHidden).toBe(true);
+    expect(pubs.screen_share!.isDesired).toBe(false);
+    expect(pubs.screen_share_audio!.isDesired).toBe(true);
+    expect(pubs.microphone!.isDesired).toBe(true);
+    call.setWindowHidden(false);
+    expect(pubs.screen_share!.isDesired).toBe(true);
+    expect(call.shareLog.lines().map((l) => l.slice(13))).toEqual([
+      "subscribe 2 video=true audio=true",
+      "subscribe 2 video=false audio=true",
+      "subscribe 2 video=true audio=true",
+    ]);
+
+    // Share audio has its own volume; deafen silences it too.
+    call.setShareVolume(2, 50);
+    expect(remote.setVolume).toHaveBeenLastCalledWith(0.5, "screen_share_audio");
+    call.setDeafened(true);
+    expect(remote.setVolume).toHaveBeenCalledWith(0, "screen_share_audio");
+    expect(remote.setVolume).toHaveBeenLastCalledWith(0, "screen_share_audio");
+
+    await call.leave();
+    expect(call.current.watch.watched).toEqual([]);
   });
 
   it("leave_stops_the_share_before_the_room_goes", async () => {
