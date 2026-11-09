@@ -45,14 +45,25 @@ export function ShareProbe() {
       const tr = pc1.addTransceiver(track, { direction: "sendonly", streams: [stream] });
       const caps = RTCRtpSender.getCapabilities("video")?.codecs ?? [];
       const want = codec === "AV1" ? "video/AV1" : "video/H264";
-      const pick = caps.filter((c) => c.mimeType === want);
-      if (pick.length) tr.setCodecPreferences(pick);
+      // H.264: only Constrained Baseline 42e01f / packetization-mode=1 maps to OpenH264 (software) on this
+      // build; other profiles go to the AMD MF hardware encoder, which stalls. Same as LiveKit's product choice.
+      const aux = ["video/rtx", "video/red", "video/ulpfec"];
+      const pick = caps.filter((c) => {
+        if (aux.includes(c.mimeType.toLowerCase())) return true;
+        if (c.mimeType !== want) return false;
+        if (codec !== "H264") return true;
+        const f = c.sdpFmtpLine ?? "";
+        return f.includes("profile-level-id=42e01f") && f.includes("packetization-mode=1");
+      });
+      if (pick.some((c) => c.mimeType === want)) tr.setCodecPreferences(pick);
       else window.__probe.push(`codec ${want} not offered`);
       await pc1.setLocalDescription();
       await pc2.setRemoteDescription(pc1.localDescription!);
       await pc2.setLocalDescription();
       await pc1.setRemoteDescription(pc2.localDescription!);
       s.current = { pc1, pc2, stream, sender: tr.sender };
+      const neg = tr.sender.getParameters().codecs[0];
+      window.__probe.push(`negotiated ${neg?.mimeType ?? MISSING} fmtp=${neg?.sdpFmtpLine ?? MISSING}`);
       setPaused(false);
       setRunning(true);
       setStatus(`capturing: ${track.label}`);
