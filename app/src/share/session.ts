@@ -54,6 +54,8 @@ export class ShareSession<P> {
   private gen = 0;
   private cur: Capture<P> | null = null;
   private stateValue: ShareState = IDLE;
+  /** Unpublishes of a stop still running; a new start waits for them (never two shares at once). */
+  private stopping: Promise<void> | null = null;
   private readonly listeners = new Set<(s: ShareState) => void>();
 
   constructor(private readonly deps: ShareDeps<P>) {}
@@ -71,11 +73,17 @@ export class ShareSession<P> {
 
   /** Opens the picker and publishes; a running share is stopped first (one per person). */
   async start(o: ShareStart): Promise<ShareResult> {
-    if (this.stateValue.status !== "idle" || this.cur) await this.stop("restart");
+    if (this.stateValue.status !== "idle" || this.cur) void this.stop("restart");
     const gen = ++this.gen;
     this.set({ status: "picking", codec: null, audio: false });
     const { log } = this.deps;
-    log.add(`start fps=${o.fps} hint=${o.contentHint} audio=${o.includeAudio} codec=${o.codec}`);
+    log.add(`share request fps=${o.fps} hint=${o.contentHint} audio=${o.includeAudio} codec=${o.codec}`);
+    // A previous share ("Trocar") is fully unpublished before the picker opens. Only awaited
+    // when pending, so the picker normally opens in the same task as the click.
+    if (this.stopping) {
+      await this.stopping;
+      if (gen !== this.gen) return "cancelled";
+    }
 
     let stream: MediaStream;
     try {
@@ -83,7 +91,9 @@ export class ShareSession<P> {
         displayMediaOptions({ fps: o.fps, maxHeight: o.maxHeight, includeAudio: o.includeAudio }),
       );
     } catch (e) {
-      if (gen === this.gen) this.set(IDLE);
+      // Superseded (stop or a newer start): whatever happened to this picker is moot.
+      if (gen !== this.gen) return "cancelled";
+      this.set(IDLE);
       if (isCancel(e)) {
         log.add("picker cancelled");
         return "cancelled";
@@ -143,7 +153,9 @@ export class ShareSession<P> {
       }
     } catch (e) {
       log.add(`publish failed: ${String(e)}`);
-      if (this.cur === cap) await this.stop("publish-failed");
+      // Superseded: the stop already cleaned up; the failure is not the user's error.
+      if (this.cur !== cap) return "cancelled";
+      await this.stop("publish-failed");
       throw e;
     }
     this.set({ status: "live", codec: o.codec, audio: cap.audioPub !== null });
@@ -152,23 +164,33 @@ export class ShareSession<P> {
   }
 
   /** Ends the share (or cancels a pending start): capture tracks stopped, both tracks unpublished. */
-  async stop(reason: string): Promise<void> {
+  stop(reason: string): Promise<void> {
     const cap = this.cur;
-    if (!cap && this.stateValue.status === "idle") return;
+    if (!cap && this.stateValue.status === "idle") return this.stopping ?? Promise.resolve();
     this.gen++;
     this.cur = null;
     this.set(IDLE);
     if (!cap) {
       this.deps.log.add(`stop reason=${reason} (picker)`);
-      return;
+      return this.stopping ?? Promise.resolve();
     }
     cap.video.removeEventListener("ended", cap.onEnded);
     // Tracks first: the capture indicator goes away even if an unpublish hangs.
     for (const t of cap.stream.getTracks()) t.stop();
     this.deps.log.add(`stop reason=${reason}`);
+    const prev = this.stopping;
+    const done: Promise<void> = this.unpublishAll(cap, prev).then(() => {
+      if (this.stopping === done) this.stopping = null;
+    });
+    this.stopping = done;
+    return done;
+  }
+
+  private async unpublishAll(cap: Capture<P>, prev: Promise<void> | null): Promise<void> {
     for (const pub of [cap.videoPub, cap.audioPub]) {
       if (pub !== null) await this.deps.unpublish(pub).catch(() => {});
     }
+    await prev;
   }
 
   /** Publishes the same capture again with another codec (the watchdog's fallback). */

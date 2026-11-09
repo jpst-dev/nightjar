@@ -95,6 +95,7 @@ export const copy = {
     content: "Conteúdo",
     contentDetail: "Texto e detalhes",
     contentMotion: "Movimento",
+    contentAv1: "Com AV1 o conteúdo é sempre Movimento. Para Texto e detalhes, use H.264.",
     codec: "Codec",
     includeAudio: "Incluir áudio",
     audioHint: "No seletor do Windows que vai abrir, ligue também a opção de áudio. Ela vem desligada.",

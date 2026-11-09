@@ -3,6 +3,7 @@ import type { ShareSettings } from "@api/ShareSettings";
 import type { StorageLike } from "../settings/settings";
 import {
   codecOptions,
+  contentHintEnabled,
   effectiveCodec,
   encodingFor,
   fpsOptions,
@@ -113,5 +114,13 @@ describe("resolveSharePrefs", () => {
       contentHint: "motion",
       includeAudio: true,
     });
+  });
+});
+
+describe("contentHintEnabled", () => {
+  it("av1_forces_motion_so_the_choice_is_off", () => {
+    // livekit-client forces contentHint "motion" for AV1 screen shares (L1T3).
+    expect(contentHintEnabled("av1")).toBe(false);
+    expect(contentHintEnabled("h264")).toBe(true);
   });
 });

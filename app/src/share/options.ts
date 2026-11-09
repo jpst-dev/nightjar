@@ -31,6 +31,14 @@ export function effectiveCodec(setting: ShareCodec | null, s: ShareSettings): Sh
   return setting ?? s.codec;
 }
 
+/**
+ * livekit-client forces contentHint "motion" for AV1 screen shares (Chrome caps L1T3 "detail"
+ * at 5 fps), so the content choice only has an effect with H.264.
+ */
+export function contentHintEnabled(codec: ShareCodec): boolean {
+  return codec !== "av1";
+}
+
 export function codecOptions(s: ShareSettings): { codec: ShareCodec; label: string }[] {
   const base: Record<ShareCodec, string> = { av1: copy.share.codecAv1, h264: copy.share.codecH264 };
   return (["av1", "h264"] as const).map((codec) => ({

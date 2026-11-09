@@ -195,4 +195,48 @@ describe("ShareSession", () => {
     expect(published.map((p) => p.track)).toEqual([c.video]);
     expect(session.state).toEqual({ status: "live", codec: "av1", audio: false });
   });
+
+  it("superseded_publish_failure_is_silent", async () => {
+    const { session, deps, pickers } = setup();
+    const c = fakeStream(false);
+    const pending = deferred<Pub>();
+    deps.publish.mockImplementationOnce(() => pending.promise);
+    const r = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await tick();
+    expect(deps.publish).toHaveBeenCalledTimes(1);
+    await session.stop("leave");
+    pending.reject(new Error("room disconnected"));
+    expect(await r).toBe("cancelled");
+    expect(c.video.stops).toBe(1);
+    expect(session.state.status).toBe("idle");
+  });
+
+  it("superseded_picker_failure_is_silent", async () => {
+    const { session, pickers } = setup();
+    const r = session.start(opts());
+    await session.stop("leave");
+    pickers[0]!.reject(new DOMException("aborted", "AbortError"));
+    expect(await r).toBe("cancelled");
+  });
+
+  it("start_waits_for_previous_unpublish", async () => {
+    const { session, deps, pickers } = setup();
+    const c = fakeStream(false);
+    const r1 = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await r1;
+    const unpublish = deferred<void>();
+    deps.unpublish.mockImplementationOnce(() => unpublish.promise);
+    // "Trocar": stop (not awaited), then a new start from the dialog.
+    void session.stop("user");
+    const r2 = session.start(opts({ includeAudio: false }));
+    await tick();
+    expect(deps.getDisplayMedia).toHaveBeenCalledTimes(1); // the new picker waits
+    unpublish.resolve();
+    await tick();
+    expect(deps.getDisplayMedia).toHaveBeenCalledTimes(2);
+    pickers[1]!.resolve(fakeStream(false).stream);
+    expect(await r2).toBe("live");
+  });
 });

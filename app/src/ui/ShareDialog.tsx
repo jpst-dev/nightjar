@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ShareCodec } from "@api/ShareCodec";
 import type { ShareSettings } from "@api/ShareSettings";
 import { copy } from "../copy";
-import { fpsOptions, type ContentHint, type Fps, type SharePrefs } from "../share/options";
+import { contentHintEnabled, fpsOptions, type ContentHint, type Fps, type SharePrefs } from "../share/options";
 import { CodecPicker } from "./CodecPicker";
 import { trapTab, useEscapeLayer } from "./layers";
 
@@ -38,6 +38,7 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: 
     };
   }, []);
 
+  const hintEnabled = contentHintEnabled(codec);
   const hints: { value: ContentHint; label: string }[] = [
     { value: "detail", label: copy.share.contentDetail },
     { value: "motion", label: copy.share.contentMotion },
@@ -101,6 +102,8 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: 
                   type="button"
                   role="radio"
                   aria-checked={contentHint === h.value}
+                  aria-describedby={hintEnabled ? undefined : "share-content-av1"}
+                  disabled={!hintEnabled}
                   onClick={() => setContentHint(h.value)}
                 >
                   {h.label}
@@ -108,6 +111,11 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: 
               ))}
             </div>
           </div>
+          {!hintEnabled && (
+            <p id="share-content-av1" className="hint">
+              {copy.share.contentAv1}
+            </p>
+          )}
           <div className="toggle-row">
             <div className="legend">{copy.share.codec}</div>
             <CodecPicker share={share} codec={codec} onCodec={onCodec} />
