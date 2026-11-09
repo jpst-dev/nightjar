@@ -76,6 +76,7 @@ const fake = vi.hoisted(() => {
 
 vi.mock("livekit-client", () => ({
   ConnectionState: { Connected: "connected" },
+  DisconnectReason: new Proxy({}, { get: (_t, k) => String(k) }),
   Room: fake.FakeRoom,
   RoomEvent: new Proxy({}, { get: (_t, k) => String(k) }),
   Track: {
@@ -411,6 +412,33 @@ describe("Call", () => {
     expect(remote.setVolume).toHaveBeenCalledWith(0.4, "screen_share_audio");
     expect(remote.setVolume).toHaveBeenCalledWith(1.5, "microphone");
     expect(remote.setVolume).not.toHaveBeenCalledWith(1.5, "screen_share_audio");
+  });
+
+  it("an_unrequested_disconnect_records_the_reason_until_the_next_join", async () => {
+    const { call } = setup();
+    const join = call.join(1);
+    await tick();
+    fake.rooms[0]!.pending!.resolve();
+    await join;
+    expect(call.current.lastDrop).toBeNull();
+    fake.rooms[0]!.emit("Disconnected", "SERVER_SHUTDOWN");
+    expect(call.current).toMatchObject({ status: "idle", lastDrop: "server-restart" });
+    const again = call.join(1);
+    await tick();
+    expect(call.current.lastDrop).toBeNull();
+    fake.rooms[1]!.pending!.resolve();
+    await again;
+  });
+
+  it("a_requested_leave_records_no_drop_reason", async () => {
+    const { call } = setup();
+    const join = call.join(1);
+    await tick();
+    fake.rooms[0]!.pending!.resolve();
+    await join;
+    await call.leave();
+    fake.rooms[0]!.emit("Disconnected", "CLIENT_INITIATED");
+    expect(call.current.lastDrop).toBeNull();
   });
 
   it("leave_stops_the_share_before_the_room_goes", async () => {

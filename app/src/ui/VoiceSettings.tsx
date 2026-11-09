@@ -109,6 +109,12 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
       .then((m) => {
         if (!alive) return m.stop();
         running = m;
+        // The preview's device went away: same notice and fallback as in a call.
+        m.onInputLost((lost) => {
+          if (!alive) return;
+          if (lost) onFallback({ ...settings.get(), inputDeviceId: null });
+          else setPreview({ state: "failed" });
+        });
         // Becoming the target applies what changed while it was starting.
         setPreview({ state: "on", mic: m });
         refreshDevices(); // labels appear once capture is allowed

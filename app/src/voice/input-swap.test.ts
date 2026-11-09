@@ -358,64 +358,144 @@ describe("watchEnded", () => {
   });
 });
 
+type Cap = Fake & { dev: string | null };
+
 describe("createEndedRecovery", () => {
-  function recoverySetup(opts: { failOpen?: boolean; stopped?: boolean } = {}) {
+  function harness(opts: { failOpen?: boolean; stopped?: boolean } = {}) {
     const log: string[] = [];
-    const seen: CaptureSettings[] = [];
-    let stopped = opts.stopped ?? false;
-    let dropped = false;
-    const swap = createInputSwapper<Fake>({
-      current: () => (dropped ? null : { name: "dead" }),
-      settings: () => base,
+    const open = new Set<string>(); // captures currently open
+    const gates = new Map<string, () => void>();
+    const hold = new Set<string>(); // device names whose open waits for gates.get(name)()
+    let now = 1_000;
+    const stopped = opts.stopped ?? false;
+    const dead: Cap = { name: "A", dev: "dev-a" };
+    let current: Cap | null = dead;
+    open.add("A");
+    let settings: CaptureSettings = base;
+    const nameOf = (id: string | null) => (id === null ? "default" : id === "dev-b" ? "B" : "A");
+    const swap = createInputSwapper<Cap>({
+      current: () => current,
+      settings: () => settings,
       stopped: () => stopped,
       open: async (s) => {
-        seen.push(s);
-        log.push("open");
-        await Promise.resolve();
+        const name = nameOf(s.inputDeviceId);
+        log.push(`open:${name}`);
+        if (hold.has(name)) await new Promise<void>((r) => gates.set(name, r));
+        else await Promise.resolve();
         if (opts.failOpen) throw new Error("no default mic");
-        return { name: "fresh" };
+        open.add(name);
+        return { name, dev: s.inputDeviceId };
       },
-      close: () => {},
-      attach: (c) => log.push(`attach:${c.name}`),
+      close: (c) => {
+        log.push(`close:${c.name}`);
+        open.delete(c.name);
+        if (current === c) current = null;
+      },
+      attach: (c, s) => {
+        log.push(`attach:${c.name}`);
+        current = c;
+        settings = s;
+      },
     });
     const onFallback = vi.fn();
     const onError = vi.fn();
-    const recover = createEndedRecovery({
+    const recover = createEndedRecovery<Cap>({
       stopped: () => stopped,
-      settings: () => base,
-      dropCurrent: () => {
-        dropped = true;
-        log.push("drop");
-      },
-      swap,
+      isCurrent: (c) => current === c,
+      settings: () => settings,
+      swapper: swap,
+      now: () => now,
       onFallback,
       onError,
     });
-    return { log, seen, recover, onFallback, onError, stop: () => (stopped = true) };
+    return {
+      log,
+      open,
+      hold,
+      gates,
+      swap,
+      recover,
+      onFallback,
+      onError,
+      dead,
+      advance: (ms: number) => (now += ms),
+      device: () => current?.dev,
+      settings: () => settings,
+      opens: (name: string) => log.filter((l) => l === `open:${name}`).length,
+      /** Makes `c` the attached capture (as if the user had picked it). */
+      attached: (c: Cap) => {
+        current = c;
+        settings = { ...base, inputDeviceId: c.dev };
+      },
+    };
   }
 
   it("ended_active_track_reopens_once_on_the_default_device_keeping_processing", async () => {
-    const t = recoverySetup();
-    await t.recover();
-    expect(t.log).toEqual(["drop", "open", "attach:fresh"]);
-    expect(t.seen).toEqual([{ ...base, inputDeviceId: null }]);
+    const t = harness();
+    await t.recover(t.dead);
+    expect(t.log).toEqual(["open:default", "attach:default", "close:A"]);
+    expect(t.settings()).toEqual({ ...base, inputDeviceId: null });
     expect(t.onFallback).toHaveBeenCalledTimes(1);
     expect(t.onFallback).toHaveBeenCalledWith({ ...base, inputDeviceId: null });
     expect(t.onError).not.toHaveBeenCalled();
   });
 
   it("reopen_failure_reports_the_error_and_no_fallback", async () => {
-    const t = recoverySetup({ failOpen: true });
-    await t.recover();
+    const t = harness({ failOpen: true });
+    await t.recover(t.dead);
     expect(t.onError).toHaveBeenCalledTimes(1);
     expect(t.onFallback).not.toHaveBeenCalled();
   });
 
   it("after_stop_nothing_happens", async () => {
-    const t = recoverySetup({ stopped: true });
-    await t.recover();
+    const t = harness({ stopped: true });
+    await t.recover(t.dead);
     expect(t.log).toEqual([]);
     expect(t.onFallback).not.toHaveBeenCalled();
     expect(t.onError).not.toHaveBeenCalled();
+  });
+
+  it("recovery_and_swap_are_serialized", async () => {
+    const t = harness();
+    t.hold.add("B");
+    // The user switches A -> B; while B opens, A ends.
+    const userSwap = t.swap({ ...base, inputDeviceId: "dev-b" });
+    for (let k = 0; k < 5; k++) await Promise.resolve();
+    const recovery = t.recover(t.dead);
+    t.gates.get("B")?.();
+    await userSwap;
+    await recovery;
+    expect(t.device()).toBe("dev-b");
+    expect([...t.open]).toEqual(["B"]); // one capture open
+    expect(t.opens("default")).toBe(0);
+    expect(t.onFallback).not.toHaveBeenCalled();
+    expect(t.onError).not.toHaveBeenCalled();
+  });
+
+  it("a_swap_queued_after_the_ended_is_not_overwritten_by_the_recovery", async () => {
+    const t = harness();
+    const recovery = t.recover(t.dead);
+    const userSwap = t.swap({ ...base, inputDeviceId: "dev-b" }); // newer: drops the recovery
+    await Promise.all([recovery, userSwap]);
+    expect(t.device()).toBe("dev-b");
+    expect([...t.open]).toEqual(["B"]);
+    expect(t.opens("default")).toBe(0);
+  });
+
+  it("recovery_rate_limited", async () => {
+    const t = harness();
+    const d1: Cap = { name: "D1", dev: null };
+    t.attached(d1);
+    await t.recover(d1); // default ended: reopened
+    expect(t.opens("default")).toBe(1);
+    const d2: Cap = { name: "D2", dev: null };
+    t.attached(d2);
+    t.advance(4_999);
+    await t.recover(d2); // the same device again within 5 s: not reopened
+    expect(t.opens("default")).toBe(1);
+    expect(t.onError).toHaveBeenCalledTimes(1);
+    t.advance(1);
+    await t.recover(d2); // 5 s after the first one
+    expect(t.opens("default")).toBe(2);
   });
 });

@@ -66,17 +66,23 @@ describe("inviteExpiryText", () => {
     expect(inviteExpiryText(at(47 * 3600), now)).toBe("vence em 47 horas");
   });
 
-  it("rounds days to the nearest, not down (71 h is 3 days, not 2)", () => {
-    expect(inviteExpiryText(at(71 * 3600), now)).toBe("vence em 3 dias");
+  it("invite_expiry_48_to_71_hours", () => {
+    expect(inviteExpiryText(at(48 * 3600), now)).toBe("vence em 2 dias");
+    expect(inviteExpiryText(at(49 * 3600), now)).toBe("vence em 2 dias e 1 h");
+    expect(inviteExpiryText(at(59 * 3600), now)).toBe("vence em 2 dias e 11 h");
+    expect(inviteExpiryText(at(60 * 3600), now)).toBe("vence em 2 dias e 12 h");
+    expect(inviteExpiryText(at(71 * 3600), now)).toBe("vence em 2 dias e 23 h");
+  });
+
+  it("rounds days to the nearest from 72 h on", () => {
     expect(inviteExpiryText(at(72 * 3600), now)).toBe("vence em 3 dias");
-    expect(inviteExpiryText(at(60 * 3600), now)).toBe("vence em 3 dias");
-    expect(inviteExpiryText(at(59 * 3600), now)).toBe("vence em 2 dias");
+    expect(inviteExpiryText(at(83 * 3600), now)).toBe("vence em 3 dias");
+    expect(inviteExpiryText(at(84 * 3600), now)).toBe("vence em 4 dias");
   });
 
   it("shows whole days from two days on (a fresh 7-day invite is 7 days)", () => {
     expect(inviteExpiryText(at(168 * 3600), now)).toBe("vence em 7 dias");
     expect(inviteExpiryText(at(168 * 3600 - 5), now)).toBe("vence em 7 dias");
-    expect(inviteExpiryText(at(49 * 3600), now)).toBe("vence em 2 dias");
   });
 
   it("is expired at or past the deadline", () => {

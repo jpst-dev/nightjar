@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { copy } from "./copy";
 
 describe("copy", () => {
+  it("mute_failed_copy_mentions_deafen", () => {
+    expect(copy.stage.muteFailedDeafen).toBe("Não deu para silenciar o microfone, então o áudio também voltou.");
+  });
+
   it("has the spec text for an unreachable server", () => {
     expect(copy.connection.unreachable).toBe(
       "Não foi possível falar com o servidor. Confira se o Tailscale está ligado e conectado.",

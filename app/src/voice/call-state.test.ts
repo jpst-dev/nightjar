@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyMuteFailure, effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
+import { DisconnectReason } from "livekit-client";
+import { applyMuteFailure, dropReason, effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 const base: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
 
@@ -97,5 +98,17 @@ describe("publishDecision", () => {
   it("aborts_without_releasing_when_the_join_was_superseded", () => {
     expect(publishDecision({ roomConnected: true, ticketCurrent: false })).toBe("abort");
     expect(publishDecision({ roomConnected: false, ticketCurrent: false })).toBe("abort");
+  });
+});
+
+describe("dropReason", () => {
+  it("drop_reason_maps_livekit_reasons", () => {
+    expect(dropReason(DisconnectReason.SERVER_SHUTDOWN)).toBe("server-restart");
+    expect(dropReason(DisconnectReason.ROOM_DELETED)).toBe("channel-deleted");
+    expect(dropReason(DisconnectReason.PARTICIPANT_REMOVED)).toBe("removed");
+    expect(dropReason(DisconnectReason.SIGNAL_CLOSE)).toBe("reconnect-failed");
+    expect(dropReason(DisconnectReason.JOIN_FAILURE)).toBe("reconnect-failed");
+    expect(dropReason(DisconnectReason.UNKNOWN_REASON)).toBe("reconnect-failed");
+    expect(dropReason(undefined)).toBe("reconnect-failed");
   });
 });

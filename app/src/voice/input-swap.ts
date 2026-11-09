@@ -112,6 +112,13 @@ export function openWithTimeout<C>(opening: Promise<C>, ms: number, close: (c: C
 export type InputSwapper = ((next: CaptureSettings) => Promise<void>) & {
   /** Resolves every queued call at once, without opening (even behind a hung open). */
   stop(): void;
+  /**
+   * A swap that yields to the user: queued behind the running ones without superseding
+   * them, it runs only if no newer swap was queued meanwhile and `applies()` still holds
+   * when its turn comes (e.g. the dead capture is still the attached one). Always runs
+   * the swap (no same-settings shortcut). Resolves false when it was dropped.
+   */
+  weak(next: CaptureSettings, applies: () => boolean): Promise<boolean>;
 };
 
 /**
@@ -138,7 +145,21 @@ export function createInputSwapper<C>(deps: SwapperDeps<C>): InputSwapper {
     tail = run.catch(() => undefined);
     return run;
   };
-  return Object.assign(swap, { stop: () => release() });
+  const weak = (next: CaptureSettings, applies: () => boolean): Promise<boolean> => {
+    const at = seq;
+    const superseded = () => deps.stopped() || at !== seq;
+    const run = Promise.race([tail, released]).then(async () => {
+      if (superseded() || !applies()) return false;
+      await swapInput({ ...deps, superseded }, deps.settings(), next);
+      return !superseded();
+    });
+    tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  return Object.assign(swap, { stop: () => release(), weak });
 }
 
 /** The part of a MediaStreamTrack the ended watcher needs. */
@@ -157,34 +178,51 @@ export function watchEnded(track: EndedTrack, onEnded: () => void): () => void {
   return () => track.removeEventListener("ended", fn);
 }
 
-export type EndedRecoveryDeps = {
+/** At most one recovery per device in this window. */
+export const RECOVERY_MIN_INTERVAL_MS = 5_000;
+
+export type EndedRecoveryDeps<C> = {
   stopped(): boolean;
-  /** Capture settings of the attached (dead) capture. */
+  /** True while `dead` is still the attached capture (a user swap may have replaced it). */
+  isCurrent(dead: C): boolean;
+  /** Capture settings of the attached capture. */
   settings(): CaptureSettings;
-  /** Closes the dead capture so the swap reopens even with unchanged settings. */
-  dropCurrent(): void;
-  /** The serialized swap. */
-  swap(next: CaptureSettings): Promise<void>;
+  /** The same swapper the user's changes go through. */
+  swapper: InputSwapper;
+  now(): number;
   /** Reopened on the system default: the caller saves it and tells the user. */
   onFallback(next: CaptureSettings): void;
   onError(err: unknown): void;
 };
 
 /**
- * What to do when the active capture ends by itself: reopen on the system default (same
- * EC/NS/AGC) through the serialized swap, then report. The Mic's published track is untouched.
+ * What to do when `dead` (the attached capture) ends by itself: reopen on the system default
+ * (same EC/NS/AGC) through the swapper's queue, then report. It yields to the user: if a
+ * swap is queued meanwhile, or `dead` is no longer attached when its turn comes, nothing
+ * happens (the user's choice stands). Rate limited per device so a device that keeps dying
+ * cannot loop. The Mic's published track is untouched.
  */
-export function createEndedRecovery(deps: EndedRecoveryDeps): () => Promise<void> {
-  return async () => {
+export function createEndedRecovery<C>(deps: EndedRecoveryDeps<C>): (dead: C) => Promise<void> {
+  const lastAt = new Map<string, number>();
+  return async (dead) => {
     if (deps.stopped()) return;
-    const next: CaptureSettings = { ...deps.settings(), inputDeviceId: null };
-    deps.dropCurrent();
+    const from = deps.settings();
+    const key = from.inputDeviceId ?? "";
+    const at = deps.now();
+    const prev = lastAt.get(key);
+    if (prev !== undefined && at - prev < RECOVERY_MIN_INTERVAL_MS) {
+      deps.onError(new Error("input recovery rate limited"));
+      return;
+    }
+    lastAt.set(key, at);
+    const next: CaptureSettings = { ...from, inputDeviceId: null };
+    let applied: boolean;
     try {
-      await deps.swap(next);
+      applied = await deps.swapper.weak(next, () => deps.isCurrent(dead));
     } catch (err) {
       if (!deps.stopped()) deps.onError(err);
       return;
     }
-    if (!deps.stopped()) deps.onFallback(next);
+    if (applied && !deps.stopped()) deps.onFallback(next);
   };
 }

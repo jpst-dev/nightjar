@@ -17,6 +17,8 @@ export type StageProps = {
   status: { text: string; tone: Tone };
   tiles: Tile[];
   error: string | null;
+  /** Why the call dropped without being asked to (until the next join). */
+  dropText: string | null;
   /** Non-error note (e.g. the saved mic was gone and the default is in use). */
   notice: string | null;
   audio: Audio;
@@ -91,6 +93,11 @@ export function Stage(p: StageProps) {
         {p.error && (
           <div className="stage-banner">
             <Banner text={p.error} />
+          </div>
+        )}
+        {p.dropText && (
+          <div className="stage-banner">
+            <Banner text={p.dropText} />
           </div>
         )}
         {p.notice && (

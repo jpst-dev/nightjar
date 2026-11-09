@@ -1,3 +1,5 @@
+import { DisconnectReason } from "livekit-client";
+
 export type Audio = { micMuted: boolean; deafened: boolean; mutedBeforeDeafen: boolean };
 
 /** While deafened, unmuting also undeafens. */
@@ -71,4 +73,20 @@ export type PublishDecision = "publish" | "abort" | "abort-release";
 export function publishDecision(s: { roomConnected: boolean; ticketCurrent: boolean }): PublishDecision {
   if (!s.ticketCurrent) return "abort";
   return s.roomConnected ? "publish" : "abort-release";
+}
+
+export type DropReason = "server-restart" | "channel-deleted" | "reconnect-failed" | "removed";
+
+/** Why an unrequested disconnect happened, from LiveKit's reason (anything unknown is a failed reconnect). */
+export function dropReason(reason: DisconnectReason | undefined): DropReason {
+  switch (reason) {
+    case DisconnectReason.SERVER_SHUTDOWN:
+      return "server-restart";
+    case DisconnectReason.ROOM_DELETED:
+      return "channel-deleted";
+    case DisconnectReason.PARTICIPANT_REMOVED:
+      return "removed";
+    default:
+      return "reconnect-failed";
+  }
 }

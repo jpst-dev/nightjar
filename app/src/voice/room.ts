@@ -3,6 +3,7 @@ import {
   Room,
   RoomEvent,
   Track,
+  type DisconnectReason,
   type LocalTrackPublication,
   type RemoteParticipant,
   type RemoteTrack,
@@ -29,7 +30,7 @@ import {
   watch as watchShare,
   type Watch,
 } from "../share/watching";
-import { effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic } from "./call-state";
+import { dropReason, effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, type DropReason } from "./call-state";
 import type { Mic } from "./mic";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
@@ -55,6 +56,8 @@ export type CallView = {
   shareTracks: Map<number, RemoteVideoTrack>;
   /** The app window is minimized or hidden. */
   windowHidden: boolean;
+  /** Why the call dropped without being asked to; reset by the next join. */
+  lastDrop: DropReason | null;
 };
 
 
@@ -96,6 +99,7 @@ export class Call {
   private audioHost: HTMLElement | null = null;
   private watchState: Watch = NO_WATCH;
   private windowHidden = false;
+  private lastDrop: DropReason | null = null;
   /** Last logged share subscription per user id ("video=... audio=..."). */
   private readonly subLogged = new Map<number, string>();
   webAudioMix: boolean;
@@ -146,6 +150,7 @@ export class Call {
     const ticket = this.seq.begin(channelId);
     this.channelId = channelId;
     this.status = "connecting";
+    this.lastDrop = null;
     this.resetWatch();
     const teardown = this.teardownRoom(); // detaches the old room synchronously
     this.emit();
@@ -566,7 +571,7 @@ export class Call {
         this.applySubscriptions(room);
         this.emit();
       })
-      .on(RoomEvent.Disconnected, () => {
+      .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
         for (const p of room.remoteParticipants.values()) {
           for (const pub of p.trackPublications.values()) {
             for (const el of pub.track?.detach() ?? []) el.remove();
@@ -577,6 +582,7 @@ export class Call {
         if (shouldReleaseMic({ kind: "disconnected", roomIsCurrent: mine(), initiatedByUs: false })) {
           this.releaseMic();
         }
+        this.lastDrop = dropReason(reason);
         this.room = null;
         this.micPub = null;
         this.seq.cancel();
@@ -626,6 +632,7 @@ export class Call {
       watch: this.watchState,
       shareTracks,
       windowHidden: this.windowHidden,
+      lastDrop: this.lastDrop,
     };
   }
 

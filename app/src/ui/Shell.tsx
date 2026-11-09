@@ -102,12 +102,15 @@ export function Shell(props: ShellProps) {
   useEffect(
     () =>
       call.onMicMuteFailed((muted) => {
-        const next = applyMuteFailure(audioRef.current, muted);
+        const prevAudio = audioRef.current;
+        const next = applyMuteFailure(prevAudio, muted);
         audioRef.current = next;
         setAudio(next);
         // A deafen whose mute failed is undone as well (see applyMuteFailure).
         call.setDeafened(next.deafened);
-        setError(copy.stage.muteFailed);
+        // A cancelled deafen is said out loud: the user pressed "desligar áudio".
+        const cancelledDeafen = prevAudio.deafened && !next.deafened;
+        setError(cancelledDeafen ? copy.stage.muteFailedDeafen : copy.stage.muteFailed);
       }),
     [call],
   );
@@ -229,6 +232,7 @@ export function Shell(props: ShellProps) {
           status={stageStatus(props.status, view.status)}
           tiles={state ? stageTiles(state, view, me.id, audio.deafened) : []}
           error={error}
+          dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
           audio={audio}
           getVolume={(id) => getVolume(storage, id)}

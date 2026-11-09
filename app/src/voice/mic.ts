@@ -92,7 +92,7 @@ export async function startMic(s: Settings): Promise<Mic> {
     const lostListeners = new Set<(fallback: CaptureSettings | null) => void>();
     const watch = (st: MediaStream): (() => void) => {
       const track = st.getAudioTracks()[0];
-      return track ? watchEnded(track, () => void recover()) : () => {};
+      return track ? watchEnded(track, () => void recover(st)) : () => {};
     };
     const first: Capture = { stream, source, unwatch: watch(stream) };
     current = first;
@@ -126,13 +126,13 @@ export async function startMic(s: Settings): Promise<Mic> {
       attach,
     });
 
-    const recover = createEndedRecovery({
+    // `recover` is hoisted into `watch` above; it identifies the dead capture by its stream.
+    const recover = createEndedRecovery<MediaStream>({
       stopped: () => stopped,
+      isCurrent: (st) => current?.stream === st,
       settings: () => capSettings,
-      dropCurrent: () => {
-        if (current) close(current);
-      },
-      swap: (next) => swap(next),
+      swapper: swap,
+      now: () => Date.now(),
       onFallback: (next) => {
         for (const fn of lostListeners) fn(next);
       },
