@@ -7,11 +7,12 @@ const MIN_LEVEL_DB = -100;
 const HYSTERESIS_DB = 4;
 const HOLD_MS = 250;
 const RELEASE_MS = 80;
+const OPEN_WINDOWS = 3; // consecutive windows at/above the open threshold needed to open (30 ms)
 const BLOCK_MS = 50;
 const FLOOR_BLOCKS = 160; // 8 s of 50 ms blocks
 const INITIAL_FLOOR_DB = -60;
 const AUTO_OFFSET_DB = 12;
-const AUTO_RANGE: [number, number] = [-65, -20];
+const AUTO_RANGE: [number, number] = [-55, -20];
 const MANUAL_RANGE: [number, number] = [-80, -10];
 
 const CLOSED = 0;
@@ -37,6 +38,7 @@ export class NoiseGate {
   private mode: GateMode;
   private state = CLOSED;
   private stateMs = 0; // time spent in HOLD or RELEASE
+  private aboveCount = 0; // consecutive windows >= open threshold while CLOSED or RELEASE
   private readonly blocks = new Float64Array(FLOOR_BLOCKS);
   private blockCount = 0;
   private blockHead = 0;
@@ -75,16 +77,22 @@ export class NoiseGate {
     const threshold = this.thresholdDb;
     const closeThreshold = threshold - HYSTERESIS_DB;
 
-    if (this.state === CLOSED) {
+    if (this.state === CLOSED || this.state === RELEASE) {
+      // Opening (also from RELEASE, which counts as closing) needs persistence.
       if (level >= threshold) {
-        this.state = OPEN;
-        this.stateMs = 0;
-        return 1;
+        this.aboveCount++;
+        if (this.aboveCount >= OPEN_WINDOWS) {
+          this.aboveCount = 0;
+          this.state = OPEN;
+          this.stateMs = 0;
+          return 1;
+        }
+      } else {
+        this.aboveCount = 0;
       }
-      return 0;
-    }
-
-    if (level >= closeThreshold) {
+      if (this.state === CLOSED) return 0;
+    } else if (level >= closeThreshold) {
+      // OPEN or HOLD: back above the close threshold stays open, no persistence.
       this.state = OPEN;
       this.stateMs = 0;
       return 1;

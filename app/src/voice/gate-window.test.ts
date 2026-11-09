@@ -30,12 +30,36 @@ describe("GateWindow", () => {
     expect(w.open).toBe(true);
   });
 
-  it("ramps gain without steps larger than 1/480 per sample", () => {
+  it("ramps gain down without steps larger than 1/480 per sample", () => {
+    const gate = new NoiseGate({ kind: "manual", thresholdDb: -40 });
+    const w = new GateWindow(gate, SR);
+    const amp = 0.1; // -20 dB: open at -40, below the close threshold once the gate is at -10
+    const first = run(w, () => amp, 480 * 6);
+    gate.setMode({ kind: "manual", thresholdDb: -10 });
+    const second = run(w, () => amp, SR);
+    const out = new Float32Array(first.length + second.length);
+    out.set(first);
+    out.set(second, first.length);
+    let maxDrop = 0;
+    for (let i = 1; i < out.length; i++) maxDrop = Math.max(maxDrop, out[i - 1] - out[i]);
+    expect(maxDrop).toBeGreaterThan(0);
+    expect(maxDrop).toBeLessThanOrEqual(amp / 480 + 1e-6);
+    expect(out[out.length - 1]).toBe(0);
+  });
+
+  it("delays the output by exactly 1440 samples", () => {
     const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
-    const out = run(w, () => 1, 480 * 6);
-    let maxStep = 0;
-    for (let i = 1; i < out.length; i++) maxStep = Math.max(maxStep, Math.abs(out[i] - out[i - 1]));
-    expect(maxStep).toBeLessThanOrEqual(1 / 480 + 1e-6);
+    const out = run(w, loud, 480 * 10);
+    for (let i = 0; i < 1440; i++) expect(out[i]).toBe(0);
+    for (let i = 1440; i < out.length; i++) expect(out[i]).toBeCloseTo(Math.fround(loud(i - 1440)), 5);
+  });
+
+  it("does not cut the onset of a burst after silence", () => {
+    const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
+    const start = 4800;
+    const out = run(w, (i) => (i < start ? 0 : 0.5), start + 480 * 10);
+    for (let i = start + 1440; i < start + 1440 + 200; i++) expect(out[i]).toBeCloseTo(0.5, 5);
+    for (let i = 0; i < start + 1440; i++) expect(out[i]).toBe(0);
   });
 
   it("passes loud input at unity gain after open", () => {
