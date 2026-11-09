@@ -44,7 +44,9 @@ export async function swapInput<C>(deps: SwapDeps<C>, prev: CaptureSettings, nex
   } catch (err) {
     if (!deps.superseded()) {
       try {
-        deps.attach(await deps.open(prev), prev); // back to the previous settings
+        const back = await deps.open(prev); // back to the previous settings
+        if (deps.superseded()) deps.close(back);
+        else deps.attach(back, prev);
       } catch {
         // no capture left; the original error is what the caller sees
       }
@@ -56,4 +58,31 @@ export async function swapInput<C>(deps: SwapDeps<C>, prev: CaptureSettings, nex
     return;
   }
   deps.attach(fresh, next);
+}
+
+export type SwapperDeps<C> = Omit<SwapDeps<C>, "superseded"> & {
+  /** Capture settings of the attached capture. */
+  settings(): CaptureSettings;
+  /** True once the owner is stopped. */
+  stopped(): boolean;
+};
+
+/**
+ * Serializes swaps: a call waits for the previous one to settle (success or failure)
+ * before touching captures, so two captures of one device are never open during a
+ * getUserMedia. A queued call that is no longer the latest (or after stop) does nothing.
+ */
+export function createInputSwapper<C>(deps: SwapperDeps<C>): (next: CaptureSettings) => Promise<void> {
+  let seq = 0;
+  let tail: Promise<void> = Promise.resolve();
+  return (next) => {
+    const mine = ++seq;
+    const superseded = () => deps.stopped() || mine !== seq;
+    const run = tail.then(async () => {
+      if (superseded()) return;
+      await swapInput({ ...deps, superseded }, deps.settings(), next);
+    });
+    tail = run.catch(() => undefined);
+    return run;
+  };
 }

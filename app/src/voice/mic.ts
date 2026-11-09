@@ -1,6 +1,6 @@
 import type { Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
-import { swapInput, type CaptureSettings } from "./input-swap";
+import { createInputSwapper, type CaptureSettings } from "./input-swap";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
 export type MeterValue = { levelDb: number; floorDb: number; thresholdDb: number; open: boolean };
@@ -33,6 +33,15 @@ function capture(s: CaptureSettings): Promise<MediaStream> {
       channelCount: 1,
     },
   });
+}
+
+function captureOf(s: CaptureSettings): CaptureSettings {
+  return {
+    inputDeviceId: s.inputDeviceId,
+    echoCancellation: s.echoCancellation,
+    noiseSuppression: s.noiseSuppression,
+    autoGainControl: s.autoGainControl,
+  };
 }
 
 function stopStream(stream: MediaStream): void {
@@ -69,14 +78,18 @@ export async function startMic(s: Settings): Promise<Mic> {
     };
 
     let stopped = false;
-    let inputSeq = 0;
-    let capSettings: CaptureSettings = s;
+    let capSettings = captureOf(s);
     const first: Capture = { stream, source };
     let current: Capture | null = first;
 
     const open = async (cs: CaptureSettings): Promise<Capture> => {
       const st = await capture(cs);
-      return { stream: st, source: ctx.createMediaStreamSource(st) };
+      try {
+        return { stream: st, source: ctx.createMediaStreamSource(st) };
+      } catch (err) {
+        stopStream(st);
+        throw err;
+      }
     };
     const close = (c: Capture): void => {
       c.source.disconnect();
@@ -86,18 +99,21 @@ export async function startMic(s: Settings): Promise<Mic> {
     const attach = (c: Capture, cs: CaptureSettings): void => {
       c.source.connect(gain);
       current = c;
-      capSettings = cs;
+      capSettings = captureOf(cs);
     };
+    const swap = createInputSwapper<Capture>({
+      current: () => current,
+      settings: () => capSettings,
+      stopped: () => stopped,
+      open,
+      close,
+      attach,
+    });
 
     return {
       track: dest.stream.getAudioTracks()[0],
       async setInput(next) {
-        const seq = ++inputSeq;
-        await swapInput<Capture>(
-          { current: () => current, open, close, attach, superseded: () => stopped || seq !== inputSeq },
-          capSettings,
-          next,
-        );
+        await swap(captureOf(next));
       },
       setGain(pct) {
         gain.gain.value = pct / 100;
@@ -114,7 +130,6 @@ export async function startMic(s: Settings): Promise<Mic> {
       stop() {
         if (stopped) return;
         stopped = true;
-        inputSeq++;
         listeners.clear();
         gate.port.onmessage = null;
         if (current) close(current);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { swapInput, type CaptureSettings } from "./input-swap";
+import { createInputSwapper, swapInput, type CaptureSettings } from "./input-swap";
 
 const base: CaptureSettings = {
   inputDeviceId: "dev-a",
@@ -105,5 +105,112 @@ describe("swapInput", () => {
     await p;
     expect(t.log).toEqual(["close:old", "open#1", "close:fresh#1"]);
     expect(t.deps.current()).toBeNull();
+  });
+});
+
+/** Fake whose open() calls stay pending until released; tracks open streams. */
+function gated(failing: number[] = []) {
+  const log: string[] = [];
+  const gates: Array<() => void> = [];
+  let opens = 0;
+  let live = 0;
+  let maxLive = 0;
+  let stopped = false;
+  let attached: Fake | null = { name: "old" };
+  live = 1;
+  let settings = base;
+  const deps = {
+    current: () => attached,
+    settings: () => settings,
+    stopped: () => stopped,
+    open: async (_s: CaptureSettings): Promise<Fake> => {
+      const n = ++opens;
+      log.push(`open#${n}`);
+      await new Promise<void>((r) => gates.push(r));
+      if (failing.includes(n)) throw new Error(`open#${n} failed`);
+      live++;
+      maxLive = Math.max(maxLive, live);
+      return { name: `fresh#${n}` };
+    },
+    close: (c: Fake) => {
+      log.push(`close:${c.name}`);
+      live--;
+      if (c === attached) attached = null;
+    },
+    attach: (c: Fake, s: CaptureSettings) => {
+      log.push(`attach:${c.name}`);
+      attached = c;
+      settings = s;
+    },
+  };
+  const release = async (i: number) => {
+    gates[i]();
+    for (let k = 0; k < 10; k++) await Promise.resolve();
+  };
+  return { log, deps, release, stop: () => (stopped = true), maxLive: () => maxLive, attached: () => attached };
+}
+const tick = async () => {
+  for (let k = 0; k < 10; k++) await Promise.resolve();
+};
+
+describe("createInputSwapper", () => {
+  it("quick_same_device_toggles_never_overlap_captures", async () => {
+    const t = gated();
+    const swap = createInputSwapper(t.deps);
+    const p1 = swap({ ...base, noiseSuppression: false });
+    await tick();
+    const p2 = swap({ ...base, noiseSuppression: true });
+    await tick();
+    expect(t.log).toEqual(["close:old", "open#1"]); // second waits for the first
+    await t.release(0); // first resolves but is superseded: fresh closed
+    await tick();
+    expect(t.log).toEqual(["close:old", "open#1", "close:fresh#1", "open#2"]);
+    await t.release(1);
+    await Promise.all([p1, p2]);
+    expect(t.log.at(-1)).toBe("attach:fresh#2");
+    expect(t.maxLive()).toBe(1);
+  });
+
+  it("queued_call_superseded_before_its_turn_does_not_open", async () => {
+    const t = gated();
+    const swap = createInputSwapper(t.deps);
+    const p1 = swap({ ...base, noiseSuppression: false });
+    await tick();
+    const p2 = swap({ ...base, autoGainControl: false });
+    const p3 = swap({ ...base, echoCancellation: false });
+    await t.release(0);
+    await tick();
+    await t.release(1);
+    await Promise.all([p1, p2, p3]);
+    expect(t.log.filter((l) => l.startsWith("open"))).toEqual(["open#1", "open#2"]);
+  });
+
+  it("failure_while_superseded_does_not_retry", async () => {
+    const t = gated([1]);
+    const swap = createInputSwapper(t.deps);
+    const p1 = swap({ ...base, noiseSuppression: false });
+    const e1 = p1.catch((e: unknown) => e);
+    await tick();
+    const p2 = swap({ ...base, autoGainControl: false });
+    await t.release(0);
+    expect(await e1).toBeInstanceOf(Error);
+    await tick();
+    await t.release(1);
+    await p2;
+    expect(t.log.filter((l) => l.startsWith("open"))).toEqual(["open#1", "open#2"]);
+  });
+
+  it("stop_during_retry_closes_the_retry_stream", async () => {
+    const t = gated([1]);
+    const swap = createInputSwapper(t.deps);
+    const p = swap({ ...base, noiseSuppression: false });
+    const e = p.catch((x: unknown) => x);
+    await tick();
+    await t.release(0); // open#1 fails, retry open#2 pending
+    t.stop();
+    await t.release(1);
+    expect(await e).toBeInstanceOf(Error);
+    expect(t.log).toEqual(["close:old", "open#1", "open#2", "close:fresh#2"]);
+    expect(t.attached()).toBeNull();
   });
 });
