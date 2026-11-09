@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectiveVolume, JoinSequencer, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
+import { effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 const base: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
 
@@ -57,5 +57,18 @@ describe("shouldReleaseMic", () => {
   });
   it("keeps_the_mic_when_a_superseded_join_fails", () => {
     expect(shouldReleaseMic({ kind: "join-failed", ticketCurrent: false })).toBe(false);
+  });
+});
+
+describe("publishDecision", () => {
+  it("publishes_into_a_connected_room_for_the_current_join", () => {
+    expect(publishDecision({ roomConnected: true, ticketCurrent: true })).toBe("publish");
+  });
+  it("aborts_and_releases_the_mic_when_the_current_join_lost_its_room", () => {
+    expect(publishDecision({ roomConnected: false, ticketCurrent: true })).toBe("abort-release");
+  });
+  it("aborts_without_releasing_when_the_join_was_superseded", () => {
+    expect(publishDecision({ roomConnected: true, ticketCurrent: false })).toBe("abort");
+    expect(publishDecision({ roomConnected: false, ticketCurrent: false })).toBe("abort");
   });
 });

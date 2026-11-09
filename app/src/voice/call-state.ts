@@ -50,3 +50,14 @@ export type MicReleaseEvent =
 export function shouldReleaseMic(e: MicReleaseEvent): boolean {
   return e.kind === "disconnected" ? e.roomIsCurrent && !e.initiatedByUs : e.ticketCurrent;
 }
+
+export type PublishDecision = "publish" | "abort" | "abort-release";
+
+/**
+ * Checked after the Mic is ready, before publishing. Publishing into a dropped room waits
+ * for the signal, then stops the shared Mic track, so it must never happen.
+ */
+export function publishDecision(s: { roomConnected: boolean; ticketCurrent: boolean }): PublishDecision {
+  if (!s.ticketCurrent) return "abort";
+  return s.roomConnected ? "publish" : "abort-release";
+}

@@ -1,4 +1,5 @@
 import {
+  ConnectionState,
   Room,
   RoomEvent,
   Track,
@@ -10,7 +11,7 @@ import type { VoiceToken } from "@api/VoiceToken";
 import type { Api } from "../lib/api";
 import type { StorageLike } from "../settings/settings";
 import { getVolume, setVolume as saveVolume } from "../settings/volumes";
-import { effectiveVolume, JoinSequencer, shouldReleaseMic } from "./call-state";
+import { effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic } from "./call-state";
 import type { Mic } from "./mic";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
@@ -101,10 +102,17 @@ export class Call {
       }
 
       const mic = await this.ensureMic();
-      if (!this.seq.isCurrent(ticket)) {
+      const go = publishDecision({
+        roomConnected: room.state === ConnectionState.Connected,
+        ticketCurrent: this.seq.isCurrent(ticket),
+      });
+      if (go === "abort") {
         await room.disconnect(false);
         return;
       }
+      // Never publish into a dropped room: LiveKit would stop our shared Mic track.
+      // The catch below disconnects, releases the Mic (ticket still current) and rethrows.
+      if (go === "abort-release") throw new Error("room disconnected before publish");
 
       this.room = room;
       // Deafen may have changed while this room was not yet current.
