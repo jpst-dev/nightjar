@@ -35,9 +35,12 @@ export function detach(w: Watch, id: number | null): Watch {
   return w.detached === id ? w : { ...w, detached: id };
 }
 
-/** Drops the people no longer sharing (a republished share is still sharing: it stays). */
-export function prune(w: Watch, sharingIds: Set<number>): Watch {
-  const watched = w.watched.filter((id) => sharingIds.has(id));
+/**
+ * Drops the people who left the call. Someone who stops sharing stays watched (and keeps
+ * focus/detach): when they share again (or a republish lands) it is subscribed at once.
+ */
+export function prune(w: Watch, inCallIds: Set<number>): Watch {
+  const watched = w.watched.filter((id) => inCallIds.has(id));
   return watched.length === w.watched.length ? w : keep(w, watched);
 }
 

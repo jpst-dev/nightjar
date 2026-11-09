@@ -51,8 +51,6 @@ export type CallView = {
   windowHidden: boolean;
 };
 
-/** A person who stops sharing is unwatched after this; a republish (codec switch) is quicker. */
-const PRUNE_GRACE_MS = 3000;
 
 /** A share publication and the room it went into (it is unpublished from that room). */
 type SharePub = { room: Room; pub: LocalTrackPublication };
@@ -94,7 +92,6 @@ export class Call {
   private windowHidden = false;
   /** Last logged share subscription per user id ("video=... audio=..."). */
   private readonly subLogged = new Map<number, string>();
-  private pruneTimer: ReturnType<typeof setTimeout> | null = null;
   webAudioMix: boolean;
   /** Diagnostics of this session's shares. */
   readonly shareLog = new ShareLog();
@@ -425,23 +422,20 @@ export class Call {
   private resetWatch(): void {
     this.watchState = NO_WATCH;
     this.subLogged.clear();
-    if (this.pruneTimer !== null) clearTimeout(this.pruneTimer);
-    this.pruneTimer = null;
   }
 
-  /** After a grace, unwatches whoever no longer shares (a republish is back by then). */
-  private schedulePrune(room: Room): void {
-    if (this.pruneTimer !== null) clearTimeout(this.pruneTimer);
-    this.pruneTimer = setTimeout(() => {
-      this.pruneTimer = null;
-      if (this.room !== room) return;
-      const sharing = new Set<number>();
-      for (const p of room.remoteParticipants.values()) {
-        const id = userIdOf(p.identity);
-        if (id !== null && p.getTrackPublication(Track.Source.ScreenShare)) sharing.add(id);
-      }
-      this.setWatch(prune(this.watchState, sharing));
-    }, PRUNE_GRACE_MS);
+  /**
+   * Unwatches whoever left the call. Not while reconnecting: a full LiveKit reconnect
+   * disconnects everyone first; `Reconnected` re-checks against who is back.
+   */
+  private pruneLeft(room: Room): void {
+    if (this.room !== room || this.status === "reconnecting") return;
+    const inCall = new Set<number>();
+    for (const p of room.remoteParticipants.values()) {
+      const id = userIdOf(p.identity);
+      if (id !== null) inCall.add(id);
+    }
+    this.setWatch(prune(this.watchState, inCall));
   }
 
   /**
@@ -516,16 +510,16 @@ export class Call {
       })
       .on(RoomEvent.ParticipantDisconnected, () => {
         resubscribe();
-        if (mine()) this.schedulePrune(room);
+        this.pruneLeft(room);
         refresh();
       })
       .on(RoomEvent.TrackPublished, () => {
         resubscribe();
         refresh();
       })
+      // A stopped share stays watched: sharing again subscribes it without a click.
       .on(RoomEvent.TrackUnpublished, () => {
         resubscribe();
-        if (mine()) this.schedulePrune(room);
         refresh();
       })
       .on(RoomEvent.TrackMuted, refresh)
@@ -539,6 +533,8 @@ export class Call {
       .on(RoomEvent.Reconnected, () => {
         if (!mine()) return;
         this.status = "connected";
+        this.pruneLeft(room);
+        this.applySubscriptions(room);
         this.emit();
       })
       .on(RoomEvent.Disconnected, () => {

@@ -27,10 +27,16 @@ export function watchWindowHidden(cb: (hidden: boolean) => void): () => void {
       }
     });
   };
-  const unlisteners = [win.onResized(check), win.onFocusChanged(check)];
+  // Failures are handled at registration (no unhandled rejection before the unsubscribe).
+  const unlisteners = [win.onResized(check), win.onFocusChanged(check)].map((p) =>
+    p.catch((e: unknown) => {
+      console.warn("window: listen failed", e);
+      return () => {};
+    }),
+  );
   check();
   return () => {
     stopped = true;
-    for (const u of unlisteners) void u.then((f) => f(), () => {});
+    for (const u of unlisteners) void u.then((f) => f());
   };
 }

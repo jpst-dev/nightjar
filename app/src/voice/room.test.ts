@@ -27,6 +27,10 @@ const fake = vi.hoisted(() => {
     disconnects = 0;
     pending: Deferred | null = null;
     connectOpts: unknown = null;
+    handlers = new Map<string, ((...a: unknown[]) => void)[]>();
+    emit(ev: string, ...args: unknown[]) {
+      for (const fn of this.handlers.get(ev) ?? []) fn(...args);
+    }
     pub = new FakePub();
     localParticipant = {
       identity: "1",
@@ -38,7 +42,8 @@ const fake = vi.hoisted(() => {
       this.options = opts;
       rooms.push(this);
     }
-    on() {
+    on(ev: string, fn: (...a: unknown[]) => void) {
+      this.handlers.set(ev, [...(this.handlers.get(ev) ?? []), fn]);
       return this;
     }
     connect(_url: string, _token: string, opts?: unknown): Promise<void> {
@@ -124,7 +129,40 @@ function setup(getDisplayMedia?: () => Promise<MediaStream>, storage = memorySto
 beforeEach(() => {
   fake.rooms.length = 0;
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function fakePub() {
+  return {
+    isDesired: false,
+    setSubscribed(b: boolean) {
+      this.isDesired = b;
+    },
+  };
+}
+
+/** A remote participant (user id 2) whose publications the test edits. */
+function fakeRemote(pubs: Record<string, ReturnType<typeof fakePub>>) {
+  return {
+    identity: "2",
+    isSpeaking: false,
+    trackPublications: new Map(),
+    getTrackPublication: (s: string) => pubs[s],
+    setVolume: vi.fn(),
+  };
+}
+
+async function joined(call: Call, before?: (room: InstanceType<typeof fake.FakeRoom>) => void) {
+  const join = call.join(1);
+  await tick();
+  const room = fake.rooms.at(-1)!;
+  before?.(room);
+  room.pending!.resolve();
+  await join;
+  return room;
+}
 
 describe("Call", () => {
   it("leave_disconnects_a_room_that_is_still_connecting", async () => {
@@ -292,6 +330,87 @@ describe("Call", () => {
 
     await call.leave();
     expect(call.current.watch.watched).toEqual([]);
+  });
+
+  it("late_publisher_mic_is_subscribed", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    const pubs = { microphone: fakePub() };
+    room.remoteParticipants.set("PA_2", fakeRemote(pubs));
+    room.emit("ParticipantConnected", room.remoteParticipants.get("PA_2"));
+    room.emit("TrackPublished", pubs.microphone, room.remoteParticipants.get("PA_2"));
+    expect(pubs.microphone.isDesired).toBe(true);
+  });
+
+  it("late_share_of_watched_person_is_subscribed", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const pubs: Record<string, ReturnType<typeof fakePub>> = {
+      microphone: fakePub(),
+      screen_share: fakePub(),
+    };
+    const { call } = setup();
+    const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", fakeRemote(pubs)));
+    call.watch(2);
+    expect(pubs.screen_share!.isDesired).toBe(true);
+    // "Trocar": stop, then the dialog and the picker take a while, then share again.
+    vi.useFakeTimers();
+    delete pubs.screen_share;
+    room.emit("TrackUnpublished");
+    vi.advanceTimersByTime(30_000);
+    expect(call.current.watch).toEqual({ watched: [2], focused: 2, detached: null });
+    pubs.screen_share = fakePub();
+    room.emit("TrackPublished");
+    expect(pubs.screen_share.isDesired).toBe(true);
+  });
+
+  it("watch_survives_a_full_reconnect", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const pubs = { microphone: fakePub(), screen_share: fakePub() };
+    const remote = fakeRemote(pubs);
+    const { call } = setup();
+    const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
+    call.watch(2);
+    vi.useFakeTimers();
+    // A full LiveKit reconnect drops everyone, then they come back.
+    room.emit("Reconnecting");
+    room.remoteParticipants.clear();
+    room.emit("ParticipantDisconnected", remote);
+    vi.advanceTimersByTime(30_000);
+    room.remoteParticipants.set("PA_2", remote);
+    room.emit("Reconnected");
+    expect(call.current.watch.watched).toEqual([2]);
+    // Someone who really left the call is dropped.
+    room.remoteParticipants.clear();
+    room.emit("ParticipantDisconnected", remote);
+    expect(call.current.watch.watched).toEqual([]);
+  });
+
+  it("reconnected_drops_who_did_not_come_back", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const remote = fakeRemote({ microphone: fakePub(), screen_share: fakePub() });
+    const { call } = setup();
+    const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
+    call.watch(2);
+    room.emit("Reconnecting");
+    room.remoteParticipants.clear();
+    room.emit("ParticipantDisconnected", remote);
+    expect(call.current.watch.watched).toEqual([2]);
+    room.emit("Reconnected");
+    expect(call.current.watch.watched).toEqual([]);
+  });
+
+  it("undeafen_restores_the_share_volume", async () => {
+    const remote = fakeRemote({ microphone: fakePub() });
+    const { call } = setup();
+    await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
+    call.setShareVolume(2, 40);
+    call.setVolume(2, 150);
+    call.setDeafened(true);
+    remote.setVolume.mockClear();
+    call.setDeafened(false);
+    expect(remote.setVolume).toHaveBeenCalledWith(0.4, "screen_share_audio");
+    expect(remote.setVolume).toHaveBeenCalledWith(1.5, "microphone");
+    expect(remote.setVolume).not.toHaveBeenCalledWith(1.5, "screen_share_audio");
   });
 
   it("leave_stops_the_share_before_the_room_goes", async () => {

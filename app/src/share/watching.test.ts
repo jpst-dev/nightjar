@@ -6,8 +6,8 @@ const watching = (...ids: number[]): Watch => ids.reduce(watch, NO_WATCH);
 describe("watching", () => {
   it("watch_follows_person_across_republish", () => {
     const w = watching(1);
-    // A republish (codec switch) unpublishes and publishes again: the state is keyed by
-    // user id, so nothing changes, and the person is still sharing when pruned.
+    // A republish (codec switch) or stop + share again unpublishes and publishes: the state
+    // is keyed by user id and pruned by presence in the call, so nothing changes.
     const after = prune(w, new Set([1]));
     expect(after.watched).toEqual([1]);
     expect(after.focused).toBe(1);
@@ -44,7 +44,7 @@ describe("watching", () => {
     expect(detach(detach(w, 1), null).detached).toBeNull();
   });
 
-  it("prune_drops_who_stopped_sharing", () => {
+  it("prune_drops_who_left_the_call", () => {
     const w = detach(focus(watching(1, 2, 3), 2), 2);
     const after = prune(w, new Set([1, 3]));
     expect(after.watched).toEqual([1, 3]);
