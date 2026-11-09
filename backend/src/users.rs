@@ -1,8 +1,12 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use rand::TryRng;
+use rand::rngs::SysRng;
+use sqlx::SqlitePool;
 use tracing::warn;
 
 use crate::api::{ServerMessage, User};
+use crate::auth::password;
 use crate::auth::session::AdminUser;
 use crate::error::ApiError;
 use crate::media::room_name;
@@ -108,4 +112,52 @@ pub async fn enable(
         },
     });
     Ok(StatusCode::NO_CONTENT)
+}
+
+const TEMP_PASSWORD_LEN: usize = 16;
+const TEMP_PASSWORD_ALPHABET: &[u8] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/// 16 chars from `[A-Za-z0-9]` via the OS RNG. Bytes >= 248 (4 * 62) are rejected so
+/// every character is equally likely.
+fn generate_temp_password() -> anyhow::Result<String> {
+    let limit = (256 / TEMP_PASSWORD_ALPHABET.len() * TEMP_PASSWORD_ALPHABET.len()) as u8;
+    let mut out = String::with_capacity(TEMP_PASSWORD_LEN);
+    let mut buf = [0u8; 32];
+    while out.len() < TEMP_PASSWORD_LEN {
+        SysRng.try_fill_bytes(&mut buf)?;
+        for &b in buf.iter().filter(|&&b| b < limit) {
+            if out.len() < TEMP_PASSWORD_LEN {
+                out.push(TEMP_PASSWORD_ALPHABET[b as usize % TEMP_PASSWORD_ALPHABET.len()] as char);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// CLI `--reset-password`: sets a new random temporary password, deletes the user's
+/// sessions and returns the password. Works for disabled users (they stay disabled).
+pub async fn reset_password(pool: &SqlitePool, username: &str) -> anyhow::Result<String> {
+    let temp = generate_temp_password()?;
+    // Hash before taking the write lock so other writers don't queue behind Argon2.
+    let new_hash = password::hash(temp.clone())
+        .await
+        .map_err(|e| anyhow::anyhow!("hashing failed: {e:?}"))?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let id = id.ok_or_else(|| anyhow::anyhow!("user not found"))?;
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&new_hash)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(temp)
 }

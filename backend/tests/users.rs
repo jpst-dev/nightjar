@@ -391,3 +391,65 @@ async fn change_password_short_new_is_400() {
     assert_eq!(body, json!({ "code": "invalid_password" }));
     assert_eq!(app.login("admin1", PW).await.0, 200);
 }
+
+async fn hash_of(app: &TestApp, id: i64) -> String {
+    sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn reset_password_replaces_hash_and_deletes_sessions() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+
+    let temp = backend::users::reset_password(&app.pool, "bob")
+        .await
+        .unwrap();
+    assert_eq!(temp.len(), 16);
+    assert!(temp.chars().all(|c| c.is_ascii_alphanumeric()), "{temp}");
+
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ?")
+        .bind(bob)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(sessions, 0);
+    let (status, _) = app.login("bob", PW).await;
+    assert_eq!(status, 401);
+    let (status, body) = app.login("bob", &temp).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn reset_password_unknown_user_errors() {
+    let app = TestApp::spawn().await;
+    let err = backend::users::reset_password(&app.pool, "nobody")
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "user not found");
+}
+
+#[tokio::test]
+async fn reset_password_works_for_disabled_user() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    disable(&app, bob).await;
+    let before = hash_of(&app, bob).await;
+
+    let temp = backend::users::reset_password(&app.pool, "bob")
+        .await
+        .unwrap();
+    assert_eq!(temp.len(), 16);
+    assert_ne!(hash_of(&app, bob).await, before);
+    let disabled_at: Option<i64> = sqlx::query_scalar("SELECT disabled_at FROM users WHERE id = ?")
+        .bind(bob)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(disabled_at.is_some());
+}

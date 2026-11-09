@@ -10,8 +10,15 @@ presence and the WebSocket event stream.
 cargo run --manifest-path backend/Cargo.toml -- --config <path to config.toml>
 ```
 
-- The only CLI argument is `--config <path>`. Without it the backend reads
-  `config.local.toml` in the current directory. Any other argument is an error.
+- CLI arguments: `--config <path>` (without it the backend reads `config.local.toml`
+  in the current directory) and `--reset-password <username>`. Any other argument is
+  an error.
+- `--reset-password <username>` sets a new random 16-character temporary password
+  (`[A-Za-z0-9]`), deletes that user's sessions, prints
+  `temporary password for <username>: <pw>` and exits 0 without starting the server.
+  It works for disabled users (they stay disabled). Unknown user: error and exit code 1.
+  It opens the same database (and runs pending migrations), so stop the backend or
+  accept that SQLite is shared; a running backend picks up the new hash on next login.
 - Copy `backend/config.example.toml` to a `*.local.toml` file (git-ignored) and set
   `livekit.api_secret`.
 - A relative `server.data_dir` resolves against the config file's folder, not the
