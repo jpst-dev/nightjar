@@ -35,6 +35,16 @@ function inCallChannel(call: CallView): number | null {
   return call.status === "idle" ? null : call.channelId;
 }
 
+/** The speaking ring never shows for someone whose mic is off. */
+function isSpeaking(p: { speaking: boolean; micMuted: boolean } | undefined): boolean {
+  return !!p && p.speaking && !p.micMuted;
+}
+
+/** A click on the channel the call is already in (or entering) does nothing. */
+export function joinAction(call: CallView, channelId: number): "join" | "ignore" {
+  return inCallChannel(call) === channelId ? "ignore" : "join";
+}
+
 function displayName(s: ServerState, id: number): string | null {
   const u = s.users.get(id);
   if (u?.disabled) return null;
@@ -64,7 +74,7 @@ export function sidebarChannels(
         id,
         name,
         screenSharing: info.screenSharing,
-        speaking: live?.speaking ?? false,
+        speaking: isSpeaking(live),
         micMuted: live?.micMuted ?? false,
         deafened: isHere && local?.id === id && local.deafened,
       });
@@ -126,7 +136,7 @@ export function stageTiles(s: ServerState, call: CallView, meId: number, deafene
     const name = displayName(s, id);
     if (name === null) continue;
     const isMe = id === meId;
-    tiles.push({ id, name, isMe, speaking: p.speaking, micMuted: p.micMuted, deafened: isMe && deafened });
+    tiles.push({ id, name, isMe, speaking: isSpeaking(p), micMuted: p.micMuted, deafened: isMe && deafened });
   }
   return tiles.sort((a, b) => Number(b.isMe) - Number(a.isMe) || byName(a, b));
 }

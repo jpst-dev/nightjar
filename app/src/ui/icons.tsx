@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 export type IconName =
   | "mic"
@@ -12,7 +12,8 @@ export type IconName =
   | "mark"
   | "plus";
 
-const paths: Record<IconName, ReactNode> = {
+/** Icons that need per-instance ids (SVG masks) are functions of a unique id. */
+const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
   mic: (
     <>
       <rect x="9" y="3" width="6" height="11" rx="3" />
@@ -27,20 +28,6 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
       <rect x="3" y="14" width="4" height="6" rx="1.5" />
       <rect x="17" y="14" width="4" height="6" rx="1.5" />
-    </>
-  ),
-  headOff: (
-    <>
-      <mask id="head-off-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
-        <rect width="24" height="24" fill="#fff" />
-        <path d="M3 3l18 18" stroke="#000" strokeWidth="5.2" />
-      </mask>
-      <g mask="url(#head-off-cut)">
-        <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
-        <rect x="3" y="14" width="4" height="6" rx="1.5" />
-        <rect x="17" y="14" width="4" height="6" rx="1.5" />
-      </g>
-      <path d="M3 3l18 18" strokeWidth="2.6" />
     </>
   ),
   screen: (
@@ -61,8 +48,27 @@ const paths: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
 };
 
+function headOff(maskId: string): ReactNode {
+  return (
+    <>
+      <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+        <rect width="24" height="24" fill="#fff" />
+        <path d="M3 3l18 18" stroke="#000" strokeWidth="5.2" />
+      </mask>
+      <g mask={`url(#${maskId})`}>
+        <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+        <rect x="3" y="14" width="4" height="6" rx="1.5" />
+        <rect x="17" y="14" width="4" height="6" rx="1.5" />
+      </g>
+      <path d="M3 3l18 18" strokeWidth="2.6" />
+    </>
+  );
+}
+
 /** Stroke icon (24-unit grid). Decorative unless `label` is given. */
 export function Icon({ name, size = 18, label }: { name: IconName; size?: number; label?: string }) {
+  // useId may contain characters that are not valid inside url(#...).
+  const maskId = `head-off-cut-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
   return (
     <svg
       className="icon"
@@ -74,7 +80,7 @@ export function Icon({ name, size = 18, label }: { name: IconName; size?: number
       aria-hidden={label ? undefined : true}
     >
       {label && <title>{label}</title>}
-      {paths[name]}
+      {name === "headOff" ? headOff(maskId) : paths[name]}
     </svg>
   );
 }

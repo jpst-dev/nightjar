@@ -14,6 +14,7 @@ import { AdminPage } from "./AdminPage";
 import { SettingsDialog } from "./SettingsDialog";
 import {
   callChannelName,
+  joinAction,
   joinErrorText,
   meLocation,
   rememberChannel,
@@ -55,9 +56,12 @@ export function Shell(props: ShellProps) {
         setNotice(copy.voiceSettings.deviceGone);
       });
     const c = new Call({ api, startMic: start, storage });
-    void c.setOutputDevice(settings.get().outputDeviceId);
     return { api, call: c, settings };
   }, [session, onUnauthorized]);
+  // An effect, not part of the memo: it must not run twice per mount under StrictMode.
+  useEffect(() => {
+    void call.setOutputDevice(settings.get().outputDeviceId);
+  }, [call, settings]);
   const view = useSyncExternalStore(
     useCallback((fn: () => void) => call.onChange(fn), [call]),
     () => call.current,
@@ -103,7 +107,7 @@ export function Shell(props: ShellProps) {
 
   const join = (channelId: number) => {
     setPage("stage");
-    if (inCall && view.channelId === channelId) return;
+    if (joinAction(view, channelId) === "ignore") return;
     setError(null);
     setNotice(null);
     call.join(channelId).catch((e: unknown) => setError(joinErrorText(e)));

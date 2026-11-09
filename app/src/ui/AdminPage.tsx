@@ -11,7 +11,6 @@ import {
   INVITE_USES,
   inviteExpiryText,
   inviteUsesText,
-  MAX_CHANNEL_NAME,
   parseInviteForm,
   splitUsers,
   type InviteChange,
@@ -117,7 +116,6 @@ function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[
                     className="input"
                     aria-label={t.nameOf(ch.name)}
                     value={editing.name}
-                    maxLength={MAX_CHANNEL_NAME}
                     autoFocus
                     onChange={(e) => setEditing({ id: ch.id, name: e.target.value })}
                     onKeyDown={(e) => {
@@ -198,7 +196,6 @@ function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[
             type="text"
             placeholder={t.placeholder}
             value={newName}
-            maxLength={MAX_CHANNEL_NAME}
             onChange={(e) => setNewName(e.target.value)}
           />
         </label>

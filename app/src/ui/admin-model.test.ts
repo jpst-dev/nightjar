@@ -66,6 +66,13 @@ describe("inviteExpiryText", () => {
     expect(inviteExpiryText(at(47 * 3600), now)).toBe("vence em 47 horas");
   });
 
+  it("rounds days to the nearest, not down (71 h is 3 days, not 2)", () => {
+    expect(inviteExpiryText(at(71 * 3600), now)).toBe("vence em 3 dias");
+    expect(inviteExpiryText(at(72 * 3600), now)).toBe("vence em 3 dias");
+    expect(inviteExpiryText(at(60 * 3600), now)).toBe("vence em 3 dias");
+    expect(inviteExpiryText(at(59 * 3600), now)).toBe("vence em 2 dias");
+  });
+
   it("shows whole days from two days on (a fresh 7-day invite is 7 days)", () => {
     expect(inviteExpiryText(at(168 * 3600), now)).toBe("vence em 7 dias");
     expect(inviteExpiryText(at(168 * 3600 - 5), now)).toBe("vence em 7 dias");
@@ -108,6 +115,12 @@ describe("channelNameError", () => {
     expect(channelNameError("Geral")).toBeNull();
     expect(channelNameError("  Jogando  ")).toBeNull();
     expect(channelNameError("é".repeat(40))).toBeNull();
+  });
+
+  it("counts code points like the backend, not UTF-16 units (emoji)", () => {
+    // 40 emoji are 80 UTF-16 units but 40 code points: valid. The input has no maxLength.
+    expect(channelNameError("😀".repeat(40))).toBeNull();
+    expect(channelNameError("😀".repeat(41))).toBe(copy.admin.channels.tooLong);
   });
 
   it("rejects empty, too long and control characters", () => {

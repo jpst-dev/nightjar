@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Channel, User } from "@api/index";
 import { copy } from "../copy";
+import tokensCss from "../theme/tokens.css?raw";
 import type { PresenceInfo, ServerState } from "../state/reducer";
 import type { CallView } from "../voice/room";
 import {
@@ -8,6 +9,7 @@ import {
   avatarColor,
   callChannelName,
   initials,
+  joinAction,
   joinErrorText,
   meLocation,
   rememberChannel,
@@ -121,9 +123,38 @@ describe("sidebarChannels", () => {
     expect(notDeaf!.people.map((p) => p.deafened)).toEqual([false, false]);
   });
 
+  it("never shows speaking for someone whose mic is off, me or remote", () => {
+    const s = state({ 10: { 1: off, 2: off, 3: off } });
+    const call = inCall(10, {
+      1: { speaking: true, micMuted: true },
+      2: { speaking: true, micMuted: true },
+      3: { speaking: true, micMuted: false },
+    });
+    const [geral] = sidebarChannels(s, call);
+    expect(geral!.people.map((p) => [p.name, p.speaking, p.micMuted])).toEqual([
+      ["ana", false, true],
+      ["bia", false, true],
+      ["caio", true, false],
+    ]);
+  });
+
   it("is not here when the call is idle", () => {
     const model = sidebarChannels(state(), { ...idle, channelId: 10 });
     expect(model[0]!.here).toBe(false);
+  });
+});
+
+describe("joinAction", () => {
+  it("joins when idle or when the target is another channel", () => {
+    expect(joinAction(idle, 10)).toBe("join");
+    expect(joinAction({ ...idle, channelId: 10 }, 10)).toBe("join");
+    expect(joinAction(inCall(10, {}), 11)).toBe("join");
+  });
+
+  it("ignores a click on the channel the call is already in or entering", () => {
+    expect(joinAction(inCall(10, {}), 10)).toBe("ignore");
+    expect(joinAction(inCall(10, {}, "connecting"), 10)).toBe("ignore");
+    expect(joinAction(inCall(10, {}, "reconnecting"), 10)).toBe("ignore");
   });
 });
 
@@ -170,6 +201,19 @@ describe("stageTiles", () => {
     expect(tiles.map((t) => [t.name, t.micMuted, t.deafened])).toEqual([
       ["ana", true, true],
       ["bia", true, false],
+    ]);
+  });
+
+  it("never shows speaking for someone whose mic is off, me or remote", () => {
+    const call = inCall(10, {
+      1: { speaking: true, micMuted: true },
+      2: { speaking: true, micMuted: true },
+      3: { speaking: true, micMuted: false },
+    });
+    expect(stageTiles(state(), call, 1).map((t) => [t.name, t.speaking, t.micMuted])).toEqual([
+      ["ana", false, true],
+      ["bia", false, true],
+      ["caio", true, false],
     ]);
   });
 
@@ -239,6 +283,12 @@ describe("avatar", () => {
   });
 
   // Spec "Visual identity": white initials at >= 4.5:1, away from the accent and speak hues.
+  // The same tokens the UI paints with (theme/tokens.css), not copies of their values.
+  const token = (name: string): string => {
+    const m = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(tokensCss);
+    if (!m) throw new Error(`token ${name} not found in tokens.css`);
+    return m[1]!;
+  };
   const lum = (hex: string) => {
     const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
     const [r, g, b] = c.map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as [
@@ -266,8 +316,8 @@ describe("avatar", () => {
     expect(1.05 / (lum(c) + 0.05)).toBeGreaterThanOrEqual(4.5);
     const h = hue(c);
     if (h !== null) {
-      expect(dist(h, hue("#a184ff")!)).toBeGreaterThanOrEqual(40);
-      expect(dist(h, hue("#4fe08a")!)).toBeGreaterThanOrEqual(40);
+      expect(dist(h, hue(token("--accent"))!)).toBeGreaterThanOrEqual(40);
+      expect(dist(h, hue(token("--speak"))!)).toBeGreaterThanOrEqual(40);
     }
   });
 });

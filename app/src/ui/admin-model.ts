@@ -27,13 +27,13 @@ export function inviteUsesText(inv: Invite): string {
   return copy.admin.invites.usesText(inv.uses, inv.max_uses);
 }
 
-/** Hours (rounded up) under two days, whole days from then on. */
+/** Hours (rounded up) under two days; from then on days, rounded to the nearest (71 h is 3 days). */
 export function inviteExpiryText(inv: Invite, nowSec: number): string {
   const left = inv.expires_at - nowSec;
   if (left <= 0) return copy.admin.invites.expired;
   const hours = Math.ceil(left / 3600);
   if (hours < 48) return copy.admin.invites.expiresInHours(hours);
-  return copy.admin.invites.expiresInDays(Math.floor(hours / 24));
+  return copy.admin.invites.expiresInDays(Math.round(hours / 24));
 }
 
 export type InviteForm = { uses: string; hours: string };

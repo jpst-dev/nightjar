@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: { "@api": fileURLToPath(new URL("../api-types", import.meta.url)) },
   },
+  test: { css: { include: [/tokens\.css/] } },
   clearScreen: false,
   server: {
     port: 1420,
