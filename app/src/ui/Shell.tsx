@@ -1,0 +1,122 @@
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Api } from "../lib/api";
+import type { ConnectionStatus } from "../lib/ws";
+import { loadSettings, type Session } from "../settings/settings";
+import { getVolume } from "../settings/volumes";
+import type { ServerState } from "../state/reducer";
+import { useStore, type Store } from "../state/store";
+import { toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
+import { startMic } from "../voice/mic";
+import { Call } from "../voice/room";
+import { AdminPage } from "./AdminPage";
+import { SettingsDialog } from "./SettingsDialog";
+import { joinErrorText, meLocation, sidebarChannels, stageStatus, stageTiles } from "./shell-model";
+import { Sidebar } from "./Sidebar";
+import { Stage } from "./Stage";
+import "./shell.css";
+
+const storage = window.localStorage;
+
+export type ShellProps = {
+  session: Session;
+  /** Known from login before hello_ok arrives. */
+  username: string | null;
+  status: ConnectionStatus;
+  serverStore: Store<ServerState | null>;
+  onUnauthorized(): void;
+  onLogout(): void;
+};
+
+/** Main screen. Mount it keyed by the session: it owns that session's Call. */
+export function Shell(props: ShellProps) {
+  const { session, onUnauthorized } = props;
+  const state = useStore(props.serverStore);
+  const call = useMemo(() => {
+    const api = new Api(session.serverUrl, session.token, onUnauthorized);
+    // Settings are read at join time, so a change before the next join applies.
+    const c = new Call({ api, startMic: () => startMic(loadSettings(storage)), storage });
+    void c.setOutputDevice(loadSettings(storage).outputDeviceId);
+    return c;
+  }, [session, onUnauthorized]);
+  const view = useSyncExternalStore(
+    useCallback((fn: () => void) => call.onChange(fn), [call]),
+    () => call.current,
+  );
+  useEffect(() => () => void call.leave(), [call]);
+
+  const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
+  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState<"stage" | "admin">("stage");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+
+  const me = state?.me ?? {
+    id: session.userId,
+    username: props.username ?? `#${session.userId}`,
+    is_admin: false,
+    disabled: false,
+  };
+  const inCall = view.status !== "idle" && view.channelId !== null;
+  const channel = inCall && state ? (state.channels.get(view.channelId!) ?? null) : null;
+
+  const applyAudio = (next: Audio) => {
+    setAudio(next);
+    call.setMicMuted(next.micMuted);
+    call.setDeafened(next.deafened);
+  };
+
+  const join = (channelId: number) => {
+    setPage("stage");
+    if (inCall && view.channelId === channelId) return;
+    setError(null);
+    call.join(channelId).catch((e: unknown) => setError(joinErrorText(e)));
+  };
+
+  const leave = () => {
+    setError(null);
+    void call.leave();
+  };
+
+  return (
+    <div className="shell">
+      <Sidebar
+        channels={state ? sidebarChannels(state, view) : []}
+        me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
+        location={meLocation(state, view)}
+        audio={audio}
+        onJoin={join}
+        onToggleMute={() => applyAudio(toggleMute(audio))}
+        onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
+      />
+      {page === "admin" && me.is_admin ? (
+        <AdminPage onClose={() => setPage("stage")} />
+      ) : (
+        <Stage
+          inCall={inCall}
+          channelName={channel?.name ?? null}
+          status={stageStatus(props.status, view.status)}
+          tiles={state ? stageTiles(state, view, me.id) : []}
+          error={error}
+          audio={audio}
+          getVolume={(id) => getVolume(storage, id)}
+          onVolume={(id, pct) => call.setVolume(id, pct)}
+          onToggleMute={() => applyAudio(toggleMute(audio))}
+          onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
+          onLeave={leave}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsDialog
+          onClose={closeSettings}
+          onLogout={() => {
+            setSettingsOpen(false);
+            void call.leave();
+            props.onLogout();
+          }}
+        />
+      )}
+    </div>
+  );
+}

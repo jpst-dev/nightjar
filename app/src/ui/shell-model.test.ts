@@ -1,0 +1,242 @@
+import { describe, expect, it } from "vitest";
+import type { Channel, User } from "@api/index";
+import { copy } from "../copy";
+import type { PresenceInfo, ServerState } from "../state/reducer";
+import type { CallView } from "../voice/room";
+import {
+  AVATAR_COLORS,
+  avatarColor,
+  initials,
+  joinErrorText,
+  meLocation,
+  sidebarChannels,
+  stageStatus,
+  stageTiles,
+} from "./shell-model";
+
+const user = (id: number, username: string, disabled = false): User => ({
+  id,
+  username,
+  is_admin: false,
+  disabled,
+});
+const channel = (id: number, name: string, position = id): Channel => ({
+  id,
+  kind: "voice",
+  name,
+  position,
+});
+
+function state(presence: Record<number, Record<number, PresenceInfo>> = {}): ServerState {
+  return {
+    me: user(1, "ana"),
+    users: new Map([
+      [1, user(1, "ana")],
+      [2, user(2, "bia")],
+      [3, user(3, "caio")],
+      [4, user(4, "duda", true)],
+    ]),
+    channels: new Map([
+      [10, channel(10, "Geral", 1)],
+      [11, channel(11, "Jogando", 2)],
+    ]),
+    presence: new Map(
+      Object.entries(presence).map(([ch, m]) => [
+        Number(ch),
+        new Map(Object.entries(m).map(([u, info]) => [Number(u), info] as const)),
+      ]),
+    ),
+    share: {} as ServerState["share"],
+  };
+}
+
+const idle: CallView = { channelId: null, status: "idle", participants: new Map() };
+function inCall(
+  channelId: number,
+  participants: Record<number, { speaking: boolean; micMuted: boolean }>,
+  status: CallView["status"] = "connected",
+): CallView {
+  return {
+    channelId,
+    status,
+    participants: new Map(Object.entries(participants).map(([u, p]) => [Number(u), p] as const)),
+  };
+}
+
+const off = { screenSharing: false };
+
+describe("sidebarChannels", () => {
+  it("lists voice channels in order with presence sorted by name", () => {
+    const s = state({ 10: { 3: off, 2: { screenSharing: true } } });
+    const model = sidebarChannels(s, idle);
+    expect(model.map((c) => c.name)).toEqual(["Geral", "Jogando"]);
+    expect(model[0]!.people.map((p) => [p.name, p.screenSharing])).toEqual([
+      ["bia", true],
+      ["caio", false],
+    ]);
+    expect(model[1]!.people).toEqual([]);
+  });
+
+  it("hides disabled users", () => {
+    const s = state({ 10: { 4: off, 2: off } });
+    expect(sidebarChannels(s, idle)[0]!.people.map((p) => p.id)).toEqual([2]);
+  });
+
+  it("shows mute and speaking only for the channel the user is in", () => {
+    const s = state({ 10: { 1: off, 2: off }, 11: { 3: off } });
+    const call = inCall(10, {
+      1: { speaking: true, micMuted: false },
+      2: { speaking: false, micMuted: true },
+      // A stale entry for a user in another channel must not leak into that channel.
+      3: { speaking: true, micMuted: true },
+    });
+    const [geral, jogando] = sidebarChannels(s, call);
+    expect(geral!.here).toBe(true);
+    expect(geral!.people.map((p) => [p.name, p.speaking, p.micMuted])).toEqual([
+      ["ana", true, false],
+      ["bia", false, true],
+    ]);
+    expect(jogando!.here).toBe(false);
+    expect(jogando!.people.map((p) => [p.name, p.speaking, p.micMuted])).toEqual([
+      ["caio", false, false],
+    ]);
+  });
+
+  it("is not here when the call is idle", () => {
+    const model = sidebarChannels(state(), { ...idle, channelId: 10 });
+    expect(model[0]!.here).toBe(false);
+  });
+});
+
+describe("meLocation", () => {
+  it("is out of call when idle", () => {
+    expect(meLocation(state(), idle)).toEqual({ text: copy.shell.outOfCall, inCall: false });
+  });
+
+  it("names the channel while in a call", () => {
+    expect(meLocation(state(), inCall(10, {}))).toEqual({ text: "Em Geral", inCall: true });
+  });
+
+  it("is in the call while connecting or reconnecting", () => {
+    expect(meLocation(state(), inCall(11, {}, "connecting")).inCall).toBe(true);
+    expect(meLocation(state(), inCall(11, {}, "reconnecting")).text).toBe("Em Jogando");
+  });
+
+  it("is out of call for an unknown channel or without server state", () => {
+    expect(meLocation(state(), inCall(99, {})).text).toBe(copy.shell.outOfCall);
+    expect(meLocation(null, inCall(10, {})).text).toBe(copy.shell.outOfCall);
+  });
+});
+
+describe("stageTiles", () => {
+  it("puts me first, then the others by name, with call state", () => {
+    const call = inCall(10, {
+      3: { speaking: false, micMuted: true },
+      2: { speaking: true, micMuted: false },
+      1: { speaking: false, micMuted: false },
+    });
+    expect(stageTiles(state(), call, 1)).toEqual([
+      { id: 1, name: "ana", isMe: true, speaking: false, micMuted: false },
+      { id: 2, name: "bia", isMe: false, speaking: true, micMuted: false },
+      { id: 3, name: "caio", isMe: false, speaking: false, micMuted: true },
+    ]);
+  });
+
+  it("hides disabled users and names unknown ones by id", () => {
+    const call = inCall(10, {
+      4: { speaking: false, micMuted: false },
+      7: { speaking: false, micMuted: false },
+    });
+    expect(stageTiles(state(), call, 1).map((t) => t.name)).toEqual(["#7"]);
+  });
+
+  it("is empty when not in a call", () => {
+    expect(stageTiles(state(), idle, 1)).toEqual([]);
+  });
+});
+
+describe("stageStatus", () => {
+  it("shows the server status when the call is connected or idle", () => {
+    expect(stageStatus("online", "connected")).toEqual({ text: copy.main.status.online, tone: "ok" });
+    expect(stageStatus("connecting", "idle")).toEqual({
+      text: copy.main.status.connecting,
+      tone: "muted",
+    });
+  });
+
+  it("puts a lost server connection first", () => {
+    expect(stageStatus("offline", "connected")).toEqual({
+      text: copy.main.status.offline,
+      tone: "danger",
+    });
+  });
+
+  it("shows call progress", () => {
+    expect(stageStatus("online", "connecting").text).toBe(copy.stage.call.connecting);
+    expect(stageStatus("online", "reconnecting")).toEqual({
+      text: copy.stage.call.reconnecting,
+      tone: "muted",
+    });
+  });
+});
+
+describe("joinErrorText", () => {
+  it("maps app errors", () => {
+    expect(joinErrorText({ kind: "unreachable" })).toBe(copy.connection.unreachable);
+  });
+
+  it("maps microphone errors", () => {
+    expect(joinErrorText(new DOMException("x", "NotAllowedError"))).toBe(copy.stage.micDenied);
+    expect(joinErrorText(new DOMException("x", "NotFoundError"))).toBe(copy.stage.micMissing);
+  });
+
+  it("falls back to a generic message", () => {
+    expect(joinErrorText(new Error("boom"))).toBe(copy.stage.joinFailed);
+  });
+});
+
+describe("avatar", () => {
+  it("uses the first letter, upper case", () => {
+    expect(initials("bia")).toBe("B");
+    expect(initials("  élio")).toBe("É");
+    expect(initials("")).toBe("?");
+  });
+
+  it("picks a stable color from the fixed set", () => {
+    expect(avatarColor(1)).toBe(avatarColor(1 + AVATAR_COLORS.length));
+    expect(new Set([1, 2, 3, 4, 5, 6].map(avatarColor)).size).toBe(AVATAR_COLORS.length);
+  });
+
+  // Spec "Visual identity": white initials at >= 4.5:1, away from the accent and speak hues.
+  const lum = (hex: string) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const [r, g, b] = c.map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as [
+      number,
+      number,
+      number,
+    ];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const hue = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [
+      number,
+      number,
+      number,
+    ];
+    const max = Math.max(r, g, b);
+    const d = max - Math.min(r, g, b);
+    if (d === 0) return null;
+    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  const dist = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+
+  it.each(AVATAR_COLORS)("%s keeps white initials readable and off the accent/speak hues", (c) => {
+    expect(1.05 / (lum(c) + 0.05)).toBeGreaterThanOrEqual(4.5);
+    const h = hue(c);
+    if (h !== null) {
+      expect(dist(h, hue("#a184ff")!)).toBeGreaterThanOrEqual(40);
+      expect(dist(h, hue("#4fe08a")!)).toBeGreaterThanOrEqual(40);
+    }
+  });
+});

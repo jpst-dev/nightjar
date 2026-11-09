@@ -1,0 +1,114 @@
+// View models for the main shell (pure; the components only render them).
+import { copy } from "../copy";
+import { messageFor, type AppError } from "../lib/errors";
+import type { ConnectionStatus } from "../lib/ws";
+import { voiceChannels, type ServerState } from "../state/reducer";
+import type { CallStatus, CallView } from "../voice/room";
+
+export type SidebarPerson = {
+  id: number;
+  name: string;
+  screenSharing: boolean;
+  speaking: boolean;
+  micMuted: boolean;
+};
+export type SidebarChannel = { id: number; name: string; here: boolean; people: SidebarPerson[] };
+export type Tile = { id: number; name: string; isMe: boolean; speaking: boolean; micMuted: boolean };
+export type Tone = "ok" | "muted" | "danger";
+
+/**
+ * Avatar backgrounds: white initials at >= 4.5:1, hues kept away from the accent (violet)
+ * and the speaking green (spec "Visual identity"). Checked by the tests.
+ */
+export const AVATAR_COLORS: readonly string[] = [
+  "#2a6f7c", // teal
+  "#a8492e", // rust
+  "#a63d6a", // rose
+  "#86651a", // ochre
+  "#2a6a9e", // blue
+  "#66605a", // warm gray
+];
+
+function inCallChannel(call: CallView): number | null {
+  return call.status === "idle" ? null : call.channelId;
+}
+
+function displayName(s: ServerState, id: number): string | null {
+  const u = s.users.get(id);
+  if (u?.disabled) return null;
+  return u?.username ?? `#${id}`;
+}
+
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+
+/** Voice channels with presence. Mute/speaking come from the call, only for its channel. */
+export function sidebarChannels(s: ServerState, call: CallView): SidebarChannel[] {
+  const here = inCallChannel(call);
+  return voiceChannels(s).map((ch) => {
+    const isHere = ch.id === here;
+    const people: SidebarPerson[] = [];
+    for (const [id, info] of s.presence.get(ch.id) ?? []) {
+      const name = displayName(s, id);
+      if (name === null) continue;
+      const live = isHere ? call.participants.get(id) : undefined;
+      people.push({
+        id,
+        name,
+        screenSharing: info.screenSharing,
+        speaking: live?.speaking ?? false,
+        micMuted: live?.micMuted ?? false,
+      });
+    }
+    return { id: ch.id, name: ch.name, here: isHere, people: people.sort(byName) };
+  });
+}
+
+/** Own-user bar status line: "Em <canal>" while in (or entering) a call. */
+export function meLocation(s: ServerState | null, call: CallView): { text: string; inCall: boolean } {
+  const id = inCallChannel(call);
+  const ch = id === null ? undefined : s?.channels.get(id);
+  return ch ? { text: copy.shell.inChannel(ch.name), inCall: true } : { text: copy.shell.outOfCall, inCall: false };
+}
+
+/** Participant tiles: me first, then the others by name. */
+export function stageTiles(s: ServerState, call: CallView, meId: number): Tile[] {
+  if (inCallChannel(call) === null) return [];
+  const tiles: Tile[] = [];
+  for (const [id, p] of call.participants) {
+    const name = displayName(s, id);
+    if (name === null) continue;
+    tiles.push({ id, name, isMe: id === meId, speaking: p.speaking, micMuted: p.micMuted });
+  }
+  return tiles.sort((a, b) => Number(b.isMe) - Number(a.isMe) || byName(a, b));
+}
+
+/** Stage header status: a lost server connection first, then call progress, then the server status. */
+export function stageStatus(ws: ConnectionStatus, call: CallStatus): { text: string; tone: Tone } {
+  if (ws === "offline") return { text: copy.main.status.offline, tone: "danger" };
+  if (call === "connecting") return { text: copy.stage.call.connecting, tone: "muted" };
+  if (call === "reconnecting") return { text: copy.stage.call.reconnecting, tone: "muted" };
+  return { text: copy.main.status[ws], tone: ws === "online" ? "ok" : "muted" };
+}
+
+function isAppError(e: unknown): e is AppError {
+  return typeof e === "object" && e !== null && "kind" in e;
+}
+
+export function joinErrorText(e: unknown): string {
+  if (isAppError(e)) return messageFor(e);
+  if (e instanceof DOMException) {
+    if (e.name === "NotAllowedError" || e.name === "SecurityError") return copy.stage.micDenied;
+    if (e.name === "NotFoundError") return copy.stage.micMissing;
+  }
+  return copy.stage.joinFailed;
+}
+
+export function initials(name: string): string {
+  const first = [...name.trim()][0];
+  return first ? first.toLocaleUpperCase("pt-BR") : "?";
+}
+
+export function avatarColor(id: number): string {
+  const n = AVATAR_COLORS.length;
+  return AVATAR_COLORS[((id % n) + n) % n]!;
+}

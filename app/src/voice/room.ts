@@ -27,7 +27,7 @@ export type CallDeps = {
   api: Api;
   startMic: () => Promise<Mic>;
   storage: StorageLike;
-  /** Dev only (CallCheck): applies on the next join. Default true. */
+  /** Applies on the next join. Default true. */
   webAudioMix?: boolean;
 };
 
