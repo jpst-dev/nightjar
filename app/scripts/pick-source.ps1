@@ -6,12 +6,14 @@
 #
 #   pwsh app/scripts/pick-source.ps1 -Title "Patio share target"    # "Janela" tab, source whose name contains the title
 #   pwsh app/scripts/pick-source.ps1 -Screen [-Title "Tela 1"]      # "Tela Inteira" tab (default: first screen)
+#   pwsh app/scripts/pick-source.ps1 -Audio ...                     # also turns on the picker's "share audio" checkbox
 #   pwsh app/scripts/pick-source.ps1 -Dump                          # print the picker's UIA tree
 # Names are pt-BR (Janela / Tela Inteira / Tela N / Compartilhar) with English fallbacks.
 param(
   [string]$Title = '',
   [switch]$Screen,
   [switch]$Dump,
+  [switch]$Audio,
   [int]$TimeoutSeconds = 15
 )
 $ErrorActionPreference = 'Stop'
@@ -44,6 +46,8 @@ function Pattern($e, $p) { try { $e.GetCurrentPattern($p) } catch { $null } }
 function Press($e) {
   $inv = Pattern $e ([System.Windows.Automation.InvokePattern]::Pattern)
   if ($inv) { $inv.Invoke(); return }
+  $tog = Pattern $e ([System.Windows.Automation.TogglePattern]::Pattern)
+  if ($tog) { $tog.Toggle(); return }
   $sel = Pattern $e ([System.Windows.Automation.SelectionItemPattern]::Pattern)
   if ($sel) { $sel.Select(); return }
   throw "no Invoke/SelectionItem pattern on '$($e.Current.Name)'"
@@ -82,11 +86,24 @@ if (-not $item) { throw "source containing '$Title' not found in the picker" }
 Write-Host "selecting: $($item.Current.Name)"
 Press $item
 
+# 2b. Optional audio checkbox (shown after a window or screen is selected; off by default).
+if ($Audio) {
+  $chk = $null
+  while (-not $chk -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 500
+    $chk = $dlg.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+      Where-Object { $_.Current.Name -match '[áa]udio|audio' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -First 1
+  }
+  if (-not $chk) { throw 'audio checkbox not found in the picker' }
+  Write-Host "audio: $($chk.Current.Name)"
+  Press $chk
+}
+
 # 3. Share button.
 $btn = $null
 while (-not $btn -and (Get-Date) -lt $deadline) {
   Start-Sleep -Milliseconds 600
-  $b = $win.FindAll($scope::Descendants, (By-Class 'MdTextButton')) | Where-Object { @('Compartilhar', 'Share') -contains $_.Current.Name } | Select-Object -First 1
+  $b = $win.FindAll($scope::Descendants, (By-Class 'MdTextButton')) | Where-Object { $_.Current.Name -match '^(Compartilhar|Share)' } | Select-Object -First 1
   # UIA IsEnabled is not refreshed by Chromium views after the selection, so it is not checked.
   if ($b) { $btn = $b }
 }

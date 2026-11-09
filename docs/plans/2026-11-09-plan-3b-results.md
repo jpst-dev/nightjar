@@ -255,3 +255,120 @@ t=21.0 media-source frames=102 fps=1 size=3840x2160 | outbound-rtp framesEncoded
   (301 -> 363 in 2 s); main minimized: PiP frames keep advancing; `window.close()` in the PiP returns the share to the
   grid; "Trazer de volta" closes it; the sharer stopping closes the PiP and the grid shows "parou de compartilhar".
 - "On top of a game" remains for the user (M1).
+
+## Task 11 — End-to-end
+
+Run 2026-11-09 on the test stack (`backend/config.e2e.local.toml`, accounts `e2e-admin` / `e2e-member` / `e2e-third`), harness with client A =
+**release exe** (`share-clients.ps1 -Start -App exe`; CDP on 9222 works on the release build through
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`), client B = Edge (9223), client C = Edge (9225, started by hand with the same flags for the
+two-share checks), capture target `share-target.html?tone=440`. A and C reach the server through `https://host.tailnet.ts.net`
+(the release CSP only allows https/wss). No product code changed. Harness tooling changed: `pick-source.ps1 -Audio` (ticks the picker's
+"share audio" box; the share button is then named "Compartilhar com áudio", so the button match is now `^(Compartilhar|Share)`).
+
+### Step 1 — `app/scripts/measure-call-load.ps1`
+
+Samples app + `msedgewebview2.exe` descendants every 2 s with `Win32_PerfFormattedData_PerfProc_Process` (`PercentProcessorTime` summed and
+divided by the logical core count, `WorkingSetPrivate`), prints min / median / max. Validated: a `node` busy loop (one core of 16) reads
+`cpu min=5.8 median=6.2 max=6.6`; the idle release app reads `cpu 0.0 %`, `ram 109.2 MB` (7 processes, logged in as e2e-member, harness profile).
+
+### Step 2 — release build
+
+`npm run tauri build` only produces `patio.exe` (`bundle.active` is `false` in `tauri.conf.json`); the installer needs
+`npm run tauri build -- --bundles nsis` (config not touched).
+
+- Installer: `app/src-tauri/target/release/bundle/nsis/Patio_0.1.0_x64-setup.exe`, **1,581,695 bytes (1.51 MiB)**
+- SHA-256: `38C4D84C73482A5D26407B830D7D94D92E2BD3E22D3765D91AC05623248C9140`
+- `patio.exe`: 4,469,760 bytes. Built from commit `2cd2ca4`.
+
+### Step 3 — checks
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1 | Ceiling: `max_fps = 30` | ✅ | dialog radios `30 fps:true`, `60 fps:false:disabled`; hint `60 fps: o servidor permite até 30 fps`. `localStorage share-prefs.v1` = `{"2":{"fps":60,"contentHint":"detail","includeAudio":true}}` yet the dialog opened with 30 fps selected (remembered 60 opens as 30). |
+| 2 | Ceiling: back to the normal config | ✅ | temp config deleted, stack restarted with `config.e2e.local.toml`: `60 fps:true` and checked (the remembered 60 applies again). |
+| 3 | Codec change shows in Configurações → Compartilhamento | ✅ | dialog: click `H.264` gives `AV1 (padrão):false`, `H.264:true` (Texto e detalhes enabled); Configurações → Compartilhamento: `["AV1 (padrão):false","H.264:true"]`. |
+| 4 | "(padrão)" follows the server codec | ✅ | temp config `codec = "h264"`: `AV1:false`, `H.264 (padrão):true`. Normal config again: `AV1 (padrão)`, `H.264`. |
+| 5 | Window close ends the share | ✅ | killed the target window while A (release) shared video+audio: share log `live codec=av1` then `stop reason=ended` (7.5 s later), publications back to `["microphone"]`. |
+| 6 | "Trocar…" | ✅ | click "Trocar o que estou compartilhando": publications `["microphone"]`, `.share-dialog` open again. |
+| 7 | "Parar de compartilhar" | ✅ | log `stop reason=user`, dock back to "Compartilhar", viewer B logs `subscribe 2 video=false audio=false`. |
+| 8 | Leave while sharing: capture tracks ended | ✅ | A (release): before `["video:live","audio:live"]`, after "Sair da chamada" `["video:ended","audio:ended"]`, log `stop reason=room-teardown`. C (Edge): `video:live` to `video:ended`. |
+| 9 | Switch channel with the dialog open: nothing published | ✅ | A, dialog open, join "E2E voice 2" (created via API in the test DB): `.share-dialog` gone, publications `["microphone"]` in `voice-3`, no `share request` line. The click was programmatic (the scrim blocks a real click). |
+| 10 | Watch / unwatch | ✅ | B "Parar de assistir": 0 `<video>`, `screen_share.isSubscribed=false`; "Assistir": `1482x890 t=3.0`, `isSubscribed=true`. |
+| 11 | Focus | ✅ | B watching A and C: `["player | e2e-third","player compact | e2e-member"]`; click "Ver a tela de e2e-member em destaque": `["player | e2e-member","player compact | e2e-third"]`; the sound slider appears on the focused one. |
+| 12 | Fullscreen | ✅ | B (Edge), CDP click "Tela cheia": `document.fullscreenElement.className = "player full"`, controls kept (`Destacar, Estatísticas, Sair da tela cheia, Parar de assistir`); `exitFullscreen()` gives null. Not re-tried in the release exe (earlier finding: needs a real OS click there). |
+| 13 | Destacar (PiP) | ✅ | B: CDP click, target `about:blank` appears, grid shows "Trazer de volta"; PiP `totalVideoFrames` 134 to 255 in 2 s. Same on A (release): PiP target appears, "Trazer de volta" returns it. |
+| 14 | Minimize rule | ✅ | A (release) minimized through UIA `WindowPattern` (Win32 `ShowWindow` did not restore the Tauri window): `isDesired=false, isSubscribed=false, hidden=true, visibilityState="visible"`, videos `0 t=0`; restored: `isDesired=true, isSubscribed=true, hidden=false`, `1482 t=4.1`. |
+| 15 | Detached share stays subscribed while minimized | ✅ | A with the share in PiP, main window minimized: `desired=true, sub=true, hidden=true`; PiP `totalVideoFrames` 168 to 229 in 2 s; restored + "Trazer de volta": `sub=true, hidden=false`. |
+| 16 | Share-audio volume 0/100/200 % | ✅ | B watching A (release, window with sound, picker audio box on): slider 0 gives `getVolume('screen_share_audio')=0`, 100 gives `1`, 200 gives `2`, output `0 %`/`100 %`/`200 %`; mic volume stays `1`. Audio really arrives: an analyser on B's received track reads `max=1` (A's local capture track `max=1.13`). |
+| 17 | Self-preview thumbnail | ✅ | A sharing: `video.self-preview` `videoWidth=1482`, `readyState=4`. |
+| 18 | Watchdog: watched animated share, no false positive | ✅ | A (release, AV1, 60 fps requested) shared the animated target 09:40:30 to 09:43:28 (~3 min), B watching: `framesDecoded` 625, 2356, 4088, 5820, 7550 over 2 min (~57.7 fps), `framesDropped=0`, `decoderImplementation=ExternalDecoder (D3D11VideoDecoder)`. Share log of A and B: 0 lines with `watchdog` / `stall`. |
+| 19 | Watchdog: still target, no false positive | ✅ | still target (`?still=1`), 09:44:33 to 09:47:40 (~3 min), B watching: `framesDecoded` 15, 55, 95, 135 (1 fps, samples 40 s apart), `framesDropped=0`. Share log of A: 0 `watchdog` / `stall` lines. |
+| 20 | Diagnostics copied from both sides | ✅ | "copiar estatísticas" shows `Copiado` on A (`role=sharer`) and B (`role=viewer`); the text block was read (below). |
+| 21 | Release idle RAM < 150 MB | ✅ | `measure-idle-ram.ps1`, release exe, 60 s warmup, harness profile (e2e-member, restored session, not in a call), 7 processes, 23 samples: **min 104.1 / median 104.2 / max 105.1 MB**, PASS (3a: median 98.2 MB). |
+
+Tally: 21 ✅, 0 ⚠️, 0 ❌. (Times above are the machine's local time as in the share logs, UTC-3 relative to the diagnostics header.)
+
+Notes from the run (harness, not product issues):
+- Share audio is silent when the target page's `AudioContext` is still suspended at capture time (first run: local track `max=0`,
+  receiver `totalAudioEnergy=0`): click the target window once (`cdp.mjs 9224 click canvas`), then start the share. After that the track reads `max=1.13`.
+- The receiver's `totalAudioEnergy` stays 0 even with audio arriving (share audio plays through WebAudio, so inbound stats see no playout);
+  use an analyser on the track instead.
+- Share log without opening the panel: the `Call` object (`window.__call.shareLog.lines()`), found through the React fiber of `#root`.
+- A (release) and B decoded the AV1 window share with the hardware path (`D3D11VideoDecoder`) on this PC.
+
+#### Diagnostics, sharer side (A, release exe, still target)
+
+```
+role=sharer  fps=1  freezeCount=-  qualityLimitationReason=none  encoderImplementation=libaom  powerEfficientEncoder=false
+codec=video/AV1  sdpFmtpLine=level-idx=5;profile=0;tier=0  bitrateKbps=0.5  framesEncoded=186  keyFramesEncoded=2  framesSent=186
+packetsSent=198  frameWidth=1482  frameHeight=890  pliCount=1  nackCount=0  qualityLimitationResolutionChanges=0
+qualityLimitationDurations={"bandwidth":0,"cpu":0,"none":184.902,"other":0}  remote.packetsLost=0  remote.roundTripTime=0.001
+media-source.frames=186  media-source.framesPerSecond=1
+```
+
+#### Diagnostics, viewer side (B, Edge dev; same moment)
+
+```
+role=viewer  fps=1  freezeCount=0  codec=video/AV1  framesReceived=189  framesDecoded=189  keyFramesDecoded=1  framesDropped=0
+packetsReceived=196  packetsLost=0  jitter=0  totalFreezesDuration=0  decoderImplementation=ExternalDecoder (D3D11VideoDecoder)
+frameWidth=1482  frameHeight=890  audio.packetsLost=0  audio.concealedSamples=0
+```
+
+Both blocks also carry the share log (`share request fps=60 hint=detail audio=true codec=av1`, `captured 1920x1080@60 surface=window ... + audio`,
+`audio getSettings channelCount=2 restrictOwnAudio=true`, `published video`, `published audio`, `live codec=av1`, `stop reason=user|ended|room-teardown`,
+`subscribe <id> video=.. audio=..`). First run without the picker audio box: `captured ... (audio missing)` and the "sem som" notice appeared, as designed.
+
+### Step 6 — commands
+
+- App `npm run check`: `tsc --noEmit` clean; vitest `Test Files 28 passed (28)`, `Tests 346 passed (346)`.
+- App `npm run build`: `tsc --noEmit && vite build`, `built in 203ms` (only the usual >500 kB chunk warning).
+- Backend `cargo fmt --check`: exit 0 (no output).
+- Backend `cargo clippy --all-targets -- -D warnings`: `Finished dev profile`, exit 0.
+- Backend `cargo test`: 14 suites, 157 passed, 0 failed (lib 58, api_types 6, auth 15, channels 9, health 4, invites 9, migrations 3, rate_limit 7, ...).
+- `app/src/dev/` does not exist (`ls: cannot access 'app/src/dev'`).
+- Stack at the end: harness stopped (`share-clients.ps1 -Stop`, client C included), temp configs `config.e2e-cap30.local.toml` / `config.e2e-h264.local.toml`
+  deleted (git-ignored by `*.local.*`; only `config.e2e.local.toml` and `config.local.toml` remain), definitive stack running
+  (`backend.exe --config backend\config.local.toml`; ports 3100 and 7880 LISTENING; `tailscale serve` untouched).
+- Test DB leftover: voice channel "E2E voice 2" (id 3) was created in the test database for check 9.
+
+### M2 (pending, user + cri)
+
+Not run by the agent. Definitive database, release installer on both PCs
+(`Patio_0.1.0_x64-setup.exe`, SHA-256 above; rebuild with `npm run tauri build -- --bundles nsis` if the code changes). Both share at the same time
+(one screen each, **AV1, 1080p**, the dialog's default content hint), **each watching the other's share**. To collect, on **each** PC:
+
+1. `pwsh app/scripts/measure-call-load.ps1 -Seconds 60` while both shares run and are watched: CPU % (of the whole CPU) and private RAM MB, min/median/max.
+2. "copiar estatísticas" for the **watched** share (viewer: `decoderImplementation`, fps, `framesDropped`, `totalFreezesDuration`).
+3. "copiar estatísticas" for the **own** share (`encoderImplementation`, `qualityLimitationReason`).
+
+cri only runs the script and clicks "copiar" once; the user sends the outputs. Step 5 (observe in real use: game share CPU cost and
+`qualityLimitationReason`, detail x motion impression, raw share audio across two PCs, any watchdog switch log line) is also pending.
+
+| | user PC | cri PC |
+|---|---|---|
+| CPU % min / median / max | pending | pending |
+| private RAM MB min / median / max | pending | pending |
+| viewer stats (watched share) | pending | pending |
+| sharer stats (own share) | pending | pending |
+
+Note: the spec's three-PC scenario (two sharers + one viewer of both) stays **pending until a third person joins** (user, 2026-11-09); M2 measures the two-PC version.
