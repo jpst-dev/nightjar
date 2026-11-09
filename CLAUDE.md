@@ -55,8 +55,10 @@ group on Windows. Success = voice calls and screen share that work well.
   real accounts. Only one backend runs at a time (reconcile). E2E admin password in
   `backend/e2e-password.local.txt` (git-ignored); tokens via `backend/scripts/e2e.ps1`.
 - Servers run via the local start script (`deploy/start-local.ps1`, stop with
-  `deploy/stop-local.ps1`), outside any Claude session; agents don't stop/restart
-  LiveKit, backend or `tailscale serve` without asking.
+  `deploy/stop-local.ps1`). Agents may stop/start the local stack and switch between the
+  test and definitive databases (`-Config backend\config.e2e.local.toml`) only for checks
+  with test accounts on the test database, and must leave the definitive stack running at
+  the end of each block (user, 2026-11-09). Never touch `tailscale serve`.
 
 ## Plan 3 (app)
 - Milestones: 3a app + voice (noise gate, user management), 3b screen share,
@@ -68,8 +70,19 @@ group on Windows. Success = voice calls and screen share that work well.
   "Pátio" is a provisional name.
 - Remove user = disable (`users.disabled_at`); an admin is never disabled; `User`
   carries `disabled: bool` and clients filter for display.
-- One share per person ("trocar" stops it and reopens the dialog). "Destacar" =
-  Document PiP, one at a time.
+- One share per person ("trocar" stops it and reopens the dialog). "Destacar" = video
+  PiP (`requestPictureInPicture`, decided 2026-11-09 after M1), one at a time: every
+  `<video>` has `disablePictureInPicture` except while our "Destacar" detaches it; share
+  volume stays in the app.
+- `on_new_window` (`app/src-tauri/src/lib.rs`) denies every URL: no page opens an app
+  window. Plan-4 chat links must open in the system browser.
+- Share harness in `app/scripts/` (`share-clients.ps1`, `pick-source.ps1`, `cdp.mjs`,
+  `measure-call-load.ps1`, `measure-idle-ram.ps1`). Any share-audio check needs
+  `share-clients.ps1 -RealMedia`: the fake media device also replaces the loopback audio.
+- Installer: `npm run tauri build -- --bundles nsis` (`bundle.active` is false; plain
+  `tauri build` gives only `patio.exe`).
+- No full-screen-audio or minimized-window notice beyond the dialog's current text
+  (user, 2026-11-09: the Windows picker already asks about audio).
 - Minimize/hide unsubscribes watched share video (not just pausing): WebView2 keeps
   `visibilityState = visible`. The detached share stays subscribed.
 - Encoder watchdog: stall = `media-source` frames rising while `framesEncoded` is
