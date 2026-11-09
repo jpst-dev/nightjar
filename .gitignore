@@ -5,3 +5,4 @@ spikes/**/livekit/bin/
 *.local.*
 .env*
 .superpowers/
+backend/data/

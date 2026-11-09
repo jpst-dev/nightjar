@@ -1,0 +1,29 @@
+[package]
+name = "backend"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "time", "signal", "sync"] }
+tower-http = { version = "0.7.1", features = ["cors"] }
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros"] }
+argon2 = "0.6.0"
+sha2 = "0.11.1"
+rand = "0.10.3"
+hex = "0.4.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.1"
+livekit-api = "0.10.1"
+ts-rs = "12.0.1"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+anyhow = "1.0.104"
+async-trait = "0.1.92"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "alloc"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+tokio-tungstenite = "0.29.0"
+tempfile = "3.27.0"

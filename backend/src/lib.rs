@@ -1,0 +1,78 @@
+pub mod api;
+pub mod auth;
+pub mod channels;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod extract;
+pub mod invites;
+pub mod media;
+pub mod presence;
+pub mod reconcile;
+pub mod state;
+pub mod webhook;
+pub mod ws;
+
+use axum::Router;
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::routing::{delete, get, patch, post};
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// Current unix time in seconds; used everywhere timestamps are stored.
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn build_app(state: AppState) -> Router {
+    let origins: Vec<HeaderValue> = state
+        .config
+        .server
+        .allowed_origins
+        .iter()
+        .map(|o| {
+            o.parse()
+                .expect("allowed_origins validated in Config::validate")
+        })
+        .collect();
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE] as [HeaderName; 2]);
+
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/api/setup", get(auth::setup))
+        .route("/api/auth/register", post(auth::register))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/me", get(auth::me))
+        .route("/api/users", get(auth::list_users))
+        .route("/api/invites", get(invites::list).post(invites::create))
+        .route("/api/invites/{code}", delete(invites::revoke))
+        .route(
+            "/api/channels",
+            get(channels::list_handler).post(channels::create),
+        )
+        .route(
+            "/api/channels/{id}",
+            patch(channels::rename).delete(channels::remove),
+        )
+        .route(
+            "/api/channels/{id}/voice-token",
+            post(channels::voice_token),
+        )
+        .route("/ws", get(ws::ws_handler))
+        .route("/livekit/webhook", post(webhook::livekit_webhook))
+        .fallback(|| async { ApiError::not_found() })
+        .method_not_allowed_fallback(|| async {
+            ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+        })
+        .layer(cors)
+        .with_state(state)
+}

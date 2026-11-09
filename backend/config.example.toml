@@ -1,0 +1,33 @@
+[server]
+bind = "127.0.0.1:3100"
+data_dir = "./data"                       # sqlite: <data_dir>/app.db; relative paths resolve against this file's folder
+allowed_origins = ["http://tauri.localhost", "http://localhost:1420"]
+trust_forwarded_for = true                # true when behind tailscale serve / Caddy
+ws_hello_timeout_ms = 10000               # first websocket frame must be hello within this
+ws_hub_capacity = 256                     # per-client event backlog; a client that lags past it is told to resync
+ws_send_timeout_ms = 10000                # a websocket send that takes longer drops the client
+
+[auth]
+session_ttl_days = 180
+invite_default_hours = 168
+login_window_secs = 300
+max_failures_per_ip = 20
+max_failures_per_account = 5
+
+[livekit]
+public_url = "wss://<host>.<tailnet>.ts.net:8443"   # handed to clients
+api_url = "http://127.0.0.1:7880"                   # backend -> RoomService
+api_key = "devkey"
+api_secret = ""                                     # required; keep config in a *.local.toml
+token_ttl_secs = 600
+reconcile_interval_secs = 30
+
+# Codec decided by the plan 1 spike (Task 6): AV1 by default, H.264 as the alternative.
+# The fps/resolution/bitrate ceiling was not measured with a game; tune from real use.
+[screen_share]
+codec = "av1"           # "av1" (libaom, default) | "h264" (OpenH264, alternative)
+default_fps = 30
+max_fps = 60
+max_height = 1080
+bitrate_kbps_30 = 5000
+bitrate_kbps_60 = 8000

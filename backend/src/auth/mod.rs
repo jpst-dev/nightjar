@@ -1,0 +1,393 @@
+pub mod password;
+pub mod rate_limit;
+pub mod session;
+
+use axum::Json;
+use axum::extract::{ConnectInfo, FromRequest, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use std::net::SocketAddr;
+
+use crate::api::{AuthResponse, LoginRequest, RegisterRequest, ServerMessage, SetupStatus, User};
+use crate::error::ApiError;
+use crate::extract::ApiJson;
+use crate::state::AppState;
+use crate::{invites, now};
+use session::AuthUser;
+
+const RESERVED_USERNAMES: [&str; 3] = ["todos", "admin", "system"];
+
+fn validate_username(username: &str) -> Result<(), ApiError> {
+    let ok = (3..=32).contains(&username.chars().count())
+        && username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    if !ok {
+        return Err(ApiError::bad_request("invalid_username"));
+    }
+    if RESERVED_USERNAMES.contains(&username.to_ascii_lowercase().as_str()) {
+        return Err(ApiError::bad_request("reserved_username"));
+    }
+    Ok(())
+}
+
+fn validate_password(password: &str) -> Result<(), ApiError> {
+    if (8..=128).contains(&password.chars().count()) {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request("invalid_password"))
+    }
+}
+
+pub async fn setup(State(state): State<AppState>) -> Result<Json<SetupStatus>, ApiError> {
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&state.pool)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(SetupStatus {
+        needs_first_user: users == 0,
+    }))
+}
+
+fn request_ip(state: &AppState, headers: &HeaderMap, peer: SocketAddr) -> std::net::IpAddr {
+    rate_limit::client_ip(headers, peer, state.config.server.trust_forwarded_for)
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
+    // First thing, for every request: a blocked IP must not cost body parsing, validation or
+    // an Argon2 hash. So the body is extracted by hand, after the check.
+    let ip = request_ip(&state, request.headers(), peer);
+    state
+        .limiter
+        .check(ip, None)
+        .map_err(ApiError::rate_limited)?;
+    let ApiJson(req) = ApiJson::<RegisterRequest>::from_request(request, &state).await?;
+    validate_username(&req.username)?;
+    validate_password(&req.password)?;
+    // Cheap advisory pre-check so a register that will be refused costs no Argon2 hash.
+    // The first user needs no invite. `redeem` in the transaction stays authoritative.
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&state.pool)
+        .await
+        .map_err(ApiError::internal)?;
+    if users > 0 {
+        let code = req
+            .invite_code
+            .as_deref()
+            .map(invites::normalize_code)
+            .filter(|c| !c.is_empty())
+            .ok_or(ApiError::new(StatusCode::FORBIDDEN, "invite_required"))?;
+        if !invites::is_usable(&state.pool, &code, now()).await? {
+            state.limiter.record_failure(ip, None);
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "invite_invalid"));
+        }
+    }
+    // Hash before taking the lock so concurrent registrations don't queue behind Argon2.
+    let password_hash = password::hash(req.password).await?;
+
+    let (user, token) = {
+        let _guard = state.registration_lock.lock().await;
+        let mut tx = state
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(ApiError::internal)?;
+        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+        let is_admin = users == 0;
+        if !is_admin {
+            let code = req
+                .invite_code
+                .as_deref()
+                .map(invites::normalize_code)
+                .filter(|c| !c.is_empty())
+                .ok_or(ApiError::new(StatusCode::FORBIDDEN, "invite_required"))?;
+            if let Err(e) = invites::redeem(&mut tx, &code, now()).await {
+                // Guessing invite codes counts against the IP; the tx rolls back on drop.
+                if e.code == "invite_invalid" {
+                    state.limiter.record_failure(ip, None);
+                }
+                return Err(e);
+            }
+        }
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, is_admin, created_at)
+             VALUES (?, ?, ?, ?) RETURNING id",
+        )
+        .bind(&req.username)
+        .bind(&password_hash)
+        .bind(is_admin)
+        .bind(now())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| {
+            if e.as_database_error()
+                .is_some_and(|d| d.is_unique_violation())
+            {
+                ApiError::conflict("username_taken")
+            } else {
+                ApiError::internal(e)
+            }
+        })?;
+        // Same transaction: if the session cannot be created, no user is created either.
+        let token = session::create(&mut tx, id, state.config.auth.session_ttl_days.into()).await?;
+        tx.commit().await.map_err(ApiError::internal)?;
+        (
+            User {
+                id,
+                username: req.username,
+                is_admin,
+            },
+            token,
+        )
+    };
+
+    state
+        .hub
+        .send(ServerMessage::UserJoined { user: user.clone() });
+    Ok((StatusCode::CREATED, Json(AuthResponse { token, user })))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ApiJson(req): ApiJson<LoginRequest>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let invalid = || ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials");
+    let ip = request_ip(&state, &headers, peer);
+    // Before any lookup or hashing, so a locked-out client costs us nothing.
+    state
+        .limiter
+        .check(ip, Some(&req.username))
+        .map_err(ApiError::rate_limited)?;
+    // `users.username` is COLLATE NOCASE, so this comparison is case-insensitive.
+    let row: Option<(i64, String, bool, String)> = sqlx::query_as(
+        "SELECT id, username, is_admin, password_hash FROM users WHERE username = ?",
+    )
+    .bind(&req.username)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(ApiError::internal)?;
+    let Some((id, username, is_admin, hash)) = row else {
+        password::verify_dummy(req.password).await;
+        state.limiter.record_failure(ip, Some(&req.username));
+        return Err(invalid());
+    };
+    if !password::verify(req.password, hash).await? {
+        state.limiter.record_failure(ip, Some(&req.username));
+        return Err(invalid());
+    }
+    state.limiter.record_success(&req.username);
+
+    if let Err(e) = session::prune_expired(&state.pool, now()).await {
+        tracing::warn!("pruning expired sessions failed: {}", e.code);
+    }
+    let mut conn = state.pool.acquire().await.map_err(ApiError::internal)?;
+    let token = session::create(&mut conn, id, state.config.auth.session_ttl_days.into()).await?;
+    Ok(Json(AuthResponse {
+        token,
+        user: User {
+            id,
+            username,
+            is_admin,
+        },
+    }))
+}
+
+pub async fn logout(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    // AuthUser already proved the header holds a valid token.
+    if let Some(token) = session::bearer_token(&headers) {
+        session::delete(&state.pool, token).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn me(AuthUser(user): AuthUser) -> Json<User> {
+    Json(user)
+}
+
+pub async fn list_all(pool: &sqlx::SqlitePool) -> Result<Vec<User>, ApiError> {
+    let rows: Vec<(i64, String, bool)> =
+        sqlx::query_as("SELECT id, username, is_admin FROM users ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .map_err(ApiError::internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, username, is_admin)| User {
+            id,
+            username,
+            is_admin,
+        })
+        .collect())
+}
+
+pub async fn list_users(
+    State(state): State<AppState>,
+    _user: AuthUser,
+) -> Result<Json<Vec<User>>, ApiError> {
+    Ok(Json(list_all(&state.pool).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Lives in the lib (not `tests/`) because the Argon2 call counter is `cfg(test)` only.
+    //! `#[tokio::test]` is a current-thread runtime, so the thread-local counter sees every
+    //! hash done on behalf of this test's requests, and nothing from parallel tests.
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::password::test_probe::HASH_CALLS;
+    use crate::auth::rate_limit::Limiter;
+    use crate::config::Config;
+    use crate::media::fake::FakeMediaServer;
+    use crate::state::AppState;
+
+    const PW: &str = "correct-horse-battery";
+
+    struct Harness {
+        base: String,
+        client: reqwest::Client,
+        pool: sqlx::SqlitePool,
+        _dir: tempfile::TempDir,
+    }
+
+    async fn spawn() -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        let text = include_str!("../../config.example.toml")
+            .replace("api_secret = \"\"", "api_secret = \"test-secret\"");
+        let mut config: Config = toml::from_str(&text).unwrap();
+        config.server.data_dir = dir.path().to_path_buf();
+        let pool = crate::db::open(&config.server.data_dir).await.unwrap();
+        let limiter = Arc::new(Limiter::new(
+            Duration::from_secs(config.auth.login_window_secs),
+            config.auth.max_failures_per_ip,
+            config.auth.max_failures_per_account,
+        ));
+        let media = Arc::new(FakeMediaServer::new(config.livekit.public_url.clone()));
+        let hub = Arc::new(crate::ws::hub::Hub::new(config.server.ws_hub_capacity));
+        let state = AppState {
+            pool: pool.clone(),
+            config: Arc::new(config),
+            media,
+            hub,
+            registration_lock: Arc::new(tokio::sync::Mutex::new(())),
+            limiter,
+            presence: Default::default(),
+        };
+        let app = crate::build_app(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        Harness {
+            base: format!("http://{addr}"),
+            client: reqwest::Client::new(),
+            pool,
+            _dir: dir,
+        }
+    }
+
+    impl Harness {
+        async fn register(&self, name: &str, code: Option<&str>) -> (u16, Value) {
+            let res = self
+                .client
+                .post(format!("{}/api/auth/register", self.base))
+                .json(&json!({ "username": name, "password": PW, "invite_code": code }))
+                .send()
+                .await
+                .unwrap();
+            (res.status().as_u16(), res.json().await.unwrap_or_default())
+        }
+
+        async fn invite(
+            &self,
+            code: &str,
+            expires_at: i64,
+            max_uses: i64,
+            uses: i64,
+            revoked: i64,
+        ) {
+            sqlx::query(
+                "INSERT INTO invites (code, created_by, created_at, expires_at, max_uses, uses, revoked)
+                 VALUES (?, 1, 0, ?, ?, ?, ?)",
+            )
+            .bind(code)
+            .bind(expires_at)
+            .bind(max_uses)
+            .bind(uses)
+            .bind(revoked)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    fn hashes() -> usize {
+        HASH_CALLS.with(|c| c.get())
+    }
+
+    #[tokio::test]
+    async fn register_without_invite_does_not_hash() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        for code in [None, Some(""), Some("   ")] {
+            let before = hashes();
+            let (status, body) = h.register("bob", code).await;
+            assert_eq!(
+                (status, body["code"].as_str()),
+                (403, Some("invite_required"))
+            );
+            assert_eq!(hashes(), before, "Argon2 ran for code {code:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn register_with_unusable_invite_does_not_hash() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        let future = crate::now() + 3600;
+        h.invite("REVOKED222", future, 5, 0, 1).await;
+        h.invite("USEDUP2222", future, 1, 1, 0).await;
+        h.invite("EXPIRED222", 1, 5, 0, 0).await;
+        for code in ["NOSUCH2222", "REVOKED222", "USEDUP2222", "EXPIRED222"] {
+            let before = hashes();
+            let (status, body) = h.register("bob", Some(code)).await;
+            assert_eq!(
+                (status, body["code"].as_str()),
+                (403, Some("invite_invalid"))
+            );
+            assert_eq!(hashes(), before, "Argon2 ran for code {code}");
+        }
+    }
+
+    #[tokio::test]
+    async fn register_with_usable_invite_hashes_once_and_normalizes() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        h.invite("GOODCODE22", crate::now() + 3600, 1, 0, 0).await;
+        let before = hashes();
+        let (status, body) = h.register("bob", Some("  goodcode22 ")).await;
+        assert_eq!(status, 201, "{body}");
+        assert_eq!(hashes(), before + 1);
+    }
+}

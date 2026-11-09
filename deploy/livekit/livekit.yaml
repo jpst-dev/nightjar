@@ -1,0 +1,20 @@
+# Product LiveKit config for the home PC (see the spec's Hosting section).
+# Start with the Tailscale IP of the host and the keys from the environment:
+#   $env:LIVEKIT_KEYS = "devkey: <secret>"
+#   spikes/media-path/livekit/bin/livekit-server.exe --config deploy/livekit/livekit.yaml --node-ip (tailscale ip -4 | Select-Object -First 1).Trim()
+# Keys never go in this file.
+port: 7880
+bind_addresses:
+  - 127.0.0.1
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  ips:
+    includes:
+      - 100.64.0.0/10
+      - fd7a:115c:a1e0::/48
+webhook:
+  api_key: devkey
+  urls:
+    - http://127.0.0.1:3100/livekit/webhook
