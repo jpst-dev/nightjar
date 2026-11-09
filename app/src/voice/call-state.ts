@@ -37,3 +37,14 @@ export class JoinSequencer {
     return ticket === this.seq;
   }
 }
+
+/**
+ * After a definitive disconnect the Mic must stop (the OS mic indicator turns off) and be
+ * forgotten, so the next join starts a new one. `stopping` is the Mic to stop, if any.
+ */
+export function releaseMicOnDrop<M extends { stop(): void }>(s: {
+  promise: Promise<M> | null;
+  value: M | null;
+}): { next: { promise: null; value: null }; stopping: Promise<M> | null } {
+  return { next: { promise: null, value: null }, stopping: s.promise };
+}

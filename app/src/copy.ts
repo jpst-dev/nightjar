@@ -5,6 +5,35 @@ export const copy = {
     unreachable:
       "Não foi possível falar com o servidor. Confira se o Tailscale está ligado e conectado.",
   },
+  update: {
+    appOutdated: "Este app precisa ser atualizado para falar com o servidor.",
+    serverOutdated: "O servidor está desatualizado para este app.",
+  },
+  login: {
+    title: "Entrar",
+    tabLogin: "Entrar",
+    tabRegister: "Criar conta",
+    server: "Endereço do servidor",
+    serverPlaceholder: "meu-pc.tailnet.ts.net",
+    username: "Usuário",
+    password: "Senha",
+    invite: "Código de convite",
+    firstAccount: "Criar a primeira conta (admin)",
+    submitLogin: "Entrar",
+    submitRegister: "Criar conta",
+    working: "Aguarde...",
+    missingFields: "Preencha usuário e senha.",
+    invalidServer: "Endereço do servidor inválido. Use https:// ou o nome do servidor.",
+  },
+  main: {
+    loggedAs: (name: string) => `Conectado como ${name}`,
+    logout: "Sair",
+    status: {
+      connecting: "Conectando ao servidor...",
+      online: "Conectado",
+      offline: "Sem conexão com o servidor. Tentando de novo...",
+    },
+  },
   errors: {
     unauthorized: "Sua sessão terminou. Entre de novo.",
     byCode: {

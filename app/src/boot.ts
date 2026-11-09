@@ -1,0 +1,41 @@
+import { copy } from "./copy";
+import type { Session } from "./settings/settings";
+
+export const APP_API_VERSION = 1;
+
+export type StartupDecision =
+  | { screen: "main"; session: Session }
+  | { screen: "login"; notice: string | null; clearSession?: true };
+
+/** Session present -> main (and connect); absent -> login; a rejected session is cleared. */
+export function decideStartup(session: Session | null, unauthorized: boolean): StartupDecision {
+  if (session && unauthorized) {
+    return { screen: "login", notice: copy.errors.unauthorized, clearSession: true };
+  }
+  if (session) return { screen: "main", session };
+  return { screen: "login", notice: null };
+}
+
+/**
+ * Text for the update-required screen. A 0/0 range means the server closed with 4000
+ * without telling its range: unknown, so use the generic app text.
+ */
+export function versionScreenText(appVersion: number, serverMin: number, serverMax: number): string {
+  if (serverMin === 0 && serverMax === 0) return copy.update.appOutdated;
+  if (appVersion < serverMin) return copy.update.serverOutdated;
+  return copy.update.appOutdated;
+}
+
+export type AuthMode = "login" | "register";
+
+/** Returns a user-facing error, or null when the form can be submitted. */
+export function validateAuthForm(
+  mode: AuthMode,
+  f: { username: string; password: string; invite: string; needsFirstUser: boolean },
+): string | null {
+  if (!f.username.trim() || !f.password) return copy.login.missingFields;
+  if (mode === "register" && !f.needsFirstUser && !f.invite.trim()) {
+    return copy.errors.byCode.invite_required!;
+  }
+  return null;
+}

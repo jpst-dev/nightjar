@@ -10,7 +10,7 @@ import type { VoiceToken } from "@api/VoiceToken";
 import type { Api } from "../lib/api";
 import type { StorageLike } from "../settings/settings";
 import { getVolume, setVolume as saveVolume } from "../settings/volumes";
-import { effectiveVolume, JoinSequencer } from "./call-state";
+import { effectiveVolume, JoinSequencer, releaseMicOnDrop } from "./call-state";
 import type { Mic } from "./mic";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
@@ -294,7 +294,14 @@ export class Call {
           }
         }
         if (!mine()) return;
-        // Server or network ended the call. The Mic keeps running; `leave` stops it.
+        // Server or network ended the call: stop the Mic (OS indicator off); next join restarts it.
+        const { next, stopping } = releaseMicOnDrop({ promise: this.micPromise, value: this.micValue });
+        this.micPromise = next.promise;
+        this.micValue = next.value;
+        void stopping?.then(
+          (m) => m.stop(),
+          () => {},
+        );
         this.room = null;
         this.micPub = null;
         this.seq.cancel();

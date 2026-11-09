@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectiveVolume, JoinSequencer, toggleDeafen, toggleMute, type Audio } from "./call-state";
+import { effectiveVolume, JoinSequencer, releaseMicOnDrop, toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 const base: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
 
@@ -33,5 +33,20 @@ describe("call-state", () => {
     expect(effectiveVolume(50, false, false)).toBe(0.5);
     expect(effectiveVolume(150, true, true)).toBe(0);
     expect(effectiveVolume(150, true, false)).toBe(0);
+  });
+});
+
+describe("releaseMicOnDrop", () => {
+  it("stops_and_clears_the_mic_after_a_definitive_disconnect", async () => {
+    const mic = { stop: () => {} };
+    const p = Promise.resolve(mic);
+    const r = releaseMicOnDrop({ promise: p, value: mic });
+    expect(r.next).toEqual({ promise: null, value: null });
+    expect(r.stopping).toBe(p);
+  });
+  it("does_nothing_without_a_mic", () => {
+    const r = releaseMicOnDrop<{ stop(): void }>({ promise: null, value: null });
+    expect(r.next).toEqual({ promise: null, value: null });
+    expect(r.stopping).toBeNull();
   });
 });
