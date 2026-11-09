@@ -20,12 +20,11 @@ describe("decideStartup", () => {
 });
 
 describe("versionScreenText", () => {
-  it("app_outdated_when_app_above_server_max", () => {
-    expect(versionScreenText(1, 0, 0)).toBe(copy.update.appOutdated);
-    expect(versionScreenText(2, 1, 1)).toBe(copy.update.appOutdated);
+  it("server_outdated_when_app_above_server_max", () => {
+    expect(versionScreenText(2, 1, 1)).toBe(copy.update.serverOutdated);
   });
-  it("server_outdated_when_app_below_server_min", () => {
-    expect(versionScreenText(1, 2, 3)).toBe(copy.update.serverOutdated);
+  it("app_outdated_when_app_below_server_min", () => {
+    expect(versionScreenText(1, 2, 3)).toBe(copy.update.appOutdated);
   });
   it("unknown_range_0_0_uses_app_text", () => {
     expect(versionScreenText(0, 0, 0)).toBe(copy.update.appOutdated);

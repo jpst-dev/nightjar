@@ -40,6 +40,8 @@ function userIdOf(identity: string): number | null {
 export class Call {
   private readonly seq = new JoinSequencer();
   private readonly listeners = new Set<(v: CallView) => void>();
+  private readonly muteFailedListeners = new Set<(muted: boolean) => void>();
+  private muteRequest = 0;
   private room: Room | null = null;
   /** The room a join is still connecting/publishing (not yet `room`). */
   private pendingRoom: Room | null = null;
@@ -177,12 +179,28 @@ export class Call {
     }
   }
 
+  /** Called with the real mute state when a mute/unmute of the published mic failed. */
+  onMicMuteFailed(fn: (muted: boolean) => void): () => void {
+    this.muteFailedListeners.add(fn);
+    return () => {
+      this.muteFailedListeners.delete(fn);
+    };
+  }
+
   setMicMuted(b: boolean): void {
     this.micMuted = b;
     const pub = this.micPub;
     if (pub) {
+      const request = ++this.muteRequest;
       void (b ? pub.mute() : pub.unmute())
-        .catch((e: unknown) => console.warn(`call: ${b ? "mute" : "unmute"} failed`, e))
+        .catch((e: unknown) => {
+          console.warn(`call: ${b ? "mute" : "unmute"} failed`, e);
+          // A newer request (or another room) decides the state; this one is moot.
+          if (request !== this.muteRequest || this.micPub !== pub) return;
+          // Never show a state others don't get (e.g. an open mic they cannot hear).
+          this.micMuted = pub.isMuted;
+          for (const fn of [...this.muteFailedListeners]) fn(this.micMuted);
+        })
         .finally(() => this.emit());
     } else if (this.micValue) {
       // Not published: keep the track state consistent for the next publish.

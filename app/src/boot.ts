@@ -22,8 +22,8 @@ export function decideStartup(session: Session | null, unauthorized: boolean): S
  */
 export function versionScreenText(appVersion: number, serverMin: number, serverMax: number): string {
   if (serverMin === 0 && serverMax === 0) return copy.update.appOutdated;
-  if (appVersion < serverMin) return copy.update.serverOutdated;
-  return copy.update.appOutdated;
+  if (appVersion < serverMin) return copy.update.appOutdated;
+  return copy.update.serverOutdated;
 }
 
 export type AuthMode = "login" | "register";

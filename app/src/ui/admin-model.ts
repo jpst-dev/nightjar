@@ -137,9 +137,11 @@ export class AdminApi {
     try {
       await this.api.del(`/api/invites/${encodeURIComponent(code)}`);
     } catch (e) {
-      error = e;
-      // 404: already gone, so the row goes away either way.
-      if (!isNotFound(e)) removed = null;
+      // 404: already gone, which is what revoking wanted (idempotent, no error).
+      if (!isNotFound(e)) {
+        error = e;
+        removed = null;
+      }
     }
     return this.refetch(null, removed, error);
   }

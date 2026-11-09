@@ -171,4 +171,48 @@ describe("Call", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(warn).toHaveBeenCalledTimes(2);
   });
+
+  it("a_failed_mute_reverts_to_the_real_state_and_reports_it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { call } = setup();
+    const failed = vi.fn();
+    call.onMicMuteFailed(failed);
+    const join = call.join(1);
+    await tick();
+    fake.rooms[0]!.pending!.resolve();
+    await join;
+    fake.rooms[0]!.pub.fail = true;
+    call.setMicMuted(true);
+    await tick();
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(failed).toHaveBeenCalledWith(false); // the mic is still open
+    expect(call.current.participants.get(1)?.micMuted).toBe(false);
+    // The reverted state is what the next publish uses.
+    fake.rooms[0]!.pub.fail = false;
+    const rejoin = call.join(2);
+    await tick();
+    fake.rooms[1]!.pending!.resolve();
+    await rejoin;
+    expect(fake.rooms[1]!.pub.isMuted).toBe(false);
+  });
+
+  it("only_the_latest_mute_request_reverts", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { call } = setup();
+    const failed = vi.fn();
+    call.onMicMuteFailed(failed);
+    const join = call.join(1);
+    await tick();
+    fake.rooms[0]!.pending!.resolve();
+    await join;
+    const pub = fake.rooms[0]!.pub;
+    let rejectMute!: (e: unknown) => void;
+    pub.mute = () => new Promise<void>((_r, rej) => (rejectMute = rej));
+    call.setMicMuted(true);
+    call.setMicMuted(false); // succeeds
+    await tick();
+    rejectMute(new Error("late"));
+    await tick();
+    expect(failed).not.toHaveBeenCalled();
+  });
 });

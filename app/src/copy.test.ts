@@ -8,6 +8,10 @@ describe("copy", () => {
     );
   });
 
+  it("has a short message for a failed mute/unmute", () => {
+    expect(copy.stage.muteFailed).toBe("Não foi possível mudar o microfone. Tente de novo.");
+  });
+
   it("has retry and logout on the update-required screen", () => {
     expect(copy.update.retry).toBe("Tentar de novo");
     expect(copy.update.logout).toBe("Sair");

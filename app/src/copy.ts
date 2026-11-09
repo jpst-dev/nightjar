@@ -62,6 +62,7 @@ export const copy = {
     },
     dock: { mic: "Microfone", audio: "Áudio", leave: "Sair da chamada" },
     joinFailed: "Não foi possível entrar na chamada. Tente de novo.",
+    muteFailed: "Não foi possível mudar o microfone. Tente de novo.",
     micDenied: "O microfone foi bloqueado. Libere o acesso ao microfone nas configurações do Windows.",
     micMissing: "Nenhum microfone encontrado. Conecte um e tente de novo.",
     volumeOf: (name: string) => `Volume de ${name}`,

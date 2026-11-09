@@ -66,6 +66,14 @@ export function Shell(props: ShellProps) {
 
   const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
   const [error, setError] = useState<string | null>(null);
+  useEffect(
+    () =>
+      call.onMicMuteFailed((muted) => {
+        setAudio((a) => ({ ...a, micMuted: muted }));
+        setError(copy.stage.muteFailed);
+      }),
+    [call],
+  );
   const [page, setPage] = useState<"stage" | "admin">("stage");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);

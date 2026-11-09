@@ -267,19 +267,20 @@ describe("invite changes that fail", () => {
     expect(applyInviteChange(prev, r)!.map((i) => i.code)).toEqual(["OLD", "NEW"]);
   });
 
-  it("revoke 404 refetches, so the stale row disappears", async () => {
+  it("revoke 404 is a success: refetched, the stale row disappears, no error", async () => {
     const { t, calls } = transport({ del: () => Promise.reject(notFound), get: async () => [] });
     const r = await new AdminApi(t).revokeInvite("GONE");
     expect(calls).toEqual(["DELETE /api/invites/GONE", "GET /api/invites"]);
     expect(applyInviteChange([invite({ code: "GONE" })], r)).toEqual([]);
-    expect(r.error).toEqual(notFound);
+    expect(r.error).toBeNull();
   });
 
-  it("revoke 404 with the refetch failing still drops the row", async () => {
+  it("revoke 404 with the refetch failing drops the row and reports only the refetch", async () => {
     const { t } = transport({ del: () => Promise.reject(notFound), get: () => Promise.reject(unreachable) });
     const r = await new AdminApi(t).revokeInvite("GONE");
     const prev = [invite({ code: "GONE" }), invite({ code: "KEEP" })];
     expect(applyInviteChange(prev, r)!.map((i) => i.code)).toEqual(["KEEP"]);
+    expect(r.error).toEqual(unreachable);
   });
 
   it("a failed revoke that is not a 404 keeps the row when the refetch fails", async () => {
