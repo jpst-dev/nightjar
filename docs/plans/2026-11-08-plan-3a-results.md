@@ -39,7 +39,7 @@ Reading (user): voice passes with margin (the −20 dB ceiling fear did not mate
 
 - The user heard all of it (keyboard and mouse clicks), as sensitive as before; cri's voice is normal; the 30 ms lookahead was not noticed.
 - Reading (user): cri's typing is at voice level (median −39 vs the user's speech at −41); hold and hysteresis keep the gate open during continuous typing, so the threshold and the 30 ms rule don't solve it. Suspect: AGC stuck on (bug below) amplifies the keyboard in the pauses. **Gate not changed now.**
-- Next: retest with AGC really off (after the fix) and the Windows mic level checked; manual mode in the call check. If it still leaks: bring the option of moving RNNoise earlier (cost, dependency) to the user.
+- **Known issue (user decision 2026-11-09: gate stays as P3; watch in real use):** cri's keyboard passes because it is at voice level (median −39) and hold keeps the gate open during continuous typing. Mapped paths, none applied now: AGC can now really be turned off (may lower it — the stuck-on AGC was a bug, fixed in Task 11b); Manual mode in the settings; the Windows mic boost/enhancements; RNNoise in 3c. No further C1 retests with cri.
 
 ### EC/NS/AGC toggles (`getSettings()` after each change)
 - Observed (user): toggling EC, NS or AGC in a call does not change the debug line; it changes only after leaving and rejoining the channel.
