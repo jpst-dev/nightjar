@@ -257,6 +257,53 @@ t=21.0 media-source frames=102 fps=1 size=3840x2160 | outbound-rtp framesEncoded
 - "On top of a game" remains for the user (M1).
 - M1 user check (from Task 11, check 12): fullscreen of a watched share in the release app, with a real click.
 
+## M1 (user, 2026-11-09) and Task 12 — video PiP replaces Document PiP
+
+- **M1 test 1, window-audio isolation: ✅.** Window share of Brave with audio: only Brave reaches the viewer, clean,
+  stereo, in sync; another app playing at the same time is not heard. Harness finding first: `share-clients.ps1`
+  launched client A with `--use-fake-device-for-media-stream`, which in WebView2 replaces the getDisplayMedia loopback
+  ("Application Audio") with the fake beep — the viewer received a 400 Hz pulse train, not the window. Client A
+  relaunched without it; `-RealMedia` added to the script (`3d3d5be`) for share-audio checks.
+- **M1 test 1b, full screen: ✅ (with a UX note).** Whole-PC audio reaches the viewer, as designed. `restrictOwnAudio`
+  verified by measurement: the sharer app's own playback (the viewer's mic beeps played by client A) is **not** in the
+  share audio, while a tone played by another process (Edge) is. The echo the user heard came only from the viewer
+  running on the same PC. The full-screen warning is shown in the dialog (orange, under "Incluir áudio") but the user
+  did not notice it → decision for the user (see the 3b closing summary).
+- **M1 extra, fullscreen of a watched share (release exe, real click): ✅** — whole monitor, animation keeps running,
+  Esc returns.
+- **M1 test 2, Destacar over a game: ❌ → replaced.** Document PiP opened as a normal window (WebView2 default popup via
+  `on_new_window` → `Allow`), and the Tauri `Create` window tried next (`e7afaa8`) was also a normal window and left a
+  white window on "Voltar para o app". The user chose the browser's **video PiP** (spec amended, Task 12).
+- **Task 12 harness checks (release exe built 18:53, test stack, A = Tauri viewer; B and C = Edge sharers): ✅**
+  - "Destacar" (CDP real click) → `document.pictureInPictureElement` is that share's `<video>`; card shows
+    "Destacado / Trazer de volta"; the element takes the PiP window size (`--pip-w/--pip-h` = 480×288 default).
+  - Main window minimized and in front: received 57–58 fps both ways, sender 57 fps (`qualityLimitationReason=none`).
+    An earlier 1 fps reading came from the **source**: the captured Edge window was occluded and Edge throttled it.
+  - `document.exitPictureInPicture()` → card back to normal, "Destacar" back.
+  - Detaching from the rail, then detaching the main share → only the second is in PiP, the first card is normal,
+    stable after 6 s. (Layer change not observable here: the 986×592 source is below the simulcast/SVC thresholds.)
+  - Sharer re-shares within 5 s ("Trocar" + pick) while detached → PiP stays open and plays the new track (59
+    frames/2 s). Sharer stops → PiP stays 5 s (grace), then exits; the card shows "parou de compartilhar".
+  - `window.open('https://example.com/')` → `null`, no new window or target (`on_new_window` denies everything).
+- **M1 test 2 redo with the user (video PiP, release exe): ✅** — stays on top of a borderless game, sharp when
+  large, resizes smoothly keeping the aspect ratio; "Trazer de volta" and the PiP's own back/close return the share to
+  the grid. Share volume while detached: from the person's tile volume popover ("Som da tela"), not in the PiP.
+- **M1 test 3a, 60 fps / AV1 / Movimento (window: a Battlefield 6 YouTube video in Brave; viewer = Edge): ✅** — user:
+  fluid, no blocking or smearing noticed, sharp again as soon as motion stops, no stutter after the start. Sharer:
+  libaom, 1920×1080, 32–33 fps (= the source: `media-source.framesPerSecond=33`, a ~30 fps video; window capture only
+  gets the frames the window draws), `qualityLimitationReason=none` (cpu 0 s / bandwidth 0 s in 40 s), RTT 1 ms, 0 lost.
+  Viewer: D3D11 hardware AV1 decode, 1920×1080, 0 dropped; `freezeCount=4` (3.2 s) all at the start, none after.
+- **M1 test 3b, 30 fps / H.264 / Texto e detalhes (text page in Brave): ✅** — user: small text readable, scrolling fine,
+  sharp again almost at once. Sharer: OpenH264 (CBP 42e01f), 1920×1080, 10–12 fps (static page produces few frames),
+  `qualityLimitationReason=none`. Viewer: hardware H.264 decode, 0 lost / 0 dropped. `freezeCount=13` (7.8 s) is not
+  a problem signal for static content: Chromium counts any long gap between frames, and a still page sends none.
+- **Known limitation (not a bug):** a **minimized** shared window freezes on its last frame (Windows stops drawing it;
+  share audio keeps going). A fully covered Chromium window may be throttled (seen: 1 fps). Workaround: don't minimize
+  the shared window, or share the full screen. A "window minimized" notice for the sharer is a possible later feature.
+- **Minor findings (deferred):** the share log prints the stored content hint (`hint=detail`) even with AV1, where
+  livekit forces motion → log the effective hint; the diagnostics panel shows `bitrateKbps=-` (single snapshot, no
+  rate) → compute from two samples or drop the field.
+
 ## Task 11 — End-to-end
 
 Run 2026-11-09 on the test stack (`backend/config.e2e.local.toml`, accounts `e2e-admin` / `e2e-member` / `e2e-third`), harness with client A =
@@ -280,6 +327,10 @@ divided by the logical core count, `WorkingSetPrivate`), prints min / median / m
 - Installer: `app/src-tauri/target/release/bundle/nsis/Patio_0.1.0_x64-setup.exe`, **1,581,695 bytes (1.51 MiB)**
 - SHA-256: `38C4D84C73482A5D26407B830D7D94D92E2BD3E22D3765D91AC05623248C9140`
 - `patio.exe`: 4,469,760 bytes. Built from commit `2cd2ca4`.
+- **Superseded after M1** (rebuilt from `06374ec`, final code incl. Task 12 video PiP): `Patio_0.1.0_x64-setup.exe`
+  **1,582,862 bytes (1.51 MiB)**, SHA-256 `2B91039E9154B50E046CCD6A8E902714FD51F03C106C9EBC31D5077C49248994`. This is
+  the M2 installer. `measure-call-load.ps1` also runs under Windows PowerShell 5.1 (`powershell -ExecutionPolicy Bypass
+  -File measure-call-load.ps1 -Seconds 60`), checked 2026-11-09.
 
 ### Step 3 — checks
 
