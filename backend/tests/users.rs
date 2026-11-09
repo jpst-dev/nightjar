@@ -3,7 +3,7 @@ mod common;
 mod wsh;
 
 use backend::api::ServerMessage;
-use common::{PW, TestApp, create_voice, joined, register_admin, webhook};
+use common::{PW, TestApp, create_voice, joined, participant, register_admin, webhook};
 use serde_json::{Value, json};
 use std::time::Duration;
 use wsh::{ws_hello, ws_next, ws_try_next};
@@ -293,4 +293,47 @@ async fn disabled_user_ws_is_closed_4001() {
     assert!(matches!(hello, ServerMessage::HelloOk { .. }));
     assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
     assert_eq!(wsh::ws_expect_close(&mut bob_ws).await, 4001);
+}
+
+#[tokio::test]
+async fn failed_kick_is_retried_by_reconcile() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    let room = format!("voice-{ch}");
+    app.media
+        .set_room(&room, vec![participant(bob, "PA_b", false)]);
+    app.reconcile().await.unwrap();
+
+    app.media.set_fail_remove(true);
+    assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
+    assert!(app.media.removed().is_empty());
+
+    app.media.set_fail_remove(false);
+    app.reconcile().await.unwrap();
+    assert_eq!(app.media.removed(), vec![(room, bob.to_string())]);
+}
+
+#[tokio::test]
+async fn reconcile_kicks_disabled_participant_that_joined_late() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let (_, carol) = register_member(&app, &admin, "carol").await;
+    let ch = create_voice(&app, &admin).await;
+    let room = format!("voice-{ch}");
+    assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
+    assert!(app.media.removed().is_empty());
+
+    app.media.set_room(
+        &room,
+        vec![
+            participant(admin_id, "PA_a", false),
+            participant(bob, "PA_b", false),
+            participant(carol, "PA_c", false),
+        ],
+    );
+    app.reconcile().await.unwrap();
+    assert_eq!(app.media.removed(), vec![(room, bob.to_string())]);
 }

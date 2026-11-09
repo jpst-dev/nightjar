@@ -45,19 +45,46 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
         }
     };
 
+    // Disabled accounts must not stay in a call: a kick that failed at disable time
+    // (or a join with a still-valid token) is retried here.
+    let disabled: HashSet<i64> =
+        match sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE disabled_at IS NOT NULL")
+            .fetch_all(&state.pool)
+            .await
+        {
+            Ok(ids) => ids.into_iter().collect(),
+            Err(e) => {
+                warn!("reconcile: listing disabled users failed: {e}");
+                HashSet::new()
+            }
+        };
+
     // 4. Replace each voice channel's presence with LiveKit's view.
     for (&id, &generation) in voice_ids.iter().zip(&generations) {
         let room = room_name(id);
         let participants: Vec<(i64, String, bool)> = if rooms.contains(&room) {
             match state.media.list_participants(&room).await {
                 // Identities that are not user ids (egress, ingress) are ignored.
-                Ok(list) => list
-                    .into_iter()
-                    .filter_map(|p| {
-                        let user: i64 = p.identity.parse().ok()?;
-                        (user.to_string() == p.identity).then_some((user, p.sid, p.screen_sharing))
-                    })
-                    .collect(),
+                Ok(list) => {
+                    let mut participants = Vec::new();
+                    for p in list {
+                        let Some(user) = p.identity.parse::<i64>().ok() else {
+                            continue;
+                        };
+                        if user.to_string() != p.identity {
+                            continue;
+                        }
+                        if disabled.contains(&user)
+                            && let Err(e) = state.media.remove_participant(&room, &p.identity).await
+                        {
+                            warn!(
+                                "reconcile: removing disabled user {user} from {room} failed: {e:#}"
+                            );
+                        }
+                        participants.push((user, p.sid, p.screen_sharing));
+                    }
+                    participants
+                }
                 Err(e) => {
                     // An outage must not wipe presence.
                     warn!("reconcile: list_participants({room}) failed: {e:#}");

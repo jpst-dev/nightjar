@@ -68,7 +68,7 @@ pub async fn disable(
             .collect()
     });
     for room in rooms {
-        // The voice token expires on its own, so a failed kick is only logged.
+        // A failed kick is only logged: the next reconcile retries it.
         if let Err(e) = state.media.remove_participant(&room, &id.to_string()).await {
             warn!("disable user {id}: removing from {room} failed: {e:#}");
         }
