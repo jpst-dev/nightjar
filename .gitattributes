@@ -1,2 +1,5 @@
 # ts-rs writes LF; keep the generated types LF in the working tree too.
 api-types/** text eol=lf
+# sqlx checksums each migration's bytes; a CRLF checkout breaks an existing database
+# ("migration N was previously applied but has been modified"). Keep them LF.
+backend/migrations/** text eol=lf

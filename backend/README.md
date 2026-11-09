@@ -124,7 +124,9 @@ cargo run --manifest-path backend/Cargo.toml -- --config backend/config.e2e.loca
 ```
 
 - Or start both with `powershell -ExecutionPolicy Bypass -File deploy\start-local.ps1`
-  (LiveKit in its own window, backend in the current one). **Not tested yet.**
+  (LiveKit in its own window, backend in the current one; needs a built backend,
+  `cargo build --manifest-path backend/Cargo.toml`; refuses to start if 7880 or 3100 is
+  taken) and stop them with `deploy\stop-local.ps1`. Tested 2026-11-08.
 - Use the LiveKit binary that the firewall rules allow. Today that is the spike's
   `spikes\media-path\livekit\bin\livekit-server.exe` in the main checkout. Plan 5 moves
   it out of the repo.

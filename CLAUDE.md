@@ -49,3 +49,6 @@ group on Windows. Success = voice calls and screen share that work well.
   "Not in this plan".
 - Local dev stack: `backend/README.md`, "Local stack". E2E admin password in
   `backend/e2e-password.local.txt` (git-ignored); tokens via `backend/scripts/e2e.ps1`.
+- Servers run via the local start script (`deploy/start-local.ps1`, stop with
+  `deploy/stop-local.ps1`), outside any Claude session; agents don't stop/restart
+  LiveKit, backend or `tailscale serve` without asking.
