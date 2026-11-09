@@ -4,7 +4,7 @@ import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
 import { Icon } from "./icons";
 import { SharePlayer } from "./SharePlayer";
-import type { ShareCard } from "./shell-model";
+import { PIP_GRACE_MS, pipPhase, type ShareCard } from "./shell-model";
 
 export type ShareGridProps = {
   cards: ShareCard[];
@@ -103,12 +103,20 @@ function usePip(onDetach: (id: number | null) => void) {
 export function ShareGrid(p: ShareGridProps) {
   const pip = usePip(p.onDetach);
   const canDetach = typeof window !== "undefined" && !!window.documentPictureInPicture;
-  const detached = p.cards.find((c) => c.id === p.detachedId && c.watched && c.sharing && !c.isMe);
+  const detached = p.cards.find((c) => c.id === p.detachedId && c.watched && !c.isMe);
+  // The PiP keeps the name while the card is gone for a moment (my own reconnect).
+  const pipName = useRef("");
+  if (detached) pipName.current = detached.name;
+  const phase = pipPhase(p.detachedId, detached);
   const { close: closePip } = pip;
-  // The person stopped sharing, or I unwatched / left the call: the PiP goes away.
+  // Unwatched / left the call: the PiP goes away now. The share gone (a republish, a
+  // reconnect): it waits PIP_GRACE_MS, then goes away unless the share came back.
   useEffect(() => {
-    if (!detached) closePip();
-  }, [detached, closePip]);
+    if (phase === "close") closePip();
+    if (phase !== "grace") return;
+    const t = setTimeout(() => closePip(), PIP_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [phase, closePip]);
   if (p.cards.length === 0) return null;
   const watched = p.cards.filter((c) => c.watched);
   const main = watched.find((c) => c.focused) ?? watched[0] ?? null;
@@ -120,7 +128,9 @@ export function ShareGrid(p: ShareGridProps) {
     if (c.id === p.detachedId && pip.win) {
       return <DetachedCard key={c.id} card={c} onBack={() => p.onDetach(null)} />;
     }
-    if (!c.sharing) return <StoppedCard key={c.id} card={c} onUnwatch={() => p.onUnwatch(c.id)} />;
+    if (!c.sharing) {
+      return <StoppedCard key={c.id} name={c.name} action={copy.share.unwatch} onAction={() => p.onUnwatch(c.id)} />;
+    }
     return (
       <SharePlayer
         key={c.id}
@@ -139,19 +149,23 @@ export function ShareGrid(p: ShareGridProps) {
   };
 
   const portal =
-    detached && pip.win
+    phase !== "close" && pip.win
       ? createPortal(
-          <SharePlayer
-            name={detached.name}
-            track={p.tracks.get(detached.id) ?? null}
-            compact={false}
-            audio={detached.audio}
-            initialVolume={p.getShareVolume(detached.id)}
-            onVolume={(pct) => p.onShareVolume(detached.id, pct)}
-            onFocus={() => {}}
-            onUnwatch={() => {}}
-            onBack={() => p.onDetach(null)}
-          />,
+          detached && phase === "show" ? (
+            <SharePlayer
+              name={detached.name}
+              track={p.tracks.get(detached.id) ?? null}
+              compact={false}
+              audio={detached.audio}
+              initialVolume={p.getShareVolume(detached.id)}
+              onVolume={(pct) => p.onShareVolume(detached.id, pct)}
+              onFocus={() => {}}
+              onUnwatch={() => {}}
+              onBack={() => p.onDetach(null)}
+            />
+          ) : (
+            <StoppedCard name={pipName.current} pip action={copy.share.bringBack} onAction={() => p.onDetach(null)} />
+          ),
           pip.win.document.body,
         )
       : null;
@@ -176,10 +190,12 @@ export function ShareGrid(p: ShareGridProps) {
 function DetachedCard({ card, onBack }: { card: ShareCard; onBack(): void }) {
   return (
     <div className="share-card detached">
-      <span className="live-mark">
-        <Icon name="screen" size={13} />
-        {copy.share.live}
-      </span>
+      {card.sharing && (
+        <span className="live-mark">
+          <Icon name="screen" size={13} />
+          {copy.share.live}
+        </span>
+      )}
       <span className="nm">{card.name}</span>
       <span className="detached-note">{copy.share.detached}</span>
       <button type="button" className="pill" onClick={onBack}>
@@ -204,15 +220,16 @@ function ShareTeaser({ card, onWatch }: { card: ShareCard; onWatch(): void }) {
   );
 }
 
-function StoppedCard({ card, onUnwatch }: { card: ShareCard; onUnwatch(): void }) {
+/** A watched share that is not live; `pip`: shown inside the Document PiP window. */
+function StoppedCard(p: { name: string; pip?: boolean; action: string; onAction(): void }) {
   return (
-    <div className="share-card stopped">
+    <div className={`share-card stopped${p.pip ? " pip" : ""}`}>
       <span className="stopped-icon">
         <Icon name="screen" size={20} />
       </span>
-      <span className="nm">{copy.share.stopped(card.name)}</span>
-      <button type="button" className="pill" onClick={onUnwatch}>
-        {copy.share.unwatch}
+      <span className="nm">{copy.share.stopped(p.name)}</span>
+      <button type="button" className="pill" onClick={p.onAction}>
+        {p.action}
       </button>
     </div>
   );

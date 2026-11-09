@@ -548,6 +548,10 @@ button.ptile:hover {
 .share-card.stopped .stopped-icon {
   color: var(--muted);
 }
+.share-card.stopped.pip {
+  border: 0;
+  border-radius: 0;
+}
 .share-card .watch {
   margin-top: 4px;
 }

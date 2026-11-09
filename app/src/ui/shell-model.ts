@@ -196,6 +196,19 @@ export function shareCards(s: ServerState, call: CallView, meId: number): ShareC
   return cards.sort((a, b) => rank(a) - rank(b) || byName(a, b));
 }
 
+/** How long a detached share may be gone (a republish, a reconnect) before its PiP closes. */
+export const PIP_GRACE_MS = 5000;
+
+/**
+ * The Document PiP of the detached share: "show" it live, keep it through a "grace" period
+ * while the share is gone (a republish is unpublish then publish; a reconnect empties the
+ * call for a moment), or "close" it once nothing is detached (unwatched, left the call, leave).
+ */
+export function pipPhase(detachedId: number | null, card: ShareCard | undefined): "show" | "grace" | "close" {
+  if (detachedId === null) return "close";
+  return card && card.watched && card.sharing && !card.isMe ? "show" : "grace";
+}
+
 export type DockShareButton = {
   action: "start" | "swap" | "stop";
   label: string;

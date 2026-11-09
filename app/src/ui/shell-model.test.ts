@@ -11,6 +11,7 @@ import {
   avatarColor,
   callChannelName,
   dockShareButtons,
+  pipPhase,
   initials,
   joinAction,
   joinErrorText,
@@ -21,6 +22,7 @@ import {
   stageStatus,
   statusMarks,
   stageTiles,
+  type ShareCard,
 } from "./shell-model";
 
 const user = (id: number, username: string, disabled = false): User => ({
@@ -466,5 +468,34 @@ describe("shareCards", () => {
 
   it("is empty when not in a call", () => {
     expect(shareCards(state(), idle, 1)).toEqual([]);
+  });
+});
+
+describe("pipPhase", () => {
+  const card = (o: Partial<ShareCard> = {}): ShareCard => ({
+    id: 2,
+    name: "ana",
+    watched: true,
+    focused: true,
+    isMe: false,
+    sharing: true,
+    audio: false,
+    ...o,
+  });
+
+  it("shows_a_watched_live_share", () => {
+    expect(pipPhase(2, card())).toBe("show");
+  });
+
+  it("waits_while_the_share_is_briefly_gone", () => {
+    // A republish (codec switch, the sharer's reconnect) or my own reconnect.
+    expect(pipPhase(2, card({ sharing: false }))).toBe("grace");
+    expect(pipPhase(2, undefined)).toBe("grace");
+  });
+
+  it("closes_once_nothing_is_detached", () => {
+    // Unwatched, left the call (pruned) or my leave: the detached id is cleared.
+    expect(pipPhase(null, card())).toBe("close");
+    expect(pipPhase(null, undefined)).toBe("close");
   });
 });
