@@ -916,3 +916,61 @@ button.ptile:hover {
 .add-row .hint .code {
   white-space: nowrap;
 }
+
+/* ---------- share dialog ---------- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.seg button:disabled {
+  color: var(--faint);
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+.dialog.share-dialog {
+  width: min(520px, 100%);
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.share-dialog header {
+  padding: 20px 24px 6px;
+}
+.share-dialog header h2 {
+  font-size: 21px;
+  margin: 0;
+}
+.share-dialog section {
+  padding: 14px 24px;
+  display: grid;
+  gap: 12px;
+}
+.share-dialog section + section {
+  border-top: 1px solid var(--line);
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.check-row input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.warn-text {
+  color: var(--live);
+  border-left: 3px solid var(--live);
+  padding-left: 10px;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px 20px;
+  border-top: 1px solid var(--line);
+}

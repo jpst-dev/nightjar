@@ -1,25 +1,29 @@
 import { useEffect, useRef, useState } from "react";
+import type { ShareSettings } from "@api/ShareSettings";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
 import type { SettingsStore } from "../settings/settings";
 import type { Call } from "../voice/room";
 import { AccountSettings } from "./AccountSettings";
 import { trapTab, useEscapeLayer } from "./layers";
+import { ShareSettingsSection } from "./ShareSettings";
 import { VoiceSettings } from "./VoiceSettings";
 
-type Section = "voice" | "account";
+type Section = "voice" | "sharing" | "account";
 
 export type SettingsDialogProps = {
   call: Call;
   api: Api;
   settings: SettingsStore;
+  /** Server share settings; null until the first server state arrives. */
+  share: ShareSettings | null;
   /** Must be stable (it is the dialog's Escape layer). */
   onClose(): void;
   onLogout(): void;
 };
 
 /** Modal settings: traps Tab, owns Escape while on top, returns focus to its opener. */
-export function SettingsDialog({ call, api, settings, onClose, onLogout }: SettingsDialogProps) {
+export function SettingsDialog({ call, api, settings, share, onClose, onLogout }: SettingsDialogProps) {
   const [section, setSection] = useState<Section>("voice");
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -39,7 +43,7 @@ export function SettingsDialog({ call, api, settings, onClose, onLogout }: Setti
     };
   }, []);
 
-  const title = section === "voice" ? copy.settings.voice : copy.settings.account;
+  const title = { voice: copy.settings.voice, sharing: copy.settings.sharing, account: copy.settings.account }[section];
   const item = (s: Section, label: string) => (
     <button type="button" aria-current={section === s ? "page" : undefined} onClick={() => setSection(s)}>
       {label}
@@ -66,6 +70,7 @@ export function SettingsDialog({ call, api, settings, onClose, onLogout }: Setti
         <nav className="set-nav">
           <h2>{copy.settings.title}</h2>
           {item("voice", copy.settings.voice)}
+          {item("sharing", copy.settings.sharing)}
           {item("account", copy.settings.account)}
         </nav>
         <div className="set-body">
@@ -77,6 +82,8 @@ export function SettingsDialog({ call, api, settings, onClose, onLogout }: Setti
           </header>
           {section === "voice" ? (
             <VoiceSettings call={call} settings={settings} />
+          ) : section === "sharing" ? (
+            <ShareSettingsSection share={share} settings={settings} />
           ) : (
             <AccountSettings api={api} onLogout={onLogout} />
           )}

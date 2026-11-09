@@ -72,3 +72,12 @@ export function loadSharePrefs(storage: StorageLike, userId: number): Partial<Sh
 export function saveSharePrefs(storage: StorageLike, userId: number, p: SharePrefs): void {
   safeSetItem(storage, PREFS_KEY, JSON.stringify({ ...readAll(storage), [String(userId)]: p }));
 }
+
+/** Complete dialog prefs: stored choices over the defaults (fps clamped to the server ceiling). */
+export function resolveSharePrefs(s: ShareSettings, stored: Partial<SharePrefs>): SharePrefs {
+  return {
+    fps: initialFps(s, stored.fps ?? null),
+    contentHint: stored.contentHint ?? "detail",
+    includeAudio: stored.includeAudio ?? false,
+  };
+}

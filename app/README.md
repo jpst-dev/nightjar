@@ -30,11 +30,11 @@ app settings (WebView2 local storage, keyed by the stable identifier
 Scripts in `scripts/` start a capture target plus two clients with CDP ports, so share checks run without
 manual clicks. Needs Windows, Edge, Node (no npm dependencies) and PowerShell 7 (`pwsh`).
 
-- `pwsh scripts/share-clients.ps1 -Start [-App tauri|exe] [-Probe] [-Capture "<title>"] [-TargetQuery "?still=1"] [-FakeUi]`
+- `pwsh scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<title>"] [-TargetQuery "?still=1"] [-FakeUi]`
   opens the target window "Patio share target" (`scripts/share-target.html`; `?still=1` draws once,
   `?tone=440` plays a sine; CDP on 9224), client A = Tauri/WebView2 (`npm run tauri dev`, or `-App exe` for the
   built exe; CDP on 9222) and client B = Edge on `http://localhost:1420` (CDP on 9223, auto-selects the source).
-  `-Probe` renders the dev probe page (`VITE_SHARE_PROBE=1`). `-Stop` closes only what was started (PIDs in
+  `-Stop` closes only what was started (PIDs in
   `%TEMP%\patio-share-harness\pids.json`).
 - WebView2 ignores `--auto-select-desktop-capture-source` (and its picker wedges when the flag is present), so
   client A starts without it: start `pwsh scripts/pick-source.ps1 -Title "Patio share target"` (window) or

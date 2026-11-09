@@ -8,6 +8,7 @@ import {
   fpsOptions,
   initialFps,
   loadSharePrefs,
+  resolveSharePrefs,
   saveSharePrefs,
 } from "./options";
 
@@ -92,5 +93,25 @@ describe("share options", () => {
     expect(loadSharePrefs(st, 1)).toEqual({ includeAudio: true });
     st.setItem("share-prefs.v1", "{bad");
     expect(loadSharePrefs(st, 1)).toEqual({});
+  });
+});
+
+
+describe("resolveSharePrefs", () => {
+  it("applies_defaults_to_missing_values", () => {
+    expect(resolveSharePrefs(server, {})).toEqual({
+      fps: initialFps(server, null),
+      contentHint: "detail",
+      includeAudio: false,
+    });
+  });
+
+  it("keeps_stored_values_but_clamps_fps_to_the_server_ceiling", () => {
+    const low = { ...server, max_fps: 30 };
+    expect(resolveSharePrefs(low, { fps: 60, contentHint: "motion", includeAudio: true })).toEqual({
+      fps: 30,
+      contentHint: "motion",
+      includeAudio: true,
+    });
   });
 });

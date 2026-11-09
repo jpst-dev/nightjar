@@ -3,20 +3,18 @@
 # honour that flag, so its picker is driven by pick-source.ps1 (UI Automation).
 #
 #   pwsh app/scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<source title>"]
-#                                      [-Probe] [-ExePath <patio.exe>] [-TargetQuery "?still=1"]
+#                                      [-ExePath <patio.exe>] [-TargetQuery "?still=1"]
 #   pwsh app/scripts/share-clients.ps1 -Stop
 #
 # Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
 # Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
-# -Probe sets VITE_SHARE_PROBE=1 (dev probe page instead of the app; Task 1 of plan 3b).
 # -Stop closes only the process trees recorded in the scratch dir; never other Edge windows.
 param(
   [switch]$Start,
   [switch]$Stop,
   [ValidateSet('tauri', 'exe')][string]$App = 'tauri',
   [string]$Capture = 'Patio share target',
-  [switch]$Probe,
   [switch]$FakeUi,
   [string]$ExePath = (Join-Path $PSScriptRoot '..\src-tauri\target\release\patio.exe'),
   [string]$TargetQuery = ''
@@ -66,8 +64,6 @@ try {
     "--user-data-dir=$targetProfile", '--no-first-run', '--no-default-browser-check',
     '--window-size=1000,600', '--window-position=1500,300', '--remote-debugging-port=9224', "--app=$targetUrl")
   Track 'target' $p
-
-  $env:VITE_SHARE_PROBE = if ($Probe) { '1' } else { '' }
 
   # 2. Client A (Tauri) with CDP on 9222.
   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (@('--remote-debugging-port=9222') + $flags) -join ' '

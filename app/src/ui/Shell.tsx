@@ -172,6 +172,7 @@ export function Shell(props: ShellProps) {
           call={call}
           api={api}
           settings={settings}
+          share={state?.share ?? null}
           onClose={closeSettings}
           onLogout={() => {
             setSettingsOpen(false);
