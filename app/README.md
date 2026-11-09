@@ -24,3 +24,24 @@ app settings (WebView2 local storage, keyed by the stable identifier
 - `src/theme/` — palette "Noite" tokens and base styles
 - `src/copy.ts` — all UI strings (pt-BR)
 - `@api/*` resolves to `../api-types/*` (ts-rs generated types, do not edit)
+
+## Automated checks (screen-share harness)
+
+Scripts in `scripts/` start a capture target plus two clients with CDP ports, so share checks run without
+manual clicks. Needs Windows, Edge, Node (no npm dependencies) and PowerShell 7 (`pwsh`).
+
+- `pwsh scripts/share-clients.ps1 -Start [-App tauri|exe] [-Probe] [-Capture "<title>"] [-TargetQuery "?still=1"] [-FakeUi]`
+  opens the target window "Patio share target" (`scripts/share-target.html`; `?still=1` draws once,
+  `?tone=440` plays a sine; CDP on 9224), client A = Tauri/WebView2 (`npm run tauri dev`, or `-App exe` for the
+  built exe; CDP on 9222) and client B = Edge on `http://localhost:1420` (CDP on 9223, auto-selects the source).
+  `-Probe` renders the dev probe page (`VITE_SHARE_PROBE=1`). `-Stop` closes only what was started (PIDs in
+  `%TEMP%\patio-share-harness\pids.json`).
+- WebView2 ignores `--auto-select-desktop-capture-source` (and its picker wedges when the flag is present), so
+  client A starts without it: start `pwsh scripts/pick-source.ps1 -Title "Patio share target"` (window) or
+  `-Screen -Title "Tela 1"` (entire screen; pt-BR names) in the background, then click "capturar". It drives the
+  picker through UI Automation and only touches the window of client A's process tree.
+- `--use-fake-ui-for-media-stream` is opt-in (`-FakeUi`): it makes `getDisplayMedia` return a fake screen.
+- `node scripts/cdp.mjs <port> [--target <url substring>] eval "<js>" | click "<selector>" | screenshot <out.png> | wait "<js>" [ms] | targets`
+  (`click` sends real mouse events, so user-activation APIs work).
+- Example: `node scripts/cdp.mjs 9222 eval "window.__probe.slice(-3)"`. Results of the media-source probe:
+  `docs/plans/2026-11-09-plan-3b-results.md`.

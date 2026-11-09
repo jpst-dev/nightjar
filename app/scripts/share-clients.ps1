@@ -1,0 +1,121 @@
+# Automation harness for screen-share checks: a capture target window plus two clients
+# that expose CDP ports. Client B (Edge) auto-picks the capture source; client A (WebView2) does not
+# honour that flag, so its picker is driven by pick-source.ps1 (UI Automation).
+#
+#   pwsh app/scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<source title>"]
+#                                      [-Probe] [-ExePath <patio.exe>] [-TargetQuery "?still=1"]
+#   pwsh app/scripts/share-clients.ps1 -Stop
+#
+# Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
+# Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
+# Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
+# -Probe sets VITE_SHARE_PROBE=1 (dev probe page instead of the app; Task 1 of plan 3b).
+# -Stop closes only the process trees recorded in the scratch dir; never other Edge windows.
+param(
+  [switch]$Start,
+  [switch]$Stop,
+  [ValidateSet('tauri', 'exe')][string]$App = 'tauri',
+  [string]$Capture = 'Patio share target',
+  [switch]$Probe,
+  [switch]$FakeUi,
+  [string]$ExePath = (Join-Path $PSScriptRoot '..\src-tauri\target\release\patio.exe'),
+  [string]$TargetQuery = ''
+)
+$ErrorActionPreference = 'Stop'
+$appDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$scratch = Join-Path $env:TEMP 'patio-share-harness'
+$pidFile = Join-Path $scratch 'pids.json'
+$edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+if (-not (Test-Path $edge)) { $edge = 'C:\Program Files\Microsoft\Edge\Application\msedge.exe' }
+
+function Stop-Recorded {
+  if (-not (Test-Path $pidFile)) { Write-Host 'nothing recorded'; return }
+  foreach ($p in (Get-Content $pidFile -Raw | ConvertFrom-Json)) {
+    # taskkill /T closes the whole tree that process started (npm -> cargo -> patio -> webview2).
+    & taskkill.exe /PID $p.pid /T /F 2>&1 | Out-Null
+    Write-Host "stopped $($p.name) (pid $($p.pid))"
+  }
+  Remove-Item $pidFile -Force
+}
+
+if ($Stop) { Stop-Recorded; if (-not $Start) { return } }
+if (-not $Start) { Write-Host 'use -Start or -Stop'; return }
+
+if (Test-Path $pidFile) { throw "harness already started ($pidFile exists); run -Stop first" }
+New-Item -ItemType Directory -Force $scratch | Out-Null
+$started = @()
+function Track($name, $proc) {
+  $script:started += [pscustomobject]@{ name = $name; pid = $proc.Id }
+  # Written immediately so -Stop works even if this script is killed mid-start.
+  ConvertTo-Json -InputObject @($script:started) | Set-Content $pidFile
+}
+
+# Flags for both clients (Global Constraints).
+$flags = @(  # common flags
+  '--use-fake-device-for-media-stream'
+)
+# --use-fake-ui-for-media-stream auto-grants mic/camera, but it also makes getDisplayMedia return
+# Chromium's FAKE screen ("screen:-3:0") instead of honouring auto-select, so it is opt-in.
+if ($FakeUi) { $flags += '--use-fake-ui-for-media-stream' }
+
+try {
+  # 1. Capture target window.
+  $targetUrl = ([System.Uri](Join-Path $PSScriptRoot 'share-target.html')).AbsoluteUri + $TargetQuery
+  $targetProfile = Join-Path $scratch 'target-profile'
+  $p = Start-Process $edge -PassThru -ArgumentList @(
+    "--user-data-dir=$targetProfile", '--no-first-run', '--no-default-browser-check',
+    '--window-size=1000,600', '--window-position=1500,300', '--remote-debugging-port=9224', "--app=$targetUrl")
+  Track 'target' $p
+
+  $env:VITE_SHARE_PROBE = if ($Probe) { '1' } else { '' }
+
+  # 2. Client A (Tauri) with CDP on 9222.
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (@('--remote-debugging-port=9222') + $flags) -join ' '
+  if ($App -eq 'tauri') {
+    $p = Start-Process cmd -WindowStyle Hidden -WorkingDirectory $appDir -PassThru `
+      -ArgumentList '/c', 'npm run tauri dev' `
+      -RedirectStandardOutput (Join-Path $scratch 'tauri.out.log') -RedirectStandardError (Join-Path $scratch 'tauri.err.log')
+  } else {
+    $p = Start-Process $ExePath -PassThru
+  }
+  Track 'clientA-tauri' $p
+  Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+
+  # 3. vite on 1420: tauri dev starts its own; for -App exe start it here.
+  if ($App -eq 'exe') {
+    $p = Start-Process cmd -WindowStyle Hidden -WorkingDirectory $appDir -PassThru `
+      -ArgumentList '/c', 'npm run dev' `
+      -RedirectStandardOutput (Join-Path $scratch 'vite.out.log') -RedirectStandardError (Join-Path $scratch 'vite.err.log')
+    Track 'vite' $p
+  }
+  $deadline = (Get-Date).AddSeconds(240)
+  while (-not (Test-NetConnection localhost -Port 1420 -InformationLevel Quiet -WarningAction SilentlyContinue)) {
+    if ((Get-Date) -gt $deadline) { throw 'vite did not come up on 1420' }
+    Start-Sleep -Seconds 2
+  }
+
+  # 4. Client B (Edge) with CDP on 9223.
+  $p = Start-Process $edge -PassThru -ArgumentList (@(
+    "--user-data-dir=$(Join-Path $scratch 'edge-profile')", '--no-first-run', '--no-default-browser-check',
+    '--remote-debugging-port=9223', "--auto-select-desktop-capture-source=`"$Capture`"") + $flags + @('http://localhost:1420'))
+  Track 'clientB-edge' $p
+  # 5. Wait until both CDP endpoints answer with a real page (Tauri's first build can take a while).
+  foreach ($port in 9222, 9223) {
+    $ready = $false
+    while (-not $ready) {
+      if ((Get-Date) -gt $deadline.AddSeconds(240)) { throw "CDP port $port did not come up" }
+      try {
+        $pages = Invoke-RestMethod "http://127.0.0.1:$port/json" -TimeoutSec 2
+        $ready = [bool]($pages | Where-Object { $_.type -eq 'page' -and $_.url -like 'http*' })
+      } catch { }
+      if (-not $ready) { Start-Sleep -Seconds 2 }
+    }
+  }
+} finally {
+  ConvertTo-Json -InputObject @($started) | Set-Content $pidFile
+}
+
+Write-Host 'Client A (Tauri/WebView2): CDP port 9222'
+Write-Host 'Client B (Edge):           CDP port 9223'
+Write-Host "Capture source: '$Capture'"
+Write-Host "Logs: $scratch"

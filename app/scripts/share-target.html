@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Patio share target</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{display:block;width:100vw;height:100vh}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// Capture target for the automation harness. ?still=1 draws once; ?tone=440 plays a sine.
+const q = new URLSearchParams(location.search);
+const c = document.getElementById("c");
+const ctx = c.getContext("2d");
+function size() { c.width = innerWidth; c.height = innerHeight; }
+size();
+let frame = 0;
+function draw() {
+  const w = c.width, h = c.height;
+  ctx.fillStyle = `hsl(${(frame * 3) % 360} 60% 25%)`;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect((frame * 12) % (w - 80), h - 120, 80, 80);
+  ctx.font = `bold ${Math.floor(h * 0.4)}px monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(frame), w / 2, h / 2);
+}
+if (q.get("still") === "1") {
+  draw();
+  addEventListener("resize", () => { size(); draw(); });
+} else {
+  addEventListener("resize", size);
+  (function loop() { frame++; draw(); requestAnimationFrame(loop); })();
+}
+const tone = Number(q.get("tone"));
+if (tone > 0) {
+  const start = () => {
+    const ac = new AudioContext();
+    const o = ac.createOscillator();
+    o.frequency.value = tone;
+    const g = ac.createGain();
+    g.gain.value = 0.2;
+    o.connect(g).connect(ac.destination);
+    o.start();
+    ac.resume();
+  };
+  start();
+  addEventListener("pointerdown", () => { try { start(); } catch {} }, { once: true });
+}
+</script>
+</body>
+</html>
