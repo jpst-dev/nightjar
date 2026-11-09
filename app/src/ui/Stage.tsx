@@ -4,7 +4,7 @@ import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
 import { Icon } from "./icons";
-import type { Tile, Tone } from "./shell-model";
+import { statusMarks, type Tile, type Tone } from "./shell-model";
 import { DeafenButton, MicButton } from "./Sidebar";
 import { VolumePopover } from "./VolumePopover";
 
@@ -130,19 +130,15 @@ function TileCard({
   buttonRef(el: HTMLButtonElement | null): void;
   onClick(): void;
 }) {
-  const status = tile.deafened ? (
+  const marks = statusMarks(tile);
+  const status = marks.text !== null ? (
     <>
-      <span className="icon-off">
-        <Icon name="headOff" size={13} />
-      </span>
-      {copy.shell.audioOff}
-    </>
-  ) : tile.micMuted ? (
-    <>
-      <span className="icon-off">
-        <Icon name="micOff" size={13} />
-      </span>
-      {copy.shell.micOff}
+      {marks.icons.map((name) => (
+        <span key={name} className="icon-off">
+          <Icon name={name} size={13} />
+        </span>
+      ))}
+      {marks.text}
     </>
   ) : tile.isMe ? (
     copy.shell.you

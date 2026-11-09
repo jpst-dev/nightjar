@@ -2,7 +2,7 @@ import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
-import type { SidebarChannel } from "./shell-model";
+import { statusMarks, type SidebarChannel } from "./shell-model";
 
 export type SidebarProps = {
   channels: SidebarChannel[];
@@ -67,17 +67,11 @@ export function Sidebar(p: SidebarProps) {
                         <Icon name="screen" size={15} label={copy.shell.sharing} />
                       </span>
                     )}
-                    {person.deafened ? (
-                      <span className="icon-off">
-                        <Icon name="headOff" size={15} label={copy.shell.audioOff} />
+                    {statusMarks(person).icons.map((name) => (
+                      <span key={name} className="icon-off">
+                        <Icon name={name} size={15} label={name === "micOff" ? copy.shell.micOff : copy.shell.audioOff} />
                       </span>
-                    ) : (
-                      person.micMuted && (
-                        <span className="icon-off">
-                          <Icon name="micOff" size={15} label={copy.shell.micOff} />
-                        </span>
-                      )
-                    )}
+                    ))}
                   </li>
                 ))}
               </ul>

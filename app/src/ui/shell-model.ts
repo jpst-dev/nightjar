@@ -107,6 +107,17 @@ export function meLocation(
     : { text: copy.shell.outOfCall, inCall: false };
 }
 
+/** Mute/deafen marks in display order (mic left, headphones right) and the tile text. */
+export function statusMarks(p: { micMuted: boolean; deafened: boolean }): {
+  icons: ("micOff" | "headOff")[];
+  text: string | null;
+} {
+  if (p.micMuted && p.deafened) return { icons: ["micOff", "headOff"], text: copy.shell.micAndAudioOff };
+  if (p.deafened) return { icons: ["headOff"], text: copy.shell.audioOff };
+  if (p.micMuted) return { icons: ["micOff"], text: copy.shell.micOff };
+  return { icons: [], text: null };
+}
+
 /** Participant tiles: me first, then the others by name. */
 export function stageTiles(s: ServerState, call: CallView, meId: number, deafened = false): Tile[] {
   if (inCallChannel(call) === null) return [];

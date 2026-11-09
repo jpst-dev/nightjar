@@ -13,6 +13,7 @@ import {
   rememberChannel,
   sidebarChannels,
   stageStatus,
+  statusMarks,
   stageTiles,
 } from "./shell-model";
 
@@ -298,5 +299,32 @@ describe("channel deleted mid-call", () => {
     const memo = { id: 10, name: "Geral" };
     expect(meLocation(deleted(), inCall(10, {}), memo)).toEqual({ text: "Em Geral", inCall: true });
     expect(meLocation(deleted(), idle, memo)).toEqual({ text: copy.shell.outOfCall, inCall: false });
+  });
+});
+
+describe("statusMarks", () => {
+  it("shows nothing when neither is on", () => {
+    expect(statusMarks({ micMuted: false, deafened: false })).toEqual({ icons: [], text: null });
+  });
+
+  it("shows the mic alone when only muted", () => {
+    expect(statusMarks({ micMuted: true, deafened: false })).toEqual({
+      icons: ["micOff"],
+      text: copy.shell.micOff,
+    });
+  });
+
+  it("shows mic-off on the left and headphones-off on the right when both", () => {
+    expect(statusMarks({ micMuted: true, deafened: true })).toEqual({
+      icons: ["micOff", "headOff"],
+      text: copy.shell.micAndAudioOff,
+    });
+  });
+
+  it("shows headphones alone when deafened without mute", () => {
+    expect(statusMarks({ micMuted: false, deafened: true })).toEqual({
+      icons: ["headOff"],
+      text: copy.shell.audioOff,
+    });
   });
 });

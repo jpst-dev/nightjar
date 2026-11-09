@@ -49,6 +49,7 @@ export const copy = {
     sharing: "compartilhando tela",
     micOff: "microfone desligado",
     audioOff: "áudio desligado",
+    micAndAudioOff: "microfone e áudio desligados",
     you: "você",
     speaking: "falando",
     inVoice: "na chamada",
