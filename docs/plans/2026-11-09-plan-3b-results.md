@@ -403,9 +403,9 @@ Both blocks also carry the share log (`share request fps=60 hint=detail audio=tr
   (`backend.exe --config backend\config.local.toml`; ports 3100 and 7880 LISTENING; `tailscale serve` untouched).
 - Test DB leftover: voice channel "E2E voice 2" (id 3) was created in the test database for check 9.
 
-### M2 (pending, user + cri)
+### M2 (user + cri)
 
-Not run by the agent. Definitive database, release installer on both PCs
+Run by the user and cri; the agent measured the user PC. Definitive database, release installer on both PCs
 (`Patio_0.1.0_x64-setup.exe`, SHA-256 above; rebuild with `npm run tauri build -- --bundles nsis` if the code changes). Both share at the same time
 (one screen each, **AV1, 1080p**, the dialog's default content hint), **each watching the other's share**. To collect, on **each** PC:
 
@@ -416,11 +416,25 @@ Not run by the agent. Definitive database, release installer on both PCs
 cri only runs the script and clicks "copiar" once; the user sends the outputs. Step 5 (observe in real use: game share CPU cost and
 `qualityLimitationReason`, detail x motion impression, raw share audio across two PCs, any watchdog switch log line) is also pending.
 
-| | user PC | cri PC |
+**Run 2026-11-09 ~20:20–20:40 (local time), definitive database, release installer `2B91039E…` (from `06374ec`) on both
+PCs, over Tailscale.** The user shares a **window with audio** (a YouTube game video in Brave, ~30 fps source); cri shares
+his **full screen with audio** (2560×1080 ultrawide monitor). AV1, 60 fps requested, each watching the other.
+
+| | user PC (16 logical cores) | cri PC |
 |---|---|---|
-| CPU % min / median / max | pending | pending |
-| private RAM MB min / median / max | pending | pending |
-| viewer stats (watched share) | pending | pending |
-| sharer stats (own share) | pending | pending |
+| CPU % of whole CPU, min / median / max (60 s, 25 samples) | 3.4 / **11.0** / 17.8 | not measured (user: hardware nearly the same as the user's) |
+| private RAM MB, min / median / max | 486.2 / **487.8** / 489.1 | not measured |
+| viewer (watching the other) | `decoderImplementation=ExternalDecoder (D3D11VideoDecoder)`, AV1 1920×1080, fps 33, `framesDropped=28` / 2669 received, `packetsLost=0`, `freezeCount=37`, `totalFreezesDuration=26.055` (cri's screen: a still terminal) | `decoderImplementation=ExternalDecoder (D3D11VideoDecoder)`, AV1 1920×1080, fps 33, `framesDropped=0`, `packetsLost=0`, `freezeCount=0` |
+| sharer (own share) | `libaom`, 1920×1080, fps 33 (= `media-source` 33), 3524.7 kbps, `qualityLimitationReason=none` (cpu 0 / bandwidth 0 of 43 s), RTT 1 ms, 0 lost | `libaom`, captured 2560×1080, fps 14 (= `media-source` 14, mostly still screen), `qualityLimitationReason=none` (cpu 0 / bandwidth 0 of 188 s), RTT 24 ms, `nackCount=160`, 0 lost after retransmission |
+
+- **Mandatory check (two-PC version): ✅** — AV1 decoded in hardware on both PCs while both encode AV1 in software;
+  neither encoder was ever limited by CPU or bandwidth. An earlier 10 s sample on the user PC read median 20.3 % CPU /
+  481 MB (state not recorded; not used).
+- The user's freeze counter while watching cri's still terminal (37 / 26 s, 1 % frames dropped) matches the static-content
+  pattern of M1 test 3b (irregular 14–33 fps source); the user saw a normal image. Kept as a thing to observe.
+- cri's 2560×1080 screen: the viewer stats read 1920×1080, but the user saw a **normal image, no stretching, no black
+  bars**.
+- **Full reconnect (Tailscale off ~10 s, then on) while both share and watch: works as expected** (user).
+- Raw stats text (both sides) is in the session transcript of 2026-11-09; the fields above are copied verbatim.
 
 Note: the spec's three-PC scenario (two sharers + one viewer of both) stays **pending until a third person joins** (user, 2026-11-09); M2 measures the two-PC version.
