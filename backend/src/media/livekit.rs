@@ -126,6 +126,13 @@ impl MediaServer for LiveKitMedia {
             .context("livekit delete_room")
     }
 
+    async fn remove_participant(&self, room: &str, identity: &str) -> anyhow::Result<()> {
+        self.rooms
+            .remove_participant(room, identity)
+            .await
+            .context("livekit remove_participant")
+    }
+
     fn verify_webhook(&self, body: &str, auth_header: &str) -> anyhow::Result<WebhookEvent> {
         match self.receiver.receive(body, auth_header) {
             Ok(ev) => {

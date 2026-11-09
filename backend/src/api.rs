@@ -217,6 +217,10 @@ pub enum ServerMessage {
     UserJoined {
         user: User,
     },
+    UserDisabled {
+        #[ts(type = "number")]
+        user_id: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

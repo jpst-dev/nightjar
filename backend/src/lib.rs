@@ -10,6 +10,7 @@ pub mod media;
 pub mod presence;
 pub mod reconcile;
 pub mod state;
+pub mod users;
 pub mod webhook;
 pub mod ws;
 
@@ -53,6 +54,8 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/me", get(auth::me))
         .route("/api/users", get(auth::list_users))
+        .route("/api/users/{id}/disable", post(users::disable))
+        .route("/api/users/{id}/enable", post(users::enable))
         .route("/api/invites", get(invites::list).post(invites::create))
         .route("/api/invites/{code}", delete(invites::revoke))
         .route(

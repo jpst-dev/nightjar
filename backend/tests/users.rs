@@ -3,9 +3,10 @@ mod common;
 mod wsh;
 
 use backend::api::ServerMessage;
-use common::{PW, TestApp, register_admin};
+use common::{PW, TestApp, create_voice, joined, register_admin, webhook};
 use serde_json::{Value, json};
-use wsh::ws_hello;
+use std::time::Duration;
+use wsh::{ws_hello, ws_next, ws_try_next};
 
 /// Admin invites and `name` registers; returns (token, user id).
 async fn register_member(app: &TestApp, admin_token: &str, name: &str) -> (String, i64) {
@@ -95,4 +96,201 @@ async fn hello_ok_users_carry_disabled_flag() {
     };
     let flags: Vec<(i64, bool)> = users.iter().map(|u| (u.id, u.disabled)).collect();
     assert_eq!(flags, vec![(admin_id, false), (bob, true)]);
+}
+
+async fn post_user(app: &TestApp, token: &str, id: i64, action: &str) -> reqwest::Response {
+    app.client
+        .post(app.url(&format!("/api/users/{id}/{action}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Admin connects a websocket and consumes hello_ok.
+async fn admin_ws(app: &TestApp, admin: &str) -> wsh::WsStream {
+    let (ws, hello) = ws_hello(app, admin, 1).await;
+    assert!(matches!(hello, ServerMessage::HelloOk { .. }), "{hello:?}");
+    ws
+}
+
+#[tokio::test]
+async fn admin_disables_member() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    let mut ws = admin_ws(&app, &admin).await;
+
+    let res = post_user(&app, &admin, bob, "disable").await;
+    assert_eq!(res.status(), 204);
+
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ?")
+        .bind(bob)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(sessions, 0);
+    let res = app
+        .client
+        .post(app.url(&format!("/api/channels/{ch}/voice-token")))
+        .bearer_auth(&bob_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+    match ws_next(&mut ws).await {
+        ServerMessage::UserDisabled { user_id } => assert_eq!(user_id, bob),
+        other => panic!("expected user_disabled, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn user_disabled_event_wire_format() {
+    let v = serde_json::to_value(ServerMessage::UserDisabled { user_id: 7 }).unwrap();
+    assert_eq!(v, json!({ "type": "user_disabled", "user_id": 7 }));
+}
+
+#[tokio::test]
+async fn disable_kicks_from_livekit() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let (_, carol) = register_member(&app, &admin, "carol").await;
+    let ch = create_voice(&app, &admin).await;
+    let res = webhook(&app, "valid", joined(&format!("voice-{ch}"), bob, "PA_b")).await;
+    assert_eq!(res.status(), 200);
+
+    assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
+    assert_eq!(
+        app.media.removed(),
+        vec![(format!("voice-{ch}"), bob.to_string())]
+    );
+
+    // A member in no channel: no LiveKit call.
+    assert_eq!(
+        post_user(&app, &admin, carol, "disable").await.status(),
+        204
+    );
+    assert_eq!(app.media.removed().len(), 1);
+}
+
+#[tokio::test]
+async fn admin_cannot_be_disabled() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let res = post_user(&app, &admin, admin_id, "disable").await;
+    assert_eq!(res.status(), 409);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "code": "cannot_disable_admin" })
+    );
+
+    sqlx::query("INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('adm2', 'x', 1, 0)")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let other: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'adm2'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let res = post_user(&app, &admin, other, "disable").await;
+    assert_eq!(res.status(), 409);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "code": "cannot_disable_admin" })
+    );
+}
+
+#[tokio::test]
+async fn member_cannot_disable() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    for (id, action) in [(admin_id, "disable"), (bob, "disable"), (bob, "enable")] {
+        let res = post_user(&app, &bob_token, id, action).await;
+        assert_eq!(res.status(), 403);
+        assert_eq!(
+            res.json::<Value>().await.unwrap(),
+            json!({ "code": "forbidden" })
+        );
+    }
+}
+
+#[tokio::test]
+async fn unknown_user_is_404() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    for action in ["disable", "enable"] {
+        let res = post_user(&app, &admin, 999, action).await;
+        assert_eq!(res.status(), 404);
+        assert_eq!(
+            res.json::<Value>().await.unwrap(),
+            json!({ "code": "not_found" })
+        );
+    }
+}
+
+#[tokio::test]
+async fn disable_twice_is_idempotent() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{ch}"), bob, "PA_b")).await;
+    let mut ws = admin_ws(&app, &admin).await;
+
+    assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
+    assert!(matches!(
+        ws_next(&mut ws).await,
+        ServerMessage::UserDisabled { .. }
+    ));
+    assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
+    assert!(
+        ws_try_next(&mut ws, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    assert_eq!(app.media.removed().len(), 1);
+}
+
+#[tokio::test]
+async fn enable_broadcasts_user_joined() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
+    let mut ws = admin_ws(&app, &admin).await;
+
+    assert_eq!(post_user(&app, &admin, bob, "enable").await.status(), 204);
+    match ws_next(&mut ws).await {
+        ServerMessage::UserJoined { user } => {
+            assert_eq!(
+                (user.id, user.username.as_str(), user.disabled),
+                (bob, "bob", false)
+            );
+        }
+        other => panic!("expected user_joined, got {other:?}"),
+    }
+    let (status, _) = app.login("bob", PW).await;
+    assert_eq!(status, 200);
+
+    // Enabling an enabled user: 204, no event.
+    assert_eq!(post_user(&app, &admin, bob, "enable").await.status(), 204);
+    assert!(
+        ws_try_next(&mut ws, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn disabled_user_ws_is_closed_4001() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    let (mut bob_ws, hello) = ws_hello(&app, &bob_token, 1).await;
+    assert!(matches!(hello, ServerMessage::HelloOk { .. }));
+    assert_eq!(post_user(&app, &admin, bob, "disable").await.status(), 204);
+    assert_eq!(wsh::ws_expect_close(&mut bob_ws).await, 4001);
 }

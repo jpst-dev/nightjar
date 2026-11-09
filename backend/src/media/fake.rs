@@ -29,6 +29,7 @@ struct Inner {
     fail_delete: bool,
     pause: Option<ListPause>,
     deleted_rooms: Vec<String>,
+    removed: Vec<(String, String)>,
     issued_tokens: Vec<TokenRequest>,
 }
 
@@ -78,6 +79,11 @@ impl FakeMediaServer {
 
     pub fn deleted_rooms(&self) -> Vec<String> {
         self.inner().deleted_rooms.clone()
+    }
+
+    /// `(room, identity)` of every `remove_participant` call, in order.
+    pub fn removed(&self) -> Vec<(String, String)> {
+        self.inner().removed.clone()
     }
 
     pub fn issued_tokens(&self) -> Vec<TokenRequest> {
@@ -132,6 +138,13 @@ impl MediaServer for FakeMediaServer {
         }
         inner.deleted_rooms.push(room.to_string());
         inner.rooms.remove(room);
+        Ok(())
+    }
+
+    async fn remove_participant(&self, room: &str, identity: &str) -> anyhow::Result<()> {
+        self.inner()
+            .removed
+            .push((room.to_string(), identity.to_string()));
         Ok(())
     }
 
