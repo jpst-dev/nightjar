@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectiveVolume, JoinSequencer, releaseMicOnDrop, toggleDeafen, toggleMute, type Audio } from "./call-state";
+import { effectiveVolume, JoinSequencer, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 const base: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
 
@@ -36,17 +36,26 @@ describe("call-state", () => {
   });
 });
 
-describe("releaseMicOnDrop", () => {
-  it("stops_and_clears_the_mic_after_a_definitive_disconnect", async () => {
-    const mic = { stop: () => {} };
-    const p = Promise.resolve(mic);
-    const r = releaseMicOnDrop({ promise: p, value: mic });
-    expect(r.next).toEqual({ promise: null, value: null });
-    expect(r.stopping).toBe(p);
+describe("shouldReleaseMic", () => {
+  it("releases_on_a_definitive_drop_of_the_current_room", () => {
+    expect(
+      shouldReleaseMic({ kind: "disconnected", roomIsCurrent: true, initiatedByUs: false }),
+    ).toBe(true);
   });
-  it("does_nothing_without_a_mic", () => {
-    const r = releaseMicOnDrop<{ stop(): void }>({ promise: null, value: null });
-    expect(r.next).toEqual({ promise: null, value: null });
-    expect(r.stopping).toBeNull();
+  it("keeps_the_mic_when_leave_or_a_join_switch_disconnected_the_room", () => {
+    expect(
+      shouldReleaseMic({ kind: "disconnected", roomIsCurrent: true, initiatedByUs: true }),
+    ).toBe(false);
+  });
+  it("keeps_the_mic_for_events_of_a_room_that_is_not_current", () => {
+    expect(
+      shouldReleaseMic({ kind: "disconnected", roomIsCurrent: false, initiatedByUs: false }),
+    ).toBe(false);
+  });
+  it("releases_when_a_join_fails_and_its_ticket_is_still_current", () => {
+    expect(shouldReleaseMic({ kind: "join-failed", ticketCurrent: true })).toBe(true);
+  });
+  it("keeps_the_mic_when_a_superseded_join_fails", () => {
+    expect(shouldReleaseMic({ kind: "join-failed", ticketCurrent: false })).toBe(false);
   });
 });

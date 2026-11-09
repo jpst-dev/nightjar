@@ -10,7 +10,7 @@ import type { VoiceToken } from "@api/VoiceToken";
 import type { Api } from "../lib/api";
 import type { StorageLike } from "../settings/settings";
 import { getVolume, setVolume as saveVolume } from "../settings/volumes";
-import { effectiveVolume, JoinSequencer, releaseMicOnDrop } from "./call-state";
+import { effectiveVolume, JoinSequencer, shouldReleaseMic } from "./call-state";
 import type { Mic } from "./mic";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
@@ -56,7 +56,7 @@ export class Call {
     this.webAudioMix = deps.webAudioMix ?? true;
   }
 
-  /** The running Mic (started on the first join, stopped by `leave`), or null. */
+  /** The running Mic (started on the first join; stopped by `leave` or a call drop), or null. */
   get mic(): Mic | null {
     return this.micValue;
   }
@@ -135,6 +135,9 @@ export class Call {
       }
       // A superseded join (newer join, leave or remote disconnect) fails silently.
       if (!this.seq.isCurrent(ticket)) return;
+      // A join that fails while current (e.g. the room dropped before it became current)
+      // must not leave the Mic capturing.
+      if (shouldReleaseMic({ kind: "join-failed", ticketCurrent: true })) this.releaseMic();
       this.channelId = null;
       this.status = "idle";
       this.emit();
@@ -191,6 +194,17 @@ export class Call {
   async setOutputDevice(deviceId: string | null): Promise<void> {
     this.outputDeviceId = deviceId;
     if (this.room) await this.room.switchActiveDevice("audiooutput", deviceId ?? "default");
+  }
+
+  /** Forgets the Mic and stops it (also a still-pending start); the next join starts a new one. */
+  private releaseMic(): void {
+    const promise = this.micPromise;
+    this.micPromise = null;
+    this.micValue = null;
+    void promise?.then(
+      (m) => m.stop(),
+      () => {},
+    );
   }
 
   private ensureMic(): Promise<Mic> {
@@ -294,14 +308,10 @@ export class Call {
           }
         }
         if (!mine()) return;
-        // Server or network ended the call: stop the Mic (OS indicator off); next join restarts it.
-        const { next, stopping } = releaseMicOnDrop({ promise: this.micPromise, value: this.micValue });
-        this.micPromise = next.promise;
-        this.micValue = next.value;
-        void stopping?.then(
-          (m) => m.stop(),
-          () => {},
-        );
+        // leave/switch null `this.room` before disconnecting, so reaching here means a drop.
+        if (shouldReleaseMic({ kind: "disconnected", roomIsCurrent: mine(), initiatedByUs: false })) {
+          this.releaseMic();
+        }
         this.room = null;
         this.micPub = null;
         this.seq.cancel();

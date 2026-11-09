@@ -91,10 +91,9 @@ export function App() {
       status={status}
       onLogout={() => {
         const api = new Api(screen.session.serverUrl, screen.session.token, () => {});
-        void api
-          .post("/api/auth/logout")
-          .catch(() => {})
-          .finally(() => toLogin(null));
+        // Local-first: leave immediately; the server call is best effort.
+        toLogin(null);
+        void api.post("/api/auth/logout").catch(() => {});
       }}
     />
   );

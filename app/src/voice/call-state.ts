@@ -38,13 +38,15 @@ export class JoinSequencer {
   }
 }
 
+export type MicReleaseEvent =
+  | { kind: "disconnected"; roomIsCurrent: boolean; initiatedByUs: boolean }
+  | { kind: "join-failed"; ticketCurrent: boolean };
+
 /**
- * After a definitive disconnect the Mic must stop (the OS mic indicator turns off) and be
- * forgotten, so the next join starts a new one. `stopping` is the Mic to stop, if any.
+ * Whether the Mic must stop (OS indicator off; the next join starts a new one).
+ * Yes for a definitive drop of the current room not caused by leave/switch, and for a
+ * failed join that is still the current one (e.g. the room dropped before it was current).
  */
-export function releaseMicOnDrop<M extends { stop(): void }>(s: {
-  promise: Promise<M> | null;
-  value: M | null;
-}): { next: { promise: null; value: null }; stopping: Promise<M> | null } {
-  return { next: { promise: null, value: null }, stopping: s.promise };
+export function shouldReleaseMic(e: MicReleaseEvent): boolean {
+  return e.kind === "disconnected" ? e.roomIsCurrent && !e.initiatedByUs : e.ticketCurrent;
 }

@@ -5,12 +5,12 @@ export const APP_API_VERSION = 1;
 
 export type StartupDecision =
   | { screen: "main"; session: Session }
-  | { screen: "login"; notice: string | null; clearSession?: true };
+  | { screen: "login"; notice: string | null };
 
-/** Session present -> main (and connect); absent -> login; a rejected session is cleared. */
+/** Session present -> main (and connect); absent -> login; a rejected session shows the unauthorized notice (the caller clears it). */
 export function decideStartup(session: Session | null, unauthorized: boolean): StartupDecision {
   if (session && unauthorized) {
-    return { screen: "login", notice: copy.errors.unauthorized, clearSession: true };
+    return { screen: "login", notice: copy.errors.unauthorized };
   }
   if (session) return { screen: "main", session };
   return { screen: "login", notice: null };

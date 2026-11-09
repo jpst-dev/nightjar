@@ -119,6 +119,13 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
       onLoggedIn({ serverUrl: urls.http, token: res.token, userId: res.user.id }, res.user.username);
     } catch (e) {
       fail(e);
+      // The invite field depends on the setup state, which may have changed (first user
+      // created elsewhere): forget the cache and re-query so the field can reappear.
+      if (mode === "register" && isAppError(e) && e.kind === "api" && e.code === "invite_required") {
+        checked.current = null;
+        await checkServer();
+        setError(messageFor(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -131,7 +138,10 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
         type="button"
         role="tab"
         aria-selected={on}
-        onClick={() => setMode(m)}
+        onClick={() => {
+          setMode(m);
+          setError(null);
+        }}
         style={{
           ...tabBase,
           background: on ? "var(--accent)" : "var(--raised)",
