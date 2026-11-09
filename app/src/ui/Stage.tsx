@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
 import { Icon } from "./icons";
-import { statusMarks, type DockShareButton, type Tile, type Tone } from "./shell-model";
+import { ShareGrid } from "./ShareGrid";
+import { statusMarks, type DockShareButton, type ShareCard, type Tile, type Tone } from "./shell-model";
 import { DeafenButton, MicButton } from "./Sidebar";
 import { VolumePopover } from "./VolumePopover";
 
@@ -31,12 +32,18 @@ export type StageProps = {
   /** Asked for audio but the picker gave none: the share runs video-only. */
   shareAudioMissing: boolean;
   onRestartShare(): void;
-  /** User ids whose share I watch. */
-  watched: number[];
+  /** Sharers (me included) and watched people who stopped sharing. */
+  shareCards: ShareCard[];
   /** Subscribed share video per user id. */
   shareTracks: Map<number, RemoteVideoTrack>;
+  windowHidden: boolean;
+  /** My own capture track (self-preview thumbnail). */
+  previewTrack: MediaStreamTrack | null;
+  getShareVolume(userId: number): number;
+  onShareVolume(userId: number, pct: number): void;
   onWatch(userId: number): void;
   onUnwatch(userId: number): void;
+  onFocusShare(userId: number): void;
 };
 
 export function Stage(p: StageProps) {
@@ -101,7 +108,19 @@ export function Stage(p: StageProps) {
             <p>{copy.stage.empty}</p>
           </div>
         ) : (
-          <ul className="tiles">
+          <>
+            <ShareGrid
+              cards={p.shareCards}
+              tracks={p.shareTracks}
+              windowHidden={p.windowHidden}
+              previewTrack={p.previewTrack}
+              getShareVolume={p.getShareVolume}
+              onShareVolume={p.onShareVolume}
+              onWatch={p.onWatch}
+              onUnwatch={p.onUnwatch}
+              onFocus={p.onFocusShare}
+            />
+          <ul className={`tiles${p.shareCards.some((c) => c.watched) ? " strip" : ""}`}>
             {p.tiles.map((t) => (
               <li key={t.id} className="ptile-wrap">
                 <TileCard
@@ -113,29 +132,24 @@ export function Stage(p: StageProps) {
                   }}
                   onClick={() => setOpenId(open?.id === t.id ? null : t.id)}
                 />
-                {/* Temporary "Assistir" control (Task 7 replaces it). */}
-                {!t.isMe && t.sharing && (
-                  <button
-                    type="button"
-                    className="btn watch-btn"
-                    onClick={() => (p.watched.includes(t.id) ? p.onUnwatch(t.id) : p.onWatch(t.id))}
-                  >
-                    <Icon name="screen" size={14} />
-                    {p.watched.includes(t.id) ? copy.share.unwatch : copy.share.watch}
-                  </button>
-                )}
-                {p.shareTracks.has(t.id) && <ShareVideo track={p.shareTracks.get(t.id)!} />}
                 {open?.id === t.id && (
                   <VolumePopover
                     name={t.name}
                     initialPct={p.getVolume(t.id)}
                     onChange={(pct) => p.onVolume(t.id, pct)}
+                    share={
+                      p.shareCards.some((c) => c.id === t.id && c.sharing && c.audio)
+                        ? { initialPct: p.getShareVolume(t.id), onChange: (pct) => p.onShareVolume(t.id, pct) }
+                        : undefined
+                    }
                     onClose={close}
                   />
                 )}
               </li>
             ))}
           </ul>
+          </>
+
         )}
       </div>
 
@@ -168,20 +182,6 @@ export function Stage(p: StageProps) {
       )}
     </main>
   );
-}
-
-/** Attached with `track.attach` so adaptive stream sees the element (size, visibility). */
-function ShareVideo({ track }: { track: RemoteVideoTrack }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    track.attach(el);
-    return () => {
-      track.detach(el);
-    };
-  }, [track]);
-  return <video ref={ref} className="share-video" autoPlay playsInline muted />;
 }
 
 function TileCard({

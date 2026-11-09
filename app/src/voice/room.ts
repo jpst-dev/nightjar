@@ -34,7 +34,13 @@ import type { Mic } from "./mic";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
 
-export type CallParticipant = { speaking: boolean; micMuted: boolean; sharing: boolean };
+export type CallParticipant = {
+  speaking: boolean;
+  micMuted: boolean;
+  sharing: boolean;
+  /** Publishes share audio (a ScreenShareAudio publication exists). */
+  shareAudio: boolean;
+};
 
 /** `participants` holds the remote participants plus the local user, all keyed by user id. */
 export type CallView = {
@@ -574,6 +580,7 @@ export class Call {
           speaking: p.isSpeaking,
           micMuted: pub?.isMuted ?? false,
           sharing: sharePub !== undefined,
+          shareAudio: p.getTrackPublication(Track.Source.ScreenShareAudio) !== undefined,
         });
         if (sharePub?.isSubscribed && sharePub.videoTrack) shareTracks.set(id, sharePub.videoTrack as RemoteVideoTrack);
       }
@@ -584,6 +591,7 @@ export class Call {
           speaking: local.isSpeaking,
           micMuted: this.micPub?.isMuted ?? this.micMuted,
           sharing: this.shareSession.state.status === "live",
+          shareAudio: false,
         });
       }
     }

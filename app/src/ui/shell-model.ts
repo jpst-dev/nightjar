@@ -158,6 +158,44 @@ export function stageTiles(s: ServerState, call: CallView, meId: number, deafene
   return tiles.sort((a, b) => Number(b.isMe) - Number(a.isMe) || byName(a, b));
 }
 
+export type ShareCard = {
+  id: number;
+  name: string;
+  watched: boolean;
+  focused: boolean;
+  isMe: boolean;
+  /** False for a watched person who stopped sharing (placeholder until they share again). */
+  sharing: boolean;
+  /** Publishes share audio (never for me). */
+  audio: boolean;
+};
+
+/**
+ * One card per sharer (me included) plus the watched people who stopped sharing and are still
+ * in the call. Focused first, then the other watched, then the rest; each group by name.
+ */
+export function shareCards(s: ServerState, call: CallView, meId: number): ShareCard[] {
+  if (inCallChannel(call) === null) return [];
+  const cards: ShareCard[] = [];
+  for (const [id, p] of call.participants) {
+    const watched = call.watch.watched.includes(id);
+    if (!p.sharing && !watched) continue;
+    const name = displayName(s, id);
+    if (name === null) continue;
+    cards.push({
+      id,
+      name,
+      watched,
+      focused: call.watch.focused === id,
+      isMe: id === meId,
+      sharing: p.sharing,
+      audio: p.shareAudio,
+    });
+  }
+  const rank = (c: ShareCard) => (c.focused ? 0 : c.watched ? 1 : 2);
+  return cards.sort((a, b) => rank(a) - rank(b) || byName(a, b));
+}
+
 export type DockShareButton = {
   action: "start" | "swap" | "stop";
   label: string;

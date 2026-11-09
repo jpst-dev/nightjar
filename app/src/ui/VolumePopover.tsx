@@ -6,12 +6,16 @@ export type VolumePopoverProps = {
   name: string;
   initialPct: number;
   onChange(pct: number): void;
+  /** Share-audio volume, only for someone sharing with audio. */
+  share?: { initialPct: number; onChange(pct: number): void };
   onClose(): void;
 };
 
 /** Per-person voice volume (0-200 %). Closes on Escape or a click outside. `onClose` must be stable. */
-export function VolumePopover({ name, initialPct, onChange, onClose }: VolumePopoverProps) {
+export function VolumePopover({ name, initialPct, onChange, share, onClose }: VolumePopoverProps) {
   const [pct, setPct] = useState(initialPct);
+  const [sharePct, setSharePct] = useState(share?.initialPct ?? 100);
+  const shareId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const outId = useId();
@@ -60,6 +64,32 @@ export function VolumePopover({ name, initialPct, onChange, onClose }: VolumePop
           ))}
         </div>
       </div>
+      {share && (
+        <div className="row">
+          <label htmlFor={`${shareId}-in`}>{copy.share.sound}</label>
+          <output htmlFor={`${shareId}-in`}>{copy.volume.pct(sharePct)}</output>
+          <input
+            id={`${shareId}-in`}
+            type="range"
+            min={0}
+            max={200}
+            step={1}
+            value={sharePct}
+            aria-label={copy.share.soundOf(name)}
+            aria-valuetext={copy.volume.pct(sharePct)}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setSharePct(v);
+              share.onChange(v);
+            }}
+          />
+          <div className="scale" aria-hidden="true">
+            {copy.volume.scale.map((s) => (
+              <span key={s}>{s}</span>
+            ))}
+          </div>
+        </div>
+      )}
       <p className="hint">{copy.volume.hint}</p>
     </div>
   );

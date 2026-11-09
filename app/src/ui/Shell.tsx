@@ -4,7 +4,7 @@ import { watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
-import { getVolume } from "../settings/volumes";
+import { getShareVolume, getVolume } from "../settings/volumes";
 import {
   effectiveCodec,
   encodingFor,
@@ -29,6 +29,7 @@ import {
   joinErrorText,
   meLocation,
   rememberChannel,
+  shareCards,
   sidebarChannels,
   stageStatus,
   stageTiles,
@@ -236,7 +237,12 @@ export function Shell(props: ShellProps) {
           onShareAction={onShareAction}
           shareAudioMissing={shareAudioMissing && view.share.status === "live"}
           onRestartShare={restartShare}
-          watched={view.watch.watched}
+          shareCards={state ? shareCards(state, view, me.id) : []}
+          windowHidden={view.windowHidden}
+          previewTrack={call.shareSession.previewTrack()}
+          getShareVolume={(id) => getShareVolume(storage, id)}
+          onShareVolume={(id, pct) => call.setShareVolume(id, pct)}
+          onFocusShare={(id) => call.focus(id)}
           shareTracks={view.shareTracks}
           onWatch={(id) => call.watch(id)}
           onUnwatch={(id) => call.unwatch(id)}

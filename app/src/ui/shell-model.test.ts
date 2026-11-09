@@ -16,6 +16,7 @@ import {
   joinErrorText,
   meLocation,
   rememberChannel,
+  shareCards,
   sidebarChannels,
   stageStatus,
   statusMarks,
@@ -64,14 +65,14 @@ const viewExtras = { watch: NO_WATCH, shareTracks: new Map(), windowHidden: fals
 const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare, ...viewExtras };
 function inCall(
   channelId: number,
-  participants: Record<number, { speaking: boolean; micMuted: boolean; sharing?: boolean }>,
+  participants: Record<number, { speaking: boolean; micMuted: boolean; sharing?: boolean; shareAudio?: boolean }>,
   status: CallView["status"] = "connected",
 ): CallView {
   return {
     channelId,
     status,
     participants: new Map(
-      Object.entries(participants).map(([u, p]) => [Number(u), { sharing: false, ...p }] as const),
+      Object.entries(participants).map(([u, p]) => [Number(u), { sharing: false, shareAudio: false, ...p }] as const),
     ),
     share: idleShare,
     ...viewExtras,
@@ -412,5 +413,58 @@ describe("dock share buttons", () => {
       { action: "swap", label: copy.stage.dock.swapShare, live: true, disabled: false },
       { action: "stop", label: copy.stage.dock.stopShare, live: true, disabled: false },
     ]);
+  });
+});
+
+describe("shareCards", () => {
+  const quiet = { speaking: false, micMuted: false };
+  const watching = (watched: number[], focused: number | null) => ({ watched, focused, detached: null });
+  const withWatch = (c: CallView, watched: number[], focused: number | null): CallView => ({
+    ...c,
+    watch: watching(watched, focused),
+  });
+
+  it("share_cards_list_sharers_with_watch_state", () => {
+    const call = withWatch(
+      inCall(10, {
+        1: { ...quiet, sharing: true },
+        2: { ...quiet, sharing: true, shareAudio: true },
+        3: { ...quiet },
+        4: { ...quiet, sharing: true },
+        7: { ...quiet, sharing: true },
+      }),
+      [2],
+      2,
+    );
+    expect(shareCards(state(), call, 1)).toEqual([
+      { id: 2, name: "bia", watched: true, focused: true, isMe: false, sharing: true, audio: true },
+      { id: 7, name: "#7", watched: false, focused: false, isMe: false, sharing: true, audio: false },
+      { id: 1, name: "ana", watched: false, focused: false, isMe: true, sharing: true, audio: false },
+    ]);
+  });
+
+  it("focused_card_first", () => {
+    const call = withWatch(
+      inCall(10, { 1: { ...quiet, sharing: true }, 2: { ...quiet, sharing: true }, 3: { ...quiet, sharing: true } }),
+      [2, 3],
+      3,
+    );
+    expect(shareCards(state(), call, 1).map((c) => [c.name, c.focused, c.watched])).toEqual([
+      ["caio", true, true],
+      ["bia", false, true],
+      ["ana", false, false],
+    ]);
+  });
+
+  it("watched_non_sharer_shows_placeholder", () => {
+    const call = withWatch(inCall(10, { 2: { ...quiet }, 3: { ...quiet, sharing: true } }), [2], 2);
+    expect(shareCards(state(), call, 1)).toEqual([
+      { id: 2, name: "bia", watched: true, focused: true, isMe: false, sharing: false, audio: false },
+      { id: 3, name: "caio", watched: false, focused: false, isMe: false, sharing: true, audio: false },
+    ]);
+  });
+
+  it("is empty when not in a call", () => {
+    expect(shareCards(state(), idle, 1)).toEqual([]);
   });
 });
