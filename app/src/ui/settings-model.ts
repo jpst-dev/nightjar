@@ -16,6 +16,11 @@ export function meterPct(db: number): number {
   return Math.min(100, Math.max(0, pct));
 }
 
+/** Bar colour: "speak" while the gate is open (the voice passes), whatever the threshold marker says. */
+export function meterTone(m: { open: boolean }): "speak" | "quiet" {
+  return m.open ? "speak" : "quiet";
+}
+
 export function formatDb(db: number): string {
   const n = Math.round(db);
   return `${n < 0 ? "−" : ""}${Math.abs(n)} dB`;

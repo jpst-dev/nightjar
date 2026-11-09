@@ -4,6 +4,7 @@ import {
   deviceOptions,
   formatDb,
   meterPct,
+  meterTone,
   passwordErrorText,
   passwordFormError,
   type DeviceInfo,
@@ -107,5 +108,12 @@ describe("passwordErrorText", () => {
   it("unreachable and unknown errors", () => {
     expect(passwordErrorText({ kind: "unreachable" })).toBe(copy.connection.unreachable);
     expect(passwordErrorText(new Error("boom"))).toBe(copy.errors.unknown("unknown"));
+  });
+});
+
+describe("meterTone", () => {
+  it("follows_the_gate_not_the_bar_position", () => {
+    expect(meterTone({ open: true })).toBe("speak");
+    expect(meterTone({ open: false })).toBe("quiet");
   });
 });

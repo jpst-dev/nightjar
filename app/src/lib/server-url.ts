@@ -11,6 +11,8 @@ export function normalizeServerUrl(input: string): { http: string; ws: string } 
   } catch {
     return null;
   }
+  // http is accepted for localhost/127.0.0.1 only for the Vite dev origin in a browser against
+  // the test stack; the Tauri CSP connect-src allows https:/wss: only, so the app never uses it.
   const secure = url.protocol === "https:";
   if (!secure && !(url.protocol === "http:" && DEV_HOSTS.has(url.hostname))) return null;
   const http = url.origin;

@@ -11,6 +11,7 @@ import {
   METER_MAX_DB,
   METER_MIN_DB,
   meterPct,
+  meterTone,
   type DeviceInfo,
 } from "./settings-model";
 
@@ -317,13 +318,14 @@ function Meter({ mic }: { mic: Mic | null }) {
     const el = ref.current;
     if (!mic || !el) return;
     let raf = 0;
-    let last: { levelDb: number; thresholdDb: number; floorDb: number } | null = null;
+    let last: { levelDb: number; thresholdDb: number; floorDb: number; open: boolean } | null = null;
     const paint = () => {
       raf = 0;
       if (!last) return;
       el.style.setProperty("--lvl", `${meterPct(last.levelDb)}%`);
       el.style.setProperty("--thr", `${meterPct(last.thresholdDb)}%`);
       el.style.setProperty("--floor", `${meterPct(last.floorDb)}%`);
+      el.classList.toggle("speak", meterTone(last) === "speak");
       el.classList.remove("idle");
     };
     const off = mic.onMeter((m) => {

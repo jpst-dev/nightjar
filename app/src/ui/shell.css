@@ -639,7 +639,7 @@ button.ptile:hover {
   background: repeating-linear-gradient(135deg, #ffffff0a 0 6px, transparent 6px 12px);
   border-right: 1px dashed var(--faint);
 }
-/* Full-width gradient (faint below the threshold, speak above) clipped to the level. */
+/* Faint while the gate is closed, speak while it is open (class set from the gate state). */
 .meter .lvl {
   position: absolute;
   left: 0;
@@ -647,8 +647,11 @@ button.ptile:hover {
   top: 5px;
   bottom: 5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--faint) 0 var(--thr), var(--speak) var(--thr));
+  background: var(--faint);
   clip-path: inset(0 calc(100% - var(--lvl)) 0 0 round 999px);
+}
+.meter.speak .lvl {
+  background: var(--speak);
 }
 .meter .thr {
   position: absolute;
