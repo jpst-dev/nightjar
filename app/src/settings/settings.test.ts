@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   clearSession,
   createSettingsStore,
@@ -145,5 +145,42 @@ describe("settings store", () => {
     store.save({ ...store.get(), inputDeviceId: null }); // join fallback (Shell)
     store.save({ ...dialog, micGainPct: 130 }); // next edit in the dialog
     expect(loadSettings(st)).toMatchObject({ inputDeviceId: null, micGainPct: 130 });
+  });
+});
+
+describe("storage write failures", () => {
+  function throwingStorage(): StorageLike {
+    return {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException("quota", "QuotaExceededError");
+      },
+      removeItem: () => {},
+    };
+  }
+
+  it("save_settings_does_not_throw_when_storage_write_fails", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => saveSettings(throwingStorage(), defaultSettings)).not.toThrow();
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it("save_session_does_not_throw_when_storage_write_fails", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => saveSession(throwingStorage(), { serverUrl: "https://h", token: "t", userId: 1 })).not.toThrow();
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it("settings_store_keeps_the_value_in_memory_and_notifies_when_write_fails", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = createSettingsStore(throwingStorage());
+    let notified = 0;
+    store.subscribe(() => notified++);
+    store.save({ ...defaultSettings, micGainPct: 120 });
+    expect(store.get().micGainPct).toBe(120);
+    expect(notified).toBe(1);
+    err.mockRestore();
   });
 });

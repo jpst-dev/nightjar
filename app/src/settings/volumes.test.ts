@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { StorageLike } from "./settings";
 import { getVolume, setVolume } from "./volumes";
 
@@ -40,5 +40,21 @@ describe("volumes", () => {
     expect(getVolume(s, 1)).toBe(40);
     s.setItem("volumes.v1", JSON.stringify({ "1": "loud" }));
     expect(getVolume(s, 1)).toBe(100);
+  });
+});
+
+describe("volumes storage write failures", () => {
+  it("set_volume_does_not_throw_when_storage_write_fails", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s: StorageLike = {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException("quota", "QuotaExceededError");
+      },
+      removeItem: () => {},
+    };
+    expect(() => setVolume(s, 1, 50)).not.toThrow();
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
   });
 });

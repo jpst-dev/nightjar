@@ -1,4 +1,4 @@
-import type { StorageLike } from "./settings";
+import { safeSetItem, type StorageLike } from "./settings";
 
 const KEY = "volumes.v1";
 
@@ -23,5 +23,5 @@ export function getVolume(storage: StorageLike, userId: number): number {
 
 export function setVolume(storage: StorageLike, userId: number, pct: number): void {
   const clamped = Math.round(Math.min(200, Math.max(0, Number.isFinite(pct) ? pct : 100)));
-  storage.setItem(KEY, JSON.stringify({ ...read(storage), [String(userId)]: clamped }));
+  safeSetItem(storage, KEY, JSON.stringify({ ...read(storage), [String(userId)]: clamped }));
 }

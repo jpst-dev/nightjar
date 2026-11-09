@@ -72,8 +72,17 @@ export function loadSettings(storage: StorageLike): Settings {
   };
 }
 
+/** Writes never throw into the UI: a full or blocked storage is logged and ignored. */
+export function safeSetItem(storage: StorageLike, key: string, value: string): void {
+  try {
+    storage.setItem(key, value);
+  } catch (e) {
+    console.error(`storage: could not save ${key}`, e);
+  }
+}
+
 export function saveSettings(storage: StorageLike, s: Settings): void {
-  storage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  safeSetItem(storage, SETTINGS_KEY, JSON.stringify(s));
 }
 
 /** Settings shared by the shell and the settings dialog: one writer path, change notices. */
@@ -132,7 +141,7 @@ export function loadSession(storage: StorageLike): Session | null {
 }
 
 export function saveSession(storage: StorageLike, s: Session): void {
-  storage.setItem(SESSION_KEY, JSON.stringify(s));
+  safeSetItem(storage, SESSION_KEY, JSON.stringify(s));
 }
 
 export function clearSession(storage: StorageLike): void {

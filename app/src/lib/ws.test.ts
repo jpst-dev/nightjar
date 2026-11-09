@@ -198,6 +198,31 @@ describe("connectEvents", () => {
     expect(cb.onMessage).not.toHaveBeenCalled();
   });
 
+  it("handlers_already_dispatched_for_a_replaced_socket_are_ignored_by_the_live_guard", () => {
+    const { sockets, t, cb } = setup();
+    // Handlers a browser may have already queued before the socket was detached.
+    const stale = sockets[0]!;
+    const { onopen, onmessage, onerror, onclose } = stale;
+    stale.drop();
+    t.fire();
+    expect(sockets).toHaveLength(2);
+    const statusCalls = cb.onStatus.mock.calls.length;
+
+    onopen?.();
+    onmessage?.({ data: JSON.stringify(helloOk) });
+    onerror?.();
+    onclose?.({ code: 1006 });
+
+    expect(stale.sent).toEqual([]);
+    expect(cb.onMessage).not.toHaveBeenCalled();
+    expect(cb.onStatus.mock.calls.length).toBe(statusCalls);
+    expect(t.pending.size).toBe(0);
+    expect(sockets).toHaveLength(2);
+    // The replacement is still the live socket.
+    sockets[1]!.open();
+    expect(sockets[1]!.sent).toHaveLength(1);
+  });
+
   it("error_then_close_schedules_one_reconnect", () => {
     const { sockets, t } = setup();
     sockets[0]!.onerror?.();
