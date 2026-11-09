@@ -53,6 +53,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/me", get(auth::me))
+        .route("/api/me/password", post(auth::change_password))
         .route("/api/users", get(auth::list_users))
         .route("/api/users/{id}/disable", post(users::disable))
         .route("/api/users/{id}/enable", post(users::enable))

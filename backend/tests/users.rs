@@ -337,3 +337,57 @@ async fn reconcile_kicks_disabled_participant_that_joined_late() {
     app.reconcile().await.unwrap();
     assert_eq!(app.media.removed(), vec![(room, bob.to_string())]);
 }
+
+async fn change_password(
+    app: &TestApp,
+    token: &str,
+    current: &str,
+    new: &str,
+) -> (reqwest::StatusCode, Value) {
+    let res = app
+        .client
+        .post(app.url("/api/me/password"))
+        .bearer_auth(token)
+        .json(&json!({ "current_password": current, "new_password": new }))
+        .send()
+        .await
+        .unwrap();
+    (res.status(), res.json().await.unwrap_or_default())
+}
+
+#[tokio::test]
+async fn change_password_keeps_current_session_only() {
+    let app = TestApp::spawn().await;
+    let (a, _) = register_admin(&app).await;
+    let (status, body) = app.login("admin1", PW).await;
+    assert_eq!(status, 200, "{body}");
+    let b = body["token"].as_str().unwrap().to_string();
+
+    let (status, _) = change_password(&app, &a, PW, "brand-new-password").await;
+    assert_eq!(status, 204);
+
+    assert_eq!(app.get_authed("/api/me", &a).await.status(), 200);
+    assert_eq!(app.get_authed("/api/me", &b).await.status(), 401);
+    assert_eq!(app.login("admin1", "brand-new-password").await.0, 200);
+    assert_eq!(app.login("admin1", PW).await.0, 401);
+}
+
+#[tokio::test]
+async fn change_password_wrong_current_is_401() {
+    let app = TestApp::spawn().await;
+    let (a, _) = register_admin(&app).await;
+    let (status, body) = change_password(&app, &a, "not-the-password", "brand-new-password").await;
+    assert_eq!(status, 401);
+    assert_eq!(body, json!({ "code": "invalid_credentials" }));
+    assert_eq!(app.login("admin1", PW).await.0, 200);
+}
+
+#[tokio::test]
+async fn change_password_short_new_is_400() {
+    let app = TestApp::spawn().await;
+    let (a, _) = register_admin(&app).await;
+    let (status, body) = change_password(&app, &a, PW, "short").await;
+    assert_eq!(status, 400);
+    assert_eq!(body, json!({ "code": "invalid_password" }));
+    assert_eq!(app.login("admin1", PW).await.0, 200);
+}

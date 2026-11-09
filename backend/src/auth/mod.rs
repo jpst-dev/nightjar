@@ -7,7 +7,10 @@ use axum::extract::{ConnectInfo, FromRequest, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use std::net::SocketAddr;
 
-use crate::api::{AuthResponse, LoginRequest, RegisterRequest, ServerMessage, SetupStatus, User};
+use crate::api::{
+    AuthResponse, ChangePasswordRequest, LoginRequest, RegisterRequest, ServerMessage, SetupStatus,
+    User,
+};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::state::AppState;
@@ -216,6 +219,61 @@ pub async fn logout(
     if let Some(token) = session::bearer_token(&headers) {
         session::delete(&state.pool, token).await?;
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn change_password(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ApiJson(req): ApiJson<ChangePasswordRequest>,
+) -> Result<StatusCode, ApiError> {
+    let ip = request_ip(&state, &headers, peer);
+    // Before any hashing, so a locked-out client costs us nothing.
+    state
+        .limiter
+        .check(ip, Some(&user.username))
+        .map_err(ApiError::rate_limited)?;
+    validate_password(&req.new_password)?;
+    let current: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(ApiError::internal)?;
+    if !password::verify(req.current_password, current).await? {
+        state.limiter.record_failure(ip, Some(&user.username));
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+        ));
+    }
+    state.limiter.record_success(&user.username);
+    // Hash before taking the write lock so other writers don't queue behind Argon2.
+    let new_hash = password::hash(req.new_password).await?;
+    // AuthUser already proved the header holds a valid token.
+    let token_hash = session::bearer_token(&headers)
+        .map(session::hash_token)
+        .ok_or_else(ApiError::unauthorized)?;
+
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&new_hash)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
+        .bind(user.id)
+        .bind(token_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    tx.commit().await.map_err(ApiError::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

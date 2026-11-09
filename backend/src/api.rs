@@ -61,6 +61,21 @@ impl std::fmt::Debug for LoginRequest {
     }
 }
 
+#[derive(Serialize, Deserialize, TS, Clone)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+impl std::fmt::Debug for ChangePasswordRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChangePasswordRequest")
+            .field("current_password", &"<redacted>")
+            .field("new_password", &"<redacted>")
+            .finish()
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct SetupStatus {
     pub needs_first_user: bool,
@@ -238,6 +253,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     AuthResponse::export_all(&cfg).map_err(to_io)?;
     RegisterRequest::export_all(&cfg).map_err(to_io)?;
     LoginRequest::export_all(&cfg).map_err(to_io)?;
+    ChangePasswordRequest::export_all(&cfg).map_err(to_io)?;
     SetupStatus::export_all(&cfg).map_err(to_io)?;
     Invite::export_all(&cfg).map_err(to_io)?;
     CreateInviteRequest::export_all(&cfg).map_err(to_io)?;
@@ -294,5 +310,13 @@ mod tests {
         assert!(out.contains("<redacted>"), "{out}");
         assert!(!out.contains("s3cret-pw-value"), "{out}");
         assert!(out.contains("ana"), "{out}");
+
+        let change = ChangePasswordRequest {
+            current_password: "old-secret-value".into(),
+            new_password: "new-secret-value".into(),
+        };
+        let out = format!("{change:?}");
+        assert!(!out.contains("old-secret-value"), "{out}");
+        assert!(!out.contains("new-secret-value"), "{out}");
     }
 }

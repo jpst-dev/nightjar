@@ -12,7 +12,7 @@ use crate::error::ApiError;
 use crate::now;
 use crate::state::AppState;
 
-fn hash_token(raw: &str) -> Vec<u8> {
+pub fn hash_token(raw: &str) -> Vec<u8> {
     Sha256::digest(raw.as_bytes()).to_vec()
 }
 
