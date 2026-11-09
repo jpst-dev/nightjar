@@ -55,18 +55,21 @@ function usePip(onDetach: (id: number | null) => void) {
   const report = useRef(onDetach);
   report.current = onDetach;
 
-  const close = useCallback(() => {
+  // `reset`: also clear the detached id, so it never stays stale (not on unmount, nor when a new
+  // window replaces this one: `open` sets the new id itself).
+  const close = useCallback((reset = true) => {
     const w = cur.current;
     cur.current = null;
     setWin(null);
     if (w && !w.closed) w.close();
+    if (reset && w) report.current(null);
   }, []);
 
   const open = useCallback(
     (id: number) => {
       const api = window.documentPictureInPicture;
       if (!api) return;
-      close();
+      close(false);
       api
         .requestWindow(PIP_SIZE)
         .then((w) => {
@@ -83,12 +86,15 @@ function usePip(onDetach: (id: number | null) => void) {
           setWin(w);
           report.current(id);
         })
-        .catch(() => {});
+        .catch((e: unknown) => {
+          console.warn("Document PiP failed", e);
+          report.current(null);
+        });
     },
     [close],
   );
 
-  useEffect(() => close, [close]);
+  useEffect(() => () => close(false), [close]);
   return { win, open, close };
 }
 

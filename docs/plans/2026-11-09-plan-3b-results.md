@@ -246,7 +246,8 @@ t=21.0 media-source frames=102 fps=1 size=3840x2160 | outbound-rtp framesEncoded
   with `InvalidStateError: Internal error: no window` (same in Edge: works). Cause: Tauri/wry only forwards WebView2's
   new-window request to the app when the window has an `on_new_window` handler (the popout spike had one; the product did
   not). Fix: the main window is now built in `app/src-tauri/src/lib.rs` (`create: false` in `tauri.conf.json`,
-  `WebviewWindowBuilder::from_config` + `on_new_window(... Allow)`). Side effect: any `window.open` is also allowed.
+  `WebviewWindowBuilder::from_config` + `on_new_window(... Allow)`). The handler allows only `about:blank` (the PiP popup) and denies everything else; future external links must use an external-open path.
+- `copyStyles` copies rules as text: checked `src/**/*.css` and there is no `url()` in any stylesheet, so no relative asset breaks in the PiP document.
 - Replace behavior (tested on the test stack, A = Tauri viewer, B and C sharing): detaching a second share closes the
   current PiP window first (our code, `pagehide` of the old one is ignored), then requests a new one. Result: one PiP
   target only, the first share returns to the grid, the second shows "Destacado" in the grid.
