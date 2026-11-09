@@ -255,6 +255,7 @@ t=21.0 media-source frames=102 fps=1 size=3840x2160 | outbound-rtp framesEncoded
   (301 -> 363 in 2 s); main minimized: PiP frames keep advancing; `window.close()` in the PiP returns the share to the
   grid; "Trazer de volta" closes it; the sharer stopping closes the PiP and the grid shows "parou de compartilhar".
 - "On top of a game" remains for the user (M1).
+- M1 user check (from Task 11, check 12): fullscreen of a watched share in the release app, with a real click.
 
 ## Task 11 — End-to-end
 
@@ -269,7 +270,7 @@ two-share checks), capture target `share-target.html?tone=440`. A and C reach th
 
 Samples app + `msedgewebview2.exe` descendants every 2 s with `Win32_PerfFormattedData_PerfProc_Process` (`PercentProcessorTime` summed and
 divided by the logical core count, `WorkingSetPrivate`), prints min / median / max. Validated: a `node` busy loop (one core of 16) reads
-`cpu min=5.8 median=6.2 max=6.6`; the idle release app reads `cpu 0.0 %`, `ram 109.2 MB` (7 processes, logged in as e2e-member, harness profile).
+`cpu min=5.8 median=6.2 max=6.6`; the idle release app reads `cpu 0.0 %`, `ram 109.2 MB` (7 processes, logged in as e2e-member, harness profile). The busy loop validates the CPU math only; WebView2 child-process discovery under load is first exercised in M2.
 
 ### Step 2 — release build
 
@@ -295,7 +296,7 @@ divided by the logical core count, `WorkingSetPrivate`), prints min / median / m
 | 9 | Switch channel with the dialog open: nothing published | ✅ | A, dialog open, join "E2E voice 2" (created via API in the test DB): `.share-dialog` gone, publications `["microphone"]` in `voice-3`, no `share request` line. The click was programmatic (the scrim blocks a real click). |
 | 10 | Watch / unwatch | ✅ | B "Parar de assistir": 0 `<video>`, `screen_share.isSubscribed=false`; "Assistir": `1482x890 t=3.0`, `isSubscribed=true`. |
 | 11 | Focus | ✅ | B watching A and C: `["player | e2e-third","player compact | e2e-member"]`; click "Ver a tela de e2e-member em destaque": `["player | e2e-member","player compact | e2e-third"]`; the sound slider appears on the focused one. |
-| 12 | Fullscreen | ✅ | B (Edge), CDP click "Tela cheia": `document.fullscreenElement.className = "player full"`, controls kept (`Destacar, Estatísticas, Sair da tela cheia, Parar de assistir`); `exitFullscreen()` gives null. Not re-tried in the release exe (earlier finding: needs a real OS click there). |
+| 12 | Fullscreen | ⚠️ Edge only; release exe not verified | B (Edge), CDP click "Tela cheia": `document.fullscreenElement.className = "player full"`, controls kept (`Destacar, Estatísticas, Sair da tela cheia, Parar de assistir`); `exitFullscreen()` gives null. Not re-tried in the release exe (earlier finding: needs a real OS click there). |
 | 13 | Destacar (PiP) | ✅ | B: CDP click, target `about:blank` appears, grid shows "Trazer de volta"; PiP `totalVideoFrames` 134 to 255 in 2 s. Same on A (release): PiP target appears, "Trazer de volta" returns it. |
 | 14 | Minimize rule | ✅ | A (release) minimized through UIA `WindowPattern` (Win32 `ShowWindow` did not restore the Tauri window): `isDesired=false, isSubscribed=false, hidden=true, visibilityState="visible"`, videos `0 t=0`; restored: `isDesired=true, isSubscribed=true, hidden=false`, `1482 t=4.1`. |
 | 15 | Detached share stays subscribed while minimized | ✅ | A with the share in PiP, main window minimized: `desired=true, sub=true, hidden=true`; PiP `totalVideoFrames` 168 to 229 in 2 s; restored + "Trazer de volta": `sub=true, hidden=false`. |
@@ -306,7 +307,7 @@ divided by the logical core count, `WorkingSetPrivate`), prints min / median / m
 | 20 | Diagnostics copied from both sides | ✅ | "copiar estatísticas" shows `Copiado` on A (`role=sharer`) and B (`role=viewer`); the text block was read (below). |
 | 21 | Release idle RAM < 150 MB | ✅ | `measure-idle-ram.ps1`, release exe, 60 s warmup, harness profile (e2e-member, restored session, not in a call), 7 processes, 23 samples: **min 104.1 / median 104.2 / max 105.1 MB**, PASS (3a: median 98.2 MB). |
 
-Tally: 21 ✅, 0 ⚠️, 0 ❌. (Times above are the machine's local time as in the share logs, UTC-3 relative to the diagnostics header.)
+Tally: 20 ✅, 1 ⚠️ (check 12), 0 ❌. (Times above are the machine's local time as in the share logs, UTC-3 relative to the diagnostics header.)
 
 Notes from the run (harness, not product issues):
 - Share audio is silent when the target page's `AudioContext` is still suspended at capture time (first run: local track `max=0`,

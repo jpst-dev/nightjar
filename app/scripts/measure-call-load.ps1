@@ -66,6 +66,9 @@ if ($AttachPid -gt 0) {
   $rootId = $running[0].Id
 }
 
+# Throwaway read: the first PercentProcessorTime sample after a cold start can be 0/stale.
+$null = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process
+Start-Sleep -Seconds 1
 $cpuSamples = [System.Collections.Generic.List[double]]::new()
 $memSamples = [System.Collections.Generic.List[double]]::new()
 $exited = $false
@@ -76,6 +79,7 @@ do {
   $r = Get-TreeLoad $rootId
   # The root may have exited while we were sampling: discard that sample.
   if (-not (Get-Process -Id $rootId -ErrorAction SilentlyContinue)) { $exited = $true; break }
+  if ($r.Count -eq 0) { Write-Warning "sample matched 0 processes for pid $rootId; ignoring it"; continue }
   $cpuSamples.Add($r.Cpu)
   $memSamples.Add($r.Mb)
   Write-Host ("{0}  cpu {1} %  ram {2} MB  ({3} processes)" -f (Get-Date).ToString('HH:mm:ss'), (Format-Num $r.Cpu), (Format-Num $r.Mb), $r.Count)
