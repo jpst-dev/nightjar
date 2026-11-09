@@ -71,11 +71,15 @@ describe("GateWindow", () => {
     const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
     const start = 4800 + 200;
     const out = run(w, (i) => (i < start ? 0 : 0.5), start + 480 * 10);
+    // The burst touches windows 10, 11 and 12 (the first only partly), so the gate opens at the
+    // end of window 12 (sample 6240) and the gain is 1 from 6240 + 48. The output is delayed by
+    // 1440, so the gain is already 1 when the onset (input 5000) comes out at 6440: nothing is cut.
+    expect(out[start + 1440 - 1]).toBe(0);
+    for (let i = start + 1440; i < out.length; i++) expect(out[i]).toBeCloseTo(0.5, 5);
+    // After the onset itself (a step in the signal, not in the gain) nothing jumps.
     for (let i = start + 1440 + 1; i < out.length; i++) {
       expect(Math.abs(out[i] - out[i - 1])).toBeLessThanOrEqual(0.5 / 48 + 1e-6);
     }
-    // 3rd full window after the start ends at 4800 + 480 * 4; its decision is applied from there
-    for (let i = 4800 + 480 * 4 + 48; i < out.length; i++) expect(out[i]).toBeCloseTo(0.5, 5);
   });
 
   it("passes loud input at unity gain after open", () => {

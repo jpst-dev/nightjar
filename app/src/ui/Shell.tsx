@@ -6,7 +6,7 @@ import { createSettingsStore, type Session } from "../settings/settings";
 import { getVolume } from "../settings/volumes";
 import { voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
-import { toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
+import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { Call } from "../voice/room";
@@ -65,11 +65,17 @@ export function Shell(props: ShellProps) {
   useEffect(() => () => void call.leave(), [call]);
 
   const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
+  const audioRef = useRef(audio);
+  audioRef.current = audio;
   const [error, setError] = useState<string | null>(null);
   useEffect(
     () =>
       call.onMicMuteFailed((muted) => {
-        setAudio((a) => ({ ...a, micMuted: muted }));
+        const next = applyMuteFailure(audioRef.current, muted);
+        audioRef.current = next;
+        setAudio(next);
+        // A deafen whose mute failed is undone as well (see applyMuteFailure).
+        call.setDeafened(next.deafened);
         setError(copy.stage.muteFailed);
       }),
     [call],

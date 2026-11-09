@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
+import { applyMuteFailure, effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 const base: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
 
@@ -17,6 +17,33 @@ describe("call-state", () => {
   it("unmute_while_deafened_undeafens", () => {
     const deafened = toggleDeafen(base);
     expect(toggleMute(deafened)).toMatchObject({ micMuted: false, deafened: false });
+  });
+
+  it("failed_mute_while_deafening_goes_back_to_before_deafen", () => {
+    const deafening = toggleDeafen(base); // mic was open; the mute request then failed (actual: open)
+    expect(applyMuteFailure(deafening, false)).toEqual(base);
+    // Never {deafened: true, micMuted: false}, and the mute button must not undeafen.
+    expect(toggleMute(applyMuteFailure(deafening, false))).toMatchObject({ micMuted: true, deafened: false });
+  });
+
+  it("failed_mute_without_deafen_just_syncs_the_mic", () => {
+    expect(applyMuteFailure({ ...base, micMuted: true }, false)).toEqual(base);
+  });
+
+  it("failed_unmute_keeps_the_mic_muted_and_not_deafened", () => {
+    // Unmute button while deafened: undeafen applied, unmute failed (actual: muted).
+    expect(applyMuteFailure(toggleMute(toggleDeafen(base)), true)).toEqual({
+      micMuted: true,
+      deafened: false,
+      mutedBeforeDeafen: false,
+    });
+    // Undeafen that restores an open mic: the unmute failed.
+    expect(applyMuteFailure(toggleDeafen(toggleDeafen(base)), true)).toMatchObject({ micMuted: true, deafened: false });
+  });
+
+  it("a_failure_that_changes_nothing_keeps_a_valid_deafened_state", () => {
+    const deafened = toggleDeafen({ ...base, micMuted: true });
+    expect(applyMuteFailure(deafened, true)).toEqual(deafened);
   });
 
   it("join_latest_request_wins", () => {

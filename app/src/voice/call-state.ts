@@ -13,6 +13,17 @@ export function toggleDeafen(a: Audio): Audio {
 }
 
 /**
+ * The mic mute/unmute request failed and the published track is really `actualMuted`.
+ * A failed mute while deafening cannot leave "deafened with an open mic" (the mute button
+ * would then undeafen): the deafen goes back too, to the state before. Any other failure
+ * just takes the real mic state.
+ */
+export function applyMuteFailure(a: Audio, actualMuted: boolean): Audio {
+  if (a.deafened && !actualMuted) return { micMuted: false, deafened: false, mutedBeforeDeafen: false };
+  return { ...a, micMuted: actualMuted };
+}
+
+/**
  * LiveKit volume for a remote mic (pct 0-200). Without webAudioMix LiveKit sets
  * HTMLMediaElement.volume, which throws above 1, so it is capped at 100 %.
  */

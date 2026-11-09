@@ -21,10 +21,12 @@ describe("NoiseGate", () => {
     const gains = run(gate, -70, 600);
     // 250 ms of hold: 25 windows at gain 1.
     for (let i = 0; i < 25; i++) expect(gains[i]).toBe(1);
-    // Reaches 0 within the next 80 ms (+1 window).
+    // Release takes 80 ms: window 26 starts it, the gain is still above 0 at gains[31]
+    // (70 ms in) and reaches 0 at gains[32] (80 ms in).
     expect(gains[25]).toBeLessThan(1);
-    expect(gains[25 + 8]).toBe(0);
-    expect(gains[25 + 9]).toBe(0);
+    expect(gains[31]).toBeGreaterThan(0);
+    expect(gains[32]).toBe(0);
+    expect(gains[33]).toBe(0);
     expect(gate.isOpen).toBe(false);
   });
 
@@ -38,6 +40,7 @@ describe("NoiseGate", () => {
     // Below the close threshold: closes after hold + release.
     const gains = run(gate, -46, 600);
     expect(gains[gains.length - 1]).toBe(0);
+    expect(gate.isOpen).toBe(false);
   });
 
   it("auto_floor_adapts_to_steady_noise", () => {
@@ -76,7 +79,6 @@ describe("NoiseGate", () => {
     const firstZero = gains.findIndex((g, i) => i > 2 && g === 0);
     expect(firstZero).toBeGreaterThan(0);
     expect(noiseMs(firstZero)).toBeLessThanOrEqual(9000);
-    console.log(`loud_steady_noise: closed at ${noiseMs(firstZero) / 1000} s after noise start`);
     for (let i = firstZero; i < gains.length; i++) expect(gains[i]).toBe(0);
     expect(run(gate, -15, 30)).toEqual([0, 0, 1]);
   });
@@ -141,6 +143,18 @@ describe("NoiseGate", () => {
     expect(run(gate, -39, 20)).toEqual([0, 0]);
     gate.setMode({ kind: "manual", thresholdDb: -40 });
     expect(gate.step(-39, WINDOW_MS)).toBe(0);
+  });
+
+  it("set_mode_keeps_floor_history", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    run(gate, -45, 5000);
+    expect(gate.floorDb).toBeCloseTo(-45, 5);
+    gate.setMode({ kind: "manual", thresholdDb: -40 });
+    expect(gate.floorDb).toBeCloseTo(-45, 5);
+    // Back to auto: the threshold comes from the history that was kept (-45 + 12), not the initial floor.
+    gate.setMode({ kind: "auto" });
+    expect(gate.floorDb).toBeCloseTo(-45, 5);
+    expect(gate.thresholdDb).toBeCloseTo(-33, 5);
   });
 
   it("rms_db_values", () => {
