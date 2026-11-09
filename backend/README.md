@@ -123,6 +123,8 @@ Start both from the repo root, LiveKit first, each in its own terminal:
 cargo run --manifest-path backend/Cargo.toml -- --config backend/config.e2e.local.toml
 ```
 
+- Or start both with `powershell -ExecutionPolicy Bypass -File deploy\start-local.ps1`
+  (LiveKit in its own window, backend in the current one). **Not tested yet.**
 - Use the LiveKit binary that the firewall rules allow. Today that is the spike's
   `spikes\media-path\livekit\bin\livekit-server.exe` in the main checkout. Plan 5 moves
   it out of the repo.
