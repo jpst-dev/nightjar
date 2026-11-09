@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { copy } from "../copy";
-import { loadSettings, saveSettings, setMicGain, type Settings, type StorageLike } from "../settings/settings";
-import { applyToMic, withInputFallback } from "../voice/apply-settings";
+import { setMicGain, type Settings, type SettingsStore } from "../settings/settings";
+import { applyAllToMic, applyToMic, createMicTarget, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
@@ -17,13 +17,14 @@ import {
 type Preview = { state: "starting" } | { state: "on"; mic: Mic } | { state: "failed" };
 
 /**
- * "Voz e áudio". Every change is saved (settings.v1) and applied live: to the call's Mic
+ * "Voz e áudio". Every change is saved (settings store) and applied live: to the call's Mic
  * when in a call, otherwise to a preview Mic that only feeds the meter (never published;
- * stopped when this unmounts).
+ * stopped when this unmounts). A Mic that becomes the target gets the full settings once
+ * (it may have started from older ones), then only what changes.
  */
-export function VoiceSettings({ call, storage }: { call: Call; storage: StorageLike }) {
-  const [s, setS] = useState<Settings>(() => loadSettings(storage));
-  const sRef = useRef(s);
+export function VoiceSettings({ call, settings }: { call: Call; settings: SettingsStore }) {
+  // Saves from elsewhere (the join fallback in Shell) show up here too.
+  const s = useSyncExternalStore(settings.subscribe, settings.get);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [agcReason, setAgcReason] = useState(false);
@@ -37,24 +38,46 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
   );
   const idle = view.status === "idle";
   const mic = idle ? (preview?.state === "on" ? preview.mic : null) : call.mic;
-  const micRef = useRef(mic);
-  micRef.current = mic;
+  const target = useRef(createMicTarget<Mic>()).current;
 
-  const store = useCallback(
-    (next: Settings) => {
-      sRef.current = next;
-      setS(next);
-      saveSettings(storage, next);
-    },
-    [storage],
-  );
   const onFallback = useCallback(
     (fb: Settings) => {
-      store(fb);
+      settings.save(fb);
       setNotice(copy.voiceSettings.deviceGone);
     },
-    [store],
+    [settings],
   );
+
+  /**
+   * Applies `next` to `m`: only the diff from `prev`, or everything when `prev` is null.
+   * A newer save replaces this one, and then the fallback retry and the error are its own.
+   */
+  const push = useCallback(
+    (m: Mic, prev: Settings | null, next: Settings) => {
+      let latest = next;
+      let first = true;
+      withInputFallback(
+        next,
+        (cur) => {
+          if (!first && settings.get() !== cur) return Promise.resolve();
+          first = false;
+          return prev ? applyToMic(m, prev, cur) : applyAllToMic(m, cur);
+        },
+        (fb) => {
+          if (settings.get() !== next) return;
+          latest = fb;
+          onFallback(fb);
+        },
+      ).catch(() => {
+        if (settings.get() === latest) setError(copy.voiceSettings.inputFailed);
+      });
+    },
+    [settings, onFallback],
+  );
+
+  useEffect(() => {
+    if (target.set(mic) && mic) push(mic, null, settings.get());
+  }, [mic, target, push, settings]);
 
   const refreshDevices = useCallback(() => {
     navigator.mediaDevices
@@ -73,19 +96,16 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
     if (!idle) return;
     let alive = true;
     let running: Mic | null = null;
-    let startedWith = sRef.current;
     setPreview({ state: "starting" });
-    withInputFallback(startedWith, startMic, (fb) => {
-      startedWith = fb;
+    withInputFallback(settings.get(), startMic, (fb) => {
       if (alive) onFallback(fb);
     })
-      .then(async (m) => {
+      .then((m) => {
         if (!alive) return m.stop();
         running = m;
+        // Becoming the target applies what changed while it was starting.
         setPreview({ state: "on", mic: m });
         refreshDevices(); // labels appear once capture is allowed
-        // Changes made while it was starting.
-        await applyToMic(m, startedWith, sRef.current).catch(() => {});
       })
       .catch(() => {
         if (alive) setPreview({ state: "failed" });
@@ -95,38 +115,20 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
       running?.stop();
       setPreview(null);
     };
-  }, [idle, onFallback, refreshDevices]);
+  }, [idle, onFallback, refreshDevices, settings]);
 
   const commit = (next: Settings) => {
-    const prev = sRef.current;
-    store(next);
+    const prev = settings.get();
+    settings.save(next);
     setError(null);
-    const m = micRef.current;
-    if (!m) return;
-    // `latest` is what this change left in storage; a newer change replaces it, and then
-    // the fallback retry and the error are that newer change's business.
-    let latest = next;
-    let first = true;
-    withInputFallback(
-      next,
-      (cur) => {
-        if (!first && sRef.current !== cur) return Promise.resolve();
-        first = false;
-        return applyToMic(m, prev, cur);
-      },
-      (fb) => {
-        if (sRef.current !== next) return;
-        latest = fb;
-        onFallback(fb);
-      },
-    ).catch(() => {
-      if (sRef.current === latest) setError(copy.voiceSettings.inputFailed);
-    });
+    // No target yet (Mic starting): saved now, applied in full when it becomes the target.
+    const m = target.current();
+    if (m) push(m, prev, next);
   };
 
   const setOutput = (value: string) => {
     const outputDeviceId = value || null;
-    store({ ...sRef.current, outputDeviceId });
+    settings.save({ ...settings.get(), outputDeviceId });
     call.setOutputDevice(outputDeviceId).catch(() => setError(copy.voiceSettings.outputFailed));
   };
 
@@ -153,7 +155,7 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
               value={s.inputDeviceId ?? ""}
               onChange={(e) => {
                 setNotice(null);
-                commit({ ...sRef.current, inputDeviceId: e.target.value || null });
+                commit({ ...settings.get(), inputDeviceId: e.target.value || null });
               }}
             >
               {deviceOptions(devices, "audioinput", s.inputDeviceId).map((o) => (
@@ -192,7 +194,7 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
                 role="radio"
                 aria-checked={s.gateMode === m}
                 onClick={() => {
-                  if (sRef.current.gateMode !== m) commit({ ...sRef.current, gateMode: m });
+                  if (settings.get().gateMode !== m) commit({ ...settings.get(), gateMode: m });
                 }}
               >
                 {m === "auto" ? copy.voiceSettings.auto : copy.voiceSettings.manual}
@@ -221,7 +223,7 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
             value={s.manualThresholdDb}
             disabled={!manual}
             aria-valuetext={formatDb(s.manualThresholdDb)}
-            onChange={(e) => commit({ ...sRef.current, manualThresholdDb: Number(e.target.value) })}
+            onChange={(e) => commit({ ...settings.get(), manualThresholdDb: Number(e.target.value) })}
           />
         </div>
       </section>
@@ -241,7 +243,7 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
             value={s.micGainPct}
             aria-valuetext={copy.volume.pct(s.micGainPct)}
             onChange={(e) => {
-              const r = setMicGain(sRef.current, Number(e.target.value));
+              const r = setMicGain(settings.get(), Number(e.target.value));
               if (r.agcTurnedOff) setAgcReason(true);
               commit(r.settings);
             }}
@@ -258,20 +260,20 @@ export function VoiceSettings({ call, storage }: { call: Call; storage: StorageL
           on={s.autoGainControl}
           onChange={(on) => {
             if (on) setAgcReason(false);
-            commit({ ...sRef.current, autoGainControl: on });
+            commit({ ...settings.get(), autoGainControl: on });
           }}
         />
         <Toggle
           label={copy.voiceSettings.echo}
           hint={copy.voiceSettings.echoHint}
           on={s.echoCancellation}
-          onChange={(on) => commit({ ...sRef.current, echoCancellation: on })}
+          onChange={(on) => commit({ ...settings.get(), echoCancellation: on })}
         />
         <Toggle
           label={copy.voiceSettings.noise}
           hint={copy.voiceSettings.noiseHint}
           on={s.noiseSuppression}
-          onChange={(on) => commit({ ...sRef.current, noiseSuppression: on })}
+          onChange={(on) => commit({ ...settings.get(), noiseSuppression: on })}
         />
       </section>
     </>

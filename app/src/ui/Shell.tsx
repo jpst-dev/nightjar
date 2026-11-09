@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { Api } from "../lib/api";
 import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
-import { loadSettings, saveSettings, type Session } from "../settings/settings";
+import { createSettingsStore, type Session } from "../settings/settings";
 import { getVolume } from "../settings/volumes";
 import type { ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
@@ -34,18 +34,20 @@ export function Shell(props: ShellProps) {
   const { session, onUnauthorized } = props;
   const state = useStore(props.serverStore);
   const [notice, setNotice] = useState<string | null>(null);
-  const { api, call } = useMemo(() => {
+  const { api, call, settings } = useMemo(() => {
     const api = new Api(session.serverUrl, session.token, onUnauthorized);
+    const settings = createSettingsStore(storage);
     // Settings are read at join time, so a change before the next join applies. A saved
-    // mic that is gone falls back to the system default (saved) with a notice.
+    // mic that is gone falls back to the system default (saved, so an open settings dialog
+    // sees it too) with a notice.
     const start = () =>
-      withInputFallback(loadSettings(storage), startMic, (fb) => {
-        saveSettings(storage, fb);
+      withInputFallback(settings.get(), startMic, (fb) => {
+        settings.save(fb);
         setNotice(copy.voiceSettings.deviceGone);
       });
     const c = new Call({ api, startMic: start, storage });
-    void c.setOutputDevice(loadSettings(storage).outputDeviceId);
-    return { api, call: c };
+    void c.setOutputDevice(settings.get().outputDeviceId);
+    return { api, call: c, settings };
   }, [session, onUnauthorized]);
   const view = useSyncExternalStore(
     useCallback((fn: () => void) => call.onChange(fn), [call]),
@@ -123,7 +125,7 @@ export function Shell(props: ShellProps) {
         <SettingsDialog
           call={call}
           api={api}
-          storage={storage}
+          settings={settings}
           onClose={closeSettings}
           onLogout={() => {
             setSettingsOpen(false);

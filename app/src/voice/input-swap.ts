@@ -60,6 +60,15 @@ export async function swapInput<C>(deps: SwapDeps<C>, prev: CaptureSettings, nex
   deps.attach(fresh, next);
 }
 
+function sameCapture(a: CaptureSettings, b: CaptureSettings): boolean {
+  return (
+    a.inputDeviceId === b.inputDeviceId &&
+    a.echoCancellation === b.echoCancellation &&
+    a.noiseSuppression === b.noiseSuppression &&
+    a.autoGainControl === b.autoGainControl
+  );
+}
+
 export type SwapperDeps<C> = Omit<SwapDeps<C>, "superseded"> & {
   /** Capture settings of the attached capture. */
   settings(): CaptureSettings;
@@ -70,7 +79,8 @@ export type SwapperDeps<C> = Omit<SwapDeps<C>, "superseded"> & {
 /**
  * Serializes swaps: a call waits for the previous one to settle (success or failure)
  * before touching captures, so two captures of one device are never open during a
- * getUserMedia. A queued call that is no longer the latest (or after stop) does nothing.
+ * getUserMedia. A queued call that is no longer the latest (or after stop) does nothing,
+ * and so does one whose settings equal the attached capture's.
  */
 export function createInputSwapper<C>(deps: SwapperDeps<C>): (next: CaptureSettings) => Promise<void> {
   let seq = 0;
@@ -80,6 +90,8 @@ export function createInputSwapper<C>(deps: SwapperDeps<C>): (next: CaptureSetti
     const superseded = () => deps.stopped() || mine !== seq;
     const run = tail.then(async () => {
       if (superseded()) return;
+      // Nothing to change: keep the running capture (no reopen, no gap in the audio).
+      if (deps.current() !== null && sameCapture(deps.settings(), next)) return;
       await swapInput({ ...deps, superseded }, deps.settings(), next);
     });
     tail = run.catch(() => undefined);

@@ -76,6 +76,29 @@ export function saveSettings(storage: StorageLike, s: Settings): void {
   storage.setItem(SETTINGS_KEY, JSON.stringify(s));
 }
 
+/** Settings shared by the shell and the settings dialog: one writer path, change notices. */
+export type SettingsStore = { get(): Settings; save(s: Settings): void; subscribe(fn: () => void): () => void };
+
+/** Loads once; `save` persists and notifies. Nothing else may write settings.v1 while it lives. */
+export function createSettingsStore(storage: StorageLike): SettingsStore {
+  let value = loadSettings(storage);
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    save(s) {
+      value = s;
+      saveSettings(storage, s);
+      for (const fn of [...listeners]) fn();
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+  };
+}
+
 /** Clamps to 0-200 (integer). Turns AGC off when the gain leaves 100 and AGC was on. */
 export function setMicGain(
   s: Settings,

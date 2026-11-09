@@ -213,4 +213,39 @@ describe("createInputSwapper", () => {
     expect(t.log).toEqual(["close:old", "open#1", "open#2", "close:fresh#2"]);
     expect(t.attached()).toBeNull();
   });
+
+  it("identical_settings_with_a_capture_attached_are_a_no_op", async () => {
+    const t = gated();
+    const swap = createInputSwapper(t.deps);
+    await swap({ ...base });
+    expect(t.log).toEqual([]);
+    expect(t.attached()).toEqual({ name: "old" });
+  });
+
+  it("identical_is_judged_against_the_settings_attached_when_it_runs", async () => {
+    const t = gated();
+    const swap = createInputSwapper(t.deps);
+    const p1 = swap({ ...base, noiseSuppression: false });
+    await tick();
+    await t.release(0);
+    await p1;
+    await swap({ ...base, noiseSuppression: false }); // same as what p1 attached
+    expect(t.log.filter((l) => l.startsWith("open"))).toEqual(["open#1"]);
+    const p3 = swap({ ...base }); // differs from the attached settings now
+    await tick();
+    await t.release(1);
+    await p3;
+    expect(t.log.filter((l) => l.startsWith("open"))).toEqual(["open#1", "open#2"]);
+  });
+
+  it("identical_settings_without_a_capture_still_reopen", async () => {
+    const t = gated();
+    t.deps.close(t.attached()!);
+    const swap = createInputSwapper(t.deps);
+    const p = swap({ ...base });
+    await tick();
+    await t.release(0);
+    await p;
+    expect(t.log).toEqual(["close:old", "open#1", "attach:fresh#1"]);
+  });
 });

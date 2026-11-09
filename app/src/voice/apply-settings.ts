@@ -60,3 +60,27 @@ export async function withInputFallback<T>(
     return run(next);
   }
 }
+
+/**
+ * Everything at once, for a Mic the settings were not applied to yet (e.g. the call's Mic
+ * started from older settings while the dialog was open). `setInput` with the capture
+ * settings the Mic already has is a no-op (see createInputSwapper).
+ */
+export async function applyAllToMic(mic: MicControls, s: Settings): Promise<void> {
+  mic.setGain(s.micGainPct);
+  mic.setGateMode(gateModeOf(s));
+  await mic.setInput(s);
+}
+
+/** Tracks the Mic settings are applied to. `set` is true when it changed to a new Mic. */
+export function createMicTarget<M>(): { set(mic: M | null): boolean; current(): M | null } {
+  let current: M | null = null;
+  return {
+    set(mic) {
+      if (mic === current) return false;
+      current = mic;
+      return mic !== null;
+    },
+    current: () => current,
+  };
+}

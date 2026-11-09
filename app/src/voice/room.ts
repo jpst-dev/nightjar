@@ -221,7 +221,9 @@ export class Call {
       this.micPromise = p;
       p.then(
         (m) => {
-          if (this.micPromise === p) this.micValue = m;
+          if (this.micPromise !== p) return;
+          this.micValue = m;
+          this.emit(); // `mic` changed: the settings dialog applies its settings to it
         },
         () => {
           if (this.micPromise === p) this.micPromise = null;

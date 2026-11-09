@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clearSession,
+  createSettingsStore,
   defaultSettings,
   loadSession,
   loadSettings,
@@ -113,5 +114,36 @@ describe("session", () => {
     expect(loadSession(s)).toBeNull();
     s.setItem("session.v1", "null");
     expect(loadSession(s)).toBeNull();
+  });
+});
+
+describe("settings store", () => {
+  it("loads once, saves to storage and notifies subscribers with the saved object", () => {
+    const st = fakeStorage();
+    saveSettings(st, { ...defaultSettings, inputDeviceId: "gone" });
+    const store = createSettingsStore(st);
+    expect(store.get().inputDeviceId).toBe("gone");
+    const seen: (string | null)[] = [];
+    const off = store.subscribe(() => seen.push(store.get().inputDeviceId));
+    const fb = { ...store.get(), inputDeviceId: null };
+    store.save(fb);
+    expect(store.get()).toBe(fb);
+    expect(loadSettings(st).inputDeviceId).toBeNull();
+    expect(seen).toEqual([null]);
+    off();
+    store.save({ ...fb, micGainPct: 120 });
+    expect(seen).toEqual([null]);
+  });
+
+  it("a stale holder that re-reads after the notice does not resave the old device", () => {
+    // The dialog re-reads on notify; its next edit starts from the fallback settings.
+    const st = fakeStorage();
+    saveSettings(st, { ...defaultSettings, inputDeviceId: "gone" });
+    const store = createSettingsStore(st);
+    let dialog = store.get();
+    store.subscribe(() => (dialog = store.get()));
+    store.save({ ...store.get(), inputDeviceId: null }); // join fallback (Shell)
+    store.save({ ...dialog, micGainPct: 130 }); // next edit in the dialog
+    expect(loadSettings(st)).toMatchObject({ inputDeviceId: null, micGainPct: 130 });
   });
 });

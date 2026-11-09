@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { defaultSettings, type Settings } from "../settings/settings";
-import { applyToMic, gateModeOf, isMissingDevice, withInputFallback, type MicControls } from "./apply-settings";
+import {
+  applyAllToMic,
+  applyToMic,
+  createMicTarget,
+  gateModeOf,
+  isMissingDevice,
+  withInputFallback,
+  type MicControls,
+} from "./apply-settings";
 
 function fakeMic(): MicControls & { calls: string[] } {
   const calls: string[] = [];
@@ -159,5 +167,37 @@ describe("withInputFallback", () => {
     await expect(withInputFallback({ ...base, inputDeviceId: null }, run, onFallback)).rejects.toBe(err);
     expect(run).toHaveBeenCalledTimes(1);
     expect(onFallback).not.toHaveBeenCalled();
+  });
+});
+
+describe("applyAllToMic", () => {
+  it("applies gain, gate and capture from the full settings", async () => {
+    const mic = fakeMic();
+    const s = { ...base, gateMode: "manual" as const, manualThresholdDb: -40, micGainPct: 130 };
+    await applyAllToMic(mic, s);
+    expect(mic.calls).toEqual(["gain:130", "gate:manual:-40", "input:a:true:true:true"]);
+    expect(mic.setInput).toHaveBeenCalledWith(s);
+  });
+});
+
+describe("createMicTarget", () => {
+  it("a mic that appears gets the full current settings once", async () => {
+    const t = createMicTarget<MicControls>();
+    const mic = fakeMic();
+    expect(t.set(null)).toBe(false);
+    expect(t.set(mic)).toBe(true); // caller applies everything
+    expect(t.set(mic)).toBe(false); // same mic: only diffs from now on
+    expect(t.current()).toBe(mic);
+  });
+
+  it("a different mic (call mic after preview, or a new call) is a new target", () => {
+    const t = createMicTarget<MicControls>();
+    const a = fakeMic();
+    const b = fakeMic();
+    t.set(a);
+    expect(t.set(b)).toBe(true);
+    expect(t.set(null)).toBe(false);
+    expect(t.current()).toBeNull();
+    expect(t.set(b)).toBe(true); // came back after going away: apply again
   });
 });
