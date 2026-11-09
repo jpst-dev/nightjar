@@ -133,7 +133,7 @@ function SelfCard({ track, hidden }: { track: MediaStreamTrack | null; hidden: b
         {copy.share.live}
       </span>
       <span className="nm">{copy.share.youSharing}</span>
-      {track && <video ref={ref} className="self-preview" autoPlay playsInline muted aria-hidden="true" />}
+      {track && <video ref={ref} className="self-preview" autoPlay playsInline muted disablePictureInPicture aria-hidden="true" />}
     </div>
   );
 }

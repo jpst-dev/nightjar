@@ -300,6 +300,13 @@ t=21.0 media-source frames=102 fps=1 size=3840x2160 | outbound-rtp framesEncoded
 - **Known limitation (not a bug):** a **minimized** shared window freezes on its last frame (Windows stops drawing it;
   share audio keeps going). A fully covered Chromium window may be throttled (seen: 1 fps). Workaround: don't minimize
   the shared window, or share the full screen. A "window minimized" notice for the sharer is a possible later feature.
+- **User decision (2026-11-09): no extra notices.** Neither a more visible full-screen-audio warning nor a
+  "window minimized" notice for the sharer: the Windows picker already asks about audio. The dialog text stays as is.
+- **Carry into 3c:** check a **2560×1080 source** in the harness — in M2 the viewer stats read 1920×1080 for cri's
+  ultrawide screen although the image looked normal (no stretching, no bars).
+- **One PiP at a time, enforced (before the merge):** every share `<video>` (grid and self-preview) has
+  `disablePictureInPicture` except while "Destacar" detaches it, so the browser's own PiP entry points cannot open a
+  second PiP or leave a stale "Destacado" card (deferred Task 12 review minor, fixed at the user's request).
 - **Minor findings (deferred):** the share log prints the stored content hint (`hint=detail`) even with AV1, where
   livekit forces motion → log the effective hint; the diagnostics panel shows `bitrateKbps=-` (single snapshot, no
   rate) → compute from two samples or drop the field.

@@ -129,14 +129,20 @@ export function SharePlayer(p: SharePlayerProps) {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void box.current?.requestFullscreen().catch(() => {});
   };
-  // Called from the click: picture-in-picture needs the user activation.
+  // Called from the click: picture-in-picture needs the user activation. The element blocks
+  // the browser's own PiP entry points (`disablePictureInPicture` while not detached, so only
+  // "Destacar" opens one); it is lifted right before the request, which it would reject otherwise.
   const detach = () => {
     const el = video.current;
     const onDetach = p.onDetach;
     if (!el || !onDetach) return;
+    el.disablePictureInPicture = false;
     el.requestPictureInPicture().then(
       () => onDetach(),
-      (e: unknown) => console.warn("picture-in-picture failed", e),
+      (e: unknown) => {
+        if (document.pictureInPictureElement !== el) el.disablePictureInPicture = true;
+        console.warn("picture-in-picture failed", e);
+      },
     );
   };
 
@@ -152,6 +158,7 @@ export function SharePlayer(p: SharePlayerProps) {
           autoPlay
           playsInline
           muted
+          disablePictureInPicture={!p.detached}
         />
         {p.detached ? (
           <div className="player-detached">
