@@ -1,0 +1,25 @@
+:root {
+  --bg: #0f0e13;
+  --panel: #16151c;
+  --raised: #1f1d27;
+  --hover: #282532;
+  --line: #312d3c;
+  --text: #ece9f3;
+  --muted: #a9a4b8;
+  --faint: #89849c;
+  --accent: #a184ff;
+  --accent-ink: #140b30;
+  --speak: #4fe08a;
+  --ok: var(--speak);
+  --live: #ff8a3d;
+  --danger: #f0495c;
+  --danger-ink: #2a050b;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}

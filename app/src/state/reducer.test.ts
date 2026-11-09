@@ -1,0 +1,231 @@
+import { describe, expect, it } from "vitest";
+import type { Channel, ServerMessage, ShareSettings, User } from "@api/index";
+import { channelOf, reduce, visibleUsers, voiceChannels, type ServerState } from "./reducer";
+
+const share: ShareSettings = {
+  codec: "av1",
+  default_fps: 30,
+  max_fps: 60,
+  max_height: 1080,
+  bitrate_kbps_30: 6000,
+  bitrate_kbps_60: 9000,
+} as ShareSettings;
+
+const user = (id: number, username: string, disabled = false): User => ({
+  id,
+  username,
+  is_admin: false,
+  disabled,
+});
+const channel = (id: number, name: string, position = id): Channel => ({
+  id,
+  kind: "voice",
+  name,
+  position,
+});
+
+type Hello = Extract<ServerMessage, { type: "hello_ok" }>;
+function hello(channels: Channel[], voice: Hello["voice"] = []): ServerMessage {
+  return {
+    type: "hello_ok",
+    api_version: 1,
+    user: user(1, "ana"),
+    users: [user(1, "ana"), user(2, "bia"), user(3, "caio")],
+    channels,
+    voice,
+    share,
+  } as ServerMessage;
+}
+
+function start(channels: Channel[] = [channel(1, "a"), channel(2, "b")], voice: Hello["voice"] = []) {
+  const s = reduce(null, hello(channels, voice));
+  if (!s) throw new Error("no state");
+  return s;
+}
+
+const presenceIds = (s: ServerState, ch: number) => [...(s.presence.get(ch)?.keys() ?? [])];
+
+describe("reduce", () => {
+  it("hello_ok_replaces_state", () => {
+    const s1 = start([channel(1, "a"), channel(2, "b")], [
+      { channel_id: 2, participants: [{ user_id: 2, screen_sharing: false }] },
+    ]);
+    expect(s1.presence.get(2)?.has(2)).toBe(true);
+    const s2 = reduce(s1, hello([channel(1, "a")]))!;
+    expect([...s2.channels.keys()]).toEqual([1]);
+    expect(s2.presence.has(2)).toBe(false);
+    expect(s2.me.id).toBe(1);
+  });
+
+  it("voice_event_unknown_channel_ignored", () => {
+    const s = start();
+    for (const type of ["voice_joined", "voice_left", "screen_share_started", "screen_share_stopped"] as const) {
+      const next = reduce(s, { type, channel_id: 99, user_id: 2 } as ServerMessage)!;
+      expect(next.presence.has(99)).toBe(false);
+      expect([...next.presence.keys()]).toEqual([...s.presence.keys()]);
+    }
+  });
+
+  it("channel_updated_unknown_id_not_upserted", () => {
+    let s = start();
+    s = reduce(s, { type: "channel_deleted", channel_id: 2 } as ServerMessage)!;
+    s = reduce(s, { type: "channel_updated", channel: channel(2, "zzz") } as ServerMessage)!;
+    expect(s.channels.has(2)).toBe(false);
+    s = reduce(s, { type: "channel_updated", channel: channel(1, "renamed") } as ServerMessage)!;
+    expect(s.channels.get(1)?.name).toBe("renamed");
+  });
+
+  it("channel_created_adds_channel", () => {
+    const s = reduce(start(), { type: "channel_created", channel: channel(5, "e") } as ServerMessage)!;
+    expect(s.channels.get(5)?.name).toBe("e");
+  });
+
+  it("channel_deleted_drops_presence", () => {
+    let s = start();
+    s = reduce(s, { type: "voice_joined", channel_id: 2, user_id: 2 } as ServerMessage)!;
+    s = reduce(s, { type: "channel_deleted", channel_id: 2 } as ServerMessage)!;
+    expect(s.channels.has(2)).toBe(false);
+    expect(s.presence.has(2)).toBe(false);
+  });
+
+  it("user_joined_upserts_by_id", () => {
+    let s = start();
+    s = reduce(s, { type: "user_disabled", user_id: 2 } as ServerMessage)!;
+    expect(s.users.get(2)?.disabled).toBe(true);
+    s = reduce(s, { type: "user_joined", user: user(2, "bia", false) } as ServerMessage)!;
+    expect(s.users.get(2)?.disabled).toBe(false);
+    expect(s.users.size).toBe(3);
+    s = reduce(s, { type: "user_joined", user: user(9, "dani") } as ServerMessage)!;
+    expect(s.users.size).toBe(4);
+  });
+
+  it("user_disabled_removes_from_visible_and_presence", () => {
+    let s = start();
+    s = reduce(s, { type: "voice_joined", channel_id: 1, user_id: 2 } as ServerMessage)!;
+    s = reduce(s, { type: "voice_joined", channel_id: 2, user_id: 2 } as ServerMessage)!;
+    s = reduce(s, { type: "user_disabled", user_id: 2 } as ServerMessage)!;
+    expect(s.users.get(2)?.disabled).toBe(true);
+    expect(visibleUsers(s).map((u) => u.username)).toEqual(["ana", "caio"]);
+    expect(presenceIds(s, 1)).toEqual([]);
+    expect(presenceIds(s, 2)).toEqual([]);
+    expect(channelOf(s, 2)).toBeNull();
+  });
+
+  it("voice_joined_moves_user", () => {
+    const join = (ch: number) => ({ type: "voice_joined", channel_id: ch, user_id: 2 }) as ServerMessage;
+    const left = (ch: number) => ({ type: "voice_left", channel_id: ch, user_id: 2 }) as ServerMessage;
+    const base = reduce(start(), join(1))!;
+    expect(channelOf(base, 2)).toBe(1);
+
+    const a = reduce(reduce(base, left(1))!, join(2))!;
+    expect(channelOf(a, 2)).toBe(2);
+    expect(presenceIds(a, 1)).toEqual([]);
+
+    const b = reduce(reduce(base, join(2))!, left(1))!;
+    expect(channelOf(b, 2)).toBe(2);
+    expect(presenceIds(b, 1)).toEqual([]);
+  });
+
+  it("screen_share_flags_follow_events", () => {
+    let s = start();
+    s = reduce(s, { type: "voice_joined", channel_id: 1, user_id: 2 } as ServerMessage)!;
+    s = reduce(s, { type: "screen_share_started", channel_id: 1, user_id: 2 } as ServerMessage)!;
+    expect(s.presence.get(1)?.get(2)?.screenSharing).toBe(true);
+    s = reduce(s, { type: "screen_share_stopped", channel_id: 1, user_id: 2 } as ServerMessage)!;
+    expect(s.presence.get(1)?.get(2)?.screenSharing).toBe(false);
+  });
+
+  it("does not mutate the previous state", () => {
+    const s = start();
+    reduce(s, { type: "voice_joined", channel_id: 1, user_id: 2 } as ServerMessage);
+    expect(s.presence.get(1)?.size ?? 0).toBe(0);
+  });
+
+  it("events_before_hello_ok_ignored", () => {
+    expect(reduce(null, { type: "voice_joined", channel_id: 1, user_id: 2 } as ServerMessage)).toBeNull();
+    expect(reduce(null, { type: "unauthorized" } as ServerMessage)).toBeNull();
+  });
+
+  it("version_mismatch and unauthorized leave state unchanged", () => {
+    const s = start();
+    expect(reduce(s, { type: "unauthorized" } as ServerMessage)).toBe(s);
+    expect(reduce(s, { type: "version_mismatch", server_min: 2, server_max: 3 } as ServerMessage)).toBe(s);
+  });
+});
+
+describe("reduce: presence of unknown or disabled users", () => {
+  const join = (ch: number, u: number) => ({ type: "voice_joined", channel_id: ch, user_id: u }) as ServerMessage;
+  const left = (ch: number, u: number) => ({ type: "voice_left", channel_id: ch, user_id: u }) as ServerMessage;
+  const joinedUser = (u: User) => ({ type: "user_joined", user: u }) as ServerMessage;
+
+  it("voice_joined_for_unknown_user_is_not_presence", () => {
+    const s = reduce(start(), join(1, 9))!;
+    expect(presenceIds(s, 1)).toEqual([]);
+    expect(channelOf(s, 9)).toBeNull();
+  });
+
+  it("voice_joined_for_disabled_user_is_not_presence", () => {
+    let s = reduce(start(), { type: "user_disabled", user_id: 2 } as ServerMessage)!;
+    s = reduce(s, join(1, 2))!;
+    expect(presenceIds(s, 1)).toEqual([]);
+  });
+
+  it("hello_ok_snapshot_skips_unknown_and_disabled_participants", () => {
+    const s = reduce(
+      null,
+      {
+        ...(hello([channel(1, "a")]) as Hello),
+        users: [user(1, "ana"), user(2, "bia", true)],
+        voice: [
+          {
+            channel_id: 1,
+            participants: [
+              { user_id: 1, screen_sharing: false },
+              { user_id: 2, screen_sharing: false },
+              { user_id: 9, screen_sharing: false },
+            ],
+          },
+        ],
+      } as ServerMessage,
+    )!;
+    expect(presenceIds(s, 1)).toEqual([1]);
+  });
+
+  it("a_later_user_joined_shows_the_user_in_the_channel", () => {
+    let s = reduce(start(), join(2, 9))!;
+    s = reduce(s, { type: "screen_share_started", channel_id: 2, user_id: 9 } as ServerMessage)!;
+    s = reduce(s, joinedUser(user(9, "zeca")))!;
+    expect(channelOf(s, 9)).toBe(2);
+    expect(s.presence.get(2)?.get(9)?.screenSharing).toBe(true);
+  });
+
+  it("re_enabled_user_still_in_the_room_reappears", () => {
+    let s = reduce(start(), join(1, 2))!;
+    s = reduce(s, { type: "user_disabled", user_id: 2 } as ServerMessage)!;
+    expect(channelOf(s, 2)).toBeNull();
+    s = reduce(s, joinedUser(user(2, "bia")))!;
+    expect(channelOf(s, 2)).toBe(1);
+  });
+
+  it("a_user_who_left_before_user_joined_is_not_shown", () => {
+    let s = reduce(start(), join(1, 9))!;
+    s = reduce(s, left(1, 9))!;
+    s = reduce(s, joinedUser(user(9, "zeca")))!;
+    expect(channelOf(s, 9)).toBeNull();
+  });
+
+  it("held_presence_of_a_deleted_channel_is_dropped", () => {
+    let s = reduce(start(), join(1, 9))!;
+    s = reduce(s, { type: "channel_deleted", channel_id: 1 } as ServerMessage)!;
+    s = reduce(s, { type: "channel_created", channel: channel(1, "a") } as ServerMessage)!;
+    s = reduce(s, joinedUser(user(9, "zeca")))!;
+    expect(channelOf(s, 9)).toBeNull();
+  });
+});
+
+describe("selectors", () => {
+  it("voiceChannels sorts by position then id and filters kind", () => {
+    const s = start([channel(3, "c", 1), channel(1, "a", 2), channel(2, "b", 1)]);
+    expect(voiceChannels(s).map((c) => c.id)).toEqual([2, 3, 1]);
+  });
+});

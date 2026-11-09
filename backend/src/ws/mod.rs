@@ -55,6 +55,8 @@ pub enum LoopExit {
     ClientClosed,
     SendError,
     HubClosed,
+    /// The account was disabled while connected.
+    Unauthorized,
 }
 
 impl WsSink for SplitSink<WebSocket, Message> {
@@ -99,6 +101,7 @@ pub(crate) async fn client_loop<S: WsSink>(
     mut hub_rx: broadcast::Receiver<ServerMessage>,
     mut incoming: mpsc::Receiver<Message>,
     cfg: LoopConfig,
+    user_id: i64,
 ) -> LoopExit {
     let mut ping = interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -107,6 +110,12 @@ pub(crate) async fn client_loop<S: WsSink>(
     loop {
         tokio::select! {
             event = hub_rx.recv() => match event {
+                Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
+                    return match send_bounded(&mut sink, close_frame(CLOSE_UNAUTHORIZED), cfg.send_timeout).await {
+                        Ok(()) => LoopExit::Unauthorized,
+                        Err(exit) => exit,
+                    };
+                }
                 Ok(msg) => {
                     if let Err(exit) =
                         send_bounded(&mut sink, text_frame(&msg), cfg.send_timeout).await
@@ -169,13 +178,13 @@ pub async fn ws_handler(State(state): State<AppState>, ws: WebSocketUpgrade) -> 
         .on_upgrade(move |socket| handle_socket(state, socket))
 }
 
-/// Reads the first frame and answers it. `Some((hub_rx, hello_ok))` when the client
+/// Reads the first frame and answers it. `Some((user_id, hub_rx, hello_ok))` when the client
 /// is authenticated; otherwise the reply and close frame were already sent.
 async fn handshake<S: WsSink>(
     state: &AppState,
     sink: &mut S,
     stream: &mut SplitStream<WebSocket>,
-) -> Option<(broadcast::Receiver<ServerMessage>, ServerMessage)> {
+) -> Option<(i64, broadcast::Receiver<ServerMessage>, ServerMessage)> {
     let server = &state.config.server;
     let send_timeout = Duration::from_millis(server.ws_send_timeout_ms);
     let hello_timeout = Duration::from_millis(server.ws_hello_timeout_ms);
@@ -241,7 +250,7 @@ async fn handshake<S: WsSink>(
     }
     .await;
     match snapshot {
-        Ok(hello_ok) => Some((hub_rx, hello_ok)),
+        Ok(hello_ok) => Some((user.id, hub_rx, hello_ok)),
         Err(e) => {
             warn!("ws hello: building snapshot failed ({})", e.code);
             let _ = send_bounded(sink, close_frame(CLOSE_INTERNAL), send_timeout).await;
@@ -257,7 +266,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
         idle_timeout: IDLE_TIMEOUT,
         send_timeout: Duration::from_millis(state.config.server.ws_send_timeout_ms),
     };
-    let Some((hub_rx, hello_ok)) = handshake(&state, &mut sink, &mut stream).await else {
+    let Some((user_id, hub_rx, hello_ok)) = handshake(&state, &mut sink, &mut stream).await else {
         return;
     };
     if send_bounded(&mut sink, text_frame(&hello_ok), cfg.send_timeout)
@@ -277,7 +286,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
             }
         }
     });
-    let exit = client_loop(sink, hub_rx, incoming, cfg).await;
+    let exit = client_loop(sink, hub_rx, incoming, cfg, user_id).await;
     reader.abort();
     debug!("ws client done: {exit:?}");
 }
@@ -385,6 +394,7 @@ mod tests {
                 hub.subscribe(),
                 incoming,
                 cfg(Duration::from_secs(5)),
+                1,
             ));
 
             hub.send(event(0));
@@ -416,11 +426,75 @@ mod tests {
                 hub.subscribe(),
                 incoming,
                 cfg(Duration::from_millis(100)),
+                1,
             ));
 
             hub.send(event(0));
             let exit = task.await.unwrap();
             assert_eq!(exit, LoopExit::SendTimeout);
+        })
+        .await
+        .expect("test hung");
+    }
+
+    #[tokio::test]
+    async fn user_disabled_for_self_closes_4001() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (_incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+                7,
+            ));
+
+            hub.send(ServerMessage::UserDisabled { user_id: 7 });
+            assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
+            let sent = probe.sent();
+            assert_eq!(sent.len(), 1, "only the close frame: {sent:?}");
+            match &sent[0] {
+                Message::Close(Some(frame)) => assert_eq!(frame.code, 4001),
+                other => panic!("expected close 4001, got {other:?}"),
+            }
+        })
+        .await
+        .expect("test hung");
+    }
+
+    #[tokio::test]
+    async fn user_disabled_for_other_is_forwarded() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+                7,
+            ));
+
+            hub.send(ServerMessage::UserDisabled { user_id: 8 });
+            hub.send(event(0));
+            // Wait until both were forwarded, then end the loop.
+            while probe.sent().len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
+            let sent = probe.sent();
+            assert!(
+                matches!(&sent[0], Message::Text(t) if t.as_str().contains("user_disabled")),
+                "{sent:?}"
+            );
         })
         .await
         .expect("test hung");

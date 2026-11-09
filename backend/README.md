@@ -10,8 +10,16 @@ presence and the WebSocket event stream.
 cargo run --manifest-path backend/Cargo.toml -- --config <path to config.toml>
 ```
 
-- The only CLI argument is `--config <path>`. Without it the backend reads
-  `config.local.toml` in the current directory. Any other argument is an error.
+- CLI arguments: `--config <path>` (without it the backend reads `config.local.toml`
+  in the current directory) and `--reset-password <username>`. Any other argument is
+  an error.
+- `--reset-password <username>` sets a new random 16-character temporary password
+  (`[A-Za-z0-9]`), deletes that user's sessions, prints
+  `temporary password for <username>: <pw>` and exits 0 without starting the server.
+  It works for disabled users (they stay disabled). Unknown user: error and exit code 1.
+  It is safe to run while the backend is running: the write uses `BEGIN IMMEDIATE`, so
+  it waits for the lock instead of corrupting anything, and the running backend picks up
+  the new hash on the next login. It also applies any pending migrations to the database.
 - Copy `backend/config.example.toml` to a `*.local.toml` file (git-ignored) and set
   `livekit.api_secret`.
 - A relative `server.data_dir` resolves against the config file's folder, not the
@@ -105,12 +113,16 @@ The backend's `livekit.api_key` / `livekit.api_secret` must be this same pair
 
 ## Local stack (LiveKit + backend)
 
-The plan 2 E2E left two git-ignored files in `backend/` and a throwaway database in
-`backend/data/e2e`:
+Git-ignored files in `backend/`:
 
 - `backend/livekit.local.ps1` sets `LIVEKIT_KEYS` (`devkey: <secret>`).
-- `backend/config.e2e.local.toml` uses the same secret, `data_dir = "./data/e2e"`
-  and `public_url = "wss://host.tailnet.ts.net:8443"`.
+- `backend/config.local.toml`: the **definitive** database, `data_dir = "./data/main"`
+  (real accounts; created 2026-11-09 for the first real call).
+- `backend/config.e2e.local.toml`: the **test** database, `data_dir = "./data/e2e"`
+  (e2e-admin / e2e-member; for `scripts/e2e.ps1` and agent checks only).
+- Both use the same LiveKit secret and `public_url = "wss://host.tailnet.ts.net:8443"`.
+- Run only one of them at a time: each backend's reconcile deletes `voice-<id>` rooms its
+  database doesn't know. Switching = `deploy\stop-local.ps1`, then start with the other.
 
 Start both from the repo root, LiveKit first, each in its own terminal:
 
@@ -124,7 +136,8 @@ cargo run --manifest-path backend/Cargo.toml -- --config backend/config.e2e.loca
 ```
 
 - Or start both with `powershell -ExecutionPolicy Bypass -File deploy\start-local.ps1`
-  (LiveKit in its own window, backend in the current one; needs a built backend,
+  (definitive database by default; add `-Config backend\config.e2e.local.toml` for the
+  test database; it prints which one it uses) (LiveKit in its own window, backend in the current one; needs a built backend,
   `cargo build --manifest-path backend/Cargo.toml`; refuses to start if 7880 or 3100 is
   taken) and stop them with `deploy\stop-local.ps1`. Tested 2026-11-08.
 - Use the LiveKit binary that the firewall rules allow. Today that is the spike's
@@ -133,7 +146,8 @@ cargo run --manifest-path backend/Cargo.toml -- --config backend/config.e2e.loca
 - `tailscale serve` maps 443 to `127.0.0.1:3100` and 8443 to `127.0.0.1:7880`.
 - Run only one backend against this LiveKit (see the reconcile warning above).
 - `backend/scripts/e2e.ps1 -Password <password>` creates or reuses the test users and
-  prints voice tokens.
+  prints voice tokens. Test stack only: on an empty database it refuses to create the
+  first (admin) user unless `-AllowFirstUser` is passed.
 - `cargo run --manifest-path backend/Cargo.toml --example ws-watch -- ws://127.0.0.1:3100/ws <session token>`
   prints the event stream.
 - While the backend runs, its `.exe` is locked. Build and test with a separate

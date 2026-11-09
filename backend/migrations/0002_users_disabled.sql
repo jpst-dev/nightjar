@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN disabled_at INTEGER NULL;

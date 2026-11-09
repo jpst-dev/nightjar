@@ -1,0 +1,348 @@
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { copy } from "../copy";
+import { setMicGain, type Settings, type SettingsStore } from "../settings/settings";
+import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
+import { startMic, type Mic } from "../voice/mic";
+import type { Call } from "../voice/room";
+import { Banner } from "./Banner";
+import {
+  deviceOptions,
+  formatDb,
+  METER_MAX_DB,
+  METER_MIN_DB,
+  meterPct,
+  meterTone,
+  type DeviceInfo,
+} from "./settings-model";
+
+type Preview = { state: "starting" } | { state: "on"; mic: Mic } | { state: "failed" };
+
+/**
+ * "Voz e áudio". Every change is saved (settings store) and applied live: to the call's Mic
+ * when in a call, otherwise to a preview Mic that only feeds the meter (never published;
+ * stopped when this unmounts). A Mic that becomes the target gets the full settings once
+ * (it may have started from older ones), then only what changes.
+ */
+export function VoiceSettings({ call, settings }: { call: Call; settings: SettingsStore }) {
+  // Saves from elsewhere (the join fallback in Shell) show up here too.
+  const s = useSyncExternalStore(settings.subscribe, settings.get);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [agcReason, setAgcReason] = useState(false);
+  const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const ids = useId();
+
+  const view = useSyncExternalStore(
+    useCallback((fn: () => void) => call.onChange(fn), [call]),
+    () => call.current,
+  );
+  const idle = view.status === "idle";
+  const mic = idle ? (preview?.state === "on" ? preview.mic : null) : call.mic;
+  const target = useRef(createMicTarget<Mic>()).current;
+
+  const onFallback = useCallback(
+    (fb: Settings) => {
+      settings.save(fb);
+      setNotice(copy.voiceSettings.deviceGone);
+    },
+    [settings],
+  );
+
+  /**
+   * Applies `next` to `m`: only the diff from `prev`, or everything when `prev` is null.
+   * A newer save replaces this one, and then the fallback retry and the error are its own.
+   */
+  const push = useCallback(
+    (m: Mic, prev: Settings | null, next: Settings) => {
+      let latest = next;
+      let first = true;
+      withInputFallback(
+        next,
+        (cur) => {
+          if (!first && settings.get() !== cur) return Promise.resolve();
+          first = false;
+          return prev ? applyToMic(m, prev, cur) : applyAllToMic(m, cur);
+        },
+        (fb) => {
+          if (settings.get() !== next) return;
+          latest = fb;
+          onFallback(fb);
+        },
+      ).catch(() => {
+        if (settings.get() === latest) setError(copy.voiceSettings.inputFailed);
+      });
+    },
+    [settings, onFallback],
+  );
+
+  useEffect(() => {
+    if (target.set(mic) && mic) push(mic, null, settings.get());
+  }, [mic, target, push, settings]);
+
+  const refreshDevices = useCallback(() => {
+    navigator.mediaDevices
+      ?.enumerateDevices()
+      .then((list) => setDevices(list.map(({ kind, deviceId, label }) => ({ kind, deviceId, label }))))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    refreshDevices();
+    navigator.mediaDevices?.addEventListener("devicechange", refreshDevices);
+    return () => navigator.mediaDevices?.removeEventListener("devicechange", refreshDevices);
+  }, [refreshDevices]);
+
+  // Out of a call: a preview Mic for the meter while this is open.
+  useEffect(() => {
+    if (!idle) return;
+    let alive = true;
+    let running: Mic | null = null;
+    setPreview({ state: "starting" });
+    const startedWith = settings.get();
+    withInputFallback(startedWith, startMic, (fb) => {
+      if (alive) return onFallback(fb);
+      // Closed while starting: still save it, or the next join shows the notice again.
+      const missing = startedWith.inputDeviceId;
+      const late = missing === null ? null : lateFallback(settings.get(), missing);
+      if (late) settings.save(late);
+    })
+      .then((m) => {
+        if (!alive) return m.stop();
+        running = m;
+        // Becoming the target applies what changed while it was starting.
+        setPreview({ state: "on", mic: m });
+        refreshDevices(); // labels appear once capture is allowed
+      })
+      .catch(() => {
+        if (alive) setPreview({ state: "failed" });
+      });
+    return () => {
+      alive = false;
+      running?.stop();
+      setPreview(null);
+    };
+  }, [idle, onFallback, refreshDevices, settings]);
+
+  const commit = (next: Settings) => {
+    const prev = settings.get();
+    settings.save(next);
+    setError(null);
+    // No target yet (Mic starting): saved now, applied in full when it becomes the target.
+    const m = target.current();
+    if (m) push(m, prev, next);
+  };
+
+  const setOutput = (value: string) => {
+    const outputDeviceId = value || null;
+    settings.save({ ...settings.get(), outputDeviceId });
+    call.setOutputDevice(outputDeviceId).catch(() => setError(copy.voiceSettings.outputFailed));
+  };
+
+  const manual = s.gateMode === "manual";
+  const meterNote = !idle
+    ? mic
+      ? null
+      : copy.voiceSettings.meterWaiting
+    : preview?.state === "failed"
+      ? copy.voiceSettings.meterUnavailable
+      : preview?.state === "on"
+        ? null
+        : copy.voiceSettings.meterStarting;
+
+  return (
+    <>
+      <section>
+        {notice && <Banner tone="info" text={notice} />}
+        {error && <Banner text={error} />}
+        <div className="two">
+          <label className="field">
+            <span>{copy.voiceSettings.mic}</span>
+            <select
+              value={s.inputDeviceId ?? ""}
+              onChange={(e) => {
+                setNotice(null);
+                commit({ ...settings.get(), inputDeviceId: e.target.value || null });
+              }}
+            >
+              {deviceOptions(devices, "audioinput", s.inputDeviceId).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>{copy.voiceSettings.output}</span>
+            <select value={s.outputDeviceId ?? ""} onChange={(e) => setOutput(e.target.value)}>
+              {deviceOptions(devices, "audiooutput", s.outputDeviceId).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section>
+        <div className="toggle-row">
+          <div>
+            <div className="legend" id={`${ids}-sens`}>
+              {copy.voiceSettings.sensitivity}
+            </div>
+            <div className="hint">{copy.voiceSettings.sensitivityHint}</div>
+          </div>
+          <div className="seg" role="radiogroup" aria-labelledby={`${ids}-sens`}>
+            {(["auto", "manual"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={s.gateMode === m}
+                onClick={() => {
+                  if (settings.get().gateMode !== m) commit({ ...settings.get(), gateMode: m });
+                }}
+              >
+                {m === "auto" ? copy.voiceSettings.auto : copy.voiceSettings.manual}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Meter mic={mic} />
+        <div className="meter-scale" aria-hidden="true">
+          {copy.voiceSettings.meterScale.map((t) => (
+            <span key={t}>{t}</span>
+          ))}
+        </div>
+        <p className="hint">{meterNote ?? copy.voiceSettings.meterHint}</p>
+        <div className={`gain-row${manual ? "" : " disabled"}`}>
+          <label htmlFor={`${ids}-thr`} className="small">
+            {copy.voiceSettings.manualThreshold}
+          </label>
+          <output htmlFor={`${ids}-thr`}>{formatDb(s.manualThresholdDb)}</output>
+          <input
+            id={`${ids}-thr`}
+            type="range"
+            min={METER_MIN_DB}
+            max={METER_MAX_DB}
+            step={1}
+            value={s.manualThresholdDb}
+            disabled={!manual}
+            aria-valuetext={formatDb(s.manualThresholdDb)}
+            onChange={(e) => commit({ ...settings.get(), manualThresholdDb: Number(e.target.value) })}
+          />
+        </div>
+      </section>
+
+      <section>
+        <div className="gain-row">
+          <label htmlFor={`${ids}-gain`} className="legend">
+            {copy.voiceSettings.micVolume}
+          </label>
+          <output htmlFor={`${ids}-gain`}>{copy.volume.pct(s.micGainPct)}</output>
+          <input
+            id={`${ids}-gain`}
+            type="range"
+            min={0}
+            max={200}
+            step={1}
+            value={s.micGainPct}
+            aria-valuetext={copy.volume.pct(s.micGainPct)}
+            onChange={(e) => {
+              const r = setMicGain(settings.get(), Number(e.target.value));
+              if (r.agcTurnedOff) setAgcReason(true);
+              commit(r.settings);
+            }}
+          />
+          <div className="scale" aria-hidden="true">
+            {copy.volume.scale.map((t) => (
+              <span key={t}>{t}</span>
+            ))}
+          </div>
+        </div>
+        <Toggle
+          label={copy.voiceSettings.agc}
+          hint={agcReason && !s.autoGainControl ? copy.voiceSettings.agcOffReason : null}
+          on={s.autoGainControl}
+          onChange={(on) => {
+            if (on) setAgcReason(false);
+            commit({ ...settings.get(), autoGainControl: on });
+          }}
+        />
+        <Toggle
+          label={copy.voiceSettings.echo}
+          hint={copy.voiceSettings.echoHint}
+          on={s.echoCancellation}
+          onChange={(on) => commit({ ...settings.get(), echoCancellation: on })}
+        />
+        <Toggle
+          label={copy.voiceSettings.noise}
+          hint={copy.voiceSettings.noiseHint}
+          on={s.noiseSuppression}
+          onChange={(on) => commit({ ...settings.get(), noiseSuppression: on })}
+        />
+      </section>
+    </>
+  );
+}
+
+function Toggle(p: { label: string; hint: string | null; on: boolean; onChange(on: boolean): void }) {
+  const id = useId();
+  return (
+    <div className="toggle-row">
+      <div>
+        <div id={`${id}-l`}>{p.label}</div>
+        {p.hint && (
+          <div className="hint" id={`${id}-h`}>
+            {p.hint}
+          </div>
+        )}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        className="toggle"
+        aria-checked={p.on}
+        aria-labelledby={`${id}-l`}
+        aria-describedby={p.hint ? `${id}-h` : undefined}
+        onClick={() => p.onChange(!p.on)}
+      />
+    </div>
+  );
+}
+
+/** Live level with the gate threshold and the measured floor. Painted per frame, no re-render. */
+function Meter({ mic }: { mic: Mic | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!mic || !el) return;
+    let raf = 0;
+    let last: { levelDb: number; thresholdDb: number; floorDb: number; open: boolean } | null = null;
+    const paint = () => {
+      raf = 0;
+      if (!last) return;
+      el.style.setProperty("--lvl", `${meterPct(last.levelDb)}%`);
+      el.style.setProperty("--thr", `${meterPct(last.thresholdDb)}%`);
+      el.style.setProperty("--floor", `${meterPct(last.floorDb)}%`);
+      el.classList.toggle("speak", meterTone(last) === "speak");
+      el.classList.remove("idle");
+    };
+    const off = mic.onMeter((m) => {
+      last = m;
+      if (!raf) raf = requestAnimationFrame(paint);
+    });
+    return () => {
+      off();
+      cancelAnimationFrame(raf);
+      el.classList.add("idle");
+    };
+  }, [mic]);
+  return (
+    <div ref={ref} className="meter idle" role="img" aria-label={copy.voiceSettings.meter}>
+      <div className="floor" />
+      <div className="lvl" />
+      <div className="thr" />
+    </div>
+  );
+}

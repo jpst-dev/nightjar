@@ -1,0 +1,429 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import type { Channel, Invite, User } from "@api/index";
+import { copy } from "../copy";
+import type { Api } from "../lib/api";
+import {
+  AdminApi,
+  adminErrorText,
+  applyInviteChange,
+  channelNameError,
+  INVITE_HOURS,
+  INVITE_USES,
+  inviteExpiryText,
+  inviteUsesText,
+  parseInviteForm,
+  splitUsers,
+  type InviteChange,
+} from "./admin-model";
+import { Avatar } from "./Avatar";
+import { Banner } from "./Banner";
+import { Icon } from "./icons";
+
+export type AdminPageProps = {
+  api: Api;
+  /** Voice channels from the store (WS events keep them current). */
+  channels: Channel[];
+  /** Every user from the store, disabled included. */
+  users: User[];
+  inCall: boolean;
+  onClose(): void;
+};
+
+/** Admin page in the stage area: channels, invites and users. */
+export function AdminPage(p: AdminPageProps) {
+  const admin = useMemo(() => new AdminApi(p.api), [p.api]);
+  return (
+    <main className="page" aria-label={copy.admin.title}>
+      <div className="page-wrap admin">
+        <header>
+          <div>
+            <h1>{copy.admin.title}</h1>
+            <p>{copy.admin.subtitle}</p>
+          </div>
+          <button type="button" className={p.inCall ? "btn" : "btn btn-ghost"} onClick={p.onClose}>
+            {p.inCall ? copy.admin.backToCall : copy.admin.close}
+          </button>
+        </header>
+        <ChannelsCard admin={admin} channels={p.channels} />
+        <InvitesCard admin={admin} />
+        <UsersCard admin={admin} users={p.users} />
+      </div>
+    </main>
+  );
+}
+
+/** Runs one request at a time and keeps its error text. */
+function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function run(fn: () => Promise<unknown>): Promise<boolean> {
+    if (busy) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      setError(adminErrorText(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, setError, run };
+}
+
+function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[] }) {
+  const { busy, error, setError, run } = useAction();
+  const [editing, setEditing] = useState<{ id: number; name: string } | null>(null);
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [newName, setNewName] = useState("");
+  const t = copy.admin.channels;
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    const bad = channelNameError(editing.name);
+    if (bad) return setError(bad);
+    if (await run(() => admin.renameChannel(editing.id, editing.name))) setEditing(null);
+  }
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    const bad = channelNameError(newName);
+    if (bad) return setError(bad);
+    if (await run(() => admin.createChannel(newName))) setNewName("");
+  }
+
+  async function remove(id: number) {
+    if (await run(() => admin.deleteChannel(id))) setConfirmId(null);
+  }
+
+  return (
+    <section className="card" aria-labelledby="admin-channels">
+      <div className="card-head">
+        <h2 id="admin-channels">{t.title}</h2>
+      </div>
+      <ul className="rows">
+        {channels.length === 0 && <li className="r empty-row">{t.empty}</li>}
+        {channels.map((ch) =>
+          editing?.id === ch.id ? (
+            <li key={ch.id} className="r">
+              <form className="r-form" onSubmit={save}>
+                <div className="main">
+                  <Icon name="speaker" />
+                  <input
+                    className="input"
+                    aria-label={t.nameOf(ch.name)}
+                    value={editing.name}
+                    autoFocus
+                    onChange={(e) => setEditing({ id: ch.id, name: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setEditing(null);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="acts">
+                  <button type="submit" className="btn" disabled={busy}>
+                    {t.save}
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>
+                    {copy.admin.cancel}
+                  </button>
+                </div>
+              </form>
+            </li>
+          ) : confirmId === ch.id ? (
+            <li key={ch.id} className="r confirm">
+              <div className="main">
+                <span>{t.confirmDelete(ch.name)}</span>
+              </div>
+              <div className="acts">
+                <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={() => remove(ch.id)}>
+                  {t.delete}
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setConfirmId(null)}>
+                  {copy.admin.cancel}
+                </button>
+              </div>
+            </li>
+          ) : (
+            <li key={ch.id} className="r">
+              <div className="main">
+                <Icon name="speaker" />
+                <span className="nm">{ch.name}</span>
+              </div>
+              <div className="acts">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setError(null);
+                    setConfirmId(null);
+                    setEditing({ id: ch.id, name: ch.name });
+                  }}
+                >
+                  {t.rename}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => {
+                    setError(null);
+                    setEditing(null);
+                    setConfirmId(ch.id);
+                  }}
+                >
+                  {t.delete}
+                </button>
+              </div>
+            </li>
+          ),
+        )}
+      </ul>
+      {error && (
+        <div className="card-msg">
+          <Banner text={error} />
+        </div>
+      )}
+      <form className="add-row" onSubmit={create}>
+        <label className="field">
+          <span>{t.newLabel}</span>
+          <input
+            type="text"
+            placeholder={t.placeholder}
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+          />
+        </label>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          <Icon name="plus" />
+          {t.create}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function InvitesCard({ admin }: { admin: AdminApi }) {
+  const { busy, error, setError, run } = useAction();
+  const [invites, setInvites] = useState<Invite[] | null>(null);
+  const [uses, setUses] = useState("1");
+  const [hours, setHours] = useState("168");
+  const [copied, setCopied] = useState<string | null>(null);
+  const t = copy.admin.invites;
+
+  useEffect(() => {
+    let live = true;
+    admin.listInvites().then(
+      (list) => live && setInvites(list),
+      (e: unknown) => {
+        if (!live) return;
+        setInvites([]);
+        setError(adminErrorText(e));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [admin, setError]);
+
+  useEffect(() => {
+    if (copied === null) return;
+    const id = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(id);
+  }, [copied]);
+
+  /** Shows the list after a change (failed ones included), then reports its error. */
+  function applyChange(c: InviteChange) {
+    setInvites((prev) => applyInviteChange(prev, c));
+    if (c.error !== null) throw c.error;
+  }
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    const parsed = parseInviteForm({ uses, hours });
+    if (!parsed.ok) return setError(parsed.error);
+    await run(async () => applyChange(await admin.createInvite(parsed.req)));
+  }
+
+  async function copyCode(code: string) {
+    setError(null);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(code);
+    } catch {
+      setError(t.copyFailed);
+    }
+  }
+
+  const now = Date.now() / 1000;
+  return (
+    <section className="card" aria-labelledby="admin-invites">
+      <div className="card-head">
+        <h2 id="admin-invites">{t.title}</h2>
+      </div>
+      <ul className="rows">
+        {invites === null && <li className="r empty-row">{t.loading}</li>}
+        {invites?.length === 0 && <li className="r empty-row">{t.empty}</li>}
+        {invites?.map((inv) => (
+          <li key={inv.code} className="r">
+            <div className="main">
+              <span className="code">{inv.code}</span>
+              <span className="sub">
+                {inviteUsesText(inv)}, {inviteExpiryText(inv, now)}
+              </span>
+            </div>
+            <div className="acts">
+              <button type="button" className="btn" onClick={() => copyCode(inv.code)}>
+                {copied === inv.code ? t.copied : t.copy}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => run(async () => applyChange(await admin.revokeInvite(inv.code)))}
+              >
+                {t.revoke}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <div className="card-msg">
+          <Banner text={error} />
+        </div>
+      )}
+      <form className="add-row" onSubmit={create} noValidate>
+        <label className="field narrow">
+          <span>{t.uses}</span>
+          <input
+            type="number"
+            min={INVITE_USES.min}
+            max={INVITE_USES.max}
+            step={1}
+            value={uses}
+            onChange={(e) => setUses(e.target.value)}
+          />
+        </label>
+        <label className="field narrow">
+          <span>{t.hours}</span>
+          <input
+            type="number"
+            min={INVITE_HOURS.min}
+            max={INVITE_HOURS.max}
+            step={1}
+            value={hours}
+            onChange={(e) => setHours(e.target.value)}
+          />
+        </label>
+        <span className="grow" />
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          <Icon name="plus" />
+          {t.create}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
+  const { busy, error, setError, run } = useAction();
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const { active, disabled } = useMemo(() => splitUsers(users), [users]);
+  const t = copy.admin.users;
+
+  async function disable(id: number) {
+    if (await run(() => admin.disableUser(id))) setConfirmId(null);
+  }
+
+  return (
+    <section className="card" aria-labelledby="admin-users">
+      <div className="card-head">
+        <h2 id="admin-users">{t.title}</h2>
+        <span className="small">{t.activeCount(active.length)}</span>
+      </div>
+      <ul className="rows">
+        {active.map((u) =>
+          confirmId === u.id ? (
+            <li key={u.id} className="r confirm">
+              <div className="main">
+                <span>{t.confirmDisable(u.username)}</span>
+              </div>
+              <div className="acts">
+                <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={() => disable(u.id)}>
+                  {t.disable}
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setConfirmId(null)}>
+                  {copy.admin.cancel}
+                </button>
+              </div>
+            </li>
+          ) : (
+            <li key={u.id} className="r">
+              <div className="main">
+                <Avatar id={u.id} name={u.username} size="sm" />
+                <span className="nm">{u.username}</span>
+                {u.is_admin && <span className="tag admin">{t.admin}</span>}
+              </div>
+              <div className="acts">
+                {u.is_admin ? (
+                  <span title={t.adminCannot}>
+                    <button type="button" className="btn" disabled title={t.adminCannot}>
+                      {t.disable}
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => {
+                      setError(null);
+                      setConfirmId(u.id);
+                    }}
+                  >
+                    {t.disable}
+                  </button>
+                )}
+              </div>
+            </li>
+          ),
+        )}
+      </ul>
+      {disabled.length > 0 && (
+        <>
+          <h3 className="subhead">{t.disabledTitle}</h3>
+          <ul className="rows">
+            {disabled.map((u) => (
+              <li key={u.id} className="r disabled-user">
+                <div className="main">
+                  <Avatar id={u.id} name={u.username} size="sm" />
+                  <span className="nm">{u.username}</span>
+                </div>
+                <div className="acts">
+                  <button type="button" className="btn" disabled={busy} onClick={() => run(() => admin.enableUser(u.id))}>
+                    {t.enable}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {error && (
+        <div className="card-msg">
+          <Banner text={error} />
+        </div>
+      )}
+      <div className="add-row">
+        <p className="hint">
+          {t.hint} <span className="code">{t.resetFlag}</span> {t.hintEnd}
+        </p>
+      </div>
+    </section>
+  );
+}

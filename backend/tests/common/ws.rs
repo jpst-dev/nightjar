@@ -1,5 +1,8 @@
-//! WebSocket test helpers. Included only by `tests/ws.rs` (`#[path]`), so the other
-//! test binaries do not depend on `futures-util` / `tokio-tungstenite`.
+//! WebSocket test helpers. Included only by `tests/ws.rs` and `tests/users.rs`
+//! (`#[path]`), so the other test binaries do not depend on `futures-util` /
+//! `tokio-tungstenite`.
+
+#![allow(dead_code)] // each including test binary uses a subset
 
 use std::time::Duration;
 

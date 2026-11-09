@@ -12,7 +12,7 @@ use crate::error::ApiError;
 use crate::now;
 use crate::state::AppState;
 
-fn hash_token(raw: &str) -> Vec<u8> {
+pub fn hash_token(raw: &str) -> Vec<u8> {
     Sha256::digest(raw.as_bytes()).to_vec()
 }
 
@@ -42,20 +42,21 @@ pub async fn create(
 }
 
 pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, ApiError> {
-    let row: Option<(i64, String, bool)> = sqlx::query_as(
-        "SELECT u.id, u.username, u.is_admin FROM sessions s
+    let row: Option<(i64, String, bool, bool)> = sqlx::query_as(
+        "SELECT u.id, u.username, u.is_admin, u.disabled_at IS NOT NULL FROM sessions s
          JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ? AND s.expires_at > ?",
+         WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL",
     )
     .bind(hash_token(raw_token))
     .bind(now())
     .fetch_optional(pool)
     .await
     .map_err(ApiError::internal)?;
-    Ok(row.map(|(id, username, is_admin)| User {
+    Ok(row.map(|(id, username, is_admin, disabled)| User {
         id,
         username,
         is_admin,
+        disabled,
     }))
 }
 

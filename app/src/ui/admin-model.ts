@@ -1,0 +1,164 @@
+// View models and REST calls for the admin page (pure / transport-injected).
+import type { Channel, CreateInviteRequest, Invite, User } from "@api/index";
+import { copy } from "../copy";
+import type { Api } from "../lib/api";
+import { messageFor, type AppError } from "../lib/errors";
+
+export type AdminTransport = Pick<Api, "get" | "post" | "patch" | "del">;
+
+/** Same limits as the backend (channels.rs / invites.rs). */
+export const MAX_CHANNEL_NAME = 40;
+export const INVITE_USES = { min: 1, max: 50 } as const;
+export const INVITE_HOURS = { min: 1, max: 720 } as const;
+
+const byName = (a: User, b: User) => a.username.localeCompare(b.username);
+
+/** Active users (admins first, then by name) and the "Desativados" list (by name). */
+export function splitUsers(users: Iterable<User>): { active: User[]; disabled: User[] } {
+  const active: User[] = [];
+  const disabled: User[] = [];
+  for (const u of users) (u.disabled ? disabled : active).push(u);
+  active.sort((a, b) => Number(b.is_admin) - Number(a.is_admin) || byName(a, b));
+  disabled.sort(byName);
+  return { active, disabled };
+}
+
+export function inviteUsesText(inv: Invite): string {
+  return copy.admin.invites.usesText(inv.uses, inv.max_uses);
+}
+
+/** Hours (rounded up) under two days; from then on days, rounded to the nearest (71 h is 3 days). */
+export function inviteExpiryText(inv: Invite, nowSec: number): string {
+  const left = inv.expires_at - nowSec;
+  if (left <= 0) return copy.admin.invites.expired;
+  const hours = Math.ceil(left / 3600);
+  if (hours < 48) return copy.admin.invites.expiresInHours(hours);
+  return copy.admin.invites.expiresInDays(Math.round(hours / 24));
+}
+
+export type InviteForm = { uses: string; hours: string };
+export type InviteFormResult = { ok: true; req: CreateInviteRequest } | { ok: false; error: string };
+
+function intIn(raw: string, range: { min: number; max: number }): number | null {
+  const s = raw.trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return n >= range.min && n <= range.max ? n : null;
+}
+
+export function parseInviteForm(f: InviteForm): InviteFormResult {
+  const uses = intIn(f.uses, INVITE_USES);
+  if (uses === null) return { ok: false, error: copy.admin.invites.invalidUses };
+  const hours = intIn(f.hours, INVITE_HOURS);
+  if (hours === null) return { ok: false, error: copy.admin.invites.invalidHours };
+  return { ok: true, req: { max_uses: uses, expires_in_hours: hours } };
+}
+
+/** Client-side mirror of the backend rule: trimmed, 1..40 chars, no control characters. */
+export function channelNameError(name: string): string | null {
+  const t = name.trim();
+  const chars = [...t];
+  if (chars.length === 0) return copy.admin.channels.missingName;
+  if (chars.length > MAX_CHANNEL_NAME) return copy.admin.channels.tooLong;
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(t)) return copy.errors.byCode.invalid_name!;
+  return null;
+}
+
+function isAppError(e: unknown): e is AppError {
+  return typeof e === "object" && e !== null && "kind" in e;
+}
+
+export function adminErrorText(e: unknown): string {
+  return isAppError(e) ? messageFor(e) : copy.errors.unknown("unknown");
+}
+
+/**
+ * Outcome of an invite change. The list is refetched even when the change failed; when
+ * that refetch fails too, `added`/`removed` say what is known to have happened.
+ */
+export type InviteChange = {
+  list: Invite[] | null;
+  added: Invite | null;
+  removed: string | null;
+  /** The change's error (or the refetch's when only that failed); null on success. */
+  error: unknown;
+};
+
+/** The list to show after `c`, starting from what was shown. */
+export function applyInviteChange(prev: Invite[] | null, c: InviteChange): Invite[] | null {
+  if (c.list) return c.list;
+  let next = prev ?? [];
+  if (c.removed !== null) next = next.filter((i) => i.code !== c.removed);
+  if (c.added && !next.some((i) => i.code === c.added!.code)) next = [...next, c.added];
+  return prev === null && next.length === 0 ? null : next;
+}
+
+function isNotFound(e: unknown): boolean {
+  return isAppError(e) && e.kind === "api" && e.status === 404;
+}
+
+/**
+ * Admin REST calls. Channels and users refresh through WS events (the store); invites
+ * have no events, so mutating calls refetch the list (also after a failure).
+ */
+export class AdminApi {
+  constructor(private readonly api: AdminTransport) {}
+
+  createChannel(name: string): Promise<Channel> {
+    return this.api.post<Channel>("/api/channels", { kind: "voice", name: name.trim() });
+  }
+
+  renameChannel(id: number, name: string): Promise<Channel> {
+    return this.api.patch<Channel>(`/api/channels/${id}`, { name: name.trim() });
+  }
+
+  deleteChannel(id: number): Promise<void> {
+    return this.api.del(`/api/channels/${id}`);
+  }
+
+  listInvites(): Promise<Invite[]> {
+    return this.api.get<Invite[]>("/api/invites");
+  }
+
+  async createInvite(req: CreateInviteRequest): Promise<InviteChange> {
+    let added: Invite | null = null;
+    let error: unknown = null;
+    try {
+      added = (await this.api.post<Invite>("/api/invites", req)) ?? null;
+    } catch (e) {
+      error = e;
+    }
+    return this.refetch(added, null, error);
+  }
+
+  async revokeInvite(code: string): Promise<InviteChange> {
+    let removed: string | null = code;
+    let error: unknown = null;
+    try {
+      await this.api.del(`/api/invites/${encodeURIComponent(code)}`);
+    } catch (e) {
+      // 404: already gone, which is what revoking wanted (idempotent, no error).
+      if (!isNotFound(e)) {
+        error = e;
+        removed = null;
+      }
+    }
+    return this.refetch(null, removed, error);
+  }
+
+  private async refetch(added: Invite | null, removed: string | null, error: unknown): Promise<InviteChange> {
+    try {
+      return { list: await this.listInvites(), added: null, removed: null, error };
+    } catch (e) {
+      return { list: null, added, removed, error: error ?? e };
+    }
+  }
+
+  async disableUser(id: number): Promise<void> {
+    await this.api.post<void>(`/api/users/${id}/disable`);
+  }
+
+  async enableUser(id: number): Promise<void> {
+    await this.api.post<void>(`/api/users/${id}/enable`);
+  }
+}

@@ -1,13 +1,16 @@
 # Starts the local stack from this checkout: LiveKit (own window) + backend (this window).
 # Run in a normal PowerShell window, outside any Claude session:
 #   powershell -ExecutionPolicy Bypass -File deploy\start-local.ps1
-# Needs the git-ignored files from the plan 2 E2E (see backend/README.md, "Local stack"):
-#   backend\livekit.local.ps1 (LIVEKIT_KEYS) and backend\config.e2e.local.toml,
+# Default: the definitive database (backend\config.local.toml, data\main).
+# Test database (e2e.ps1, agent checks): add -Config backend\config.e2e.local.toml.
+# Never run both at once against this LiveKit (reconcile deletes the other's rooms).
+# Needs the git-ignored files (see backend/README.md, "Local stack"):
+#   backend\livekit.local.ps1 (LIVEKIT_KEYS) and the chosen backend\config*.local.toml,
 # and a built backend: cargo build --manifest-path backend\Cargo.toml
 # Stop: Ctrl+C here stops the backend; close the LiveKit window (or run
 # deploy\stop-local.ps1) to stop LiveKit.
 param(
-    [string]$Config = 'backend\config.e2e.local.toml'
+    [string]$Config = 'backend\config.local.toml'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -63,6 +66,9 @@ do {
 if (-not $ok) { Write-Warning 'LiveKit did not answer on 127.0.0.1:7880 within 30 s (see its window). Backend not started.'; exit 1 }
 Write-Output 'LiveKit OK on 127.0.0.1:7880'
 
+$dataDir = (Select-String -Path $configPath -Pattern '^\s*data_dir\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$which = if ($Config -match 'e2e') { 'TEST database' } else { 'DEFINITIVE database' }
+Write-Output "database: $which ($dataDir)"
 Write-Output "starting backend with $Config (Ctrl+C to stop)"
 $host.UI.RawUI.WindowTitle = 'backend'
 & $backendExe --config $configPath

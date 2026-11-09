@@ -1,0 +1,108 @@
+// Settings -> running Mic, and the missing-device fallback (pure; Mic is injected).
+import type { Settings } from "../settings/settings";
+import type { GateMode } from "./gate";
+
+/** The Mic methods a settings change drives. */
+export type MicControls = {
+  setInput(s: Settings): Promise<void>;
+  setGain(pct: number): void;
+  setGateMode(m: GateMode): void;
+};
+
+export function gateModeOf(s: Settings): GateMode {
+  return s.gateMode === "auto" ? { kind: "auto" } : { kind: "manual", thresholdDb: s.manualThresholdDb };
+}
+
+function captureChanged(a: Settings, b: Settings): boolean {
+  return (
+    a.inputDeviceId !== b.inputDeviceId ||
+    a.echoCancellation !== b.echoCancellation ||
+    a.noiseSuppression !== b.noiseSuppression ||
+    a.autoGainControl !== b.autoGainControl
+  );
+}
+
+function gateChanged(a: Settings, b: Settings): boolean {
+  if (a.gateMode !== b.gateMode) return true;
+  return b.gateMode === "manual" && a.manualThresholdDb !== b.manualThresholdDb;
+}
+
+/**
+ * Applies what changed between two settings to a running Mic: gain and gate at once,
+ * device/EC/NS/AGC through `setInput` (a new capture). The output device is not the Mic's.
+ */
+export async function applyToMic(mic: MicControls, prev: Settings, next: Settings): Promise<void> {
+  if (prev.micGainPct !== next.micGainPct) mic.setGain(next.micGainPct);
+  if (gateChanged(prev, next)) mic.setGateMode(gateModeOf(next));
+  if (captureChanged(prev, next)) await mic.setInput(next);
+}
+
+/** Time constant of a mic gain change: short, but long enough not to click. */
+const GAIN_TIME_CONSTANT_S = 0.01;
+
+/** Moves a gain param to `pct` % smoothly (a step change clicks on the live mic). */
+export function rampGain(
+  param: Pick<AudioParam, "setTargetAtTime" | "cancelScheduledValues">,
+  now: number,
+  pct: number,
+): void {
+  param.cancelScheduledValues(now);
+  param.setTargetAtTime(pct / 100, now, GAIN_TIME_CONSTANT_S);
+}
+
+/** getUserMedia's error for an `exact` deviceId that is no longer connected. */
+export function isMissingDevice(e: unknown): boolean {
+  return typeof e === "object" && e !== null && (e as { name?: unknown }).name === "OverconstrainedError";
+}
+
+/**
+ * Runs `run` with the settings; if the saved input device is gone, reports settings with
+ * the system default (`onFallback`, before retrying, so the caller saves it) and retries.
+ */
+export async function withInputFallback<T>(
+  s: Settings,
+  run: (s: Settings) => Promise<T>,
+  onFallback: (s: Settings) => void,
+): Promise<T> {
+  try {
+    return await run(s);
+  } catch (e) {
+    if (s.inputDeviceId === null || !isMissingDevice(e)) throw e;
+    const next = { ...s, inputDeviceId: null };
+    onFallback(next);
+    return run(next);
+  }
+}
+
+/**
+ * A missing-device fallback found after whoever asked went away (settings dialog closed
+ * while its preview Mic was starting): the current settings without the missing device,
+ * or null when another device was picked meanwhile.
+ */
+export function lateFallback(current: Settings, missingDeviceId: string): Settings | null {
+  return current.inputDeviceId === missingDeviceId ? { ...current, inputDeviceId: null } : null;
+}
+
+/**
+ * Everything at once, for a Mic the settings were not applied to yet (e.g. the call's Mic
+ * started from older settings while the dialog was open). `setInput` with the capture
+ * settings the Mic already has is a no-op (see createInputSwapper).
+ */
+export async function applyAllToMic(mic: MicControls, s: Settings): Promise<void> {
+  mic.setGain(s.micGainPct);
+  mic.setGateMode(gateModeOf(s));
+  await mic.setInput(s);
+}
+
+/** Tracks the Mic settings are applied to. `set` is true when it changed to a new Mic. */
+export function createMicTarget<M>(): { set(mic: M | null): boolean; current(): M | null } {
+  let current: M | null = null;
+  return {
+    set(mic) {
+      if (mic === current) return false;
+      current = mic;
+      return mic !== null;
+    },
+    current: () => current,
+  };
+}

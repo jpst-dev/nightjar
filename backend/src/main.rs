@@ -11,16 +11,27 @@ use backend::state::AppState;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
-fn config_path() -> anyhow::Result<PathBuf> {
+struct Cli {
+    config: PathBuf,
+    reset_password: Option<String>,
+}
+
+fn parse_args() -> anyhow::Result<Cli> {
     let mut args = std::env::args().skip(1);
-    let mut path = PathBuf::from("config.local.toml");
+    let mut cli = Cli {
+        config: PathBuf::from("config.local.toml"),
+        reset_password: None,
+    };
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--config" => path = args.next().context("--config needs a path")?.into(),
+            "--config" => cli.config = args.next().context("--config needs a path")?.into(),
+            "--reset-password" => {
+                cli.reset_password = Some(args.next().context("--reset-password needs a username")?)
+            }
             other => anyhow::bail!("unknown argument: {other}"),
         }
     }
-    Ok(path)
+    Ok(cli)
 }
 
 #[tokio::main]
@@ -31,12 +42,18 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let config = Config::load(&config_path()?)?;
+    let cli = parse_args()?;
+    let config = Config::load(&cli.config)?;
     config
         .validate()
         .map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
 
     let pool = backend::db::open(&config.server.data_dir).await?;
+    if let Some(username) = &cli.reset_password {
+        let temp = backend::users::reset_password(&pool, username).await?;
+        println!("temporary password for {username}: {temp}");
+        return Ok(());
+    }
     backend::auth::password::warm_dummy().await;
     let media = Arc::new(LiveKitMedia::new(&config.livekit)?);
     let bind = config.server.bind.clone();

@@ -27,8 +27,10 @@ struct Inner {
     rooms: HashMap<String, Vec<ParticipantInfo>>,
     fail_list: bool,
     fail_delete: bool,
+    fail_remove: bool,
     pause: Option<ListPause>,
     deleted_rooms: Vec<String>,
+    removed: Vec<(String, String)>,
     issued_tokens: Vec<TokenRequest>,
 }
 
@@ -66,6 +68,11 @@ impl FakeMediaServer {
         self.inner().fail_delete = fail;
     }
 
+    /// Makes `remove_participant` return `Err` (nothing is recorded).
+    pub fn set_fail_remove(&self, fail: bool) {
+        self.inner().fail_remove = fail;
+    }
+
     /// The next `list_participants` call signals `started`, then waits for `release()`.
     pub fn pause_list_participants(&self) -> ListPause {
         let pause = ListPause {
@@ -78,6 +85,11 @@ impl FakeMediaServer {
 
     pub fn deleted_rooms(&self) -> Vec<String> {
         self.inner().deleted_rooms.clone()
+    }
+
+    /// `(room, identity)` of every `remove_participant` call, in order.
+    pub fn removed(&self) -> Vec<(String, String)> {
+        self.inner().removed.clone()
     }
 
     pub fn issued_tokens(&self) -> Vec<TokenRequest> {
@@ -132,6 +144,15 @@ impl MediaServer for FakeMediaServer {
         }
         inner.deleted_rooms.push(room.to_string());
         inner.rooms.remove(room);
+        Ok(())
+    }
+
+    async fn remove_participant(&self, room: &str, identity: &str) -> anyhow::Result<()> {
+        let mut inner = self.inner();
+        if inner.fail_remove {
+            anyhow::bail!("fake remove failure");
+        }
+        inner.removed.push((room.to_string(), identity.to_string()));
         Ok(())
     }
 

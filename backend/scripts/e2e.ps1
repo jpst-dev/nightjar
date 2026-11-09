@@ -4,13 +4,17 @@
 #   - creates an invite and registers a second user (or logs in if it exists);
 #   - prints the LiveKit URL and one voice token per user, ready to paste into a
 #     LiveKit client (custom connection), plus the admin session token for ws-watch.
-# Use it only against a throwaway database: the passwords are parameters.
+# Use it only against the TEST stack (deploy\start-local.ps1 -Config backend\config.e2e.local.toml):
+# the passwords are parameters. On an empty database it refuses to register the first
+# user (who becomes admin) unless -AllowFirstUser is passed, so it can never become the
+# admin of the definitive server by accident.
 param(
     [string]$BaseUrl = 'http://127.0.0.1:3100',
     [string]$AdminName = 'e2e-admin',
     [string]$MemberName = 'e2e-member',
     [Parameter(Mandatory = $true)][string]$Password,
-    [string]$ChannelName = 'E2E voice'
+    [string]$ChannelName = 'E2E voice',
+    [switch]$AllowFirstUser
 )
 $ErrorActionPreference = 'Stop'
 
@@ -37,6 +41,9 @@ function Get-Session([string]$Name, [string]$InviteCode = $null) {
 
 $setup = Invoke-Api GET '/api/setup'
 if ($setup.needs_first_user) {
+    if (-not $AllowFirstUser) {
+        throw "The database at $BaseUrl has no users: registering $AdminName would make it the server admin. Is this the test stack? If it is, re-run with -AllowFirstUser."
+    }
     $admin = Invoke-Api POST '/api/auth/register' @{ username = $AdminName; password = $Password; invite_code = $null }
 } else {
     $admin = Get-Session $AdminName

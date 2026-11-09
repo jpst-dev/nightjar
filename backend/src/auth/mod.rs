@@ -7,7 +7,10 @@ use axum::extract::{ConnectInfo, FromRequest, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use std::net::SocketAddr;
 
-use crate::api::{AuthResponse, LoginRequest, RegisterRequest, ServerMessage, SetupStatus, User};
+use crate::api::{
+    AuthResponse, ChangePasswordRequest, LoginRequest, RegisterRequest, ServerMessage, SetupStatus,
+    User,
+};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::state::AppState;
@@ -142,6 +145,7 @@ pub async fn register(
                 id,
                 username: req.username,
                 is_admin,
+                disabled: false,
             },
             token,
         )
@@ -167,14 +171,15 @@ pub async fn login(
         .check(ip, Some(&req.username))
         .map_err(ApiError::rate_limited)?;
     // `users.username` is COLLATE NOCASE, so this comparison is case-insensitive.
-    let row: Option<(i64, String, bool, String)> = sqlx::query_as(
-        "SELECT id, username, is_admin, password_hash FROM users WHERE username = ?",
+    let row: Option<(i64, String, bool, String, bool)> = sqlx::query_as(
+        "SELECT id, username, is_admin, password_hash, disabled_at IS NOT NULL
+         FROM users WHERE username = ?",
     )
     .bind(&req.username)
     .fetch_optional(&state.pool)
     .await
     .map_err(ApiError::internal)?;
-    let Some((id, username, is_admin, hash)) = row else {
+    let Some((id, username, is_admin, hash, disabled)) = row else {
         password::verify_dummy(req.password).await;
         state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
@@ -184,6 +189,10 @@ pub async fn login(
         return Err(invalid());
     }
     state.limiter.record_success(&req.username);
+    // Only after the password verified, so this does not reveal that the account exists.
+    if disabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
+    }
 
     if let Err(e) = session::prune_expired(&state.pool, now()).await {
         tracing::warn!("pruning expired sessions failed: {}", e.code);
@@ -196,6 +205,7 @@ pub async fn login(
             id,
             username,
             is_admin,
+            disabled: false,
         },
     }))
 }
@@ -212,22 +222,79 @@ pub async fn logout(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn change_password(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ApiJson(req): ApiJson<ChangePasswordRequest>,
+) -> Result<StatusCode, ApiError> {
+    let ip = request_ip(&state, &headers, peer);
+    // Before any hashing, so a locked-out client costs us nothing.
+    state
+        .limiter
+        .check(ip, Some(&user.username))
+        .map_err(ApiError::rate_limited)?;
+    validate_password(&req.new_password)?;
+    let current: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(ApiError::internal)?;
+    if !password::verify(req.current_password, current).await? {
+        state.limiter.record_failure(ip, Some(&user.username));
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+        ));
+    }
+    state.limiter.record_success(&user.username);
+    // Hash before taking the write lock so other writers don't queue behind Argon2.
+    let new_hash = password::hash(req.new_password).await?;
+    // AuthUser already proved the header holds a valid token.
+    let token_hash = session::bearer_token(&headers)
+        .map(session::hash_token)
+        .ok_or_else(ApiError::unauthorized)?;
+
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&new_hash)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
+        .bind(user.id)
+        .bind(token_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    tx.commit().await.map_err(ApiError::internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn me(AuthUser(user): AuthUser) -> Json<User> {
     Json(user)
 }
 
 pub async fn list_all(pool: &sqlx::SqlitePool) -> Result<Vec<User>, ApiError> {
-    let rows: Vec<(i64, String, bool)> =
-        sqlx::query_as("SELECT id, username, is_admin FROM users ORDER BY id")
-            .fetch_all(pool)
-            .await
-            .map_err(ApiError::internal)?;
+    let rows: Vec<(i64, String, bool, bool)> = sqlx::query_as(
+        "SELECT id, username, is_admin, disabled_at IS NOT NULL FROM users ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(ApiError::internal)?;
     Ok(rows
         .into_iter()
-        .map(|(id, username, is_admin)| User {
+        .map(|(id, username, is_admin, disabled)| User {
             id,
             username,
             is_admin,
+            disabled,
         })
         .collect())
 }

@@ -55,6 +55,8 @@ pub trait MediaServer: Send + Sync {
     async fn list_rooms(&self) -> anyhow::Result<Vec<String>>;
     async fn list_participants(&self, room: &str) -> anyhow::Result<Vec<ParticipantInfo>>;
     async fn delete_room(&self, room: &str) -> anyhow::Result<()>;
+    /// Kicks `identity` out of `room`.
+    async fn remove_participant(&self, room: &str, identity: &str) -> anyhow::Result<()>;
     fn verify_webhook(&self, body: &str, auth_header: &str) -> anyhow::Result<WebhookEvent>;
 }
 

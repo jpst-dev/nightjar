@@ -1,0 +1,395 @@
+import {
+  ConnectionState,
+  Room,
+  RoomEvent,
+  Track,
+  type LocalTrackPublication,
+  type RemoteParticipant,
+  type RemoteTrack,
+} from "livekit-client";
+import type { VoiceToken } from "@api/VoiceToken";
+import type { Api } from "../lib/api";
+import type { StorageLike } from "../settings/settings";
+import { getVolume, setVolume as saveVolume } from "../settings/volumes";
+import { effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic } from "./call-state";
+import type { Mic } from "./mic";
+
+export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
+
+/** `participants` holds the remote participants plus the local user, all keyed by user id. */
+export type CallView = {
+  channelId: number | null;
+  status: CallStatus;
+  participants: Map<number, { speaking: boolean; micMuted: boolean }>;
+};
+
+export type CallDeps = {
+  api: Api;
+  startMic: () => Promise<Mic>;
+  storage: StorageLike;
+  /** Applies on the next join. Default true. */
+  webAudioMix?: boolean;
+};
+
+/** LiveKit identity is the user id as a decimal string; anything else is ignored. */
+function userIdOf(identity: string): number | null {
+  const n = Number(identity);
+  return identity !== "" && Number.isInteger(n) ? n : null;
+}
+
+export class Call {
+  private readonly seq = new JoinSequencer();
+  private readonly listeners = new Set<(v: CallView) => void>();
+  private readonly muteFailedListeners = new Set<(muted: boolean) => void>();
+  private muteRequest = 0;
+  private room: Room | null = null;
+  /** The room a join is still connecting/publishing (not yet `room`). */
+  private pendingRoom: Room | null = null;
+  private micPub: LocalTrackPublication | null = null;
+  private micPromise: Promise<Mic> | null = null;
+  private micValue: Mic | null = null;
+  private channelId: number | null = null;
+  private status: CallStatus = "idle";
+  private micMuted = false;
+  private deafened = false;
+  private outputDeviceId: string | null = null;
+  private view: CallView = { channelId: null, status: "idle", participants: new Map() };
+  private audioHost: HTMLElement | null = null;
+  webAudioMix: boolean;
+
+  constructor(private readonly deps: CallDeps) {
+    this.webAudioMix = deps.webAudioMix ?? true;
+  }
+
+  /** The running Mic (started on the first join; stopped by `leave` or a call drop), or null. */
+  get mic(): Mic | null {
+    return this.micValue;
+  }
+
+  get current(): CallView {
+    return this.view;
+  }
+
+  onChange(fn: (v: CallView) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  async join(channelId: number): Promise<void> {
+    const ticket = this.seq.begin(channelId);
+    this.channelId = channelId;
+    this.status = "connecting";
+    const teardown = this.teardownRoom(); // detaches the old room synchronously
+    this.emit();
+    await teardown;
+    if (!this.seq.isCurrent(ticket)) return;
+
+    let room: Room | null = null;
+    try {
+      // Fresh token on every (re)join.
+      const vt = await this.deps.api.post<VoiceToken>(`/api/channels/${channelId}/voice-token`);
+      if (!this.seq.isCurrent(ticket)) return;
+
+      room = new Room({
+        webAudioMix: this.webAudioMix,
+        adaptiveStream: true,
+        dynacast: true,
+        // The same mic track is published in every room: LiveKit must never stop it.
+        stopLocalTrackOnUnpublish: false,
+      });
+      this.wire(room);
+      this.pendingRoom = room;
+      await room.connect(vt.url, vt.token);
+      if (!this.seq.isCurrent(ticket)) {
+        await room.disconnect(false);
+        return;
+      }
+
+      const mic = await this.ensureMic();
+      const go = publishDecision({
+        roomConnected: room.state === ConnectionState.Connected,
+        ticketCurrent: this.seq.isCurrent(ticket),
+      });
+      if (go === "abort") {
+        await room.disconnect(false);
+        return;
+      }
+      // Never publish into a dropped room: LiveKit would stop our shared Mic track.
+      // The catch below disconnects, releases the Mic (ticket still current) and rethrows.
+      if (go === "abort-release") throw new Error("room disconnected before publish");
+
+      this.room = room;
+      if (this.pendingRoom === room) this.pendingRoom = null;
+      // Deafen may have changed while this room was not yet current.
+      for (const p of room.remoteParticipants.values()) this.applyVolume(room, p);
+      if (this.outputDeviceId !== null) {
+        await room.switchActiveDevice("audiooutput", this.outputDeviceId).catch(() => false);
+      }
+      // A mute from a previous room disabled the track; never leak audio before mute applies.
+      mic.track.enabled = !this.micMuted;
+      const pub = await room.localParticipant.publishTrack(mic.track, {
+        source: Track.Source.Microphone,
+        dtx: true,
+      });
+      if (!this.seq.isCurrent(ticket)) return; // superseded: the newer op tore the room down
+      this.micPub = pub;
+      if (this.micMuted) await pub.mute();
+      if (!this.seq.isCurrent(ticket)) return;
+      this.status = "connected";
+      void room.startAudio().catch(() => {});
+      this.emit();
+    } catch (e) {
+      if (room) {
+        if (this.pendingRoom === room) this.pendingRoom = null;
+        if (this.room === room) {
+          this.room = null;
+          this.micPub = null;
+        }
+        await room.disconnect(false).catch(() => {});
+      }
+      // A superseded join (newer join, leave or remote disconnect) fails silently.
+      if (!this.seq.isCurrent(ticket)) return;
+      // A join that fails while current (e.g. the room dropped before it became current)
+      // must not leave the Mic capturing.
+      if (shouldReleaseMic({ kind: "join-failed", ticketCurrent: true })) this.releaseMic();
+      this.channelId = null;
+      this.status = "idle";
+      this.emit();
+      throw e;
+    }
+  }
+
+  /** Unpublishes, disconnects and stops the Mic. Cancels a pending join. */
+  async leave(): Promise<void> {
+    this.seq.cancel();
+    this.channelId = null;
+    this.status = "idle";
+    const micPromise = this.micPromise;
+    this.micPromise = null;
+    this.micValue = null;
+    await this.teardownRoom();
+    this.emit();
+    if (micPromise) {
+      await micPromise.then(
+        (m) => m.stop(),
+        () => {},
+      );
+    }
+  }
+
+  /** Called with the real mute state when a mute/unmute of the published mic failed. */
+  onMicMuteFailed(fn: (muted: boolean) => void): () => void {
+    this.muteFailedListeners.add(fn);
+    return () => {
+      this.muteFailedListeners.delete(fn);
+    };
+  }
+
+  setMicMuted(b: boolean): void {
+    this.micMuted = b;
+    const pub = this.micPub;
+    if (pub) {
+      const request = ++this.muteRequest;
+      void (b ? pub.mute() : pub.unmute())
+        .catch((e: unknown) => {
+          console.warn(`call: ${b ? "mute" : "unmute"} failed`, e);
+          // A newer request (or another room) decides the state; this one is moot.
+          if (request !== this.muteRequest || this.micPub !== pub) return;
+          // Never show a state others don't get (e.g. an open mic they cannot hear).
+          this.micMuted = pub.isMuted;
+          for (const fn of [...this.muteFailedListeners]) fn(this.micMuted);
+        })
+        .finally(() => this.emit());
+    } else if (this.micValue) {
+      // Not published: keep the track state consistent for the next publish.
+      this.micValue.track.enabled = !b;
+    }
+    this.emit();
+  }
+
+  setDeafened(b: boolean): void {
+    this.deafened = b;
+    if (this.room) {
+      for (const p of this.room.remoteParticipants.values()) this.applyVolume(this.room, p);
+    }
+    this.emit();
+  }
+
+  /** Persists the per-user volume (0-200 %) and applies it unless deafened. */
+  setVolume(userId: number, pct: number): void {
+    saveVolume(this.deps.storage, userId, pct);
+    const p = this.findRemote(userId);
+    if (p && this.room) this.applyVolume(this.room, p);
+  }
+
+  /** Output device for remote audio (null = system default). Never touches the input. */
+  async setOutputDevice(deviceId: string | null): Promise<void> {
+    this.outputDeviceId = deviceId;
+    if (this.room) await this.room.switchActiveDevice("audiooutput", deviceId ?? "default");
+  }
+
+  /** Forgets the Mic and stops it (also a still-pending start); the next join starts a new one. */
+  private releaseMic(): void {
+    const promise = this.micPromise;
+    this.micPromise = null;
+    this.micValue = null;
+    void promise?.then(
+      (m) => m.stop(),
+      () => {},
+    );
+  }
+
+  private ensureMic(): Promise<Mic> {
+    if (!this.micPromise) {
+      const p = this.deps.startMic();
+      this.micPromise = p;
+      p.then(
+        (m) => {
+          if (this.micPromise !== p) return;
+          this.micValue = m;
+          this.emit(); // `mic` changed: the settings dialog applies its settings to it
+        },
+        () => {
+          if (this.micPromise === p) this.micPromise = null;
+        },
+      );
+    }
+    return this.micPromise;
+  }
+
+  /** Disconnects the current room and a still-connecting one; detaches both synchronously. */
+  private async teardownRoom(): Promise<void> {
+    const room = this.room;
+    const pub = this.micPub;
+    const pending = this.pendingRoom;
+    this.room = null;
+    this.micPub = null;
+    this.pendingRoom = null;
+    // Its join then sees a stale ticket (or the rejected connect) and stops on its own.
+    const pendingGone = pending && pending !== room ? pending.disconnect(false).catch(() => {}) : null;
+    if (!room) {
+      await pendingGone;
+      return;
+    }
+    try {
+      if (pub?.track) await room.localParticipant.unpublishTrack(pub.track, false);
+    } catch {
+      // disconnect below unpublishes anyway
+    }
+    await room.disconnect(false).catch(() => {});
+    await pendingGone;
+  }
+
+  private findRemote(userId: number): RemoteParticipant | undefined {
+    if (!this.room) return undefined;
+    for (const p of this.room.remoteParticipants.values()) {
+      if (userIdOf(p.identity) === userId) return p;
+    }
+    return undefined;
+  }
+
+  private applyVolume(room: Room, p: RemoteParticipant): void {
+    const id = userIdOf(p.identity);
+    if (id === null) return;
+    const volume = effectiveVolume(
+      getVolume(this.deps.storage, id),
+      this.deafened,
+      Boolean(room.options.webAudioMix),
+    );
+    p.setVolume(volume, Track.Source.Microphone);
+  }
+
+  private host(): HTMLElement {
+    if (!this.audioHost) {
+      this.audioHost = document.createElement("div");
+      this.audioHost.hidden = true;
+      document.body.appendChild(this.audioHost);
+    }
+    return this.audioHost;
+  }
+
+  private wire(room: Room): void {
+    const mine = () => this.room === room;
+    const refresh = () => {
+      if (mine()) this.emit();
+    };
+    room
+      .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant) => {
+        // Volume first: attach() applies LiveKit's stored element volume.
+        this.applyVolume(room, participant);
+        if (track.kind === Track.Kind.Audio) this.host().appendChild(track.attach());
+        refresh();
+      })
+      .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+        for (const el of track.detach()) el.remove();
+        refresh();
+      })
+      .on(RoomEvent.ParticipantConnected, (p) => {
+        this.applyVolume(room, p);
+        refresh();
+      })
+      .on(RoomEvent.ParticipantDisconnected, refresh)
+      .on(RoomEvent.TrackPublished, refresh)
+      .on(RoomEvent.TrackUnpublished, refresh)
+      .on(RoomEvent.TrackMuted, refresh)
+      .on(RoomEvent.TrackUnmuted, refresh)
+      .on(RoomEvent.ActiveSpeakersChanged, refresh)
+      .on(RoomEvent.Reconnecting, () => {
+        if (!mine()) return;
+        this.status = "reconnecting";
+        this.emit();
+      })
+      .on(RoomEvent.Reconnected, () => {
+        if (!mine()) return;
+        this.status = "connected";
+        this.emit();
+      })
+      .on(RoomEvent.Disconnected, () => {
+        for (const p of room.remoteParticipants.values()) {
+          for (const pub of p.trackPublications.values()) {
+            for (const el of pub.track?.detach() ?? []) el.remove();
+          }
+        }
+        if (!mine()) return;
+        // leave/switch null `this.room` before disconnecting, so reaching here means a drop.
+        if (shouldReleaseMic({ kind: "disconnected", roomIsCurrent: mine(), initiatedByUs: false })) {
+          this.releaseMic();
+        }
+        this.room = null;
+        this.micPub = null;
+        this.seq.cancel();
+        this.channelId = null;
+        this.status = "idle";
+        this.emit();
+      });
+  }
+
+  private buildView(): CallView {
+    const participants = new Map<number, { speaking: boolean; micMuted: boolean }>();
+    const room = this.room;
+    if (room && this.status !== "connecting") {
+      for (const p of room.remoteParticipants.values()) {
+        const id = userIdOf(p.identity);
+        if (id === null) continue;
+        const pub = p.getTrackPublication(Track.Source.Microphone);
+        participants.set(id, { speaking: p.isSpeaking, micMuted: pub?.isMuted ?? false });
+      }
+      const local = room.localParticipant;
+      const localId = userIdOf(local.identity);
+      if (localId !== null) {
+        participants.set(localId, {
+          speaking: local.isSpeaking,
+          micMuted: this.micPub?.isMuted ?? this.micMuted,
+        });
+      }
+    }
+    return { channelId: this.channelId, status: this.status, participants };
+  }
+
+  private emit(): void {
+    this.view = this.buildView();
+    for (const fn of [...this.listeners]) fn(this.view);
+  }
+}

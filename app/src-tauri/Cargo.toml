@@ -1,0 +1,22 @@
+[package]
+name = "patio"
+version = "0.1.0"
+description = "Pátio voice and screen-share client"
+edition = "2024"
+
+[lib]
+name = "patio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.5", features = [] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

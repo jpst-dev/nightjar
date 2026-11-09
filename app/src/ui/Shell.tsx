@@ -1,0 +1,185 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Api } from "../lib/api";
+import type { ConnectionStatus } from "../lib/ws";
+import { copy } from "../copy";
+import { createSettingsStore, type Session } from "../settings/settings";
+import { getVolume } from "../settings/volumes";
+import { voiceChannels, type ServerState } from "../state/reducer";
+import { useStore, type Store } from "../state/store";
+import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
+import { withInputFallback } from "../voice/apply-settings";
+import { startMic } from "../voice/mic";
+import { Call } from "../voice/room";
+import { AdminPage } from "./AdminPage";
+import { SettingsDialog } from "./SettingsDialog";
+import {
+  callChannelName,
+  joinAction,
+  joinErrorText,
+  meLocation,
+  rememberChannel,
+  sidebarChannels,
+  stageStatus,
+  stageTiles,
+  type ChannelMemo,
+} from "./shell-model";
+import { Sidebar } from "./Sidebar";
+import { Stage } from "./Stage";
+import "./shell.css";
+
+const storage = window.localStorage;
+
+export type ShellProps = {
+  session: Session;
+  /** Known from login before hello_ok arrives. */
+  username: string | null;
+  status: ConnectionStatus;
+  serverStore: Store<ServerState | null>;
+  onUnauthorized(): void;
+  onLogout(): void;
+};
+
+/** Main screen. Mount it keyed by the session: it owns that session's Call. */
+export function Shell(props: ShellProps) {
+  const { session, onUnauthorized } = props;
+  const state = useStore(props.serverStore);
+  const [notice, setNotice] = useState<string | null>(null);
+  const { api, call, settings } = useMemo(() => {
+    const api = new Api(session.serverUrl, session.token, onUnauthorized);
+    const settings = createSettingsStore(storage);
+    // Settings are read at join time, so a change before the next join applies. A saved
+    // mic that is gone falls back to the system default (saved, so an open settings dialog
+    // sees it too) with a notice.
+    const start = () =>
+      withInputFallback(settings.get(), startMic, (fb) => {
+        settings.save(fb);
+        setNotice(copy.voiceSettings.deviceGone);
+      }).then((m) => {
+        // The device going away mid-call: same fallback and notice as at start.
+        m.onInputLost((lost) => {
+          if (lost) {
+            settings.save({ ...settings.get(), inputDeviceId: null });
+            setNotice(copy.voiceSettings.deviceGone);
+          } else {
+            setError(copy.stage.micLost);
+          }
+        });
+        return m;
+      });
+    const c = new Call({ api, startMic: start, storage });
+    return { api, call: c, settings };
+  }, [session, onUnauthorized]);
+  // An effect, not part of the memo: it must not run twice per mount under StrictMode.
+  useEffect(() => {
+    void call.setOutputDevice(settings.get().outputDeviceId);
+  }, [call, settings]);
+  const view = useSyncExternalStore(
+    useCallback((fn: () => void) => call.onChange(fn), [call]),
+    () => call.current,
+  );
+  useEffect(() => () => void call.leave(), [call]);
+
+  const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
+  const audioRef = useRef(audio);
+  audioRef.current = audio;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(
+    () =>
+      call.onMicMuteFailed((muted) => {
+        const next = applyMuteFailure(audioRef.current, muted);
+        audioRef.current = next;
+        setAudio(next);
+        // A deafen whose mute failed is undone as well (see applyMuteFailure).
+        call.setDeafened(next.deafened);
+        setError(copy.stage.muteFailed);
+      }),
+    [call],
+  );
+  const [page, setPage] = useState<"stage" | "admin">("stage");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+
+  const me = state?.me ?? {
+    id: session.userId,
+    username: props.username ?? `#${session.userId}`,
+    is_admin: false,
+    disabled: false,
+  };
+  const inCall = view.status !== "idle" && view.channelId !== null;
+  // Kept while the call is up if its channel is deleted mid-call (idempotent per render).
+  const channelMemo = useRef<ChannelMemo | null>(null);
+  channelMemo.current = rememberChannel(channelMemo.current, state, view);
+
+  const applyAudio = (next: Audio) => {
+    setAudio(next);
+    call.setMicMuted(next.micMuted);
+    call.setDeafened(next.deafened);
+  };
+
+  const join = (channelId: number) => {
+    setPage("stage");
+    if (joinAction(view, channelId) === "ignore") return;
+    setError(null);
+    setNotice(null);
+    call.join(channelId).catch((e: unknown) => setError(joinErrorText(e)));
+  };
+
+  const leave = () => {
+    setError(null);
+    setNotice(null);
+    void call.leave();
+  };
+
+  return (
+    <div className="shell">
+      <Sidebar
+        channels={state ? sidebarChannels(state, view, { id: me.id, deafened: audio.deafened }) : []}
+        me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
+        location={meLocation(state, view, channelMemo.current)}
+        audio={audio}
+        onJoin={join}
+        onToggleMute={() => applyAudio(toggleMute(audio))}
+        onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
+      />
+      {page === "admin" && me.is_admin ? (
+        <AdminPage
+          api={api}
+          channels={state ? voiceChannels(state) : []}
+          users={state ? [...state.users.values()] : []}
+          inCall={inCall}
+          onClose={() => setPage("stage")}
+        />
+      ) : (
+        <Stage
+          inCall={inCall}
+          channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
+          status={stageStatus(props.status, view.status)}
+          tiles={state ? stageTiles(state, view, me.id, audio.deafened) : []}
+          error={error}
+          notice={notice}
+          audio={audio}
+          getVolume={(id) => getVolume(storage, id)}
+          onVolume={(id, pct) => call.setVolume(id, pct)}
+          onToggleMute={() => applyAudio(toggleMute(audio))}
+          onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
+          onLeave={leave}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsDialog
+          call={call}
+          api={api}
+          settings={settings}
+          onClose={closeSettings}
+          onLogout={() => {
+            setSettingsOpen(false);
+            void call.leave();
+            props.onLogout();
+          }}
+        />
+      )}
+    </div>
+  );
+}
