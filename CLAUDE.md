@@ -76,3 +76,16 @@ group on Windows. Success = voice calls and screen share that work well.
   flat, with a subscriber; a still window is not a stall (media-source frames in
   WebView2 not yet verified: check first in 3b; if missing, bring the decision to
   the user).
+- 3a is merged (2026-11-09). Carry-overs for 3b and plan 4:
+  `docs/plans/2026-11-08-plan-3a-results.md`, "Carry into 3b".
+- Noise gate "P3" is the decided gate (floor = min over 8 s, +12 dB, threshold clamp
+  [−55, −20], opens after 30 ms, 30 ms lookahead). Known issue: typing while talking
+  still leaks (cri; per-person gate adjustment helps); the fix is RNNoise in 3c, not
+  gate tuning.
+- Mic capture swaps (device, EC/NS/AGC) are serialized in `voice/input-swap.ts`: same
+  device → close the old capture first (WebView2 reuses an open capture's NS/AGC); new
+  device → open the new one first. The published track never changes.
+- App styling: `ui/shell.css`, class-based CSS on the tokens (approved in 3a). New UI
+  follows it; no inline-style or CSS-in-JS alternative without asking.
+- Before plan 4 (chat over WebSocket): a password change and `--reset-password` must
+  also close the user's other WebSocket sessions (today only disabling does).
