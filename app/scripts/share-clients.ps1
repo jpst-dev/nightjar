@@ -4,10 +4,13 @@
 #
 #   pwsh app/scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<source title>"]
 #                                      [-ExePath <patio.exe>] [-TargetQuery "?still=1"] [-RealMedia]
+#                                      [-MicFileB <wav>]
 #   pwsh app/scripts/share-clients.ps1 -Stop
 #
 # -RealMedia drops the fake media device: it also replaces getDisplayMedia's loopback audio with a beep, so
 # share-audio checks need it (real mics are used: mute them).
+# -MicFileB plays a WAV (looped) as client B's fake microphone instead of the fake device's beep
+# (make-test-audio.ps1 writes speech.wav and noise.wav); not with -RealMedia.
 # Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
 # Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
@@ -20,7 +23,8 @@ param(
   [switch]$FakeUi,
   [switch]$RealMedia,
   [string]$ExePath = (Join-Path $PSScriptRoot '..\src-tauri\target\release\patio.exe'),
-  [string]$TargetQuery = ''
+  [string]$TargetQuery = '',
+  [string]$MicFileB = ''
 )
 $ErrorActionPreference = 'Stop'
 $appDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -41,6 +45,10 @@ function Stop-Recorded {
 
 if ($Stop) { Stop-Recorded; if (-not $Start) { return } }
 if (-not $Start) { Write-Host 'use -Start or -Stop'; return }
+if ($MicFileB) {
+  if ($RealMedia) { throw '-MicFileB needs the fake media device: do not combine it with -RealMedia' }
+  $MicFileB = (Resolve-Path $MicFileB).Path
+}
 
 if (Test-Path $pidFile) { throw "harness already started ($pidFile exists); run -Stop first" }
 New-Item -ItemType Directory -Force $scratch | Out-Null
@@ -100,9 +108,11 @@ try {
   }
 
   # 4. Client B (Edge) with CDP on 9223.
+  $flagsB = $flags
+  if ($MicFileB) { $flagsB += "--use-file-for-fake-audio-capture=`"$MicFileB`"" }
   $p = Start-Process $edge -PassThru -ArgumentList (@(
     "--user-data-dir=$(Join-Path $scratch 'edge-profile')", '--no-first-run', '--no-default-browser-check',
-    '--remote-debugging-port=9223', "--auto-select-desktop-capture-source=`"$Capture`"") + $flags + @('http://localhost:1420'))
+    '--remote-debugging-port=9223', "--auto-select-desktop-capture-source=`"$Capture`"") + $flagsB + @('http://localhost:1420'))
   Track 'clientB-edge' $p
   # 5. Wait until both CDP endpoints answer with a real page (Tauri's first build can take a while).
   foreach ($port in 9222, 9223) {
