@@ -4,13 +4,15 @@
 #
 #   pwsh app/scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<source title>"]
 #                                      [-ExePath <patio.exe>] [-TargetQuery "?still=1"] [-RealMedia]
-#                                      [-MicFileA <wav>] [-MicFileB <wav>]
+#                                      [-MicFileA <wav>] [-MicFileB <wav>] [-TargetSize <WxH>]
 #   pwsh app/scripts/share-clients.ps1 -Stop
 #
 # -RealMedia drops the fake media device: it also replaces getDisplayMedia's loopback audio with a beep, so
 # share-audio checks need it (real mics are used: mute them).
 # -MicFileA / -MicFileB play a WAV (looped) as client A's / B's fake microphone instead of the fake device's
 # beep (make-test-audio.ps1 writes speech.wav and noise.wav); not with -RealMedia.
+# -TargetSize sizes the capture target window (e.g. 2560x1080; default 1000x600) and places it at 0,0. Chromium may
+# shrink a window that does not fit the monitor, so the script prints the real window size (CSS px and physical px).
 # Client A inherits this script's environment (e.g. NIGHTJAR_PTT_ALLOW_INJECTED=1 for push-to-talk checks).
 # Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
@@ -26,7 +28,8 @@ param(
   [string]$ExePath = (Join-Path $PSScriptRoot '..\src-tauri\target\release\patio.exe'),
   [string]$TargetQuery = '',
   [string]$MicFileA = '',
-  [string]$MicFileB = ''
+  [string]$MicFileB = '',
+  [ValidatePattern('^\d+x\d+$')][string]$TargetSize = ''
 )
 $ErrorActionPreference = 'Stop'
 $appDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -81,9 +84,14 @@ try {
   # 1. Capture target window.
   $targetUrl = ([System.Uri](Join-Path $PSScriptRoot 'share-target.html')).AbsoluteUri + $TargetQuery
   $targetProfile = Join-Path $scratch 'target-profile'
-  $p = Start-Process $edge -PassThru -ArgumentList @(
-    "--user-data-dir=$targetProfile", '--no-first-run', '--no-default-browser-check',
-    '--window-size=1000,600', '--window-position=1500,300', '--remote-debugging-port=9224', "--app=$targetUrl")
+  $targetWindow = @('--window-size=1000,600', '--window-position=1500,300')
+  if ($TargetSize) {
+    $w, $h = $TargetSize -split 'x'
+    $targetWindow = @("--window-size=$w,$h", '--window-position=0,0')
+  }
+  $p = Start-Process $edge -PassThru -ArgumentList (@(
+    "--user-data-dir=$targetProfile", '--no-first-run', '--no-default-browser-check') + $targetWindow + @(
+    '--remote-debugging-port=9224', "--app=$targetUrl"))
   Track 'target' $p
 
   # 2. Client A (Tauri) with CDP on 9222.
@@ -134,6 +142,19 @@ try {
       if (-not $ready) { Start-Sleep -Seconds 2 }
     }
   }
+
+  # 6. Real target window size (the monitor may be narrower than -TargetSize).
+  if ($TargetSize) {
+    $js = '({ outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight], ' +
+      'dpr: devicePixelRatio, screen: [screen.width, screen.height] })'
+    $raw = & node (Join-Path $PSScriptRoot 'cdp.mjs') 9224 --target share-target eval $js
+    if ($LASTEXITCODE -ne 0) { throw 'could not read the capture target window size (CDP 9224)' }
+    $size = ($raw | Select-Object -Last 1) | ConvertFrom-Json
+    $px = { param($v) "$([math]::Round($v[0] * $size.dpr))x$([math]::Round($v[1] * $size.dpr))" }
+    $script:targetReport = "Capture target: requested $TargetSize; window $($size.outer -join 'x') css " +
+      "($(& $px $size.outer) px), content $($size.inner -join 'x') css ($(& $px $size.inner) px), " +
+      "devicePixelRatio $($size.dpr), screen $($size.screen -join 'x') css ($(& $px $size.screen) px)"
+  }
 } finally {
   ConvertTo-Json -InputObject @($started) | Set-Content $pidFile
 }
@@ -141,4 +162,11 @@ try {
 Write-Host 'Client A (Tauri/WebView2): CDP port 9222'
 Write-Host 'Client B (Edge):           CDP port 9223'
 Write-Host "Capture source: '$Capture'"
+if ($TargetSize) {
+  Write-Host $targetReport
+  $tw = [int]($TargetSize -split 'x')[0]
+  if ([math]::Round($size.outer[0] * $size.dpr) -lt $tw) {
+    Write-Host "Capture target is narrower than $TargetSize (monitor too small?): the check uses the real size above"
+  }
+}
 Write-Host "Logs: $scratch"
