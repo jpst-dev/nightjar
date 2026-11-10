@@ -59,6 +59,11 @@ group on Windows. Success = voice calls and screen share that work well.
   test and definitive databases (`-Config backend\config.e2e.local.toml`) only for checks
   with test accounts on the test database, and must leave the definitive stack running at
   the end of each block (user, 2026-11-09). Never touch `tailscale serve`.
+- Injecting input on the user's PC (keyboard, mouse or focus: `SendInput`, `app/scripts/ptt-input.ps1`,
+  starting a window that can take the focus) needs the user's explicit ok in chat for each run, and
+  never while a game or anti-cheat runs (user, 2026-11-10, after one injected key reached
+  Battlefield 6 with EA anti-cheat active). Before each run, check the processes and tell the user
+  what is open. `ptt-input.ps1` refuses by default; pass `-UserConfirmedNoGame` only after that ok.
 
 ## Plan 3 (app)
 - Milestones: 3a app + voice (noise gate, user management), 3b screen share,
