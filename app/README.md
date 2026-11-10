@@ -11,6 +11,24 @@ Tauri 2 + React + TypeScript desktop client (Windows, WebView2). The product nam
 - `npm test` — vitest in watch mode
 - `npm run build` — typecheck + production frontend build into `dist/`
 - `npm run tauri build -- --debug` — debug desktop build (Rust output in `src-tauri/target`)
+- `npm run tauri build -- --bundles nsis` — release build plus the installer
+  (`src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`; plain `tauri build` gives only `patio.exe`)
+
+## Voice extras (plan 3c)
+
+- **Noise suppression** (Configurações → Voz e áudio): `Desligada` / `Padrão` (the browser's) / `Forte` (RNNoise in an
+  AudioWorklet, `src/voice/denoise.ts`; browser suppression off). RNNoise loads only while "Forte" is active, once per
+  Mic; a load that fails or takes more than 3 s falls back to "Padrão" with a notice. The wasm needs
+  `'wasm-unsafe-eval'` in the CSP (`src-tauri/tauri.conf.json`).
+- **Push-to-talk** (`Apertar para falar`, off by default): Windows low-level keyboard/mouse hooks in
+  `src-tauri/src/ptt.rs`, installed only while a key is bound or `Definir tecla` waits. Callbacks only enqueue and
+  always call `CallNextHookEx` (input is never swallowed). Closed = silence in the gate worklet, never a LiveKit mute;
+  mute wins. A dropped hook is re-installed by itself; if that fails, Voz e áudio shows a notice with `Tentar de novo`.
+  The key is chosen only while Nightjar's window is in front. **Injected input (`SendInput`) is ignored** unless the app
+  was started with `NIGHTJAR_PTT_ALLOW_INJECTED=1` — harness only, never for real use.
+- **Tray**: the X hides the window to the tray (`Fechar a janela deixa o Nightjar na bandeja`, on by default); tray menu
+  `Abrir Nightjar` / `Silenciar microfone` (only in a call) / `Sair` (leaves the call first, exits within ~2 s if the
+  leave hangs). A second launch shows the running window (single instance).
 
 ## Server address
 
@@ -30,7 +48,8 @@ app settings (WebView2 local storage, keyed by the stable identifier
 Scripts in `scripts/` start a capture target plus two clients with CDP ports, so share checks run without
 manual clicks. Needs Windows, Edge, Node (no npm dependencies) and PowerShell 7 (`pwsh`).
 
-- `pwsh scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<title>"] [-TargetQuery "?still=1"] [-FakeUi]`
+- `pwsh scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<title>"] [-TargetQuery "?still=1"] [-FakeUi]
+  [-MicFileA <wav>] [-MicFileB <wav>] [-TargetSize <WxH>]`
   opens the target window "Patio share target" (`scripts/share-target.html`; `?still=1` draws once,
   `?tone=440` plays a sine; CDP on 9224), client A = Tauri/WebView2 (`npm run tauri dev`, or `-App exe` for the
   built exe; CDP on 9222) and client B = Edge on `http://localhost:1420` (CDP on 9223, auto-selects the source).
@@ -48,6 +67,19 @@ manual clicks. Needs Windows, Edge, Node (no npm dependencies) and PowerShell 7 
   WebView2 profile (`%TEMP%\patio-share-harness\webview2-profile`), never the app's real one.
 - `pwsh scripts/measure-call-load.ps1 [-Seconds 60]` prints min/median/max CPU (% of the whole CPU) and private RAM of the running
   app (`patio`) and its WebView2 tree during a call/share (M2). `scripts/measure-idle-ram.ps1` is the idle check.
+- `-MicFileA` / `-MicFileB` play a WAV (looped) as client A's / B's fake microphone
+  (`--use-file-for-fake-audio-capture`); not with `-RealMedia`. Client A inherits the script's environment (e.g.
+  `NIGHTJAR_PTT_ALLOW_INJECTED=1`). `-TargetSize 2560x1080` sizes the capture target (at 0,0; default 1000x600) and
+  prints its real size, since the monitor may be narrower.
+- `pwsh scripts/make-test-audio.ps1 [-OutDir <dir>] [-Seconds 10]` writes `speech.wav` (Windows text-to-speech) and
+  `noise.wav` (keyboard-like clicks over white noise), 48 kHz mono, for `-MicFileA`/`-MicFileB` (default dir
+  `%TEMP%\patio-share-harness`).
+- `pwsh scripts/ptt-input.ps1 -Foreground patio -UserConfirmedNoGame -Hold F13 -Ms 1500` injects keys/mouse buttons
+  with `SendInput` for push-to-talk checks. It is real input for the PC, so it **refuses by default**: it sends only
+  with `-UserConfirmedNoGame`, with `patio` or `notepad` owning the foreground, with no anti-cheat process or service
+  running, and after 2 s without user input (rechecked before every send; releases of its own presses always go out).
+  Each run needs the user's ok in chat, never with a game open (`CLAUDE.md`). Prefer F13–F24. The app must be started
+  with `NIGHTJAR_PTT_ALLOW_INJECTED=1` to see the injected input.
 - `--use-fake-ui-for-media-stream` is opt-in (`-FakeUi`): it makes `getDisplayMedia` return a fake screen.
 - `node scripts/cdp.mjs <port> [--target <url substring>] eval "<js>" | click "<selector>" | screenshot <out.png> | wait "<js>" [ms] | targets`
   (`click` sends real mouse events, so user-activation APIs work).

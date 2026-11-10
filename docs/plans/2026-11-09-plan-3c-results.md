@@ -116,3 +116,315 @@ Received level from A on B (A's mic = fake device beeps): `-77.1 / -24.0 / -32.4
 "Notice shown" was **not** checked: there is no notice UI until Task 3; what was checked is that the
 listener Task 3 will use is called.
 
+## Task 1 — Settings for 3c (commit `c18d29b`)
+
+- `Settings` gains `noiseMode` (`off`/`standard`/`strong`), `pttEnabled`, `pttBinding`, `pttReleaseMs` (0–1000,
+  default 200), `closeToTray` (default true); `noiseSuppression` is gone (derived by `captureNoiseSuppression`).
+- Migration of a 3b `settings.v1`: legacy `noiseSuppression:false` → `"off"`, `true`/missing → `"standard"`; every
+  other 3b field is read as before (test with every 3b field non-default). The first save drops the
+  `noiseSuppression` key.
+- Checks at the time: `npm run check` 377/377, build ok. Review clean.
+- Deferred minors: an invalid `noiseMode` plus a legacy bool uses the bool (real data never has it); a
+  downgrade to a 3b build after 3c saved shows NS on (the key is gone).
+
+## Task 2b — RNNoise load timeout (commit `9af1119`)
+
+- `DENOISE_LOAD_TIMEOUT_MS = 3000`: a load that has not resolved is a failure (same fallback path); a late load
+  is discarded and never routed in. Joining on "Forte" never hangs on the wasm.
+- `npm run check` 404/404, build ok. Review clean.
+
+## Task 3 / 3b — Noise mode UI and fallback notice (commits `98b383c`, `f5f81bc`)
+
+- "Supressão de ruído" is a three-option control `Desligada` / `Padrão` / `Forte` with the brief's hints; the
+  fallback notice `Não foi possível ligar a supressão forte. Usando a padrão.` shows on the stage (call Mic) and
+  in the settings dialog (preview Mic, ruling).
+- User decisions after Task 3 (Task 3b): the notice is cleared on any mode change (only that notice, never another
+  one in the same slot); in a call with settings open it shows in the dialog too; the selection stays "Forte"
+  during a fallback. A fallback that happened before the dialog opens stays stage-only (user decision).
+- Visual checks on the test stack (screenshots in the task reports); `npm run check` 410/410 then 415/415.
+
+## Task 4 — Push-to-talk native hooks (commits `a773ba9`, `9fe14b3`; fix rounds `eac816c`, `dc4b552`, `fefecbd`)
+
+- `ptt.rs` / `ptt_keys.rs`: `WH_KEYBOARD_LL` / `WH_MOUSE_LL` on a dedicated `ptt-hooks` thread that exists only
+  while a binding is set or a capture waits; a `ptt-worker` thread owns all state. The callbacks only enqueue
+  (`try_send` on a bounded queue + `unpark`) and always return `CallNextHookEx`: no lock, no allocation, no panic
+  path (user requirement 1). Hooks are removed on binding removal, binding change, capture end, app exit
+  (`RunEvent::Exit` only), hook-thread end and worker death; in release `panic = "abort"` lets Windows remove them
+  with the process (user requirement 2).
+- Commands `ptt_set_binding`, `ptt_capture_next`, `ptt_key_name`; event `ptt {pressed}`. Injected input is ignored
+  unless the app was started with `NIGHTJAR_PTT_ALLOW_INJECTED=1` (harness only; ruling).
+- Finding outside the brief, kept by the user's decision: `device_event_filter(DeviceEventFilter::Always)` in
+  `lib.rs`. Without it the keyboard hook received nothing while Nightjar's own window was in front (13 injected
+  key events → `events=0`; with the line `events=13`). Verified with injected input only; the user checks real keys
+  with Nightjar in front in M1.
+- Measured (debug build, injected input): `max_callback_us` 0–18 in 53 removal lines (outliers 88 and 318 µs);
+  `SendInput` round trip median +40 µs per key event, +10 µs per mouse move with our hook; a key-up dropped by a
+  full queue was released by the 100 ms `GetAsyncKeyState` poll (Review Focus 1); quit with a binding active:
+  process gone in 27–41 ms with `ptt: hooks removed`.
+- Fix round 1 (review): `ptt-input.ps1` refuses by default (allow-listed foreground `patio`/`notepad`, anti-cheat
+  process/service list, 2 s user idle, `-UserConfirmedNoGame`); shutdown only on `RunEvent::Exit`; hook thread
+  end clears the hooked state. Fix round 2 (controller): BF6's `EAAntiCheatService` /
+  `EAAntiCheat.GameServiceLauncher` / installer and prefix match on the anti-cheat families.
+- Checks: fmt ok, clippy clean, `cargo test` 54/54, `npm run check` 415/415, build ok.
+- **Not verified:** real keys and mouse buttons as a planned check, games, elevated foreground windows (Windows does
+  not give their input to a normal process's hooks), CPU-saturated load.
+
+### Incident during Task 4 Step 5 (2026-11-09, recorded for the user)
+
+- One injected F13 press (~60 ms) reached **Battlefield 6** while it was the foreground window, with EA anti-cheat
+  running, before the agent knew a game was open.
+- The hidden test window could take the keyboard focus when it started (16 starts, one of them during the game)
+  until `"focus": false` was added; four captures resolved with keys the user was typing; Notepad restored three of
+  the user's tabs (closed untouched).
+- Consequence, **new rule in `CLAUDE.md`** (user, 2026-11-10): input injection on the user's PC (`SendInput`,
+  `ptt-input.ps1`, starting a window that can take the focus) needs the user's explicit ok in chat for each run,
+  never while a game or anti-cheat runs; check the processes and tell the user before each run. `ptt-input.ps1`
+  refuses by default.
+
+## Task 5 — Push-to-talk in the app (commits `c1d6377`, `563c671`; fix rounds `c961d1c`, `164f920`, `3841ffc`)
+
+- Rust (user decisions after Task 4): a dropped hook is re-installed by itself (3 tries 500 ms apart, then
+  `ptt_hook_lost`; 4 hook-thread endings within 10 s → given up); the hook thread runs at `THREAD_PRIORITY_HIGHEST`;
+  a capture only takes a press while Nightjar's window is in front. Idle detection (fix round 1, ruling): the bound
+  key is polled every 250 ms while idle; two "down" reads with no hook press = a silent drop → press + re-install.
+  Fix round 2 (ruling): an idle-detected press that ends through the pressed poll turns idle detection off for that
+  binding (injected input opens the mic at most once per binding, ~0.5 s in).
+- Page: gate `setTalk(null|true|false)` (closed = silence in the worklet, never LiveKit mute; a press opens at once
+  with 30 ms pre-roll; release = `pttReleaseMs` then the 80 ms ramp); `ptt.ts` controller (mute wins, deafen mutes,
+  unmute starts closed); dock pill `Aperte <tecla> para falar` (muted: `Microfone`; failed: no hint); Voz e áudio
+  section `Apertar para falar` / `Definir tecla` / `Soltar depois de` (0–1000 ms, integer); failed banner with
+  `Tentar de novo`; `CaptureKeyGuard` (Enter/Space/Esc chosen as the key do not press the dialog's buttons).
+- Callback bodies unchanged since Task 4 (83 lines, diff empty) in every round.
+- Checks after fix round 2: fmt ok, clippy clean, `cargo test` 75/75, `npm run check` 452/452, build ok. Review clean
+  after two rounds.
+- Expected release timing (corrected in fix round 1): silence at A ≈ `pttReleaseMs` + 80 ms (+ ≤ 10 ms block):
+  ~290 ms at 200, ~90 ms at 0. At B, (release-to-silence) − (press-to-rise) is compared with `pttReleaseMs` + 100 ms.
+- **Step 5 (2026-11-10 03:52–04:08, test stack, release exe, F13): BLOCKED, no input injected.** The guard saw input
+  that was not the agent's (04:02:12, 04:06:02). Run without input: closed by default ✅ (B's received level
+  −109 dB median vs tone −10.5 dBFS; no positive control), mute/unmute half ✅, slider integer ✅, idle no false
+  positive over 62 s (6 min bound, no `ptt` event) ✅, failed pill/banner/`Tentar de novo` ✅. Product bugs found:
+  none. Harness `-MicFileA` committed afterwards (`940380f`).
+- For the user (fix rounds' concerns): a key held by `SendInput` (macro tools, some remote-desktop clients) still
+  opens the mic once per binding; a lost hook is shown only in Voz e áudio and the dock (no stage banner).
+
+## Task 6 — Tray, close-to-tray, single instance (commits `8beda09`, `74ef434`)
+
+- `tray.rs`: icon with menu `Abrir Nightjar` / `Silenciar microfone`↔`Ligar microfone` / `Sair`; left click opens;
+  tooltip `Nightjar` / `Nightjar — em chamada`. X hides when `Fechar a janela deixa o Nightjar na bandeja` is on
+  (default, in Voz e áudio), otherwise it leaves the call and exits. `Sair` → page leaves the call (cap 2 s) →
+  `quit_now` → `RunEvent::Exit` → PTT shutdown; 5 s Rust fallback exit if the page is dead. Tray build failure → X
+  quits. `tauri-plugin-single-instance` first on the builder: a second launch shows the running window.
+- Fix round 1 (review Important): Rust emits `window-visibility` after every `hide()`/`show()`, so closing from the
+  taskbar thumbnail or jump list on an unfocused window also unsubscribes watched share video; the tray mute item is
+  disabled outside a call (created disabled, so the login screen has it greyed).
+- Checks: fmt ok, clippy clean, `cargo test` 79/79, `npm run check` 457/457, build ok.
+- **Step 5 not run** (needs app windows, tray clicks and a second launch: user's ok).
+
+## Task 7 — 2560×1080 check (plan only) and 3b minors (commits `36937c7`, `5f7da88`)
+
+- Share log `share request` line shows the effective hint (`motion` for AV1, as livekit forces it); the diagnostics
+  `bitrateKbps` is omitted with a single sample (the 3b `-` was the panel's first refresh; the formula was right).
+- `share-clients.ps1 -TargetSize <WxH>` sizes the capture target and prints its real size (parse-checked only).
+- `npm run check` 459/459, build ok.
+- **Step 1 not run** (opens windows and drives the picker: user's ok). Plan and hypotheses in `task-7-report.md`;
+  first place to look: `share/capture.ts:11` sets only `height.max` (no width), and the `captured` log reads
+  `getSettings()` once, so compare sender `media-source` width with `captured`, then `outbound-rtp` and the viewer's
+  `inbound-rtp`. cri's own-share `outbound-rtp frameWidth` from M2 (in the 2026-11-09 transcript, not in the table)
+  would localize it too.
+
+## Task 8 — Checks and installer
+
+Run 2026-11-10 on `plan-3/extras` at `5f7da88`. Backend unchanged on the branch (`git diff --stat main -- backend`:
+empty).
+
+| Check | Result |
+|---|---|
+| `app`: `npm run check` | `Test Files 33 passed (33)`, `Tests 459 passed (459)` |
+| `app`: `npm run build` | `✓ built in 222ms` (only the usual > 500 kB chunk warning) |
+| `app/src-tauri`: `cargo fmt --check` | exit 0, no output |
+| `app/src-tauri`: `cargo clippy --all-targets -- -D warnings` | `Finished dev profile`, no warnings, exit 0 |
+| `app/src-tauri`: `cargo test` | `test result: ok. 79 passed; 0 failed` |
+| `backend`: `cargo test` | 157 passed, 0 failed (lib 58 + 6 + 15 + 9 + 4 + 9 + 3 + 7 + 21 + 6 + 11 + 8) |
+
+Installer (`npm run tauri build -- --bundles nsis`, from `5f7da88`):
+
+- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,900,685 bytes (1.81 MiB)**
+- SHA-256: `68CE937863F433D17A5BFD1E692A0EF349005519CEFC9B09C6EC88564ED7DA15`
+- `patio.exe`: 4,955,648 bytes (`Finished release profile in 1m 58s`). No window was started.
+- This replaces the 3b Nightjar installer at the same path (built 2026-11-09 21:11 from `bcd7f2c`, 1,581,727 bytes,
+  SHA-256 `730C9C8A8983E4DF60341D59F7037EE1131C3E00BD4E4D26424C4D2D8993566B`), which the user already sent to a
+  friend.
+
+**Step 2 not run** (idle RAM and call load start the app window logged in: user's ok). See the pending list.
+
+## Rulings and user decisions (plan 3c)
+
+From the ledger (`.superpowers/sdd/2026-11-09-plan-3c-extras/progress.md`):
+
+- Approval gate (user, 2026-11-09): dependencies table approved; X hides to the tray (can be turned off); "Forte"
+  turns the browser's suppression off; PTT releases after 200 ms (0–1000); mute wins over PTT; autostart later.
+  `serde =1.0.229` (derive) approved before Task 4.
+- Ruling T4: `ptt_capture_next` installs the hooks only for the capture's duration ("no hook while PTT is off" = no
+  standing hook). User approved.
+- Task 1 (user): the old toggle stays until Task 3.
+- Task 2 (user): noise criterion judged with the automatic gate; speech by mean/p75 (median unstable).
+- Ruling T3: the fallback notice also shows on the settings preview Mic. User decisions → Task 3b (clear on mode
+  change, show in the dialog in a call, selection stays Forte, fallback-before-dialog stays stage-only).
+- User requirements for Task 4: callback only enqueues + `CallNextHookEx`; hooks always removed (exit / thread
+  death).
+- Ruling T4/T5: injected input is ignored; `NIGHTJAR_PTT_ALLOW_INJECTED=1` (read at hook install) lets the harness
+  inject.
+- Ruling (after the incident): no agent starts the app window, sends input or moves focus without the user's
+  go-ahead. The user made it a `CLAUDE.md` rule (per-run ok, never with a game/anti-cheat).
+- Ruling: fix round 2 of Task 4 done by the controller inline (script list only).
+- User decisions after Task 4: re-install a dropped hook; raise the hook-thread priority; capture only with
+  Nightjar in front; keep `device_event_filter` (user checks real keys in M1).
+- Ruling T5 fix round 1: also the idle poll (a dropped hook is re-installed in the idle case too). Fix round 2:
+  `idle_suspect`/`idle_off` mitigation, and the capture guard waits for a key-up after its cap.
+- Ruling: Task 5 complete for code; the injected Step 5 checks wait for the user's next ok.
+- Models (user, 2026-11-10): Opus 5.5 everywhere because of the 5 h limit (high for Task 5 and its reviewer);
+  final whole-branch review Fable xhigh (ask if the limit is tight).
+- User (2026-11-10, overnight): injection allowed while away, each run after a process check; merge and push not
+  authorized. The guard then saw someone at the PC and stopped (no input sent).
+
+## Open harness issues
+
+- `backend/scripts/e2e.ps1 -Password ...` fails against the test DB with `{"code":"not_found"}` (line 29,
+  `Invoke-RestMethod`), under Windows PowerShell and pwsh. By hand, login for both test users, `GET /api/channels`,
+  `POST /api/invites` and `POST /api/channels/1/voice-token` work, so the failing call is elsewhere in the script
+  (maybe the member `register` fallback or the channel lookup). Not investigated.
+- `deploy/stop-local.ps1` prints a pre-existing `Identificador inválido` line (stop still works).
+
+## Pending checks that need the user's ok
+
+None of these has run. Agent checks run on the **test stack** only, after a process check (no game, no
+anti-cheat) and the user's ok **for that run** (`CLAUDE.md`); the definitive stack is left running afterwards.
+
+**Only a human can do (M1, below):**
+
+1. Task 4/5 — real keys and mouse buttons: PTT on a keyboard key and on a mouse side button, **with Nightjar in
+   front** (the `device_event_filter` condition) and **with a game in front** (spec risk 2: elevated or anti-cheat
+   games may block the hook; record which games work).
+2. Task 2 — Forte vs Padrão with a real voice and keyboard (cri's typing leak); by ear, the ~27 ms stale RNNoise
+   buffer when switching to Forte mid-speech.
+3. Task 6 — real tray clicks (X, Abrir, Silenciar, Sair), second launch, toggle off.
+4. Task 7 — cri's 2560×1080 screen share, read on both sides (can be done in M1 with "copiar estatísticas").
+
+**Agent checks (harness, each needs the user's ok):**
+
+5. Task 5 Step 5, injected (release exe with `NIGHTJAR_PTT_ALLOW_INJECTED=1`, `ptt-input.ps1 -UserConfirmedNoGame`,
+   F13; setup and meters as in `task-5-step5-report.md`):
+   - hold: B's level rises, one `ptt {pressed:true}` (no second one ~500 ms later), ring on while held;
+   - release timing: (release-to-silence) − (press-to-rise) at B vs `pttReleaseMs` + 100 ms, at 200 and at 0;
+   - 20 quick taps (`-Hold F13 -Ms 30`): one true + one false each, no extra `ptt: hooks removed` (debug build);
+   - mute + hold: B stays silent, ring off, pill `Microfone`;
+   - capture focus: `Definir tecla`, Notepad in front, inject there → capture keeps waiting; back to A, F13 → `F13`;
+   - Alt+Tab guard: during `Definir tecla`, Alt+Tab away and back → the dialog keyboard works again within ~2 s;
+   - `ptt-hooks` priority (debug build): no `ptt: hook thread priority not raised`, thread at Highest;
+   - optional: injected without the env var → first hold opens ~0.5 s in, second hold nothing.
+6. Task 6 Step 5 (release exe, A watches B's share): X hides (tooltip `Nightjar — em chamada`, B still lists A) and
+   the watched share is unsubscribed (CDP); close from the **taskbar thumbnail** and the **jump list** with A
+   unfocused → unsubscribed; `Abrir` / left click → resubscribed and playing; tray `Silenciar` → B sees the mute
+   mark, item `Ligar microfone`, dock muted, and with PTT held the mic stays closed; second `patio.exe` → the first
+   window shows, still one process; `Sair` in a call → B sees A leave in < 3 s, process gone, `ptt: hooks removed`;
+   toggle off + X in a call → leaves and exits, toggle still off after restart; tray mute greyed on the login screen
+   (start-up and after logout).
+7. Task 7 Step 1: `share-clients.ps1 -Start -App exe -TargetSize 2560x1080`, AV1 1080p; record `Capture target:`,
+   sender `media-source` and `outbound-rtp` size, viewer `inbound-rtp` size, share log `captured`; hypotheses in
+   `task-7-report.md` (first: `share/capture.ts:11` sets only `height.max`). If the monitor is narrower than 2560,
+   record "not reproducible here".
+8. Task 8 Step 2: release build, `measure-idle-ram.ps1` logged in (e2e-member, harness profile), not in a call, tray
+   active, **Forte selected** → < 150 MB (3b: median 104.2 MB); then in a call on Forte
+   `measure-call-load.ps1 -Seconds 30`.
+
+## M1 (user + cri)
+
+Installer: `Nightjar_0.1.0_x64-setup.exe` (SHA-256 above). Definitive server. One test at a time; write ✅/❌ and what
+was seen after each one. If something fails, stop at that test and report.
+
+### Teste 0 — Instalar e conferir que nada se perdeu
+
+Quem tem o **Patio** instalado (o instalador do 3b antes do nome novo) faz os passos 1–5. Quem já tem o **Nightjar**
+do 3b instalado (o instalador que já foi enviado para um amigo) **não precisa desinstalar**: faz o passo 1, fecha o
+Nightjar (Sair) e roda o instalador novo **por cima** (passo 4), depois o passo 5.
+
+1. Antes de tudo, anote no Patio o que está configurado (uma foto da tela basta):
+   - Configurações → Voz e áudio: microfone, modo do gate e limiar, ganho, supressão de ruído (ligada/desligada),
+     cancelamento de eco, ganho automático;
+   - Configurações → Compartilhamento: codec;
+   - um volume por pessoa que você mudou.
+2. Feche o Patio (Sair pela janela; se não fechar, pelo Gerenciador de Tarefas).
+3. Desinstale o antigo: Configurações do Windows → Aplicativos → Aplicativos instalados → **Patio** → Desinstalar.
+   **Não** marque "apagar os dados do aplicativo" se o desinstalador perguntar: é a mesma pasta de dados
+   (`dev.jpst.voiceapp`) que o Nightjar usa.
+4. Rode `Nightjar_0.1.0_x64-setup.exe` e abra o Nightjar.
+5. Confira: **já está logado** no mesmo servidor, e as configurações do passo 1 são as mesmas. A supressão de ruído
+   agora tem três opções: se estava ligada → **Padrão**; se estava desligada → **Desligada**. Se algo não bater:
+   **pare e avise antes de fazer login de novo**, para dar para olhar a pasta de dados.
+
+### Teste 1 — Forte vs Padrão digitando enquanto fala (cri)
+
+1. Os dois na mesma sala. cri em Configurações → Voz e áudio → Supressão de ruído **Padrão**.
+2. cri fala e digita ao mesmo tempo por uns 20 s. Você anota quanto do teclado passa.
+3. cri troca para **Forte** (pode ser no meio da chamada) e repete. Você compara: teclado e ruído de fundo devem
+   sumir bem mais; a voz deve soar igual (sem ficar robótica nem cortada).
+4. Na troca para Forte no meio da fala, repare se ouve um estalo ou um pedacinho repetido (o RNNoise pode soltar
+   ~27 ms antigos). Anote se ouvir.
+5. Se aparecer `Não foi possível ligar a supressão forte. Usando a padrão.`, anote e mande uma foto.
+6. Opcional: você faz o mesmo e cri compara.
+
+### Teste 2 — Apertar para falar (cada um no seu PC)
+
+1. Configurações → Voz e áudio → ligue **Apertar para falar**. Ele já pede a tecla: com a janela do Nightjar na
+   frente, aperte a tecla que quer usar (ex.: V ou uma tecla F). O campo mostra o nome dela.
+2. Com o **Nightjar na frente**: a pílula do microfone diz `Aperte <tecla> para falar`. Sem apertar, o outro não te
+   ouve. Segurando, ele te ouve e seu anel de fala acende; soltando, a voz para pouco depois (~0,3 s).
+3. Com **outro app na frente** (navegador): mesma coisa.
+4. **Com um jogo na frente** (em tela cheia, se possível): segure a tecla e fale; o outro diz se ouviu. Anote o nome
+   do jogo e se funcionou. Repita com os jogos que vocês usam (jogos com anti-cheat ou rodando como administrador
+   podem bloquear).
+5. Troque para um **botão lateral do mouse**: `Definir tecla` → aperte o botão lateral. Repita 2–4.
+6. Toques rápidos: dê 10 toques curtos; o outro deve ouvir pedacinhos, e nada deve ficar "preso" aberto.
+7. **Silenciar ganha**: silencie o microfone pelo dock e segure a tecla: o outro não te ouve, a pílula diz
+   `Microfone`. Tire o silêncio sem apertar: continua fechado até apertar.
+8. `Soltar depois de`: mude para 0 ms e depois para 500 ms; repare a diferença no fim das frases. Volte para o que
+   preferir (padrão 200 ms).
+9. Durante `Definir tecla`, aperte uma tecla com **outro app na frente**: o Nightjar não deve pegá-la (continua
+   esperando). Volte ao Nightjar e aperte a tecla: aí ele pega.
+10. Durante `Definir tecla`, use Alt+Tab para outro app e volte: em até ~2 s o teclado no diálogo volta ao normal
+    (Esc fecha, Tab anda).
+11. No fim, desligue **Apertar para falar** se não quiser usar no dia a dia.
+
+### Teste 3 — Bandeja (cada um no seu PC, de preferência numa chamada)
+
+1. Em chamada, clique no **X** da janela: ela some e o ícone do Nightjar fica na bandeja (perto do relógio; pode
+   estar no "^"). Passando o mouse: `Nightjar — em chamada`. O outro ainda te vê na sala e te ouve.
+2. Se o outro estiver compartilhando a tela e você assistindo: depois do X, clique com o botão esquerdo no ícone
+   (ou menu → **Abrir Nightjar**): a janela volta e o vídeo volta a tocar.
+3. Repita fechando pelo **X da miniatura na barra de tarefas** (passe o mouse sobre o ícone na barra) com a janela
+   sem foco (clique antes em outro app); depois por **clique direito no ícone da barra de tarefas → Fechar janela**.
+   Nos dois casos a janela vai para a bandeja e, ao abrir, o vídeo volta.
+4. Menu da bandeja → **Silenciar microfone**: o outro vê você silenciado, o botão do dock também fica silenciado e o
+   item passa a dizer **Ligar microfone**. Clique de novo para voltar.
+5. Com a janela escondida, abra o Nightjar de novo pelo atalho do menu Iniciar: a janela que já estava aberta
+   aparece (não abre um segundo Nightjar).
+6. Em chamada, menu da bandeja → **Sair**: o outro te vê sair em menos de 3 s, e o Nightjar fecha.
+7. Configurações → Voz e áudio → desligue `Fechar a janela deixa o Nightjar na bandeja`. Em chamada, clique no X:
+   você sai da chamada (o outro vê em < 3 s) e o app fecha. Abra de novo: a opção continua desligada. Ligue de novo
+   se preferir a bandeja.
+8. Na tela de login (se aparecer, ex.: depois de sair da conta), o item Silenciar do menu da bandeja fica cinza.
+
+### Teste 4 — Tela 2560×1080 do cri (opcional)
+
+1. cri compartilha a **tela inteira** (o monitor ultrawide), AV1, 60 fps; você assiste.
+2. cri: na própria transmissão → Estatísticas → **copiar estatísticas** e manda o texto (`frameWidth`,
+   `frameHeight` e a linha `captured`).
+3. Você: na tela dele → Estatísticas → **copiar estatísticas** e manda o texto (`frameWidth` / `frameHeight`).
+4. Anote se a imagem parece normal (sem esticar, sem faixas pretas).
+
+### Teste 5 — Uso normal
+
+Uma chamada normal com jogo e compartilhamento por um tempo. Anote qualquer coisa estranha (voz cortando, PTT
+parando — se parar, Configurações → Voz e áudio mostra `O apertar para falar parou de funcionar...` com
+`Tentar de novo`; tire uma foto antes de clicar).
+
