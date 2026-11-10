@@ -246,10 +246,10 @@ empty).
 | `app/src-tauri`: `cargo test` | `test result: ok. 79 passed; 0 failed` |
 | `backend`: `cargo test` | 157 passed, 0 failed (lib 58 + 6 + 15 + 9 + 4 + 9 + 3 + 7 + 21 + 6 + 11 + 8) |
 
-Installer (`npm run tauri build -- --bundles nsis`, from `5f7da88`):
+Installer (`npm run tauri build -- --bundles nsis`, rebuilt after the final fix wave, from `6d512a3`):
 
-- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,900,685 bytes (1.81 MiB)**
-- SHA-256: `68CE937863F433D17A5BFD1E692A0EF349005519CEFC9B09C6EC88564ED7DA15`
+- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,901,764 bytes (1.81 MiB)**
+- SHA-256: `86F5EEBC0EEDDC21313D531FF7B3BF3325D220855C155DADD77A0AA02CBCBA7F` (the first Task 8 build from `5f7da88` was 1,900,685 bytes, `68CE9378…DA15`, and is replaced)
 - `patio.exe`: 4,955,648 bytes (`Finished release profile in 1m 58s`). No window was started.
 - This replaces the 3b Nightjar installer at the same path (built 2026-11-09 21:11 from `bcd7f2c`, 1,581,727 bytes,
   SHA-256 `730C9C8A8983E4DF60341D59F7037EE1131C3E00BD4E4D26424C4D2D8993566B`), which the user already sent to a
@@ -285,8 +285,7 @@ From the whole-branch review (ruling in the ledger; I2, when the PTT hooks are i
   local origin only (checked in Tauri's `webview/mod.rs`); remote pages cannot call them.
 - Checks: `cargo fmt --check` ok, clippy clean, `cargo test` 81/81, `npm run check` 465/465, build ok. Hook callback
   bodies unchanged (diff vs `65681cf` empty).
-- **The installer in Task 8 (from `5f7da88`) predates these fixes** (I4 changes the app): rebuild it
-  (`npm run tauri build -- --bundles nsis`) and update its size and SHA-256 above before M1.
+- The installer was rebuilt from `6d512a3` after these fixes; size and SHA-256 are updated in Task 8.
 
 ## Rulings and user decisions (plan 3c)
 
