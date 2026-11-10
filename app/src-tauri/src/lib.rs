@@ -27,10 +27,16 @@ pub fn run() {
         .setup(|app| {
             // Managed before the window exists, so no command can run without it. This starts
             // only a parked thread: hooks are installed when the page sets a binding.
-            let handle = app.handle().clone();
-            app.manage(ptt::Ptt::start(move |pressed| {
-                let _ = handle.emit("ptt", ptt::PttEvent { pressed });
-            })?);
+            let (handle, lost_handle) = (app.handle().clone(), app.handle().clone());
+            app.manage(ptt::Ptt::start(
+                move |pressed| {
+                    let _ = handle.emit("ptt", ptt::PttEvent { pressed });
+                },
+                // The binding's hook is gone for good: the page keeps the mic closed and says so.
+                move || {
+                    let _ = lost_handle.emit("ptt_hook_lost", ());
+                },
+            )?);
             // The main window comes from tauri.conf.json (`create: false`) but is built here so it can
             // answer WebView2's new-window request: without a handler WebView2 opens its default popup.
             let config = app

@@ -5,7 +5,9 @@
 //! them. Its callbacks run for every keyboard or mouse event of the whole PC, so they only hand
 //! the raw event to a bounded queue and return `CallNextHookEx`: never swallowed, never waiting.
 //! The worker thread owns everything else: the binding, the pressed state, the capture of the next
-//! key, the poll that releases a key whose key-up was missed, and the hook thread itself.
+//! key (only with a Nightjar window in front), the poll that releases a key whose key-up was
+//! missed, the re-install of hooks Windows dropped (bounded; a final failure is the
+//! `ptt_hook_lost` event), and the hook thread itself, which runs above normal priority.
 //! Hooks exist only while a binding is set or a capture is pending.
 
 use std::cell::Cell;
@@ -26,16 +28,18 @@ use tauri::async_runtime::{Sender as ReplySender, channel as reply_channel};
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_ESCAPE, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HC_ACTION, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
-    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostQuitMessage,
-    PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WM_KEYDOWN, WM_KEYUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+    CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HC_ACTION, HHOOK,
+    HOOKPROC, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
+    PeekMessageW, PostQuitMessage, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
 /// Raw events and requests waiting for the worker. The worker spends microseconds on each, so the
@@ -51,6 +55,13 @@ const SHUTDOWN_WAIT: Duration = Duration::from_millis(1500);
 /// Harness only: with the value `1`, the hooks also accept injected (`SendInput`) events, the
 /// only kind an automated check can produce (`app/scripts/ptt-input.ps1`).
 const ALLOW_INJECTED_ENV: &str = "NIGHTJAR_PTT_ALLOW_INJECTED";
+/// Installs tried, one after the other, to bring back a hook Windows dropped.
+const REINSTALL_ATTEMPTS: u32 = 3;
+/// Wait between two of those installs.
+const REINSTALL_RETRY: Duration = Duration::from_millis(500);
+/// A hook thread that ends on its own again within this time of the last ending is the same
+/// trouble going on, so its endings count against `REINSTALL_ATTEMPTS` together.
+const ENDED_WINDOW: Duration = Duration::from_secs(10);
 
 /// What push-to-talk is bound to. Same JSON as the page's `PttBinding`:
 /// `{"kind":"key","vk":86}` or `{"kind":"mouse","button":"x1"|"x2"|"middle"}`.
@@ -506,6 +517,16 @@ fn hook_thread(
     worker: Thread,
     ready: &mpsc::Sender<Option<u32>>,
 ) {
+    // Before the hooks exist, so every callback runs at this priority. Not fatal if refused.
+    let raised = raise_priority();
+    #[cfg(debug_assertions)]
+    if !raised {
+        use std::io::Write;
+        // Not `eprintln!`: a closed stderr must not panic the hook thread.
+        let _ = writeln!(std::io::stderr(), "ptt: hook thread priority not raised");
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = raised;
     // Read once per install.
     let allow_injected = std::env::var_os(ALLOW_INJECTED_ENV).is_some_and(|v| v == "1");
     let ctx = HookCtx::new(queue, worker, allow_injected);
@@ -714,28 +735,80 @@ fn is_down(binding: Binding) -> bool {
     state < 0
 }
 
+/// Whether the window in front belongs to this process (a Nightjar window). Read on the worker
+/// for a capture candidate only, never in a hook callback.
+fn own_window_in_front() -> bool {
+    // SAFETY: no arguments.
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_null() {
+        return false;
+    }
+    let mut process_id = 0;
+    // SAFETY: `window` is a window handle (a stale one only fails the call) and `process_id` is
+    // a valid u32 to write to.
+    unsafe { GetWindowThreadProcessId(window, &mut process_id) };
+    process_id == std::process::id()
+}
+
+/// Runs the calling thread above normal priority, so a busy PC (a game) does not keep the hook
+/// thread from answering in time; Windows drops a low-level hook that answers late. Highest, not
+/// time-critical: the thread sleeps in `GetMessageW` between events. False if Windows refused.
+fn raise_priority() -> bool {
+    // SAFETY: the pseudo-handle of the calling thread; no pointers.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0 }
+}
+
+/// A re-install of the hooks waiting to be tried.
+#[derive(Debug, Clone, Copy)]
+struct Reinstall {
+    /// Installs that already failed for this incident.
+    failures: u32,
+    due: Instant,
+}
+
 struct Worker<H: Hooks> {
     hooks: H,
     /// Sends the `ptt` event.
     emit: Box<dyn Fn(bool)>,
     is_down: Box<dyn Fn(Binding) -> bool>,
+    /// Tells the page that the binding's hook could not be brought back: it is unbound now.
+    lost: Box<dyn Fn()>,
+    /// Whether one of our windows is in front (`own_window_in_front`).
+    in_front: Box<dyn Fn() -> bool>,
     /// The binding and whether it is pressed; `None` while push-to-talk is off.
     state: Option<PttState>,
     /// The answer channel of a `ptt_capture_next` that is waiting for a key.
     capture: Option<Reply<Binding>>,
     /// When to next read the key's real state; set only while pressed.
     poll_due: Option<Instant>,
+    /// Set while the hooks of the current mode must be installed again.
+    reinstall: Option<Reinstall>,
+    /// The last time the hook thread ended on its own, and how many endings in a row came
+    /// within `ENDED_WINDOW` of each other.
+    last_ended: Option<Instant>,
+    ended_streak: u32,
 }
 
 impl<H: Hooks> Worker<H> {
-    fn new(hooks: H, emit: Box<dyn Fn(bool)>, is_down: Box<dyn Fn(Binding) -> bool>) -> Self {
+    fn new(
+        hooks: H,
+        emit: Box<dyn Fn(bool)>,
+        is_down: Box<dyn Fn(Binding) -> bool>,
+        lost: Box<dyn Fn()>,
+        in_front: Box<dyn Fn() -> bool>,
+    ) -> Self {
         Self {
             hooks,
             emit,
             is_down,
+            lost,
+            in_front,
             state: None,
             capture: None,
             poll_due: None,
+            reinstall: None,
+            last_ended: None,
+            ended_streak: 0,
         }
     }
 
@@ -746,11 +819,10 @@ impl<H: Hooks> Worker<H> {
     fn run(mut self, inbox: &Receiver<Msg>, closing: &AtomicBool) {
         while !closing.load(Ordering::Acquire) {
             let now = Instant::now();
-            self.notice_ended_hooks();
             self.tick(now);
             match inbox.try_recv() {
                 Ok(msg) => self.handle(msg, now),
-                Err(TryRecvError::Empty) => match self.poll_due {
+                Err(TryRecvError::Empty) => match self.next_due() {
                     Some(due) => thread::park_timeout(due.saturating_duration_since(now)),
                     None => thread::park(),
                 },
@@ -768,7 +840,7 @@ impl<H: Hooks> Worker<H> {
                 }
             }
             Msg::SetBinding(binding, reply) => {
-                let _ = reply.try_send(self.set_binding(binding));
+                let _ = reply.try_send(self.set_binding(binding, now));
             }
             Msg::Capture(reply) => self.start_capture(reply),
         }
@@ -776,7 +848,11 @@ impl<H: Hooks> Worker<H> {
 
     fn on_input(&mut self, ev: InputEvent, now: Instant) {
         if self.capture.is_some() {
-            if let Some(choice) = capture_choice(ev) {
+            // A key pressed for another program (typing in a chat, a game) is not a choice;
+            // the capture keeps waiting for one made in Nightjar.
+            if let Some(choice) = capture_choice(ev)
+                && (self.in_front)()
+            {
                 self.end_capture(choice);
             }
             return;
@@ -787,10 +863,21 @@ impl<H: Hooks> Worker<H> {
         }
     }
 
+    /// Everything that runs on a schedule: a hook thread that ended, the poll of a pressed key,
+    /// a re-install that is due.
+    fn tick(&mut self, now: Instant) {
+        self.notice_ended_hooks(now);
+        self.poll(now);
+        if self.reinstall.is_some_and(|r| now >= r.due) {
+            self.try_reinstall(now);
+        }
+    }
+
     /// While pressed, reads the key's real state on schedule: a key-up the hook never delivered
     /// (Windows drops a hook that answers late; a release can fall in a hook swap) must not
     /// leave the mic open. The schedule is a deadline, so other keys arriving cannot delay it.
-    fn tick(&mut self, now: Instant) {
+    /// A key found up this way means the hook is likely gone, so it is installed again.
+    fn poll(&mut self, now: Instant) {
         let (Some(due), Some(state)) = (self.poll_due, self.state.as_mut()) else {
             // Nothing pressed, nothing to poll (and `run` must not wake up for it).
             self.poll_due = None;
@@ -801,8 +888,22 @@ impl<H: Hooks> Worker<H> {
         }
         let down = (self.is_down)(state.binding);
         match state.on_poll(down) {
-            Some(pressed) => self.changed(pressed, now),
+            Some(pressed) => {
+                self.changed(pressed, now);
+                self.reinstall = Some(Reinstall {
+                    failures: 0,
+                    due: now,
+                });
+            }
             None => self.poll_due = Some(now + POLL_INTERVAL),
+        }
+    }
+
+    /// When `run` must wake up without a message: the next poll or re-install.
+    fn next_due(&self) -> Option<Instant> {
+        match (self.poll_due, self.reinstall.map(|r| r.due)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 
@@ -826,8 +927,10 @@ impl<H: Hooks> Worker<H> {
     }
 
     /// Installs exactly the hooks the current mode needs. If the binding's hook cannot be
-    /// installed the binding is dropped, so "bound" always means "hooked".
+    /// installed the binding is dropped, so "bound" always means "hooked". It replaces any
+    /// re-install still waiting.
     fn apply_hooks(&mut self) -> Result<(), PttError> {
+        self.reinstall = None;
         let capturing = self.capture.is_some();
         let result = self.hooks.set(hooks_for(capturing, self.binding()));
         if result.is_err() && !capturing {
@@ -836,28 +939,76 @@ impl<H: Hooks> Worker<H> {
         result
     }
 
-    /// A hook thread that ended on its own took its hooks with it. Forget the binding and fail a
-    /// waiting capture, so "bound" still means "hooked" and the same binding set again installs
-    /// its hook. (Not re-installed here: that is the page's call.)
-    fn notice_ended_hooks(&mut self) {
+    /// A hook thread that ended on its own took its hooks with it. The press it was following
+    /// is released and the hooks of the current mode go in again (a waiting capture keeps
+    /// waiting). Endings that keep coming are given up, so a broken hook thread cannot restart
+    /// forever.
+    fn notice_ended_hooks(&mut self, now: Instant) {
         if !self.hooks.ended() {
             return;
         }
+        self.release();
+        let soon_again = self
+            .last_ended
+            .is_some_and(|last| now.saturating_duration_since(last) < ENDED_WINDOW);
+        self.ended_streak = if soon_again { self.ended_streak + 1 } else { 1 };
+        self.last_ended = Some(now);
+        if self.ended_streak > REINSTALL_ATTEMPTS {
+            self.reinstall = None;
+            self.give_up();
+        } else {
+            self.reinstall = Some(Reinstall {
+                failures: 0,
+                due: now,
+            });
+        }
+    }
+
+    /// One install of the current mode's hooks; a failure is retried after `REINSTALL_RETRY`,
+    /// at most `REINSTALL_ATTEMPTS` installs in all.
+    fn try_reinstall(&mut self, now: Instant) {
+        let Some(pending) = self.reinstall.take() else {
+            return;
+        };
+        let capturing = self.capture.is_some();
+        if self.hooks.set(hooks_for(capturing, self.binding())).is_ok() {
+            return;
+        }
+        let failures = pending.failures + 1;
+        if failures < REINSTALL_ATTEMPTS {
+            self.reinstall = Some(Reinstall {
+                failures,
+                due: now + REINSTALL_RETRY,
+            });
+        } else {
+            self.give_up();
+        }
+    }
+
+    /// Nothing is hooked any more and nothing will be tried again: a waiting capture fails, the
+    /// binding is dropped and the page is told (it shows a notice and keeps the mic closed).
+    fn give_up(&mut self) {
         if let Some(reply) = self.capture.take() {
             let _ = reply.try_send(Err(PttError::HookFailed));
         }
         self.release();
-        self.state = None;
+        if self.state.take().is_some() {
+            (self.lost)();
+        }
     }
 
-    fn set_binding(&mut self, binding: Option<Binding>) -> Result<(), PttError> {
-        self.notice_ended_hooks();
+    fn set_binding(&mut self, binding: Option<Binding>, now: Instant) -> Result<(), PttError> {
+        self.notice_ended_hooks(now);
         let was_capturing = self.cancel_capture();
-        if !was_capturing && self.binding() == binding {
+        // Not a no-op while a re-install is pending: the same binding is not hooked then.
+        if !was_capturing && self.reinstall.is_none() && self.binding() == binding {
             return Ok(());
         }
         self.release();
         self.state = binding.map(PttState::new);
+        // A binding from the page (a retry after a notice) gets the full count again.
+        self.last_ended = None;
+        self.ended_streak = 0;
         self.apply_hooks()
     }
 
@@ -893,6 +1044,7 @@ impl<H: Hooks> Worker<H> {
         self.cancel_capture();
         self.release();
         self.state = None;
+        self.reinstall = None;
         let _ = self.hooks.set(&[]);
     }
 }
@@ -910,8 +1062,12 @@ pub struct Ptt {
 
 impl Ptt {
     /// Starts the worker. No hook is installed until a binding is set or a capture starts.
-    /// `emit` sends the `ptt` event to the page.
-    pub fn start(emit: impl Fn(bool) + Send + 'static) -> io::Result<Self> {
+    /// `emit` sends the `ptt` event to the page; `lost` tells it that a hook Windows dropped
+    /// could not be installed again, and the binding is gone.
+    pub fn start(
+        emit: impl Fn(bool) + Send + 'static,
+        lost: impl Fn() + Send + 'static,
+    ) -> io::Result<Self> {
         let (queue, inbox) = mpsc::sync_channel(QUEUE_CAPACITY);
         let closing = Arc::new(AtomicBool::new(false));
         let (ended_tx, ended) = mpsc::channel();
@@ -926,7 +1082,14 @@ impl Ptt {
                     worker: thread::current(),
                     running: None,
                 };
-                Worker::new(hooks, Box::new(emit), Box::new(is_down)).run(&inbox, &worker_closing);
+                Worker::new(
+                    hooks,
+                    Box::new(emit),
+                    Box::new(is_down),
+                    Box::new(lost),
+                    Box::new(own_window_in_front),
+                )
+                .run(&inbox, &worker_closing);
             })?;
         Ok(Self {
             queue,
@@ -988,7 +1151,8 @@ pub async fn ptt_set_binding(
     ask(&ptt, |reply| Msg::SetBinding(binding, reply)).await
 }
 
-/// Resolves with the next key-down or side/middle mouse button-down, without binding it.
+/// Resolves with the next key-down or side/middle mouse button-down made with a Nightjar window
+/// in front (presses for other programs are ignored and it keeps waiting), without binding it.
 /// Escape, a newer capture or `ptt_set_binding` end it with the error `"cancelled"`.
 #[tauri::command]
 pub async fn ptt_capture_next(ptt: State<'_, Ptt>) -> Result<Binding, &'static str> {
@@ -1007,6 +1171,7 @@ mod tests {
     use serde::de::DeserializeOwned;
     use tauri::ipc::{InvokeResponseBody, IpcResponse};
     use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::System::Threading::GetThreadPriority;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
         WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
@@ -1456,6 +1621,11 @@ mod tests {
         hook_thread_ended: Rc<Cell<bool>>,
         held: Rc<Cell<bool>>,
         polls: Rc<Cell<u32>>,
+        /// How many times the page was told the binding's hook is lost for good.
+        lost: Rc<Cell<u32>>,
+        /// Whether one of our windows is in front; true unless a test says otherwise.
+        in_front: Rc<Cell<bool>>,
+        front_reads: Rc<Cell<u32>>,
         t0: Instant,
     }
 
@@ -1467,6 +1637,9 @@ mod tests {
             let hook_thread_ended = Rc::new(Cell::new(false));
             let held = Rc::new(Cell::new(true));
             let polls = Rc::new(Cell::new(0));
+            let lost = Rc::new(Cell::new(0));
+            let in_front = Rc::new(Cell::new(true));
+            let front_reads = Rc::new(Cell::new(0));
             let worker = Worker::new(
                 FakeHooks {
                     log: Rc::clone(&hooks),
@@ -1484,6 +1657,17 @@ mod tests {
                         held.get()
                     }
                 }),
+                Box::new({
+                    let lost = Rc::clone(&lost);
+                    move || lost.set(lost.get() + 1)
+                }),
+                Box::new({
+                    let (in_front, reads) = (Rc::clone(&in_front), Rc::clone(&front_reads));
+                    move || {
+                        reads.set(reads.get() + 1);
+                        in_front.get()
+                    }
+                }),
             );
             Self {
                 worker,
@@ -1493,6 +1677,9 @@ mod tests {
                 hook_thread_ended,
                 held,
                 polls,
+                lost,
+                in_front,
+                front_reads,
                 t0: Instant::now(),
             }
         }
@@ -1757,14 +1944,249 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_thread_that_ended_during_a_capture_fails_the_capture() {
+    fn set_binding_after_the_hook_thread_ended_during_a_capture_cancels_it() {
         let mut rig = Rig::new();
         rig.set(Some(key(V))).unwrap();
         let mut answer = rig.capture();
         rig.hook_thread_ended.set(true);
         assert_eq!(rig.set(Some(key(V))), Ok(()));
-        assert_eq!(answer.try_recv().unwrap(), Err(PttError::HookFailed));
+        // The set is the re-install: one install, not one per cause.
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
         assert_eq!(rig.hooks(), [KEYBOARD, BOTH, KEYBOARD]);
+        assert_eq!(rig.lost.get(), 0);
+    }
+
+    // --- re-install of a hook Windows dropped ----------------------------------------------
+
+    fn retry_ms() -> u64 {
+        u64::try_from(REINSTALL_RETRY.as_millis()).unwrap()
+    }
+
+    #[test]
+    fn a_key_up_the_hook_missed_reinstalls_the_hook() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.held.set(false);
+        rig.worker.tick(rig.at(100));
+        assert_eq!(rig.emitted(), [true, false]);
+        // Windows dropped the hook (that is why the key-up never came): a fresh one goes in.
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        assert_eq!(rig.lost.get(), 0);
+        assert_eq!(rig.worker.next_due(), None);
+        rig.input_at(raw_key(WM_KEYDOWN, V), 150);
+        assert_eq!(rig.emitted(), [true, false, true]);
+    }
+
+    #[test]
+    fn a_key_still_down_or_a_normal_release_reinstalls_nothing() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.worker.tick(rig.at(100));
+        rig.input_at(raw_key(WM_KEYUP, V), 150);
+        rig.worker.tick(rig.at(1_000));
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+    }
+
+    #[test]
+    fn a_hook_thread_that_ended_on_its_own_is_reinstalled() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        // `GetMessageW` failed: the hook thread removed its hooks and ended.
+        rig.hook_thread_ended.set(true);
+        rig.worker.tick(rig.at(10));
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        // The press could not be followed any more, so it was released.
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.lost.get(), 0);
+        rig.input_at(raw_key(WM_KEYDOWN, V), 20);
+        assert_eq!(rig.emitted(), [true, false, true]);
+    }
+
+    #[test]
+    fn a_capture_survives_its_hook_thread_ending() {
+        let mut rig = Rig::new();
+        let mut answer = rig.capture();
+        rig.hook_thread_ended.set(true);
+        rig.worker.tick(rig.at(10));
+        assert_eq!(rig.hooks(), [BOTH, BOTH]);
+        assert!(answer.try_recv().is_err());
+        rig.input_at(raw_key(WM_KEYDOWN, F13), 20);
+        assert_eq!(answer.try_recv().unwrap(), Ok(key(F13)));
+    }
+
+    #[test]
+    fn a_failed_reinstall_is_retried_then_given_up_and_reported() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.hook_failures.set(REINSTALL_ATTEMPTS);
+        rig.hook_thread_ended.set(true);
+        rig.worker.tick(rig.at(0));
+        assert_eq!(rig.hooks().len(), 2);
+        // The worker wakes up for the retry, not before.
+        assert_eq!(rig.worker.next_due(), Some(rig.at(retry_ms())));
+        rig.worker.tick(rig.at(retry_ms() - 1));
+        assert_eq!(rig.hooks().len(), 2);
+        for n in 1..u64::from(REINSTALL_ATTEMPTS) {
+            assert_eq!(rig.lost.get(), 0);
+            rig.worker.tick(rig.at(retry_ms() * n));
+        }
+        let mut expected = vec![KEYBOARD];
+        expected.extend(std::iter::repeat_n(NONE, REINSTALL_ATTEMPTS as usize));
+        assert_eq!(rig.hooks(), expected);
+        assert_eq!(rig.lost.get(), 1);
+        assert_eq!(rig.worker.next_due(), None);
+        // Not hooked, so not bound: nothing talks, and the same binding set again installs it.
+        rig.input_at(raw_key(WM_KEYDOWN, V), 60_000);
+        assert!(rig.emitted().is_empty());
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.hooks().last(), Some(&KEYBOARD));
+        assert_eq!(rig.lost.get(), 1);
+    }
+
+    #[test]
+    fn a_reinstall_that_works_on_a_retry_keeps_the_binding() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.hook_failures.set(1);
+        rig.hook_thread_ended.set(true);
+        rig.worker.tick(rig.at(0));
+        rig.worker.tick(rig.at(retry_ms()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, KEYBOARD]);
+        assert_eq!((rig.lost.get(), rig.worker.next_due()), (0, None));
+        rig.input_at(raw_key(WM_KEYDOWN, V), retry_ms() + 10);
+        assert_eq!(rig.emitted(), [true]);
+    }
+
+    #[test]
+    fn a_reinstall_given_up_during_a_capture_fails_the_capture() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        let mut answer = rig.capture();
+        rig.hook_failures.set(REINSTALL_ATTEMPTS);
+        rig.hook_thread_ended.set(true);
+        for n in 0..u64::from(REINSTALL_ATTEMPTS) {
+            rig.worker.tick(rig.at(retry_ms() * n));
+        }
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::HookFailed));
+        // The binding went with it, and the page is told.
+        assert_eq!(rig.lost.get(), 1);
+        rig.input_at(raw_key(WM_KEYDOWN, V), 60_000);
+        assert!(rig.emitted().is_empty());
+    }
+
+    #[test]
+    fn set_binding_during_a_pending_reinstall_installs_at_once() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.hook_failures.set(1);
+        rig.hook_thread_ended.set(true);
+        rig.worker.tick(rig.at(0));
+        // The same binding: not a no-op while it is not hooked.
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, KEYBOARD]);
+        assert_eq!(rig.worker.next_due(), None);
+        rig.worker.tick(rig.at(10 * retry_ms()));
+        assert_eq!(rig.hooks().len(), 3);
+        assert_eq!(rig.lost.get(), 0);
+    }
+
+    #[test]
+    fn a_hook_thread_that_keeps_ending_is_given_up() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        // Each re-install works, but the new thread ends again soon after.
+        let mut ms = 0;
+        for _ in 0..REINSTALL_ATTEMPTS {
+            rig.hook_thread_ended.set(true);
+            rig.worker.tick(rig.at(ms));
+            ms += 1_000;
+        }
+        assert_eq!(rig.hooks().len(), 1 + REINSTALL_ATTEMPTS as usize);
+        assert_eq!(rig.lost.get(), 0);
+        rig.hook_thread_ended.set(true);
+        rig.worker.tick(rig.at(ms));
+        assert_eq!(rig.hooks().len(), 1 + REINSTALL_ATTEMPTS as usize);
+        assert_eq!(rig.lost.get(), 1);
+        // The page's retry starts over.
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        rig.hook_thread_ended.set(true);
+        rig.worker.tick(rig.at(ms + 10));
+        assert_eq!(rig.lost.get(), 1);
+        assert_eq!(rig.hooks().last(), Some(&KEYBOARD));
+    }
+
+    #[test]
+    fn endings_far_apart_are_each_reinstalled() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        let apart = u64::try_from(ENDED_WINDOW.as_millis()).unwrap();
+        for n in 0..(2 * u64::from(REINSTALL_ATTEMPTS)) {
+            rig.hook_thread_ended.set(true);
+            rig.worker.tick(rig.at(n * apart));
+        }
+        assert_eq!(rig.lost.get(), 0);
+        assert_eq!(rig.hooks().len(), 1 + 2 * REINSTALL_ATTEMPTS as usize);
+    }
+
+    // --- capture only with our window in front -------------------------------------------
+
+    #[test]
+    fn capture_ignores_keys_while_another_app_is_in_front() {
+        let mut rig = Rig::new();
+        rig.in_front.set(false);
+        let mut answer = rig.capture();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.input(raw_mouse(WM_XBUTTONDOWN, 1));
+        // Not even Escape: the key belongs to the app in front.
+        rig.input(raw_key(WM_KEYDOWN, ESCAPE));
+        assert!(answer.try_recv().is_err());
+        assert_eq!(rig.hooks(), [BOTH]);
+        // The user comes back to Nightjar: the capture is still waiting.
+        rig.in_front.set(true);
+        rig.input(raw_key(WM_KEYDOWN, B));
+        assert_eq!(answer.try_recv().unwrap(), Ok(key(B)));
+        assert_eq!(rig.hooks(), [BOTH, NONE]);
+    }
+
+    #[test]
+    fn the_foreground_is_read_only_for_a_capture_candidate() {
+        let mut rig = Rig::new();
+        rig.in_front.set(false);
+        // A bound key talks whatever app is in front (a game, say).
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.input(raw_key(WM_KEYUP, V));
+        assert_eq!(rig.emitted(), [true, false]);
+        let _answer = rig.capture();
+        // A release is no candidate.
+        rig.input(raw_key(WM_KEYUP, B));
+        assert_eq!(rig.front_reads.get(), 0);
+        rig.input(raw_key(WM_KEYDOWN, B));
+        assert_eq!(rig.front_reads.get(), 1);
+    }
+
+    #[test]
+    fn our_window_is_not_in_front_of_a_test_run() {
+        // The test process has no window; whatever is in front belongs to another process.
+        assert!(!own_window_in_front());
+    }
+
+    // --- hook thread priority --------------------------------------------------------------
+
+    #[test]
+    fn raise_priority_makes_the_thread_highest_not_time_critical() {
+        let priority = thread::spawn(|| {
+            assert!(raise_priority());
+            // SAFETY: the pseudo-handle of the calling thread; no pointers.
+            unsafe { GetThreadPriority(GetCurrentThread()) }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(priority, THREAD_PRIORITY_HIGHEST);
     }
 
     #[test]
