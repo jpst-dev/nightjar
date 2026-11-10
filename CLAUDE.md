@@ -108,5 +108,14 @@ group on Windows. Success = voice calls and screen share that work well.
   device → open the new one first. The published track never changes.
 - App styling: `ui/shell.css`, class-based CSS on the tokens (approved in 3a). New UI
   follows it; no inline-style or CSS-in-JS alternative without asking.
+- Plan 3c (extras) decisions (2026-11-10): `device_event_filter(DeviceEventFilter::Always)` in
+  `app/src-tauri/src/lib.rs` must stay (without it the keyboard hook gets nothing while Nightjar's
+  own window has the focus). Push-to-talk ignores injected input (`SendInput`, macro tools);
+  `NIGHTJAR_PTT_ALLOW_INJECTED=1` makes the hooks accept it, harness only. Hooks run only during a
+  call (and during `Definir tecla`). Single instance keys on the identifier: quit the installed
+  Nightjar from the tray (Sair) before any harness or `tauri dev` run, or the start just focuses
+  the real app. Every quit goes leave call → `quit_now` → `app.exit(0)` → `RunEvent::Exit`, where
+  PTT removes its hooks; never `std::process::exit`, and never shut PTT down on `ExitRequested`.
+  The X hides to the tray and keeps the call (setting `closeToTray`, default on).
 - Before plan 4 (chat over WebSocket): a password change and `--reset-password` must
   also close the user's other WebSocket sessions (today only disabling does).
