@@ -41,6 +41,8 @@ User rule (2026-11-09, revised after Task 2): **Fable** (`model: "fable"`, alway
 | 8 End-to-end, RAM, installer + M1 guide | Opus |
 | Final whole-branch review | **Fable, xhigh** |
 
+User rule (2026-11-10, usage limit): from Task 4's review on, **Opus 5.5** everywhere. Task 5 and its reviewer: Opus, effort high. Tasks 6, 7, 8 and fix rounds: Opus, default effort. The final whole-branch review stays **Fable, xhigh**; if the user's usage limit is tight at that point, ask the user first. Task 4's review and both fix rounds ran on Opus.
+
 ## Carry-overs checked (before Task 1)
 
 Checked against `docs/plans/2026-11-08-plan-3a-results.md` ("Carry into 3b") and `docs/plans/2026-11-09-plan-3b-results.md`:
@@ -209,7 +211,15 @@ User decisions after Task 3 (2026-11-09). The selection stays on "Forte" during 
 - [ ] **Step 5: Check by hand on the dev build** (no game needed here): bind `V`; focus Notepad and hold V → `ptt {pressed:true}` once, letters still typed in Notepad (not swallowed); release → `false`. Bind mouse x2 → same. Log the events from the page console via CDP.
 - [ ] **Step 6:** Commit `feat(app): global push-to-talk hooks`.
 
-### Task 5: Push-to-talk in the app (Fable, xhigh)
+### Task 5: Push-to-talk in the app (Opus, high)
+
+**User decisions after Task 4 (2026-11-10), part of this task:**
+- **A hook Windows dropped is re-installed by itself.** When the poll releases a press whose key-up never arrived (Review Focus 1), or when the hook thread ends on its own, the worker re-installs the binding's hook (bounded retries; a final failure tells the page, which shows a notice in the settings and keeps PTT closed). The hook thread runs above normal priority (`SetThreadPriority`, e.g. `THREAD_PRIORITY_HIGHEST`; not time-critical). TDD with the existing worker fakes.
+- **`Definir tecla` only resolves with Nightjar's own window in front.** `ptt_capture_next` ignores key/button-downs while the foreground window (`GetForegroundWindow` + `GetWindowThreadProcessId`, read on the worker, never in the callback) belongs to another process.
+- Round `pttReleaseMs` to an integer when the slider writes it (Task 1 deferred minor).
+- The callback rules of Task 4 stay: the callback only enqueues and calls `CallNextHookEx`.
+
+**Input on the user's PC (project CLAUDE.md, user 2026-11-10):** injecting input (keyboard, mouse, focus; `app/scripts/ptt-input.ps1`; starting a window that can take the focus) needs the user's explicit ok for each run and never happens with a game or anti-cheat running. The implementer does Steps 1–4 and 6 without starting the app window; **Step 5 runs later, only after the controller has checked the processes, told the user what is open and got the ok for that run.**
 
 **Files:**
 - Create: `app/src/voice/ptt.ts` (+ `ptt.test.ts`) — page-side controller
