@@ -49,7 +49,10 @@ if ($setup.needs_first_user) {
     $admin = Get-Session $AdminName
 }
 
-$channel = @(Invoke-Api GET '/api/channels' -Token $admin.token) |
+# Assigned first: PowerShell 7's Invoke-RestMethod writes a JSON array as one object, so piping
+# the call straight into Where-Object would match the whole array (id "1 2 3" → 404).
+$channels = Invoke-Api GET '/api/channels' -Token $admin.token
+$channel = $channels |
     Where-Object { $_.kind -eq 'voice' -and $_.name -eq $ChannelName } |
     Select-Object -First 1
 if (-not $channel) {
