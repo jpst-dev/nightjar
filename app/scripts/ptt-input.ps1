@@ -23,8 +23,11 @@
 #      is taken to be ours: the user's input inside that window (e.g. during the 1000 moves/s of
 #      -MoveSeconds or the repeats of -RepeatMs) is not seen.
 # The first check that fails writes one line to stderr and the script exits with code 2 without
-# sending anything more. A release is refused like a press: if the press went out, the line names
-# what is still down (release it with -Hold <it> -Up once the checks pass).
+# pressing anything more. One exception, on purpose: releasing a key or button THIS run pressed
+# always goes out, without the checks (a release never hurts; a key left down does). So a -Hold
+# ends with its release even if the user touched the keyboard or mouse meanwhile, and a refusal
+# or an error releases what this run still holds. A separate -Up run did not press its key, so its
+# release is checked like any send.
 # Prefer F13-F24 (no app reacts to them). Mouse buttons are sent over a small window this script
 # opens under the cursor, so no other window receives the click. Mouse moves are +1/-1 pixel: the
 # pointer stays where it is. -RepeatMs resends the key-down like a held key does (SendInput has no
@@ -139,12 +142,15 @@ public static class PttInput {
     if (why != null) throw new Refused(why);
   }
 
-  // The only SendInput call of this script.
+  // The only SendInput call of this script. `releasingOwn` = the release of something this run
+  // pressed: it skips the checks (see the header).
   static bool sentAny;
   static int firstOwnTick, ownUntilTick;
-  static void Send(INPUT input, bool freshScan) {
-    string why = Refusal(freshScan);
-    if (why != null) throw new Refused(why);
+  static void Send(INPUT input, bool freshScan, bool releasingOwn = false) {
+    if (!releasingOwn) {
+      string why = Refusal(freshScan);
+      if (why != null) throw new Refused(why);
+    }
     int before = Environment.TickCount;
     if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
       throw new InvalidOperationException("SendInput failed: " + Marshal.GetLastWin32Error());
@@ -222,8 +228,8 @@ public static class PttInput {
     var i = new INPUT { type = 1 };
     i.ki.wVk = vk;
     i.ki.dwFlags = down ? 0u : 2u;                    // KEYEVENTF_KEYUP
-    Send(i, true);
     string name = "0x" + vk.ToString("X2");
+    Send(i, true, !down && held.Contains(name));
     if (down) { if (!held.Contains(name)) held.Add(name); } else held.Remove(name);
   }
 
@@ -240,17 +246,17 @@ public static class PttInput {
       case "x2": i.mi.dwFlags = down ? 0x0080u : 0x0100u; i.mi.mouseData = 2; break;
       default: throw new ArgumentException(name);
     }
-    Send(i, true);
+    Send(i, true, !down && held.Contains(name));
     if (down) { if (!held.Contains(name)) held.Add(name); } else held.Remove(name);
   }
 
-  // After an error that is not a refusal (or Ctrl+C): releases what is still down, each release
-  // checked like any send. Returns what stays down.
+  // After a refusal, an error or Ctrl+C: releases what this run still holds (releases of its own
+  // presses skip the checks). Returns what stays down.
   public static string ReleaseHeld() {
     foreach (string name in held.ToArray()) {
       try {
         if (name.StartsWith("0x")) Key(Convert.ToUInt16(name.Substring(2), 16), false); else Button(name, false);
-      } catch (Refused) { }
+      } catch (Exception) { }
     }
     return StillDown();
   }
@@ -389,17 +395,16 @@ try {
   $refused = Get-Refusal $_
   if (-not $refused) { throw }
 } finally {
-  # Another error or Ctrl+C: put back what is still down (each release checked; -Down on its own
-  # leaves its key down on purpose, so not after a run that completed). Never after a refusal:
-  # then nothing more is sent.
+  # A refusal, another error or Ctrl+C: release what this run still holds (its own releases skip
+  # the checks; -Down on its own leaves its key down on purpose, so not after a run that completed).
   if (-not $completed -and -not $refused) {
     $left = [PttInput]::ReleaseHeld()
     if ($left) { [Console]::Error.WriteLine("ptt-input: still down after an error: $left") }
   }
 }
 if ($refused) {
-  $left = [PttInput]::StillDown()
+  $left = [PttInput]::ReleaseHeld()
   $note = if ($left) { " (still down: $left; release with -Hold <it> -Up once the checks pass)" } else { '' }
-  [Console]::Error.WriteLine("ptt-input: refused, nothing more sent: $refused$note")
+  [Console]::Error.WriteLine("ptt-input: refused, nothing more pressed: $refused$note")
   exit 2
 }
