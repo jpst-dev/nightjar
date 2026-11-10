@@ -24,19 +24,20 @@ New dependencies and one security-config change; nothing is added until the user
 
 ## Model per task
 
-User rule (2026-11-09, revised before Task 1): **Fable** (`model: "fable"`) for the delicate tasks and the final branch review; **Sonnet** (`model: "sonnet"`) for the mechanical ones; the **controller session's model** (`model: "opus"`, Opus 5.5) for Task 1 (migration of settings already saved on the user's and cri's PCs) and Task 6 (tray and close/hide, tied to the 3b hide path). Reviewers follow the task's model.
+User rule (2026-11-09, revised after Task 2): **Fable** (`model: "fable"`, always `effort: "xhigh"`) only for the main and most important work: Tasks 4 and 5 (PTT), their reviewers and the final whole-branch review. **Everything else uses Opus 5.5** (`model: "opus"`, default effort), implementers and reviewers. Fable may be used elsewhere for something hard on the way (e.g. a bug without a clear root cause), and the review summary then says where and why. Tasks 1 and 2 ran before this rule (Task 1 Opus; Task 2 and its review Fable, default effort).
 
 | Task | Model |
 |---|---|
-| 1 Settings (+ migration of saved settings) | **Opus** (session model) |
-| 2 RNNoise in the mic chain | **Fable** |
-| 3 Voice settings UI (noise mode) | Sonnet |
-| 4 PTT native hooks | **Fable** |
-| 5 PTT in the app (gate + settings + dock) | **Fable** |
-| 6 Tray, close-to-tray, single instance | **Opus** (session model) |
-| 7 2560×1080 source check + 3b minors | Sonnet |
-| 8 End-to-end, RAM, installer + M1 guide | Sonnet |
-| Final whole-branch review | **Fable** |
+| 1 Settings (+ migration of saved settings) | Opus (done) |
+| 2 RNNoise in the mic chain | Fable (done, before the rule) |
+| 2b RNNoise load timeout | Opus |
+| 3 Voice settings UI (noise mode) | Opus |
+| 4 PTT native hooks | **Fable, xhigh** (+ reviewer) |
+| 5 PTT in the app (gate + settings + dock) | **Fable, xhigh** (+ reviewer) |
+| 6 Tray, close-to-tray, single instance | Opus |
+| 7 2560×1080 source check + 3b minors | Opus |
+| 8 End-to-end, RAM, installer + M1 guide | Opus |
+| Final whole-branch review | **Fable, xhigh** |
 
 ## Carry-overs checked (before Task 1)
 
@@ -70,7 +71,7 @@ Checked against `docs/plans/2026-11-08-plan-3a-results.md` ("Carry into 3b") and
 
 ---
 
-### Task 1: Settings for 3c (Opus — session model)
+### Task 1: Settings for 3c (Opus)
 
 Real settings already exist in `settings.v1` (WebView2 `localStorage`, data folder `dev.jpst.voiceapp`) on the user's and cri's PCs, written by the 3b build (`Settings` as in `settings.ts` at `bcd7f2c`). The migration must keep every one of them and only derive the new fields; nothing else (`session.v1`, `share-prefs.v1`, per-person volumes) is touched.
 
@@ -98,7 +99,7 @@ Real settings already exist in `settings.v1` (WebView2 `localStorage`, data fold
 - [ ] **Step 4:** `npm run check` → all pass; `npm run build` ok.
 - [ ] **Step 5:** Commit `feat(app): settings for noise mode, push-to-talk and tray`.
 
-### Task 2: RNNoise in the mic chain (Fable)
+### Task 2: RNNoise in the mic chain (Fable, before the model rule)
 
 **Files:**
 - Create: `app/src/voice/denoise.ts` (load + node), `app/src/voice/noise-chain.ts` (pure decisions), `app/src/voice/noise-chain.test.ts`
@@ -123,7 +124,21 @@ Real settings already exist in `settings.v1` (WebView2 `localStorage`, data fold
   - Fallback: start A with the CSP line temporarily without `'wasm-unsafe-eval'` (dev build only, not committed) → notice shown, received level from A > silence.
 - [ ] **Step 6:** Commit `feat(app): strong noise suppression with RNNoise`; record numbers in the report.
 
-### Task 3: Voice settings — noise mode UI (Sonnet)
+**Measurement accepted by the user (2026-11-09, after Task 2):** `inbound-rtp` `audioLevel` reads 0 in this app, so levels are measured with an `AnalyserNode` on the received track (RMS of ~170 ms windows, dBFS). The noise criterion (≥ 15 dB) is judged **with the automatic gate** (the real-use mode): 15.1–17.8 dB (gate forced open: 13.1–15.9 dB, recorded, not the criterion). Speech "within 6 dB" is judged by **mean and p75** (≤ 1.3 dB / ≤ 0.9 dB); the median is unstable on speech with pauses. The real proof is M1 in Task 8, with a real voice and keyboard. Numbers: `docs/plans/2026-11-09-plan-3c-results.md`, "Task 2".
+
+### Task 2b: RNNoise load timeout (Opus)
+
+User request after Task 2: joining a call must never hang waiting for the wasm.
+
+**Files:** Modify `app/src/voice/noise-chain.ts` (+ `noise-chain.test.ts`) and, only if the timeout cannot live there, `app/src/voice/denoise.ts` / `mic.ts`.
+
+- Constant `DENOISE_LOAD_TIMEOUT_MS = 3000`. A load (`createDenoiser`) that has not resolved after 3 s is a load failure: same fallback path as any other failure (capture NS on, `onNoiseFallback` listeners called, `console.warn("denoise: load failed", e)` with a timeout error). `startMic` on `strong` therefore resolves within ~3 s even if `addModule`/fetch hangs.
+- A late load that resolves after the timeout is discarded: its node is disconnected and never routed in; no second fallback, no later switch to RNNoise for that Mic (same "no retry inside one Mic" rule as a failed load).
+- [ ] **Step 1: Failing tests** (fake timers): `load that never resolves falls back after 3000 ms`; `start on strong resolves after the timeout when the load hangs`; `late load after the timeout is discarded and not routed`; `load resolving before 3000 ms is used (no fallback)`.
+- [ ] **Step 2:** `npm run check` → FAIL (RED lines verbatim).
+- [ ] **Step 3:** Implement. **Step 4:** `npm run check` + `npm run build` pass. **Step 5:** Commit `fix(app): time out a hung RNNoise load`.
+
+### Task 3: Voice settings — noise mode UI (Opus)
 
 **Files:**
 - Modify: `app/src/ui/VoiceSettings.tsx`, `app/src/copy.ts` (+ `copy.test.ts` if it lists keys), `app/src/ui/shell.css`, `app/src/ui/Shell.tsx` (fallback notice)
@@ -137,11 +152,12 @@ Real settings already exist in `settings.v1` (WebView2 `localStorage`, data fold
   - hint for Forte: `RNNoise: tira teclado e ruído de fundo com mais força. Usa um pouco mais de CPU.`
   - hint for Desligada: `Sem supressão. Use só com um microfone bom num lugar silencioso.`
   - fallback notice (stage banner, info tone): `Não foi possível ligar a supressão forte. Usando a padrão.`
+  - Subscribe to `Mic.onNoiseFallback` with a **stable** listener (one subscription per Mic, not a fresh closure per render/effect run): a fallback that happens while the Mic starts is delivered once to the first listener, and a StrictMode subscribe → unsubscribe → resubscribe with a new closure would drop it. Test: `fallback during start is shown once even when the first subscriber resubscribes` (or make `onNoiseFallback` clear its pending flag only on delivery — the implementer picks one and says which).
 - [ ] **Step 2:** `npm run check` + `npm run build` pass.
 - [ ] **Step 3:** Visual check in the harness (test stack): the three options switch, the hint follows, the meter keeps running. Screenshot in the report.
 - [ ] **Step 4:** Commit `feat(app): noise suppression mode in voice settings`.
 
-### Task 4: Push-to-talk native hooks (Fable)
+### Task 4: Push-to-talk native hooks (Fable, xhigh)
 
 **Files:**
 - Create: `app/src-tauri/src/ptt.rs` (hook thread + pure state machine), `app/src-tauri/src/ptt_keys.rs` (pt-BR key names)
@@ -168,7 +184,7 @@ Real settings already exist in `settings.v1` (WebView2 `localStorage`, data fold
 - [ ] **Step 5: Check by hand on the dev build** (no game needed here): bind `V`; focus Notepad and hold V → `ptt {pressed:true}` once, letters still typed in Notepad (not swallowed); release → `false`. Bind mouse x2 → same. Log the events from the page console via CDP.
 - [ ] **Step 6:** Commit `feat(app): global push-to-talk hooks`.
 
-### Task 5: Push-to-talk in the app (Fable)
+### Task 5: Push-to-talk in the app (Fable, xhigh)
 
 **Files:**
 - Create: `app/src/voice/ptt.ts` (+ `ptt.test.ts`) — page-side controller
@@ -190,7 +206,7 @@ Real settings already exist in `settings.v1` (WebView2 `localStorage`, data fold
 - [ ] **Step 5: Harness check**: A (release exe) with PTT on V, B watching: hold V via `SendInput` (PowerShell `user32` P/Invoke, harness-only) → B's received audio level rises; release → falls to silence within `pttReleaseMs` + 100 ms; mute A, hold V → stays silent.
 - [ ] **Step 6:** Commit `feat(app): push-to-talk`.
 
-### Task 6: Tray, close-to-tray and single instance (Opus — session model)
+### Task 6: Tray, close-to-tray and single instance (Opus)
 
 **Files:**
 - Create: `app/src-tauri/src/tray.rs`, `app/src/lib/tray.ts`
@@ -210,7 +226,7 @@ Real settings already exist in `settings.v1` (WebView2 `localStorage`, data fold
 - [ ] **Step 5: Harness check** (release exe, test stack): X hides, app still in the call (B sees A present); tray `open` brings it back with share video resubscribed; tray `mute` toggles (B sees the mute mark); second `patio.exe` launch focuses the first, process count unchanged; `Sair` during a call → B sees A leave in < 3 s.
 - [ ] **Step 6:** Commit `feat(app): system tray and single instance`.
 
-### Task 7: 2560×1080 source check and 3b minors (Sonnet)
+### Task 7: 2560×1080 source check and 3b minors (Opus)
 
 **Files:**
 - Modify (only if the check finds a cause, and after the user hears the cause): `app/src/share/*`
@@ -224,10 +240,10 @@ Real settings already exist in `settings.v1` (WebView2 `localStorage`, data fold
 - [ ] **Step 3:** FAIL → implement → `npm run check` + `npm run build` pass.
 - [ ] **Step 4:** Commit `fix(app): share log and diagnostics carry-overs` (+ `chore(harness): target size` separately).
 
-### Task 8: End-to-end, idle RAM, installer and M1 guide (Sonnet)
+### Task 8: End-to-end, idle RAM, installer and M1 guide (Opus)
 
 **Files:**
-- Create: `docs/plans/2026-11-09-plan-3c-results.md`
+- Modify: `docs/plans/2026-11-09-plan-3c-results.md` (created after Task 2)
 - Modify: `app/README.md` (PTT/tray/RNNoise notes, `make-test-audio.ps1`)
 
 - [ ] **Step 1:** Full checks (app + tauri crate + backend unchanged: `cargo test` 157). 
