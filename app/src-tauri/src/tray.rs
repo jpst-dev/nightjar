@@ -1,0 +1,260 @@
+//! System tray, close-to-tray and the quit path shared by the tray and the window's X.
+//!
+//! Quitting always goes through the page (`quit-requested`): it leaves a call first, so the
+//! others see Nightjar go now instead of after the backend's reconcile, then calls `quit_now`,
+//! which ends through `app.exit(0)` → `RunEvent::Exit` (where push-to-talk removes its hooks).
+
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, Wry};
+
+const TOOLTIP: &str = "Nightjar";
+const TOOLTIP_IN_CALL: &str = "Nightjar — em chamada";
+const OPEN_TEXT: &str = "Abrir Nightjar";
+const MUTE_TEXT: &str = "Silenciar microfone";
+const UNMUTE_TEXT: &str = "Ligar microfone";
+const QUIT_TEXT: &str = "Sair";
+
+/// A page that never answers `quit-requested` (hung or crashed) must not keep the app alive:
+/// the page itself gives up on a hanging leave after 2 s, so this only catches a dead page.
+const QUIT_FALLBACK: Duration = Duration::from_secs(5);
+
+/// What the window's X does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// The window hides; the app (and a call) keeps running in the tray.
+    Hide,
+    /// The app quits (through the page, so it leaves a call first).
+    Exit,
+}
+
+pub fn close_action(close_to_tray: bool) -> CloseAction {
+    if close_to_tray {
+        CloseAction::Hide
+    } else {
+        CloseAction::Exit
+    }
+}
+
+/// A tray menu entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    Open,
+    Mute,
+    Quit,
+}
+
+pub fn menu_action(id: &str) -> Option<TrayAction> {
+    match id {
+        "open" => Some(TrayAction::Open),
+        "mute" => Some(TrayAction::Mute),
+        "quit" => Some(TrayAction::Quit),
+        _ => None,
+    }
+}
+
+fn mute_text(muted: bool) -> &'static str {
+    if muted { UNMUTE_TEXT } else { MUTE_TEXT }
+}
+
+fn tooltip(in_call: bool) -> &'static str {
+    if in_call { TOOLTIP_IN_CALL } else { TOOLTIP }
+}
+
+/// The tray's live parts (the icon itself stays registered in the app by its id).
+struct TrayUi {
+    icon: tauri::tray::TrayIcon<Wry>,
+    mute: MenuItem<Wry>,
+}
+
+/// Managed state. Without a tray icon (it failed to start) the X always quits: a hidden window
+/// with no icon to bring it back would leave the app unreachable.
+pub struct Tray {
+    close_to_tray: AtomicBool,
+    quitting: AtomicBool,
+    ui: Option<TrayUi>,
+}
+
+impl Tray {
+    fn closes_to_tray(&self) -> bool {
+        self.ui.is_some() && self.close_to_tray.load(Ordering::Relaxed)
+    }
+}
+
+fn log(msg: std::fmt::Arguments<'_>) {
+    // Not `eprintln!`: a closed stderr (release build, no console) must not panic.
+    let _ = writeln!(std::io::stderr(), "tray: {msg}");
+}
+
+/// Creates the tray icon and its menu. A failure is logged and leaves the app without a tray.
+pub fn setup(app: &AppHandle) -> Tray {
+    let ui = build_ui(app)
+        .inspect_err(|e| log(format_args!("tray icon not created: {e}")))
+        .ok();
+    Tray {
+        // The page's setting (default on) is sent at start-up; until then the default holds.
+        close_to_tray: AtomicBool::new(true),
+        quitting: AtomicBool::new(false),
+        ui,
+    }
+}
+
+fn build_ui(app: &AppHandle) -> tauri::Result<TrayUi> {
+    let open = MenuItem::with_id(app, "open", OPEN_TEXT, true, None::<&str>)?;
+    let mute = MenuItem::with_id(app, "mute", mute_text(false), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", QUIT_TEXT, true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &mute, &separator, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("main")
+        .tooltip(TOOLTIP)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            if let Some(action) = menu_action(event.id().as_ref()) {
+                run_action(app, action);
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                run_action(tray.app_handle(), TrayAction::Open);
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    let icon = builder.build(app)?;
+    Ok(TrayUi { icon, mute })
+}
+
+fn run_action(app: &AppHandle, action: TrayAction) {
+    match action {
+        TrayAction::Open => show_main(app),
+        // The page toggles through the dock's own mute path (mute wins over push-to-talk).
+        TrayAction::Mute => {
+            let _ = app.emit("tray-mute", ());
+        }
+        TrayAction::Quit => request_quit(app),
+    }
+}
+
+/// Shows, unminimizes and focuses the main window (tray "Abrir", a second launch).
+pub fn show_main(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    for (what, result) in [
+        ("show", window.show()),
+        ("unminimize", window.unminimize()),
+        ("focus", window.set_focus()),
+    ] {
+        if let Err(e) = result {
+            log(format_args!("main window {what} failed: {e}"));
+        }
+    }
+}
+
+/// Asks the page to leave a call and quit; quits anyway if the page never answers.
+fn request_quit(app: &AppHandle) {
+    let _ = app.emit("quit-requested", ());
+    let Some(tray) = app.try_state::<Tray>() else {
+        app.exit(0);
+        return;
+    };
+    if tray.quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_FALLBACK);
+        log(format_args!("page did not quit in time; exiting"));
+        app.exit(0);
+    });
+}
+
+/// The main window's X: hides to the tray, or quits through the page. Never closes the window
+/// directly (that would kill the page without leaving the call).
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    let WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    if window.label() != "main" {
+        return;
+    }
+    api.prevent_close();
+    let app = window.app_handle();
+    let to_tray = app.try_state::<Tray>().is_some_and(|t| t.closes_to_tray());
+    match close_action(to_tray) {
+        CloseAction::Hide => {
+            if let Err(e) = window.hide() {
+                log(format_args!("main window hide failed: {e}"));
+            }
+        }
+        CloseAction::Exit => request_quit(app),
+    }
+}
+
+/// The call state the tray shows: the tooltip and the mute entry's text.
+#[tauri::command]
+pub fn tray_set_state(tray: State<'_, Tray>, in_call: bool, muted: bool) -> Result<(), String> {
+    let Some(ui) = &tray.ui else {
+        return Ok(());
+    };
+    ui.mute
+        .set_text(mute_text(muted))
+        .map_err(|e| e.to_string())?;
+    ui.icon
+        .set_tooltip(Some(tooltip(in_call)))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_close_to_tray(tray: State<'_, Tray>, on: bool) {
+    tray.close_to_tray.store(on, Ordering::Relaxed);
+}
+
+/// The page has left the call (or given up): the normal exit path, so `RunEvent::Exit` runs.
+#[tauri::command]
+pub fn quit_now(app: AppHandle) {
+    app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_to_tray_hides() {
+        assert_eq!(close_action(true), CloseAction::Hide);
+    }
+
+    #[test]
+    fn close_without_tray_exits() {
+        assert_eq!(close_action(false), CloseAction::Exit);
+    }
+
+    #[test]
+    fn menu_id_maps_to_action() {
+        assert_eq!(menu_action("open"), Some(TrayAction::Open));
+        assert_eq!(menu_action("mute"), Some(TrayAction::Mute));
+        assert_eq!(menu_action("quit"), Some(TrayAction::Quit));
+        assert_eq!(menu_action("Sair"), None);
+        assert_eq!(menu_action(""), None);
+    }
+
+    #[test]
+    fn texts_follow_the_state() {
+        assert_eq!(mute_text(false), "Silenciar microfone");
+        assert_eq!(mute_text(true), "Ligar microfone");
+        assert_eq!(tooltip(false), "Nightjar");
+        assert_eq!(tooltip(true), "Nightjar — em chamada");
+    }
+}

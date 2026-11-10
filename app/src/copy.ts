@@ -198,6 +198,7 @@ export const copy = {
     pttCaptureFailed: "Não foi possível ler a tecla. Tente de novo.",
     pttFailed: "O apertar para falar parou de funcionar e o microfone está fechado. Tente de novo.",
     pttRetry: "Tentar de novo",
+    closeToTray: "Fechar a janela deixa o Nightjar na bandeja",
   },
   account: {
     changePassword: "Alterar senha",

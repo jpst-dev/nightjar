@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { APP_API_VERSION, decideStartup, versionScreenText } from "./boot";
 import { copy } from "./copy";
 import { Api } from "./lib/api";
+import { installTray, setCloseToTray } from "./lib/tray";
 import { connectEvents, type ConnectionStatus } from "./lib/ws";
 import {
   clearSession,
@@ -35,6 +36,12 @@ export function App() {
   const [screen, setScreen] = useState<Screen>(initialScreen);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const session = screen.name === "main" ? screen.session : null;
+
+  // The tray's quit works on every screen; the Shell sends later changes of the setting.
+  useEffect(() => {
+    setCloseToTray(loadSettings(storage).closeToTray);
+    return installTray();
+  }, []);
 
   const toLogin = useCallback((notice: string | null) => {
     clearSession(storage);

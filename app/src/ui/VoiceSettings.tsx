@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
 import { setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
@@ -336,6 +337,17 @@ export function VoiceSettings({
           </div>
         </div>
       </section>
+
+      {isTauri() && (
+        <section>
+          <Toggle
+            label={copy.voiceSettings.closeToTray}
+            hint={null}
+            on={s.closeToTray}
+            onChange={(on) => settings.save({ ...settings.get(), closeToTray: on })}
+          />
+        </section>
+      )}
     </>
   );
 }

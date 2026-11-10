@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { isTauri } from "@tauri-apps/api/core";
 import { Api } from "../lib/api";
 import { nativePttDeps } from "../lib/ptt-native";
+import { setCloseToTray, setTrayHandlers, setTrayState } from "../lib/tray";
 import { watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
@@ -112,6 +113,26 @@ export function Shell(props: ShellProps) {
   const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
   const audioRef = useRef(audio);
   audioRef.current = audio;
+  // The one mute/deafen path (dock and tray). The ref is updated at once, so a second toggle
+  // before the next render starts from this one.
+  const applyAudio = useCallback(
+    (next: Audio) => {
+      audioRef.current = next;
+      setAudio(next);
+      call.setMicMuted(next.micMuted);
+      call.setDeafened(next.deafened);
+    },
+    [call],
+  );
+  // Tray: "Sair" leaves this call before quitting; its mute is the dock's mute.
+  useEffect(
+    () =>
+      setTrayHandlers({
+        leave: () => call.leave(),
+        toggleMute: () => applyAudio(toggleMute(audioRef.current)),
+      }),
+    [call, applyAudio],
+  );
   const [error, setError] = useState<string | null>(null);
   // Push-to-talk (Tauri only): an effect, so StrictMode's second mount gets its own controller.
   const [ptt, setPtt] = useState<Ptt | null>(null);
@@ -171,6 +192,9 @@ export function Shell(props: ShellProps) {
     disabled: false,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
+  useEffect(() => setTrayState(inCall, audio.micMuted), [inCall, audio.micMuted]);
+  useEffect(() => () => setTrayState(false, false), []);
+  useEffect(() => setCloseToTray(settingsValue.closeToTray), [settingsValue.closeToTray]);
   // With push-to-talk on, my speaking ring shows the talk state.
   const shown = withMySpeaking(view, me.id, pttView.talk);
   const shareSettings = state?.share ?? null;
@@ -179,12 +203,6 @@ export function Shell(props: ShellProps) {
   // Kept while the call is up if its channel is deleted mid-call (idempotent per render).
   const channelMemo = useRef<ChannelMemo | null>(null);
   channelMemo.current = rememberChannel(channelMemo.current, state, view);
-
-  const applyAudio = (next: Audio) => {
-    setAudio(next);
-    call.setMicMuted(next.micMuted);
-    call.setDeafened(next.deafened);
-  };
 
   const join = (channelId: number) => {
     setPage("stage");

@@ -1,5 +1,6 @@
 mod ptt;
 mod ptt_keys;
+mod tray;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{DeviceEventFilter, Emitter, Manager, RunEvent, Url, WebviewWindowBuilder};
@@ -14,6 +15,11 @@ fn allow_new_window(_url: &Url) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First plugin, as the plugin requires: a second launch hands off to this instance and
+        // exits before anything else starts; here the running window comes to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main(app);
+        }))
         // The window library registers for raw keyboard input by default, and while a window of
         // a process registered like that has the focus, Windows does not call that process's own
         // low-level keyboard hook: push-to-talk would stop whenever Nightjar is in front.
@@ -22,9 +28,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ptt::ptt_set_binding,
             ptt::ptt_capture_next,
-            ptt_keys::ptt_key_name
+            ptt_keys::ptt_key_name,
+            tray::tray_set_state,
+            tray::set_close_to_tray,
+            tray::quit_now
         ])
+        // The X hides to the tray or quits through the page; it never destroys the window.
+        .on_window_event(tray::on_window_event)
         .setup(|app| {
+            // Before the window: the X and the tray commands need it from the first moment.
+            app.manage(tray::setup(app.handle()));
             // Managed before the window exists, so no command can run without it. This starts
             // only a parked thread: hooks are installed when the page sets a binding.
             let (handle, lost_handle) = (app.handle().clone(), app.handle().clone());
@@ -63,9 +76,10 @@ pub fn run() {
         .run(|app, event| {
             // Every exit path of the app ends in `Exit`, and none may leave the global push-to-talk
             // hooks installed. Only `Exit`, not `ExitRequested`: Tauri emits `Exit` after every
-            // `ExitRequested` that is not prevented, and `shutdown` is final, so with Task 6's
-            // close-to-tray (`api.prevent_exit()`) an `ExitRequested` arm would end push-to-talk
-            // for an exit that does not go ahead.
+            // `ExitRequested` that is not prevented, and `shutdown` is final, so an `ExitRequested`
+            // arm would end push-to-talk for an exit that does not go ahead. Close-to-tray never
+            // reaches either (the X is `prevent_close` + hide); quitting is `quit_now`'s
+            // `app.exit(0)`, which ends here.
             if matches!(event, RunEvent::Exit)
                 && let Some(ptt) = app.try_state::<ptt::Ptt>()
             {
