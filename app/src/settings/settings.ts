@@ -2,6 +2,11 @@ import type { ShareCodec } from "@api/ShareCodec";
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+export type NoiseMode = "off" | "standard" | "strong";
+
+/** Push-to-talk binding; same JSON shape as the Rust side (`vk` is a Windows virtual-key code, 1-255). */
+export type PttBinding = { kind: "key"; vk: number } | { kind: "mouse"; button: "x1" | "x2" | "middle" };
+
 export type Settings = {
   serverUrl: string | null;
   inputDeviceId: string | null;
@@ -11,9 +16,15 @@ export type Settings = {
   micGainPct: number;
   autoGainControl: boolean;
   echoCancellation: boolean;
-  noiseSuppression: boolean;
+  /** "standard" = WebView2's own NS; "strong" = RNNoise (capture NS off); "off" = neither. */
+  noiseMode: NoiseMode;
   /** Screen-share codec chosen by the user; null follows the server's default. */
   shareCodec: ShareCodec | null;
+  pttEnabled: boolean;
+  pttBinding: PttBinding | null;
+  /** How long the mic stays open after the push-to-talk key is released (0-1000 ms). */
+  pttReleaseMs: number;
+  closeToTray: boolean;
 };
 
 export type Session = { serverUrl: string; token: string; userId: number };
@@ -27,8 +38,12 @@ export const defaultSettings: Settings = {
   micGainPct: 100,
   autoGainControl: true,
   echoCancellation: true,
-  noiseSuppression: true,
+  noiseMode: "standard",
   shareCodec: null,
+  pttEnabled: false,
+  pttBinding: null,
+  pttReleaseMs: 200,
+  closeToTray: true,
 };
 
 const SETTINGS_KEY = "settings.v1";
@@ -48,6 +63,30 @@ function str(v: unknown, fallback: string | null): string | null {
 
 function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === "boolean" ? v : fallback;
+}
+
+/** The capture's own noise suppression (getUserMedia): only in "standard" mode. */
+export function captureNoiseSuppression(s: Settings): boolean {
+  return s.noiseMode === "standard";
+}
+
+/** `noiseMode`, or for settings saved before it existed, the old `noiseSuppression` toggle. */
+function noiseModeOf(r: Record<string, unknown>, fallback: NoiseMode): NoiseMode {
+  if (r.noiseMode === "off" || r.noiseMode === "standard" || r.noiseMode === "strong") return r.noiseMode;
+  if (typeof r.noiseSuppression === "boolean") return r.noiseSuppression ? "standard" : "off";
+  return fallback;
+}
+
+function pttBindingOf(v: unknown): PttBinding | null {
+  if (typeof v !== "object" || v === null) return null;
+  const b = v as Record<string, unknown>;
+  if (b.kind === "key" && typeof b.vk === "number" && Number.isInteger(b.vk) && b.vk >= 1 && b.vk <= 255) {
+    return { kind: "key", vk: b.vk };
+  }
+  if (b.kind === "mouse" && (b.button === "x1" || b.button === "x2" || b.button === "middle")) {
+    return { kind: "mouse", button: b.button };
+  }
+  return null;
 }
 
 function readJson(storage: StorageLike, key: string): unknown {
@@ -73,8 +112,12 @@ export function loadSettings(storage: StorageLike): Settings {
     micGainPct: num(r.micGainPct, d.micGainPct, 0, 200),
     autoGainControl: bool(r.autoGainControl, d.autoGainControl),
     echoCancellation: bool(r.echoCancellation, d.echoCancellation),
-    noiseSuppression: bool(r.noiseSuppression, d.noiseSuppression),
+    noiseMode: noiseModeOf(r, d.noiseMode),
     shareCodec: r.shareCodec === "av1" || r.shareCodec === "h264" ? r.shareCodec : d.shareCodec,
+    pttEnabled: bool(r.pttEnabled, d.pttEnabled),
+    pttBinding: pttBindingOf(r.pttBinding),
+    pttReleaseMs: num(r.pttReleaseMs, d.pttReleaseMs, 0, 1000),
+    closeToTray: bool(r.closeToTray, d.closeToTray),
   };
 }
 

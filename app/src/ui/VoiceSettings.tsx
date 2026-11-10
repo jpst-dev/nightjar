@@ -284,8 +284,8 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
         <Toggle
           label={copy.voiceSettings.noise}
           hint={copy.voiceSettings.noiseHint}
-          on={s.noiseSuppression}
-          onChange={(on) => commit({ ...settings.get(), noiseSuppression: on })}
+          on={s.noiseMode !== "off"}
+          onChange={(on) => commit({ ...settings.get(), noiseMode: on ? "standard" : "off" })}
         />
       </section>
     </>

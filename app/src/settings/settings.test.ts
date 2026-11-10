@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  captureNoiseSuppression,
   clearSession,
   createSettingsStore,
   defaultSettings,
@@ -38,9 +39,144 @@ describe("settings", () => {
       micGainPct: 100,
       autoGainControl: true,
       echoCancellation: true,
-      noiseSuppression: true,
+      noiseMode: "standard",
       shareCodec: null,
+      pttEnabled: false,
+      pttBinding: null,
+      pttReleaseMs: 200,
+      closeToTray: true,
     });
+  });
+
+  it("old settings.v1 with noiseSuppression false reads noiseMode off, true standard, missing standard", () => {
+    const s = fakeStorage();
+    for (const [stored, want] of [
+      [{ noiseSuppression: false }, "off"],
+      [{ noiseSuppression: true }, "standard"],
+      [{}, "standard"],
+    ] as const) {
+      s.setItem("settings.v1", JSON.stringify(stored));
+      expect(loadSettings(s).noiseMode).toBe(want);
+    }
+  });
+
+  it("invalid noiseMode falls back to standard", () => {
+    const s = fakeStorage();
+    for (const v of ["loud", 1, null, true]) {
+      s.setItem("settings.v1", JSON.stringify({ noiseMode: v }));
+      expect(loadSettings(s).noiseMode).toBe("standard");
+    }
+    for (const v of ["off", "standard", "strong"] as const) {
+      s.setItem("settings.v1", JSON.stringify({ noiseMode: v }));
+      expect(loadSettings(s).noiseMode).toBe(v);
+    }
+  });
+
+  it("pttReleaseMs clamps to 0-1000", () => {
+    const s = fakeStorage();
+    for (const [v, want] of [[5000, 1000], [-3, 0], [350, 350], ["x", 200]] as const) {
+      s.setItem("settings.v1", JSON.stringify({ pttReleaseMs: v }));
+      expect(loadSettings(s).pttReleaseMs).toBe(want);
+    }
+  });
+
+  it("pttBinding accepts a key or a mouse button and rejects anything else", () => {
+    const s = fakeStorage();
+    const ok = [
+      { kind: "key", vk: 0x56 },
+      { kind: "key", vk: 1 },
+      { kind: "key", vk: 255 },
+      { kind: "mouse", button: "x1" },
+      { kind: "mouse", button: "x2" },
+      { kind: "mouse", button: "middle" },
+    ];
+    for (const b of ok) {
+      s.setItem("settings.v1", JSON.stringify({ pttBinding: b }));
+      expect(loadSettings(s).pttBinding).toEqual(b);
+    }
+    const bad = [
+      { kind: "key", vk: 0 },
+      { kind: "key", vk: 256 },
+      { kind: "key", vk: 86.5 },
+      { kind: "key", vk: "86" },
+      { kind: "mouse", button: "x3" },
+      { kind: "pad", vk: 86 },
+      "v",
+      86,
+      [],
+      null,
+    ];
+    for (const b of bad) {
+      s.setItem("settings.v1", JSON.stringify({ pttBinding: b }));
+      expect(loadSettings(s).pttBinding).toBeNull();
+    }
+  });
+
+  it("pttBinding keeps only the fields of its kind", () => {
+    const s = fakeStorage();
+    s.setItem("settings.v1", JSON.stringify({ pttBinding: { kind: "key", vk: 86, button: "x1" } }));
+    expect(loadSettings(s).pttBinding).toEqual({ kind: "key", vk: 86 });
+  });
+
+  it("round-trip keeps every new field", () => {
+    const s = fakeStorage();
+    const saved = {
+      ...defaultSettings,
+      noiseMode: "strong" as const,
+      pttEnabled: true,
+      pttBinding: { kind: "mouse" as const, button: "x1" as const },
+      pttReleaseMs: 450,
+      closeToTray: false,
+    };
+    saveSettings(s, saved);
+    expect(loadSettings(s)).toEqual(saved);
+  });
+
+  it("a full settings.v1 saved by 3b keeps every old value", () => {
+    const s = fakeStorage();
+    // Every field the 3b build wrote, each at a non-default value.
+    s.setItem(
+      "settings.v1",
+      JSON.stringify({
+        serverUrl: "https://home.example.ts.net",
+        inputDeviceId: "mic-123",
+        outputDeviceId: "spk-456",
+        gateMode: "manual",
+        manualThresholdDb: -42,
+        micGainPct: 130,
+        autoGainControl: false,
+        echoCancellation: false,
+        noiseSuppression: false,
+        shareCodec: "h264",
+      }),
+    );
+    const loaded = loadSettings(s);
+    expect(loaded).toEqual({
+      serverUrl: "https://home.example.ts.net",
+      inputDeviceId: "mic-123",
+      outputDeviceId: "spk-456",
+      gateMode: "manual",
+      manualThresholdDb: -42,
+      micGainPct: 130,
+      autoGainControl: false,
+      echoCancellation: false,
+      noiseMode: "off",
+      shareCodec: "h264",
+      pttEnabled: false,
+      pttBinding: null,
+      pttReleaseMs: 200,
+      closeToTray: true,
+    });
+    saveSettings(s, loaded);
+    const written = JSON.parse(s.map.get("settings.v1")!) as Record<string, unknown>;
+    expect("noiseSuppression" in written).toBe(false);
+    expect(loadSettings(s)).toEqual(loaded);
+  });
+
+  it("captureNoiseSuppression is on only in standard mode", () => {
+    expect(captureNoiseSuppression({ ...defaultSettings, noiseMode: "standard" })).toBe(true);
+    expect(captureNoiseSuppression({ ...defaultSettings, noiseMode: "off" })).toBe(false);
+    expect(captureNoiseSuppression({ ...defaultSettings, noiseMode: "strong" })).toBe(false);
   });
 
   it("share_codec_defaults_to_null_and_rejects_garbage", () => {

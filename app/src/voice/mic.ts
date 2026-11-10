@@ -1,4 +1,4 @@
-import type { Settings } from "../settings/settings";
+import { captureNoiseSuppression, type Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
 import { gateModeOf, rampGain } from "./apply-settings";
 import {
@@ -44,11 +44,11 @@ function capture(s: CaptureSettings): Promise<MediaStream> {
   });
 }
 
-function captureOf(s: CaptureSettings): CaptureSettings {
+function captureOf(s: Settings): CaptureSettings {
   return {
     inputDeviceId: s.inputDeviceId,
     echoCancellation: s.echoCancellation,
-    noiseSuppression: s.noiseSuppression,
+    noiseSuppression: captureNoiseSuppression(s),
     autoGainControl: s.autoGainControl,
   };
 }
@@ -63,7 +63,7 @@ export async function startMic(s: Settings): Promise<Mic> {
   try {
     ctx.resume().catch(() => {});
     await ctx.audioWorklet.addModule(workletUrl);
-    stream = await capture(s);
+    stream = await capture(captureOf(s));
 
     const gain = ctx.createGain();
     gain.gain.value = s.micGainPct / 100;
@@ -115,7 +115,7 @@ export async function startMic(s: Settings): Promise<Mic> {
     const attach = (c: Capture, cs: CaptureSettings): void => {
       c.source.connect(gain);
       current = c;
-      capSettings = captureOf(cs);
+      capSettings = { ...cs };
     };
     const swap = createInputSwapper<Capture>({
       current: () => current,

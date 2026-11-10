@@ -1,5 +1,5 @@
 // Settings -> running Mic, and the missing-device fallback (pure; Mic is injected).
-import type { Settings } from "../settings/settings";
+import { captureNoiseSuppression, type Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
 
 /** The Mic methods a settings change drives. */
@@ -17,7 +17,7 @@ function captureChanged(a: Settings, b: Settings): boolean {
   return (
     a.inputDeviceId !== b.inputDeviceId ||
     a.echoCancellation !== b.echoCancellation ||
-    a.noiseSuppression !== b.noiseSuppression ||
+    captureNoiseSuppression(a) !== captureNoiseSuppression(b) ||
     a.autoGainControl !== b.autoGainControl
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { defaultSettings, type Settings } from "../settings/settings";
+import { captureNoiseSuppression, defaultSettings, type Settings } from "../settings/settings";
 import {
   applyAllToMic,
   applyToMic,
@@ -17,7 +17,7 @@ function fakeMic(): MicControls & { calls: string[] } {
   return {
     calls,
     setInput: vi.fn(async (s: Settings) => {
-      calls.push(`input:${s.inputDeviceId}:${s.echoCancellation}:${s.noiseSuppression}:${s.autoGainControl}`);
+      calls.push(`input:${s.inputDeviceId}:${s.echoCancellation}:${captureNoiseSuppression(s)}:${s.autoGainControl}`);
     }),
     setGain: vi.fn((pct: number) => {
       calls.push(`gain:${pct}`);
@@ -63,7 +63,7 @@ describe("applyToMic", () => {
     for (const patch of [
       { inputDeviceId: "b" },
       { echoCancellation: false },
-      { noiseSuppression: false },
+      { noiseMode: "off" },
       { autoGainControl: false },
     ] satisfies Partial<Settings>[]) {
       const mic = fakeMic();
@@ -73,6 +73,12 @@ describe("applyToMic", () => {
       expect(mic.setInput).toHaveBeenCalledWith(next);
       expect(mic.setGain).not.toHaveBeenCalled();
     }
+  });
+
+  it("noise mode standard -> off swaps the capture with noiseSuppression false", async () => {
+    const mic = fakeMic();
+    await applyToMic(mic, base, { ...base, noiseMode: "off" });
+    expect(mic.calls).toEqual(["input:a:true:false:true"]);
   });
 
   it("gate mode switch and manual threshold change call setGateMode", async () => {
