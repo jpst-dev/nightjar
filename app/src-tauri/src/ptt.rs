@@ -6,8 +6,10 @@
 //! the raw event to a bounded queue and return `CallNextHookEx`: never swallowed, never waiting.
 //! The worker thread owns everything else: the binding, the pressed state, the capture of the next
 //! key (only with a Nightjar window in front), the poll that releases a key whose key-up was
-//! missed, the re-install of hooks Windows dropped (bounded; a final failure is the
-//! `ptt_hook_lost` event), and the hook thread itself, which runs above normal priority.
+//! missed, the idle read that notices a hook Windows removed while the key was up (the key
+//! reads down but no press came), the re-install of hooks Windows dropped (bounded; a final
+//! failure is the `ptt_hook_lost` event), and the hook thread itself, which runs above normal
+//! priority.
 //! Hooks exist only while a binding is set or a capture is pending.
 
 use std::cell::Cell;
@@ -62,6 +64,16 @@ const REINSTALL_RETRY: Duration = Duration::from_millis(500);
 /// A hook thread that ends on its own again within this time of the last ending is the same
 /// trouble going on, so its endings count against `REINSTALL_ATTEMPTS` together.
 const ENDED_WINDOW: Duration = Duration::from_secs(10);
+/// After a poll found the pressed key up, how long its key-up may still be on its way from the
+/// hook (the key state can change before the hook's event reaches the worker). The key-up
+/// arriving in this time proves the hook alive and cancels the re-install.
+const MISSED_KEY_UP_GRACE: Duration = Duration::from_millis(50);
+/// How often the bound key's real state is read while it is not pressed, to notice a hook
+/// Windows removed without a word (it does so with a low-level hook that answers late).
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Idle reads in a row that must find the key down, with no press from the hook, before the
+/// hook counts as gone. One read could be a key-down still on its way.
+const IDLE_DOWN_POLLS: u32 = 2;
 
 /// What push-to-talk is bound to. Same JSON as the page's `PttBinding`:
 /// `{"kind":"key","vk":86}` or `{"kind":"mouse","button":"x1"|"x2"|"middle"}`.
@@ -764,6 +776,19 @@ struct Reinstall {
     /// Installs that already failed for this incident.
     failures: u32,
     due: Instant,
+    /// Scheduled because a poll found the pressed key up: an event of the binding arriving
+    /// before the first install proves the hook alive and cancels it.
+    missed_key_up: bool,
+}
+
+impl Reinstall {
+    fn now(now: Instant) -> Self {
+        Self {
+            failures: 0,
+            due: now,
+            missed_key_up: false,
+        }
+    }
 }
 
 struct Worker<H: Hooks> {
@@ -787,6 +812,11 @@ struct Worker<H: Hooks> {
     /// within `ENDED_WINDOW` of each other.
     last_ended: Option<Instant>,
     ended_streak: u32,
+    /// When to next read the bound key's real state while it is not pressed; set only while
+    /// bound, not pressed, not capturing and with no re-install pending.
+    idle_due: Option<Instant>,
+    /// Idle reads in a row that found the key down.
+    idle_downs: u32,
 }
 
 impl<H: Hooks> Worker<H> {
@@ -809,24 +839,39 @@ impl<H: Hooks> Worker<H> {
             reinstall: None,
             last_ended: None,
             ended_streak: 0,
+            idle_due: None,
+            idle_downs: 0,
         }
     }
 
     /// The worker thread's loop. It never blocks inside the channel: it drains with `try_recv`
     /// and parks, and senders unpark it, which keeps the hook callbacks' `try_send` lock-free.
     /// An unpark that lands between the last `try_recv` and `park` makes that `park` return at
-    /// once, so no message waits for the next one.
+    /// once, so no message waits for the next one. The queue is drained before the scheduled
+    /// work, so a poll never decides on a key whose event is already waiting.
     fn run(mut self, inbox: &Receiver<Msg>, closing: &AtomicBool) {
-        while !closing.load(Ordering::Acquire) {
+        'run: while !closing.load(Ordering::Acquire) {
             let now = Instant::now();
-            self.tick(now);
-            match inbox.try_recv() {
-                Ok(msg) => self.handle(msg, now),
-                Err(TryRecvError::Empty) => match self.next_due() {
-                    Some(due) => thread::park_timeout(due.saturating_duration_since(now)),
-                    None => thread::park(),
-                },
-                Err(TryRecvError::Disconnected) => break,
+            // At most one queue's worth per round, so the schedule runs even under a flood;
+            // what is left is handled next round, without parking.
+            let mut empty = false;
+            for _ in 0..QUEUE_CAPACITY {
+                match inbox.try_recv() {
+                    Ok(msg) => self.handle(msg, now),
+                    Err(TryRecvError::Empty) => {
+                        empty = true;
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => break 'run,
+                }
+            }
+            self.tick(Instant::now());
+            if !empty {
+                continue;
+            }
+            match self.next_due() {
+                Some(due) => thread::park_timeout(due.saturating_duration_since(Instant::now())),
+                None => thread::park(),
             }
         }
         self.close();
@@ -857,6 +902,11 @@ impl<H: Hooks> Worker<H> {
             }
             return;
         }
+        // An event of the binding came through the hook, so the hook is alive: a re-install
+        // scheduled for a key-up the poll thought missed is not needed (it was only late).
+        if self.binding() == Some(ev.input) && self.reinstall.is_some_and(|r| r.missed_key_up) {
+            self.reinstall = None;
+        }
         let changed = self.state.as_mut().and_then(|state| state.on_input(ev));
         if let Some(pressed) = changed {
             self.changed(pressed, now);
@@ -864,19 +914,22 @@ impl<H: Hooks> Worker<H> {
     }
 
     /// Everything that runs on a schedule: a hook thread that ended, the poll of a pressed key,
-    /// a re-install that is due.
+    /// the idle read of a key that is not pressed, a re-install that is due.
     fn tick(&mut self, now: Instant) {
         self.notice_ended_hooks(now);
         self.poll(now);
+        self.idle_poll(now);
         if self.reinstall.is_some_and(|r| now >= r.due) {
             self.try_reinstall(now);
         }
+        self.schedule_idle_poll(now);
     }
 
     /// While pressed, reads the key's real state on schedule: a key-up the hook never delivered
     /// (Windows drops a hook that answers late; a release can fall in a hook swap) must not
     /// leave the mic open. The schedule is a deadline, so other keys arriving cannot delay it.
-    /// A key found up this way means the hook is likely gone, so it is installed again.
+    /// A key found up this way means the hook is likely gone, so it is installed again, after a
+    /// short grace in which the key-up may still arrive (and cancel it).
     fn poll(&mut self, now: Instant) {
         let (Some(due), Some(state)) = (self.poll_due, self.state.as_mut()) else {
             // Nothing pressed, nothing to poll (and `run` must not wake up for it).
@@ -892,23 +945,77 @@ impl<H: Hooks> Worker<H> {
                 self.changed(pressed, now);
                 self.reinstall = Some(Reinstall {
                     failures: 0,
-                    due: now,
+                    due: now + MISSED_KEY_UP_GRACE,
+                    missed_key_up: true,
                 });
             }
             None => self.poll_due = Some(now + POLL_INTERVAL),
         }
     }
 
-    /// When `run` must wake up without a message: the next poll or re-install.
-    fn next_due(&self) -> Option<Instant> {
-        match (self.poll_due, self.reinstall.map(|r| r.due)) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
+    /// Whether the idle read runs: bound, not pressed, no capture, no re-install pending.
+    fn idle_watch(&self) -> bool {
+        self.capture.is_none()
+            && self.reinstall.is_none()
+            && self.state.as_ref().is_some_and(|state| !state.pressed)
+    }
+
+    /// Windows removes a low-level hook that answered late without telling anyone, and with the
+    /// key up nothing else would notice. So while bound and not pressed the key's real state is
+    /// read now and then: down on `IDLE_DOWN_POLLS` reads in a row, with no press from the hook,
+    /// means the hook is gone. It goes in again (the bounded re-install), and the press is
+    /// treated as real; the pressed poll ends it if the new hook misses the key-up too.
+    fn idle_poll(&mut self, now: Instant) {
+        if !self.idle_watch() {
+            self.idle_due = None;
+            self.idle_downs = 0;
+            return;
         }
+        let (Some(due), Some(binding)) = (self.idle_due, self.binding()) else {
+            return;
+        };
+        if now < due {
+            return;
+        }
+        self.idle_due = Some(now + IDLE_POLL_INTERVAL);
+        if !(self.is_down)(binding) {
+            self.idle_downs = 0;
+            return;
+        }
+        self.idle_downs += 1;
+        if self.idle_downs < IDLE_DOWN_POLLS {
+            return;
+        }
+        if let Some(pressed) = self.state.as_mut().and_then(|state| state.set(true)) {
+            self.changed(pressed, now);
+        }
+        self.reinstall = Some(Reinstall::now(now));
+    }
+
+    /// Starts the idle reads when they apply and are not running yet; stops them otherwise.
+    fn schedule_idle_poll(&mut self, now: Instant) {
+        if !self.idle_watch() {
+            self.idle_due = None;
+            self.idle_downs = 0;
+        } else if self.idle_due.is_none() {
+            self.idle_due = Some(now + IDLE_POLL_INTERVAL);
+        }
+    }
+
+    /// When `run` must wake up without a message: the next poll, idle read or re-install.
+    fn next_due(&self) -> Option<Instant> {
+        [self.poll_due, self.idle_due, self.reinstall.map(|r| r.due)]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn changed(&mut self, pressed: bool, now: Instant) {
         self.poll_due = pressed.then(|| now + POLL_INTERVAL);
+        // A press or release the hook reported (or the idle read decided) starts the idle
+        // count over.
+        self.idle_due = None;
+        self.idle_downs = 0;
         (self.emit)(pressed);
     }
 
@@ -957,10 +1064,7 @@ impl<H: Hooks> Worker<H> {
             self.reinstall = None;
             self.give_up();
         } else {
-            self.reinstall = Some(Reinstall {
-                failures: 0,
-                due: now,
-            });
+            self.reinstall = Some(Reinstall::now(now));
         }
     }
 
@@ -979,6 +1083,7 @@ impl<H: Hooks> Worker<H> {
             self.reinstall = Some(Reinstall {
                 failures,
                 due: now + REINSTALL_RETRY,
+                missed_key_up: false,
             });
         } else {
             self.give_up();
@@ -998,6 +1103,12 @@ impl<H: Hooks> Worker<H> {
     }
 
     fn set_binding(&mut self, binding: Option<Binding>, now: Instant) -> Result<(), PttError> {
+        // An ending noticed here is followed by this call's own install (a pending re-install
+        // means it is not a no-op), so it must not be given up: that would tell the page
+        // "lost" right before the hook is back. A binding from the page (a retry after a
+        // notice) also gets the full count again.
+        self.last_ended = None;
+        self.ended_streak = 0;
         self.notice_ended_hooks(now);
         let was_capturing = self.cancel_capture();
         // Not a no-op while a re-install is pending: the same binding is not hooked then.
@@ -1006,7 +1117,7 @@ impl<H: Hooks> Worker<H> {
         }
         self.release();
         self.state = binding.map(PttState::new);
-        // A binding from the page (a retry after a notice) gets the full count again.
+        // The ending just noticed (if any) is what this install answers: no streak left.
         self.last_ended = None;
         self.ended_streak = 0;
         self.apply_hooks()
@@ -1045,6 +1156,7 @@ impl<H: Hooks> Worker<H> {
         self.release();
         self.state = None;
         self.reinstall = None;
+        self.idle_due = None;
         let _ = self.hooks.set(&[]);
     }
 }
@@ -1969,12 +2081,16 @@ mod tests {
         rig.input(raw_key(WM_KEYDOWN, V));
         rig.held.set(false);
         rig.worker.tick(rig.at(100));
+        // The mic closes at once; the key-up may still be on its way, so no swap yet.
         assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        assert_eq!(rig.worker.next_due(), Some(rig.at(100 + grace_ms())));
+        rig.worker.tick(rig.at(100 + grace_ms()));
         // Windows dropped the hook (that is why the key-up never came): a fresh one goes in.
         assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
         assert_eq!(rig.lost.get(), 0);
-        assert_eq!(rig.worker.next_due(), None);
-        rig.input_at(raw_key(WM_KEYDOWN, V), 150);
+        assert!(rig.worker.reinstall.is_none());
+        rig.input_at(raw_key(WM_KEYDOWN, V), 200);
         assert_eq!(rig.emitted(), [true, false, true]);
     }
 
@@ -2056,7 +2172,8 @@ mod tests {
         rig.worker.tick(rig.at(0));
         rig.worker.tick(rig.at(retry_ms()));
         assert_eq!(rig.hooks(), [KEYBOARD, NONE, KEYBOARD]);
-        assert_eq!((rig.lost.get(), rig.worker.next_due()), (0, None));
+        assert_eq!(rig.lost.get(), 0);
+        assert!(rig.worker.reinstall.is_none());
         rig.input_at(raw_key(WM_KEYDOWN, V), retry_ms() + 10);
         assert_eq!(rig.emitted(), [true]);
     }
@@ -2130,6 +2247,123 @@ mod tests {
         }
         assert_eq!(rig.lost.get(), 0);
         assert_eq!(rig.hooks().len(), 1 + 2 * REINSTALL_ATTEMPTS as usize);
+    }
+
+    fn grace_ms() -> u64 {
+        u64::try_from(MISSED_KEY_UP_GRACE.as_millis()).unwrap()
+    }
+
+    #[test]
+    fn a_key_up_that_comes_just_after_the_poll_reinstalls_nothing() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        // The key is already up, but its key-up is still on its way from the hook.
+        rig.held.set(false);
+        rig.worker.tick(rig.at(100));
+        assert_eq!(rig.emitted(), [true, false]);
+        rig.input_at(raw_key(WM_KEYUP, V), 100 + grace_ms() / 2);
+        rig.worker.tick(rig.at(1_000));
+        // The hook delivered it, so it is alive: no hook thread swap.
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        assert!(rig.worker.reinstall.is_none());
+        assert_eq!(rig.emitted(), [true, false]);
+    }
+
+    #[test]
+    fn set_binding_after_a_streak_of_endings_installs_without_reporting_a_loss() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        let mut ms = 0;
+        for _ in 0..REINSTALL_ATTEMPTS {
+            rig.hook_thread_ended.set(true);
+            rig.worker.tick(rig.at(ms));
+            ms += 1_000;
+        }
+        // One more ending, first noticed by the page's set_binding: the set is the re-install,
+        // so the page must not get `ptt_hook_lost` while it ends up hooked.
+        rig.hook_thread_ended.set(true);
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.lost.get(), 0);
+        assert_eq!(rig.hooks().last(), Some(&KEYBOARD));
+        rig.input_at(raw_key(WM_KEYDOWN, V), ms);
+        assert_eq!(rig.emitted(), [true]);
+    }
+
+    // --- a hook Windows removed while the key was up -----------------------------------------
+
+    fn idle_ms() -> u64 {
+        u64::try_from(IDLE_POLL_INTERVAL.as_millis()).unwrap()
+    }
+
+    #[test]
+    fn a_key_down_the_idle_hook_missed_reinstalls_and_talks() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.held.set(true);
+        rig.worker.tick(rig.at(0));
+        assert_eq!(rig.worker.next_due(), Some(rig.at(idle_ms())));
+        rig.worker.tick(rig.at(idle_ms()));
+        // One "down" read may be a key-down still on its way: nothing yet.
+        assert_eq!(rig.polls.get(), 1);
+        assert!(rig.emitted().is_empty());
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        for n in 2..=u64::from(IDLE_DOWN_POLLS) {
+            rig.worker.tick(rig.at(n * idle_ms()));
+        }
+        // Down on every read and the hook never said so: it is gone. A fresh one goes in, and
+        // the press is real, so the mic opens.
+        assert_eq!(rig.emitted(), [true]);
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        assert_eq!(rig.lost.get(), 0);
+        // The new hook sees the key-up: an ordinary release.
+        let after = u64::from(IDLE_DOWN_POLLS) * idle_ms();
+        rig.input_at(raw_key(WM_KEYUP, V), after + 50);
+        assert_eq!(rig.emitted(), [true, false]);
+        rig.held.set(false);
+        rig.worker.tick(rig.at(after + 5_000));
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+    }
+
+    #[test]
+    fn a_hook_press_after_one_idle_down_read_reinstalls_nothing() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.worker.tick(rig.at(0));
+        assert_eq!(rig.worker.next_due(), Some(rig.at(idle_ms())));
+        rig.worker.tick(rig.at(idle_ms()));
+        assert_eq!(rig.polls.get(), 1);
+        // The key-down was on its way: the hook is alive.
+        rig.input_at(raw_key(WM_KEYDOWN, V), idle_ms() + 10);
+        rig.input_at(raw_key(WM_KEYUP, V), idle_ms() + 50);
+        // Pressed again right away (still down at the next reads): the count started over.
+        let base = idle_ms() + 60;
+        rig.worker.tick(rig.at(base));
+        rig.worker.tick(rig.at(base + idle_ms()));
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        rig.held.set(false);
+        rig.worker.tick(rig.at(base + 2 * idle_ms()));
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+    }
+
+    #[test]
+    fn no_idle_poll_without_a_binding_or_during_a_capture() {
+        let mut rig = Rig::new();
+        for n in 0..10 {
+            rig.worker.tick(rig.at(n * idle_ms()));
+        }
+        assert_eq!(rig.worker.next_due(), None);
+        rig.set(Some(key(V))).unwrap();
+        let _answer = rig.capture();
+        for n in 10..20 {
+            rig.worker.tick(rig.at(n * idle_ms()));
+        }
+        assert_eq!(rig.worker.next_due(), None);
+        assert_eq!(rig.polls.get(), 0);
+        assert!(rig.emitted().is_empty());
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH]);
     }
 
     // --- capture only with our window in front -------------------------------------------
