@@ -1,24 +1,38 @@
 # Injects keyboard and mouse input with SendInput for push-to-talk checks (harness only).
 # The app ignores injected input unless it was started with NIGHTJAR_PTT_ALLOW_INJECTED=1.
 #
-#   pwsh app/scripts/ptt-input.ps1 -Hold F13 -Ms 1500 [-RepeatMs 33]   # hold a key: letter, digit, F1-F24 or 0xNN
-#   pwsh app/scripts/ptt-input.ps1 -Hold x2 -Ms 800                    # hold a mouse button: x1 | x2 | middle | left
-#   pwsh app/scripts/ptt-input.ps1 -Hold F13 -Down    (then -Up)       # only the press / only the release
-#   pwsh app/scripts/ptt-input.ps1 -MoveSeconds 10 [-Tap F14]          # ~1000 mouse moves/s, tapping a key meanwhile
-#   pwsh app/scripts/ptt-input.ps1 -Type "hello" -Foreground notepad   # type letters, digits and spaces
+#   pwsh app/scripts/ptt-input.ps1 -Foreground patio -UserConfirmedNoGame -Hold F13 -Ms 1500 [-RepeatMs 33]
+#   pwsh app/scripts/ptt-input.ps1 -Foreground patio -UserConfirmedNoGame -Hold x2 -Ms 800   # x1 | x2 | middle | left
+#   pwsh app/scripts/ptt-input.ps1 -Foreground patio -UserConfirmedNoGame -Hold F13 -Down    # (then -Up)
+#   pwsh app/scripts/ptt-input.ps1 -Foreground patio -UserConfirmedNoGame -MoveSeconds 10 [-Tap F14]
+#   pwsh app/scripts/ptt-input.ps1 -Foreground notepad -UserConfirmedNoGame -Type "hello"
 #
-# This is real input for the PC: keys go to whatever window has the focus. Prefer F13-F24 (no app
-# reacts to them); for anything else pass -Foreground <process name>, and nothing is sent unless
-# that process owns the foreground window. Nothing is ever sent while a full-screen window (a
-# game, a video) has the focus, unless -Foreground names its process: injected input is not for a
-# game with anti-cheat, and it would land in the middle of the user's match.
-# Mouse buttons are sent over a small window this script opens under the cursor, so no other
-# window receives the click. Mouse moves are +1/-1 pixel: the pointer stays where it is.
-# -RepeatMs resends the key-down like a held key does (SendInput has no auto-repeat).
-# 64-bit PowerShell only (INPUT layout).
+# This is real input for the PC, so the script REFUSES BY DEFAULT. Every SendInput it makes (press,
+# release, key repeat, typed key, mouse move, tap) first passes all four checks below, made again
+# right before that call, not only at the start:
+#   1. -UserConfirmedNoGame was passed. Pass it ONLY after the user confirmed in chat, right before
+#      this run, that no game is open. A confirmation is for one run; it never carries over.
+#   2. -Foreground is one of $AllowedForeground (patio, notepad), and that process owns the
+#      foreground window right now (GetForegroundWindow + GetWindowThreadProcessId). There is no
+#      "any window" mode: a game in a maximized or borderless window is still a game.
+#   3. No process and no running service named in $AntiCheat exists (case-insensitive). A service
+#      that cannot be queried counts as running. The scan is fresh before every key and button
+#      event; during -MoveSeconds a mouse move may use a scan up to 100 ms old.
+#   4. The user left keyboard and mouse alone for 2 s (GetLastInputInfo). Windows counts our own
+#      SendInput there too, so a last-input time from our first send to 50 ms after our latest one
+#      is taken to be ours: the user's input inside that window (e.g. during the 1000 moves/s of
+#      -MoveSeconds or the repeats of -RepeatMs) is not seen.
+# The first check that fails writes one line to stderr and the script exits with code 2 without
+# sending anything more. A release is refused like a press: if the press went out, the line names
+# what is still down (release it with -Hold <it> -Up once the checks pass).
+# Prefer F13-F24 (no app reacts to them). Mouse buttons are sent over a small window this script
+# opens under the cursor, so no other window receives the click. Mouse moves are +1/-1 pixel: the
+# pointer stays where it is. -RepeatMs resends the key-down like a held key does (SendInput has no
+# auto-repeat). 64-bit PowerShell only (INPUT layout).
 # Dot-sourced without arguments it sends nothing and gives the caller [PttInput] (Key, Button,
-# Moves, Refusal, ...). The parameters below then exist, typed, in the caller's scope: a caller's
-# own $hold, $ms, $down, $up, $tap or $type would silently become a string, an int or a switch.
+# Moves, Refusal, ...), which refuses until [PttInput]::Configure is called with the same four
+# conditions. The parameters below then exist, typed, in the caller's scope: a caller's own $hold,
+# $ms, $down, $up, $tap or $type would silently become a string, an int or a switch.
 param(
   [string]$Hold = '',
   [int]$Ms = 300,
@@ -28,14 +42,26 @@ param(
   [int]$MoveSeconds = 0,
   [string]$Tap = '',
   [string]$Type = '',
-  [string]$Foreground = ''
+  [string]$Foreground = '',
+  [switch]$UserConfirmedNoGame
 )
 $ErrorActionPreference = 'Stop'
 if ([IntPtr]::Size -ne 8) { throw 'run in 64-bit PowerShell' }
 
+# The only processes that may own the foreground window while input is sent.
+$AllowedForeground = @('patio', 'notepad')
+# Anti-cheat and game-protection processes and services: while any of them exists, nothing is sent.
+$AntiCheat = @(
+  'EasyAntiCheat', 'EasyAntiCheat_EOS', 'BEService', 'BEDaisy', 'vgc', 'vgk',
+  'EAAntiCheat.GameService', 'EAAntiCheat', 'javelin', 'FACEIT', 'faceitservice',
+  'PnkBstrA', 'PnkBstrB', 'bf6', 'bf2042'
+)
+
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -49,36 +75,146 @@ public static class PttInput {
     [FieldOffset(8)] public KEYBDINPUT ki;
   }
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
-  [StructLayout(LayoutKind.Sequential)] struct RECT { public int left, top, right, bottom; }
-  [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
   [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public UIntPtr wParam; public IntPtr lParam; public uint time; public POINT pt; }
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize, dwTime; }
+  [StructLayout(LayoutKind.Sequential)] struct SERVICE_STATUS { public uint dwServiceType, dwCurrentState, dwControlsAccepted, dwWin32ExitCode, dwServiceSpecificExitCode, dwCheckPoint, dwWaitHint; }
 
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr hwnd, StringBuilder s, int n);
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
-  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
-  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
-  [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr monitor, ref MONITORINFO mi);
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
   [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern IntPtr CreateWindowExW(uint exStyle, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
   [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool PeekMessageW(out MSG m, IntPtr hwnd, uint min, uint max, uint remove);
   [DllImport("user32.dll")] static extern IntPtr DispatchMessageW(ref MSG m);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref uint size);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenSCManagerW(string machine, string database, uint access);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenServiceW(IntPtr manager, string name, uint access);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool QueryServiceStatus(IntPtr service, out SERVICE_STATUS status);
+  [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr h);
 
-  static void Send(INPUT input) {
+  // Thrown instead of sending: one of the four checks failed.
+  public sealed class Refused : Exception { public Refused(string why) : base(why) { } }
+
+  static string only = "";
+  static string[] allowed = new string[0];
+  static string[] antiCheat = new string[0];
+  static bool confirmed;
+
+  // The four conditions of the script header; until this is called every send is refused.
+  public static void Configure(string foreground, string[] allowedForeground, string[] antiCheatNames, bool userConfirmedNoGame) {
+    only = foreground ?? "";
+    allowed = allowedForeground ?? new string[0];
+    antiCheat = antiCheatNames ?? new string[0];
+    confirmed = userConfirmedNoGame;
+  }
+
+  static bool Listed(string[] names, string name) {
+    foreach (string n in names) if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) return true;
+    return false;
+  }
+
+  // Why nothing may be sent right now, or null. `freshScan` = scan for anti-cheat now instead of
+  // using a scan up to 100 ms old.
+  public static string Refusal(bool freshScan) {
+    if (!confirmed) return "-UserConfirmedNoGame was not passed (only after the user confirmed in chat, right before this run, that no game is open)";
+    if (!Listed(allowed, only)) return "-Foreground must be one of: " + string.Join(", ", allowed) + " (got '" + only + "')";
+    string now = ForegroundProcess();
+    if (!string.Equals(now, only, StringComparison.OrdinalIgnoreCase)) return "the foreground window belongs to '" + now + "', not '" + only + "'";
+    string guard = AntiCheatPresent(freshScan);
+    if (guard != null) return "anti-cheat or game protection present: " + guard;
+    int idle = UserIdleMs();
+    if (idle < 2000) return "the user used the keyboard or mouse " + idle + " ms ago (2000 ms of idle needed)";
+    return null;
+  }
+
+  public static void Check() {
+    string why = Refusal(true);
+    if (why != null) throw new Refused(why);
+  }
+
+  // The only SendInput call of this script.
+  static bool sentAny;
+  static int firstOwnTick, ownUntilTick;
+  static void Send(INPUT input, bool freshScan) {
+    string why = Refusal(freshScan);
+    if (why != null) throw new Refused(why);
+    int before = Environment.TickCount;
     if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
       throw new InvalidOperationException("SendInput failed: " + Marshal.GetLastWin32Error());
+    if (!sentAny) { firstOwnTick = before; sentAny = true; }
+    ownUntilTick = unchecked(Environment.TickCount + 50);
   }
+
+  // How long the user has left keyboard and mouse alone. GetLastInputInfo also counts our own
+  // SendInput, so a last-input time between our first send and 50 ms after our latest one is
+  // taken to be ours (see the script header for what that cannot see).
+  static int userInputTick;
+  static int UserIdleMs() {
+    var li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    if (!GetLastInputInfo(ref li)) return 0;
+    int last = unchecked((int)li.dwTime);
+    bool ours = sentAny && unchecked(last - firstOwnTick) >= 0 && unchecked(last - ownUntilTick) <= 0;
+    if (!ours) userInputTick = last;
+    return Math.Max(0, unchecked(Environment.TickCount - userInputTick));
+  }
+
+  // A listed process, or a listed service that is not stopped (or cannot be queried).
+  static long scanAt;
+  static bool scanned;
+  static string scanResult;
+  static string AntiCheatPresent(bool fresh) {
+    long now = Stopwatch.GetTimestamp();
+    if (fresh || !scanned || now - scanAt > Stopwatch.Frequency / 10) { scanResult = ScanAntiCheat(); scanAt = now; scanned = true; }
+    return scanResult;
+  }
+
+  static string ScanAntiCheat() {
+    string found = null;
+    foreach (Process p in Process.GetProcesses()) {
+      using (p) {
+        string name = "";
+        try { name = p.ProcessName; } catch { }
+        if (found == null && Listed(antiCheat, name)) found = "process " + name;
+      }
+    }
+    if (found != null) return found;
+    IntPtr scm = OpenSCManagerW(null, null, 0x0001);                  // SC_MANAGER_CONNECT
+    if (scm == IntPtr.Zero) return "the service list cannot be read (error " + Marshal.GetLastWin32Error() + ")";
+    try {
+      foreach (string name in antiCheat) {
+        IntPtr s = OpenServiceW(scm, name, 0x0004);                   // SERVICE_QUERY_STATUS
+        if (s == IntPtr.Zero) {
+          int err = Marshal.GetLastWin32Error();
+          if (err == 1060) continue;                                  // ERROR_SERVICE_DOES_NOT_EXIST
+          return "service " + name + " (cannot be queried, error " + err + ")";
+        }
+        try {
+          SERVICE_STATUS st;
+          if (!QueryServiceStatus(s, out st)) return "service " + name + " (status cannot be read)";
+          if (st.dwCurrentState != 1) return "service " + name + " (state " + st.dwCurrentState + ")";   // 1 = SERVICE_STOPPED
+        } finally { CloseServiceHandle(s); }
+      }
+    } finally { CloseServiceHandle(scm); }
+    return null;
+  }
+
+  // What we pressed and did not release yet, for the refusal line.
+  static readonly List<string> held = new List<string>();
+  public static string StillDown() { return string.Join(", ", held); }
 
   public static void Key(ushort vk, bool down) {
     var i = new INPUT { type = 1 };
     i.ki.wVk = vk;
     i.ki.dwFlags = down ? 0u : 2u;                    // KEYEVENTF_KEYUP
-    Send(i);
+    Send(i, true);
+    string name = "0x" + vk.ToString("X2");
+    if (down) { if (!held.Contains(name)) held.Add(name); } else held.Remove(name);
   }
 
   // What the system itself reports for the key: "down" right after an injected press means no
@@ -94,7 +230,19 @@ public static class PttInput {
       case "x2": i.mi.dwFlags = down ? 0x0080u : 0x0100u; i.mi.mouseData = 2; break;
       default: throw new ArgumentException(name);
     }
-    Send(i);
+    Send(i, true);
+    if (down) { if (!held.Contains(name)) held.Add(name); } else held.Remove(name);
+  }
+
+  // After an error that is not a refusal (or Ctrl+C): releases what is still down, each release
+  // checked like any send. Returns what stays down.
+  public static string ReleaseHeld() {
+    foreach (string name in held.ToArray()) {
+      try {
+        if (name.StartsWith("0x")) Key(Convert.ToUInt16(name.Substring(2), 16), false); else Button(name, false);
+      } catch (Refused) { }
+    }
+    return StillDown();
   }
 
   // A small topmost window under the cursor that never takes the focus: it receives the injected
@@ -119,52 +267,44 @@ public static class PttInput {
     }
   }
 
+  // Name (without .exe) of the process that owns the foreground window; "" if unknown.
   public static string ForegroundProcess() {
-    uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-    try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; }
+    IntPtr w = GetForegroundWindow();
+    if (w == IntPtr.Zero) return "";
+    uint pid;
+    if (GetWindowThreadProcessId(w, out pid) == 0 || pid == 0) return "";
+    IntPtr h = OpenProcess(0x1000, false, pid);                       // PROCESS_QUERY_LIMITED_INFORMATION
+    if (h == IntPtr.Zero) return "";
+    try {
+      var path = new StringBuilder(1024); uint size = (uint)path.Capacity;
+      return QueryFullProcessImageNameW(h, 0, path, ref size) ? Path.GetFileNameWithoutExtension(path.ToString()) : "";
+    } finally { CloseHandle(h); }
   }
 
-  // A foreground window that covers its whole monitor without being a maximized window or the
-  // desktop: a full-screen or borderless game, a full-screen video.
-  public static bool ForegroundIsFullScreen() {
-    IntPtr h = GetForegroundWindow();
-    if (h == IntPtr.Zero || IsZoomed(h)) return false;
-    var cls = new StringBuilder(64); GetClassNameW(h, cls, 64);
-    if (cls.ToString() == "Progman" || cls.ToString() == "WorkerW") return false;
-    RECT r; if (!GetWindowRect(h, out r)) return false;
-    var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
-    if (!GetMonitorInfoW(MonitorFromWindow(h, 2), ref mi)) return false;
-    return r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top && r.right >= mi.rcMonitor.right && r.bottom >= mi.rcMonitor.bottom;
-  }
-
-  // Why nothing may be sent right now, or null. `only` = the process that must own the foreground.
-  public static string Refusal(string only) {
-    string now = ForegroundProcess();
-    if (!string.IsNullOrEmpty(only))
-      return string.Equals(now, only, StringComparison.OrdinalIgnoreCase) ? null
-        : "the foreground window belongs to '" + now + "', not '" + only + "'";
-    return ForegroundIsFullScreen() ? "a full-screen window ('" + now + "') has the focus" : null;
+  static void Move(int dx) {
+    var i = new INPUT { type = 0 };
+    i.mi.dx = dx; i.mi.dwFlags = 0x0001;                              // MOUSEEVENTF_MOVE
+    Send(i, false);
   }
 
   // Relative moves of +1/-1 pixel (the pointer stays put), `hz` per second; optionally taps a key
-  // every 100 ms. Stops early if sending is no longer allowed. Returns the number of moves sent.
-  public static int Moves(int seconds, int hz, ushort tapVk, string only) {
+  // every 100 ms. Every move and tap is checked; a refusal ends it. Returns the number of moves sent.
+  public static int Moves(int seconds, int hz, ushort tapVk) {
     var sw = Stopwatch.StartNew();
-    int sent = 0; long taps = 0, checks = 0;
+    int sent = 0; long taps = 0;
     while (sw.ElapsedMilliseconds < seconds * 1000L) {
-      if (sw.ElapsedMilliseconds >= checks * 100) { checks++; if (Refusal(only) != null) break; }
-      var i = new INPUT { type = 0 };
-      i.mi.dx = sent % 2 == 0 ? 1 : -1; i.mi.dwFlags = 0x0001;   // MOUSEEVENTF_MOVE
-      Send(i); sent++;
+      Move(sent % 2 == 0 ? 1 : -1); sent++;
       if (tapVk != 0 && sw.ElapsedMilliseconds >= taps * 100) { Key(tapVk, taps % 2 == 0); taps++; }
       while (sw.ElapsedTicks < (long)sent * Stopwatch.Frequency / hz) Thread.SpinWait(20);
     }
-    if (sent % 2 == 1) { var i = new INPUT { type = 0 }; i.mi.dx = -1; i.mi.dwFlags = 0x0001; Send(i); sent++; }
+    if (sent % 2 == 1) { Move(-1); sent++; }
     if (tapVk != 0 && taps % 2 == 1) Key(tapVk, false);
     return sent;
   }
 }
 '@
+
+[PttInput]::Configure($Foreground, [string[]]$AllowedForeground, [string[]]$AntiCheat, $UserConfirmedNoGame.IsPresent)
 
 function Resolve-Vk([string]$name) {
   if ($name -match '^0x[0-9a-fA-F]{1,2}$') { return [Convert]::ToUInt16($name, 16) }
@@ -172,62 +312,84 @@ function Resolve-Vk([string]$name) {
   if ($name -match '^[A-Za-z0-9]$') { return [uint16][char]$name.ToUpperInvariant() }
   throw "unknown key '$name' (letter, digit, F1-F24 or 0xNN)"
 }
-function Assert-MaySend {
-  $why = [PttInput]::Refusal($Foreground)
-  if ($why) { throw "nothing sent: $why" }
+# The refusal message inside a PowerShell error record, or $null for any other error.
+function Get-Refusal($record) {
+  for ($e = $record.Exception; $e; $e = $e.InnerException) {
+    if ($e -is [PttInput+Refused]) { return $e.Message }
+  }
+  return $null
 }
 $buttons = 'x1', 'x2', 'middle', 'left'
 
-# Only presses are refused: a release always goes out, or the key would stay down for the whole PC.
-if ($Hold) {
-  $press = -not $Up; $release = -not $Down
-  if ($press) { Assert-MaySend }
-  if ($buttons -contains $Hold) {
-    $catcher = [PttInput]::OpenCatcher()
-    try {
-      if ($press) { [PttInput]::Button($Hold, $true) }
-      if ($press -and $release) {
-        $until = [Diagnostics.Stopwatch]::StartNew()
-        while ($until.ElapsedMilliseconds -lt $Ms) { [PttInput]::Pump(); Start-Sleep -Milliseconds 15 }
+# Nothing asked for (e.g. dot-sourced without arguments): nothing checked, nothing sent.
+if (-not ($Hold -or $Type -or $MoveSeconds -gt 0)) { return }
+
+$refused = $null
+$completed = $false
+try {
+  [PttInput]::Check()
+  if ($Hold) {
+    $press = -not $Up; $release = -not $Down
+    if ($buttons -contains $Hold) {
+      $catcher = [PttInput]::OpenCatcher()
+      try {
+        if ($press) { [PttInput]::Button($Hold, $true) }
+        if ($press -and $release) {
+          $until = [Diagnostics.Stopwatch]::StartNew()
+          while ($until.ElapsedMilliseconds -lt $Ms) { [PttInput]::Pump(); Start-Sleep -Milliseconds 15 }
+        }
+        if ($release) { [PttInput]::Button($Hold, $false); Start-Sleep -Milliseconds 50 }
+      } finally {
+        [PttInput]::CloseCatcher($catcher)
       }
-    } finally {
-      if ($release) { [PttInput]::Button($Hold, $false); Start-Sleep -Milliseconds 50 }
-      [PttInput]::CloseCatcher($catcher)
-    }
-    Write-Host "held $Hold (press=$press release=$release ms=$Ms)"
-  } else {
-    $vk = Resolve-Vk $Hold
-    $seen = ''
-    try {
+      Write-Host "held $Hold (press=$press release=$release ms=$Ms)"
+    } else {
+      $vk = Resolve-Vk $Hold
+      $seen = ''
       if ($press) { [PttInput]::Key($vk, $true); $seen = " system sees it down=$([PttInput]::IsDown($vk))" }
       if ($press -and $release) {
         $until = [Diagnostics.Stopwatch]::StartNew()
         while ($until.ElapsedMilliseconds -lt $Ms) {
           if ($RepeatMs -le 0) { Start-Sleep -Milliseconds 15; continue }
           Start-Sleep -Milliseconds $RepeatMs
-          if (-not [PttInput]::Refusal($Foreground)) { [PttInput]::Key($vk, $true) }
+          [PttInput]::Key($vk, $true)
         }
       }
-    } finally {
       if ($release) { [PttInput]::Key($vk, $false) }
+      Write-Host "held $Hold (press=$press release=$release ms=$Ms)$seen"
     }
-    Write-Host "held $Hold (press=$press release=$release ms=$Ms)$seen"
+  }
+
+  if ($Type) {
+    foreach ($c in $Type.ToCharArray()) {
+      $vk = if ($c -eq ' ') { [uint16]0x20 } else { Resolve-Vk ([string]$c) }
+      [PttInput]::Key($vk, $true); Start-Sleep -Milliseconds 20
+      [PttInput]::Key($vk, $false); Start-Sleep -Milliseconds 30
+    }
+    Write-Host "typed $($Type.Length) keys"
+  }
+
+  if ($MoveSeconds -gt 0) {
+    $tapVk = if ($Tap) { Resolve-Vk $Tap } else { [uint16]0 }
+    $sent = [PttInput]::Moves($MoveSeconds, 1000, $tapVk)
+    Write-Host "sent $sent mouse moves in up to $MoveSeconds s"
+  }
+  $completed = $true
+} catch {
+  $refused = Get-Refusal $_
+  if (-not $refused) { throw }
+} finally {
+  # Another error or Ctrl+C: put back what is still down (each release checked; -Down on its own
+  # leaves its key down on purpose, so not after a run that completed). Never after a refusal:
+  # then nothing more is sent.
+  if (-not $completed -and -not $refused) {
+    $left = [PttInput]::ReleaseHeld()
+    if ($left) { [Console]::Error.WriteLine("ptt-input: still down after an error: $left") }
   }
 }
-
-if ($Type) {
-  foreach ($c in $Type.ToCharArray()) {
-    Assert-MaySend
-    $vk = if ($c -eq ' ') { [uint16]0x20 } else { Resolve-Vk ([string]$c) }
-    try { [PttInput]::Key($vk, $true); Start-Sleep -Milliseconds 20 } finally { [PttInput]::Key($vk, $false) }
-    Start-Sleep -Milliseconds 30
-  }
-  Write-Host "typed $($Type.Length) keys"
-}
-
-if ($MoveSeconds -gt 0) {
-  Assert-MaySend
-  $tapVk = if ($Tap) { Resolve-Vk $Tap } else { [uint16]0 }
-  $sent = [PttInput]::Moves($MoveSeconds, 1000, $tapVk, $Foreground)
-  Write-Host "sent $sent mouse moves in up to $MoveSeconds s"
+if ($refused) {
+  $left = [PttInput]::StillDown()
+  $note = if ($left) { " (still down: $left; release with -Hold <it> -Up once the checks pass)" } else { '' }
+  [Console]::Error.WriteLine("ptt-input: refused, nothing more sent: $refused$note")
+  exit 2
 }
