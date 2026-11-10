@@ -53,7 +53,8 @@ $AllowedForeground = @('patio', 'notepad')
 # Anti-cheat and game-protection processes and services: while any of them exists, nothing is sent.
 $AntiCheat = @(
   'EasyAntiCheat', 'EasyAntiCheat_EOS', 'BEService', 'BEDaisy', 'vgc', 'vgk',
-  'EAAntiCheat.GameService', 'EAAntiCheat', 'javelin', 'FACEIT', 'faceitservice',
+  'EAAntiCheat.GameService', 'EAAntiCheat', 'EAAntiCheatService', 'EAAntiCheat.GameServiceLauncher',
+  'EAAntiCheat.Installer', 'javelin', 'FACEIT', 'faceitservice',
   'PnkBstrA', 'PnkBstrB', 'bf6', 'bf2042'
 )
 
@@ -174,13 +175,22 @@ public static class PttInput {
     return scanResult;
   }
 
+  // Launchers and helpers of the big anti-cheats come and go under new names: any process of
+  // these families counts, not only the exact names in the list (e.g. Battlefield 6 starts
+  // EAAntiCheat.GameServiceLauncher before the service process appears).
+  static readonly string[] antiCheatFamilies = { "EAAntiCheat", "EasyAntiCheat", "BattlEye" };
+  static bool AntiCheatFamily(string name) {
+    foreach (string f in antiCheatFamilies) if (name.StartsWith(f, StringComparison.OrdinalIgnoreCase)) return true;
+    return false;
+  }
+
   static string ScanAntiCheat() {
     string found = null;
     foreach (Process p in Process.GetProcesses()) {
       using (p) {
         string name = "";
         try { name = p.ProcessName; } catch { }
-        if (found == null && Listed(antiCheat, name)) found = "process " + name;
+        if (found == null && (Listed(antiCheat, name) || AntiCheatFamily(name))) found = "process " + name;
       }
     }
     if (found != null) return found;
