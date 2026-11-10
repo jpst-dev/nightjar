@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NoiseMode } from "../settings/settings";
-import { createNoiseControl, noisePlan } from "./noise-chain";
+import { createNoiseControl, DENOISE_LOAD_TIMEOUT_MS, noisePlan } from "./noise-chain";
 
 describe("noisePlan", () => {
   it("strong with RNNoise available: RNNoise on, the capture's own suppression off", () => {
@@ -44,6 +44,7 @@ function setup(initial: NoiseMode, load: () => Promise<void> = async () => {}) {
         calls.push(`captureNs:${on}`);
       },
       onFallback: () => calls.push("fallback"),
+      discard: () => calls.push("discard"),
       stopped: () => stopped,
     },
     initial,
@@ -182,6 +183,7 @@ describe("createNoiseControl", () => {
           if (on) throw new Error("getUserMedia failed");
         },
         onFallback: () => {},
+        discard: () => {},
         stopped: () => false,
       },
       "strong",
@@ -191,5 +193,110 @@ describe("createNoiseControl", () => {
     await expect(control.set("standard")).rejects.toThrow("getUserMedia failed");
     expect(calls).toEqual(["route:false"]);
     await expect(control.set("standard")).resolves.toBeUndefined();
+  });
+});
+
+describe("createNoiseControl load timeout", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const hang = () => new Promise<void>(() => {});
+
+  it("uses a 3000 ms timeout", () => {
+    expect(DENOISE_LOAD_TIMEOUT_MS).toBe(3000);
+  });
+
+  it("load that never resolves falls back after 3000 ms", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = setup("standard", hang);
+    await t.control.start();
+    t.calls.length = 0;
+    const strong = t.control.set("strong");
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(t.calls).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await strong;
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "denoise: load failed",
+      expect.objectContaining({ message: expect.stringContaining("timed out") }),
+    );
+    expect(t.calls).toEqual(["fallback", "captureNs:true", "route:false"]);
+    expect(t.control.plan()).toEqual({ captureNs: true, rnnoise: false, fellBack: true });
+  });
+
+  it("start on strong resolves after the timeout when the load hangs", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = setup("strong", hang);
+    let done = false;
+    void t.control.start().then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+    expect(t.calls).toEqual(["fallback", "captureNs:true", "route:false"]);
+  });
+
+  it("late load after the timeout is discarded and not routed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const d = deferred();
+    const t = setup("strong", () => d.promise);
+    const start = t.control.start();
+    await vi.advanceTimersByTimeAsync(DENOISE_LOAD_TIMEOUT_MS);
+    await start;
+    t.calls.length = 0;
+    d.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.calls).toEqual(["discard"]);
+    await t.control.set("off");
+    await t.control.set("strong");
+    expect(t.load).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(t.calls).not.toContain("route:true");
+    expect(t.calls.slice(-3)).toEqual(["fallback", "captureNs:true", "route:false"]);
+  });
+
+  it("late failure after the timeout reports nothing more", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const d = deferred();
+    const t = setup("strong", () => d.promise);
+    const start = t.control.start();
+    await vi.advanceTimersByTimeAsync(DENOISE_LOAD_TIMEOUT_MS);
+    await start;
+    t.calls.length = 0;
+    d.reject(new Error("late"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.calls).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("load resolving before 3000 ms is used (no fallback)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const d = deferred();
+    const t = setup("strong", () => d.promise);
+    const start = t.control.start();
+    await vi.advanceTimersByTimeAsync(2999);
+    d.resolve();
+    await start;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.calls).toEqual(["route:true", "captureNs:false"]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("a timeout after stop does nothing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = setup("standard", hang);
+    await t.control.start();
+    t.calls.length = 0;
+    const strong = t.control.set("strong");
+    t.stop();
+    await vi.advanceTimersByTimeAsync(DENOISE_LOAD_TIMEOUT_MS);
+    await strong;
+    expect(t.calls).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

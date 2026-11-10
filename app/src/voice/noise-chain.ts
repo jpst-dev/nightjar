@@ -20,6 +20,9 @@ export function noisePlan(mode: NoiseMode, strongAvailable: boolean): NoisePlan 
   return { captureNs: mode === "standard", rnnoise: false, fellBack: false };
 }
 
+/** A RNNoise load still pending after this is a failed load (joining never waits longer). */
+export const DENOISE_LOAD_TIMEOUT_MS = 3000;
+
 export type NoiseControlDeps = {
   /** Creates the RNNoise node (worklet + wasm). Called at most once; rejects on any failure. */
   load(): Promise<void>;
@@ -29,6 +32,8 @@ export type NoiseControlDeps = {
   captureNs(on: boolean): Promise<void>;
   /** "strong" is running as "standard". */
   onFallback(): void;
+  /** The load finished after it timed out: drop its node (it is never routed in). */
+  discard(): void;
   stopped(): boolean;
 };
 
@@ -44,8 +49,9 @@ export type NoiseControl = {
 /**
  * Drives one Mic's noise suppression. RNNoise is loaded on the first "strong" and kept; a
  * failed load is not retried for this Mic: every "strong" then runs as "standard" and
- * reports the fallback. Only the latest `set` touches the chain (an older one still
- * loading does nothing when it wakes up).
+ * reports the fallback. A load still pending after DENOISE_LOAD_TIMEOUT_MS is a failed
+ * load; if it finishes later, its node is discarded. Only the latest `set` touches the
+ * chain (an older one still loading does nothing when it wakes up).
  */
 export function createNoiseControl(deps: NoiseControlDeps, initial: NoiseMode): NoiseControl {
   let mode = initial;
@@ -55,11 +61,31 @@ export function createNoiseControl(deps: NoiseControlDeps, initial: NoiseMode): 
   let last: Promise<void> = Promise.resolve();
   const plan = () => noisePlan(mode, available);
 
+  const load = (): Promise<void> => {
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`denoise: load timed out after ${DENOISE_LOAD_TIMEOUT_MS} ms`));
+      }, DENOISE_LOAD_TIMEOUT_MS);
+    });
+    const loaded = deps.load();
+    loaded.then(
+      () => {
+        clearTimeout(timer);
+        if (timedOut) deps.discard();
+      },
+      () => clearTimeout(timer), // a late failure was already reported as the timeout
+    );
+    return Promise.race([loaded, timeout]);
+  };
+
   const apply = async (): Promise<void> => {
     const mine = ++seq;
     if (plan().rnnoise) {
       try {
-        await (loading ??= deps.load());
+        await (loading ??= load());
       } catch (e) {
         if (deps.stopped()) return;
         if (available) {

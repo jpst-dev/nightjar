@@ -112,6 +112,10 @@ export async function startMic(s: Settings): Promise<Mic> {
           if (fallbackListeners.size === 0) fallbackPending = true;
           for (const fn of [...fallbackListeners]) fn();
         },
+        discard() {
+          denoiser?.disconnect();
+          denoiser = null;
+        },
         stopped: () => stopped,
       },
       s.noiseMode,
