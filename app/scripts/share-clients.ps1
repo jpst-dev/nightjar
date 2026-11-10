@@ -4,13 +4,14 @@
 #
 #   pwsh app/scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<source title>"]
 #                                      [-ExePath <patio.exe>] [-TargetQuery "?still=1"] [-RealMedia]
-#                                      [-MicFileB <wav>]
+#                                      [-MicFileA <wav>] [-MicFileB <wav>]
 #   pwsh app/scripts/share-clients.ps1 -Stop
 #
 # -RealMedia drops the fake media device: it also replaces getDisplayMedia's loopback audio with a beep, so
 # share-audio checks need it (real mics are used: mute them).
-# -MicFileB plays a WAV (looped) as client B's fake microphone instead of the fake device's beep
-# (make-test-audio.ps1 writes speech.wav and noise.wav); not with -RealMedia.
+# -MicFileA / -MicFileB play a WAV (looped) as client A's / B's fake microphone instead of the fake device's
+# beep (make-test-audio.ps1 writes speech.wav and noise.wav); not with -RealMedia.
+# Client A inherits this script's environment (e.g. NIGHTJAR_PTT_ALLOW_INJECTED=1 for push-to-talk checks).
 # Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
 # Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
@@ -24,6 +25,7 @@ param(
   [switch]$RealMedia,
   [string]$ExePath = (Join-Path $PSScriptRoot '..\src-tauri\target\release\patio.exe'),
   [string]$TargetQuery = '',
+  [string]$MicFileA = '',
   [string]$MicFileB = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -48,6 +50,10 @@ if (-not $Start) { Write-Host 'use -Start or -Stop'; return }
 if ($MicFileB) {
   if ($RealMedia) { throw '-MicFileB needs the fake media device: do not combine it with -RealMedia' }
   $MicFileB = (Resolve-Path $MicFileB).Path
+}
+if ($MicFileA) {
+  if ($RealMedia) { throw '-MicFileA needs the fake media device: do not combine it with -RealMedia' }
+  $MicFileA = (Resolve-Path $MicFileA).Path
 }
 
 if (Test-Path $pidFile) { throw "harness already started ($pidFile exists); run -Stop first" }
@@ -81,7 +87,9 @@ try {
   Track 'target' $p
 
   # 2. Client A (Tauri) with CDP on 9222.
-  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (@('--remote-debugging-port=9222') + $flags) -join ' '
+  $flagsA = $flags
+  if ($MicFileA) { $flagsA += "--use-file-for-fake-audio-capture=`"$MicFileA`"" }
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (@('--remote-debugging-port=9222') + $flagsA) -join ' '
   # Own WebView2 profile: test sessions and permission grants never touch the app's real profile.
   $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $scratch 'webview2-profile'
   if ($App -eq 'tauri') {
