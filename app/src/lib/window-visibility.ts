@@ -1,10 +1,13 @@
 import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /**
  * Calls `cb(hidden)` when the app window becomes minimized/hidden or comes back (each change
  * once). WebView2 keeps `document.visibilityState = "visible"` while minimized, so the
- * Tauri window state is asked on resize and focus events. Outside Tauri (`npm run dev` in a
+ * Tauri window state is asked on resize and focus events, and on `window-visibility`, which
+ * Rust emits after it hides or shows the window (a close sent to an inactive window, e.g. from
+ * the taskbar thumbnail, hides it with no focus or resize event). Outside Tauri (`npm run dev` in a
  * browser) it never calls back. Returns the unsubscribe.
  */
 export function watchWindowHidden(cb: (hidden: boolean) => void): () => void {
@@ -28,7 +31,11 @@ export function watchWindowHidden(cb: (hidden: boolean) => void): () => void {
     });
   };
   // Failures are handled at registration (no unhandled rejection before the unsubscribe).
-  const unlisteners = [win.onResized(check), win.onFocusChanged(check)].map((p) =>
+  const unlisteners = [
+    win.onResized(check),
+    win.onFocusChanged(check),
+    listen("window-visibility", check),
+  ].map((p) =>
     p.catch((e: unknown) => {
       console.warn("window: listen failed", e);
       return () => {};

@@ -105,7 +105,8 @@ pub fn setup(app: &AppHandle) -> Tray {
 
 fn build_ui(app: &AppHandle) -> tauri::Result<TrayUi> {
     let open = MenuItem::with_id(app, "open", OPEN_TEXT, true, None::<&str>)?;
-    let mute = MenuItem::with_id(app, "mute", mute_text(false), true, None::<&str>)?;
+    // Disabled until the page reports a call (`tray_set_state`); the login screen never does.
+    let mute = MenuItem::with_id(app, "mute", mute_text(false), false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", QUIT_TEXT, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &mute, &separator, &quit])?;
@@ -160,6 +161,14 @@ pub fn show_main(app: &AppHandle) {
             log(format_args!("main window {what} failed: {e}"));
         }
     }
+    notify_visibility(app);
+}
+
+/// Tells the page to re-check whether the window is hidden: a hide or show from Rust (e.g. a
+/// close sent to an inactive window from the taskbar thumbnail) may bring no focus or resize
+/// event, and watched share video must be unsubscribed while hidden.
+fn notify_visibility(app: &AppHandle) {
+    let _ = app.emit("window-visibility", ());
 }
 
 /// Asks the page to leave a call and quit; quits anyway if the page never answers.
@@ -197,12 +206,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             if let Err(e) = window.hide() {
                 log(format_args!("main window hide failed: {e}"));
             }
+            notify_visibility(app);
         }
         CloseAction::Exit => request_quit(app),
     }
 }
 
-/// The call state the tray shows: the tooltip and the mute entry's text.
+/// The call state the tray shows: the tooltip and the mute entry's text and whether it is enabled.
 #[tauri::command]
 pub fn tray_set_state(tray: State<'_, Tray>, in_call: bool, muted: bool) -> Result<(), String> {
     let Some(ui) = &tray.ui else {
@@ -211,6 +221,8 @@ pub fn tray_set_state(tray: State<'_, Tray>, in_call: bool, muted: bool) -> Resu
     ui.mute
         .set_text(mute_text(muted))
         .map_err(|e| e.to_string())?;
+    // Outside a call (login screen) there is nothing to mute.
+    ui.mute.set_enabled(in_call).map_err(|e| e.to_string())?;
     ui.icon
         .set_tooltip(Some(tooltip(in_call)))
         .map_err(|e| e.to_string())
