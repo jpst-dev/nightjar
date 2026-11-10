@@ -14,7 +14,11 @@
 #      this run, that no game is open. A confirmation is for one run; it never carries over.
 #   2. -Foreground is one of $AllowedForeground (patio, notepad), and that process owns the
 #      foreground window right now (GetForegroundWindow + GetWindowThreadProcessId). There is no
-#      "any window" mode: a game in a maximized or borderless window is still a game.
+#      "any window" mode: a game in a maximized or borderless window is still a game. While
+#      share-clients.ps1's pid file exists, a 'patio' in front must also be a process it started
+#      (or a descendant of one): Nightjar is single instance, so another 'patio' is the user's own
+#      (quit the installed Nightjar from the tray, Sair, before a harness run). The foreground is
+#      read last, after checks 3 and 4, right before the SendInput call.
 #   3. No process and no running service named in $AntiCheat exists (case-insensitive). A service
 #      that cannot be queried counts as running. The scan is fresh before every key and button
 #      event; during -MoveSeconds a mouse move may use a scan up to 100 ms old.
@@ -28,7 +32,8 @@
 # ends with its release even if the user touched the keyboard or mouse meanwhile, and a refusal
 # or an error releases what this run still holds. A separate -Up run did not press its key, so its
 # release is checked like any send.
-# Prefer F13-F24 (no app reacts to them). Mouse buttons are sent over a small window this script
+# Prefer F13-F24 (no app reacts to them); -Down (a key left down on purpose) takes only F13-F24.
+# Mouse buttons are sent over a small window this script
 # opens under the cursor, so no other window receives the click. Mouse moves are +1/-1 pixel: the
 # pointer stays where it is. -RepeatMs resends the key-down like a held key does (SendInput has no
 # auto-repeat). 64-bit PowerShell only (INPUT layout).
@@ -123,18 +128,71 @@ public static class PttInput {
     return false;
   }
 
+  // The processes the harness started (share-clients.ps1's pid file); null = no pid file, no pid
+  // restriction. Set, a 'patio' in front must be one of them or their descendant: Nightjar is
+  // single instance, so a 'patio' outside them is the user's own (e.g. the installed Nightjar).
+  static uint[] harnessPids;
+  public static void RestrictPatioTo(uint[] pids) { harnessPids = pids ?? new uint[0]; }
+
   // Why nothing may be sent right now, or null. `freshScan` = scan for anti-cheat now instead of
-  // using a scan up to 100 ms old.
+  // using a scan up to 100 ms old. The foreground is read last, so it is the latest check before
+  // SendInput (the anti-cheat scan can take a while).
   public static string Refusal(bool freshScan) {
     if (!confirmed) return "-UserConfirmedNoGame was not passed (only after the user confirmed in chat, right before this run, that no game is open)";
     if (!Listed(allowed, only)) return "-Foreground must be one of: " + string.Join(", ", allowed) + " (got '" + only + "')";
-    string now = ForegroundProcess();
-    if (!string.Equals(now, only, StringComparison.OrdinalIgnoreCase)) return "the foreground window belongs to '" + now + "', not '" + only + "'";
     string guard = AntiCheatPresent(freshScan);
     if (guard != null) return "anti-cheat or game protection present: " + guard;
     int idle = UserIdleMs();
     if (idle < 2000) return "the user used the keyboard or mouse " + idle + " ms ago (2000 ms of idle needed)";
+    uint pid;
+    string now = ForegroundProcess(out pid);
+    if (!string.Equals(now, only, StringComparison.OrdinalIgnoreCase)) return "the foreground window belongs to '" + now + "', not '" + only + "'";
+    if (harnessPids != null && string.Equals(now, "patio", StringComparison.OrdinalIgnoreCase) && !FromHarness(pid))
+      return "the 'patio' in front (pid " + pid + ") was not started by the harness (pid file): quit the installed Nightjar from the tray (Sair)";
     return null;
+  }
+
+  // Whether `pid` is a recorded harness process or descends from one (tauri dev: cmd -> npm ->
+  // cargo -> patio). The answer for the last pid asked is kept, so -MoveSeconds does not take a
+  // process snapshot per move.
+  static uint fromHarnessPid;
+  static bool fromHarnessOk;
+  static bool FromHarness(uint pid) {
+    if (pid == 0) return false;
+    if (pid == fromHarnessPid) return fromHarnessOk;
+    Dictionary<uint, uint> parents = ParentPids();
+    bool ok = false;
+    uint p = pid;
+    for (int depth = 0; depth < 64 && p != 0; depth++) {
+      if (Array.IndexOf(harnessPids, p) >= 0) { ok = true; break; }
+      uint parent;
+      if (!parents.TryGetValue(p, out parent) || parent == p) break;
+      p = parent;
+    }
+    fromHarnessPid = pid; fromHarnessOk = ok;
+    return ok;
+  }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct PROCESSENTRY32W {
+    public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID;
+    public uint th32ModuleID, cntThreads, th32ParentProcessID; public int pcPriClassBase; public uint dwFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+  }
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32W e);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W e);
+
+  // pid -> parent pid of every process now (empty if the snapshot fails: nothing then matches).
+  static Dictionary<uint, uint> ParentPids() {
+    var map = new Dictionary<uint, uint>();
+    IntPtr snap = CreateToolhelp32Snapshot(0x00000002, 0);             // TH32CS_SNAPPROCESS
+    if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return map;
+    try {
+      var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W)) };
+      for (bool more = Process32FirstW(snap, ref e); more; more = Process32NextW(snap, ref e))
+        map[e.th32ProcessID] = e.th32ParentProcessID;
+    } finally { CloseHandle(snap); }
+    return map;
   }
 
   public static void Check() {
@@ -284,10 +342,13 @@ public static class PttInput {
   }
 
   // Name (without .exe) of the process that owns the foreground window; "" if unknown.
-  public static string ForegroundProcess() {
+  public static string ForegroundProcess() { uint pid; return ForegroundProcess(out pid); }
+
+  // The same, with that process's id (0 if unknown), from one read of the foreground window.
+  public static string ForegroundProcess(out uint pid) {
+    pid = 0;
     IntPtr w = GetForegroundWindow();
     if (w == IntPtr.Zero) return "";
-    uint pid;
     if (GetWindowThreadProcessId(w, out pid) == 0 || pid == 0) return "";
     IntPtr h = OpenProcess(0x1000, false, pid);                       // PROCESS_QUERY_LIMITED_INFORMATION
     if (h == IntPtr.Zero) return "";
@@ -321,6 +382,18 @@ public static class PttInput {
 '@
 
 [PttInput]::Configure($Foreground, [string[]]$AllowedForeground, [string[]]$AntiCheat, $UserConfirmedNoGame.IsPresent)
+# While share-clients.ps1 has a harness running, a 'patio' in front must be one it started (or a
+# descendant, for tauri dev): any other is the user's own Nightjar. An unreadable pid file allows none.
+$harnessPidFile = Join-Path $env:TEMP 'patio-share-harness\pids.json'
+if (Test-Path $harnessPidFile) {
+  $harnessPids = [uint32[]]@()
+  try {
+    $harnessPids = [uint32[]]@((Get-Content $harnessPidFile -Raw | ConvertFrom-Json) | ForEach-Object { $_.pid })
+  } catch {
+    [Console]::Error.WriteLine("ptt-input: cannot read $harnessPidFile ($_): no 'patio' window is allowed")
+  }
+  [PttInput]::RestrictPatioTo($harnessPids)
+}
 
 function Resolve-Vk([string]$name) {
   if ($name -match '^0x[0-9a-fA-F]{1,2}$') { return [Convert]::ToUInt16($name, 16) }
@@ -339,6 +412,11 @@ $buttons = 'x1', 'x2', 'middle', 'left'
 
 # Nothing asked for (e.g. dot-sourced without arguments): nothing checked, nothing sent.
 if (-not ($Hold -or $Type -or $MoveSeconds -gt 0)) { return }
+# -Down leaves its key down on purpose: only keys no app reacts to.
+if ($Down -and $Hold) {
+  $downVk = if ($buttons -contains $Hold) { 0 } else { Resolve-Vk $Hold }
+  if ($downVk -lt 0x7C -or $downVk -gt 0x87) { throw "-Down is only for F13-F24 (got '$Hold')" }
+}
 
 $refused = $null
 $completed = $false

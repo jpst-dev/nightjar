@@ -18,6 +18,7 @@
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
 # Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
 # -Stop closes only the process trees recorded in the scratch dir; never other Edge windows.
+# -Start refuses while any 'patio' process runs: quit the installed Nightjar from the tray (Sair) first.
 param(
   [switch]$Start,
   [switch]$Stop,
@@ -50,6 +51,14 @@ function Stop-Recorded {
 
 if ($Stop) { Stop-Recorded; if (-not $Start) { return } }
 if (-not $Start) { Write-Host 'use -Start or -Stop'; return }
+# Fail fast: Nightjar is single instance (keyed on the identifier, so dev, exe and installed builds
+# alike), so with another one running (e.g. the installed Nightjar in the tray) client A would exit
+# at once and bring that other window to the front.
+$running = @(Get-Process -Name 'patio' -ErrorAction SilentlyContinue)
+if ($running.Count -gt 0) {
+  throw "A 'patio' process is already running (pid $($running.Id -join ', ')); close it first " +
+    '(the installed Nightjar: tray icon -> Sair).'
+}
 if ($MicFileB) {
   if ($RealMedia) { throw '-MicFileB needs the fake media device: do not combine it with -RealMedia' }
   $MicFileB = (Resolve-Path $MicFileB).Path
