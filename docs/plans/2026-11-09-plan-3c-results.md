@@ -246,10 +246,12 @@ empty).
 | `app/src-tauri`: `cargo test` | `test result: ok. 79 passed; 0 failed` |
 | `backend`: `cargo test` | 157 passed, 0 failed (lib 58 + 6 + 15 + 9 + 4 + 9 + 3 + 7 + 21 + 6 + 11 + 8) |
 
-Installer (`npm run tauri build -- --bundles nsis`, rebuilt after the final fix wave and the I2 change, from `3ae17dc`):
+Installer (`npm run tauri build -- --bundles nsis`, rebuilt after the Task 7 fix, from `e401b55`; vitest 473/473,
+`npm run build` ok just before):
 
-- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,901,476 bytes (1.81 MiB)**
-- SHA-256: `AE4A633A4A787545C6640A523E79E06C4D5AA363B3A3937F1FC75BC257549A53` (the `6d512a3` build was 1,901,764 bytes, `86F5EEBC…BA7F`; the first Task 8 build from `5f7da88` was 1,900,685 bytes, `68CE9378…DA15`, and is replaced)
+- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,902,082 bytes (1.81 MiB)**, 2026-11-10 06:38
+- SHA-256: `6C340E5082725DE8E7AA24978C76CACC8335BCB651C3B86F93D363079D716728` (the `3ae17dc` build was 1,901,476 bytes,
+  `AE4A633A…9A53`; the `6d512a3` build was 1,901,764 bytes, `86F5EEBC…BA7F`; the first Task 8 build from `5f7da88` was 1,900,685 bytes, `68CE9378…DA15`, and is replaced)
 - `patio.exe`: 4,955,648 bytes (`Finished release profile in 1m 58s`). No window was started.
 - This replaces the 3b Nightjar installer at the same path (built 2026-11-09 21:11 from `bcd7f2c`, 1,581,727 bytes,
   SHA-256 `730C9C8A8983E4DF60341D59F7037EE1131C3E00BD4E4D26424C4D2D8993566B`). The user had not sent it yet: the
@@ -328,11 +330,14 @@ From the ledger (`.superpowers/sdd/2026-11-09-plan-3c-extras/progress.md`):
 
 ## Open harness issues
 
-- `backend/scripts/e2e.ps1 -Password ...` fails against the test DB with `{"code":"not_found"}` (line 29,
-  `Invoke-RestMethod`), under Windows PowerShell and pwsh. By hand, login for both test users, `GET /api/channels`,
-  `POST /api/invites` and `POST /api/channels/1/voice-token` work, so the failing call is elsewhere in the script
-  (maybe the member `register` fallback or the channel lookup). Not investigated.
+- ~~`backend/scripts/e2e.ps1` fails against the test DB with `{"code":"not_found"}`~~ — fixed in `fe06308`
+  (PowerShell 7 piped the whole channel array into `Where-Object`; the result is now assigned first).
 - `deploy/stop-local.ps1` prints a pre-existing `Identificador inválido` line (stop still works).
+- **For plan 3d (user, 2026-11-10):** `app/scripts/share-clients.ps1 -Start` never returns to the calling shell, even
+  with its output redirected to a file (the harness itself comes up fine; agents run it in the background).
+- **For plan 3d (user, 2026-11-10):** the harness `taskkill` on client A once lost a `localStorage` write made just
+  before `-Stop` (WebView2 had not flushed it); `-Stop` should close A gracefully, or checks should wait before
+  stopping.
 
 ## Pending checks that need the user's ok
 
@@ -406,8 +411,27 @@ refused by the 2 s idle guard right after the previous run's own key-up and pass
   0 resolution changes, `scaleResolutionDownBy 1`). `applyConstraints` on the live track: + `width.max 2560` →
   2560×1078 end to end; `height.max 720` → 1280×540; no size constraint → native 3822×1610. **Cause:**
   `share/capture.ts:11` sets only `height.max`, and WebView2 fits the capture into a 16:9 box from the height
-  (1080 → width ≤ 1920). Second finding: the share log's `captured WxH` is not the real frame size. Fix (width bound
-  in `displayMediaOptions`, and a truthful log) is the user's decision.
+  (1080 → width ≤ 1920). Second finding: the share log's `captured WxH` is not the real frame size.
+- **7 — fix (user, 2026-11-10; commits `6109a0f`, `e401b55`): pass.** `width.max 2560` (`MAX_CAPTURE_WIDTH`) next to
+  `height.max` in `share/capture.ts`. The `captured` line now reads the track's `getSettings()` only once frames have
+  arrived (first watchdog sample with `media-source` frames > 0, or at stop): until the first frame `getSettings()`
+  reports the constraint box (a first attempt that logged at publish printed `captured 2560x1080` for a 1918×1080
+  share). The line now appears ~2 s after `live`. Live, release exe, ~62.8 s steady state with moving content, AV1:
+
+  | | 16:9 control (harness 1920×1080) | 2560×1080 |
+  |---|---|---|
+  | capture / media-source / outbound-rtp / viewer | 1918×1080 everywhere | 2560×1078 everywhere |
+  | sent fps / viewer fps, dropped | 29.29 / 29.29, 0 | 29.26 / 29.26, 0 |
+  | `qualityLimitationReason`, cpu / bw durations, resolution changes | none, 0 / 0, 0 | none, 0 / 0, 0 |
+  | target bitrate / sent | 4.94–5.0 Mbps / 4973 kbps | 4.79–5.0 Mbps / 4953 kbps |
+  | encoder (libaom) time per frame | 5.76 ms | 6.79 ms |
+  | `captured` line | `captured 1918x1080@30` | `captured 2560x1078@30` |
+  | sharer CPU, % of whole CPU (min / median / max) | 5.5 / 9.1 / 11.2 | 6.9 / 9.6 / 14.2 |
+  | sharer private RAM (median) | 417 MB | 475 MB |
+
+  No CPU limitation, so no stop. The control is 1918 wide because the harness window's content has aspect 1.776 (not a
+  regression). Not changed, for the user: the bitrate stays 5 Mbps for 33 % more pixels, and the AV1 SDP still says
+  `level-idx=5`. Known edge: a share stopped before any frame was sampled logs the constraint box at stop.
 - **8 (RAM/CPU): pass.** Idle, logged in, not in a call, Forte from launch: median 104.9 MB (104.0–105.5), bound 150
   (a run with Forte set during warm-up: median 108.1 MB). In a call on Forte, 30 s: CPU median 0.6 % of the whole
   CPU (max 1.9), private RAM median 230.3 MB (219.8–239.9); A used the fake media device and CDP flags.
@@ -425,6 +449,20 @@ was seen after each one. If something fails, stop at that test and report.
 **Avise os amigos antes:** neste Nightjar o **X da janela não fecha mais o app**: ele esconde a janela na bandeja (perto
 do relógio) e **continua na chamada** (os outros ainda te ouvem). Para sair de verdade: ícone da bandeja → **Sair**
 (ou desligar `Fechar a janela deixa o Nightjar na bandeja` em Configurações → Voz e áudio).
+
+**Roteiro (quem faz o quê):**
+
+| Teste | Você | cri |
+|-------|------|-----|
+| 0 — Instalar: anotar as configurações, desinstalar o Patio, instalar e conferir | ✔ | ✔ |
+| 1 — Forte vs Padrão, falando e digitando | ouve e compara | fala e digita |
+| 2 — Apertar para falar: teclas e botões reais, Nightjar em foco, outro app, **dentro de um jogo**, `Definir tecla` com outro app na frente, Alt+Tab | ✔ (o outro diz se ouviu) | ✔ |
+| 3 — Bandeja com cliques reais: X, miniatura e lista de atalhos da barra, Abrir, Silenciar, Sair, segunda abertura, opção desligada, item cinza no login | ✔ | ✔ |
+| 4 — Tela 2560×1080 | assiste e copia as estatísticas | compartilha e copia as estatísticas |
+| 5 — Uso normal | ✔ | ✔ |
+
+Antes de abrir qualquer jogo com anti-cheat, nenhum script do agente está rodando: o M1 é só com teclas e cliques
+de verdade.
 
 ### Teste 0 — Instalar e conferir que nada se perdeu
 
@@ -508,15 +546,19 @@ janela (X).
 
 ### Teste 4 — Tela 2560×1080 do cri (opcional)
 
-A checagem do agente já mostrou o problema: com a versão atual, uma tela 2560×1080 sai em **1920×808**, e a linha
-`captured` mostra 1920×1080, que não é o tamanho real. Este teste só confirma isso no PC do cri, ou confere a
-correção, se você decidir corrigir antes do M1.
+Antes da correção, uma tela 2560×1080 saía em **1920×808**. Este instalador já tem a correção: no harness, 2560×1080
+sai em 2560×1078 do começo ao fim, sem limite de CPU. Este teste confere isso no monitor de verdade do cri, a 60 fps.
+A linha `captured` agora aparece uns 2 s depois de começar a transmissão e mostra o tamanho real.
 
 1. cri compartilha a **tela inteira** (o monitor ultrawide), AV1, 60 fps; você assiste.
 2. cri: na própria transmissão → Estatísticas → **copiar estatísticas** e manda o texto (`frameWidth`,
    `frameHeight` e a linha `captured`).
 3. Você: na tela dele → Estatísticas → **copiar estatísticas** e manda o texto (`frameWidth` / `frameHeight`).
 4. Anote se a imagem parece normal (sem esticar, sem faixas pretas).
+5. cri: nas estatísticas copiadas, veja também `qualityLimitationReason` (deve ser `none`) e o fps enviado (perto de
+   60). Se aparecer `cpu` ou o fps cair, mande o texto: em 60 fps e no PC do cri o custo é maior que no teste do
+   agente (30 fps).
+6. Para comparar, repita os passos 1–3 compartilhando uma **janela** comum (16:9 ou menor): deve continuar como antes.
 
 ### Teste 5 — Uso normal
 
