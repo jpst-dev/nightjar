@@ -157,17 +157,23 @@ export class ShareSession<P> {
     };
     this.cur = cap;
     video.addEventListener("ended", cap.onEnded);
-    const vs = video.getSettings();
-    log.add(
-      `captured ${vs.width ?? "?"}x${vs.height ?? "?"}@${vs.frameRate ?? "?"} surface=${vs.displaySurface ?? "?"} ${video.label || "video"}${audio ? " + audio" : ""}${missing ? " (audio missing)" : ""}`,
-    );
+    // Logged once the video publish settles: right after the picker getSettings() can still report
+    // the constraint box (1920x1080) instead of the size of the frames that are sent.
+    const logCaptured = () => {
+      const vs = video.getSettings();
+      log.add(
+        `captured ${vs.width ?? "?"}x${vs.height ?? "?"}@${vs.frameRate ?? "?"} surface=${vs.displaySurface ?? "?"} ${video.label || "video"}${audio ? " + audio" : ""}${missing ? " (audio missing)" : ""}`,
+      );
+    };
     if (audio) {
       const as = audio.getSettings() as MediaTrackSettings & { restrictOwnAudio?: boolean };
       log.add(`audio getSettings channelCount=${as.channelCount ?? "?"} restrictOwnAudio=${as.restrictOwnAudio ?? "?"}`);
     }
 
     try {
-      const vp = await this.deps.publish(video, videoPublishOptions({ codec: o.codec, encoding: o.encoding }));
+      const vp = await this.deps
+        .publish(video, videoPublishOptions({ codec: o.codec, encoding: o.encoding }))
+        .finally(logCaptured);
       if (this.cur !== cap) {
         await this.deps.unpublish(vp).catch(() => {});
         return "cancelled";

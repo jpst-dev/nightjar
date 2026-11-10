@@ -2,13 +2,19 @@ import { AudioPresets, Track, type TrackPublishOptions } from "livekit-client";
 import type { ShareCodec } from "@api/ShareCodec";
 import type { Fps } from "./options";
 
+/**
+ * Width bound of the capture. Without one WebView2 fits the capture in a 16:9 box derived from the
+ * height bound, so a 2560x1080 source would come out 1920x808.
+ */
+export const MAX_CAPTURE_WIDTH = 2560;
+
 /** getDisplayMedia options: capped by the server's height/fps; audio raw (no voice processing). */
 export function displayMediaOptions(o: {
   fps: Fps;
   maxHeight: number;
   includeAudio: boolean;
 }): DisplayMediaStreamOptions {
-  const video: MediaTrackConstraints = { frameRate: { ideal: o.fps, max: o.fps }, height: { max: o.maxHeight } };
+  const video: MediaTrackConstraints = { frameRate: { ideal: o.fps, max: o.fps }, width: { max: MAX_CAPTURE_WIDTH }, height: { max: o.maxHeight } };
   if (!o.includeAudio) return { video, audio: false };
   return {
     video,

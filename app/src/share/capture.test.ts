@@ -27,7 +27,13 @@ describe("displayMediaOptions", () => {
 
   it("video_capped_at_max_height_and_fps", () => {
     const o = displayMediaOptions({ fps: 60, maxHeight: 720, includeAudio: false });
-    expect(o.video).toEqual({ frameRate: { ideal: 60, max: 60 }, height: { max: 720 } });
+    expect(o.video).toEqual({ frameRate: { ideal: 60, max: 60 }, width: { max: 2560 }, height: { max: 720 } });
+  });
+
+  it("video_width_bound_lets_wide_sources_past_16_9", () => {
+    // Without a width bound WebView2 fits the capture in a 16:9 box from height.max (2560x1080 -> 1920x808).
+    const o = displayMediaOptions({ ...base, includeAudio: false });
+    expect((o.video as MediaTrackConstraints).width).toEqual({ max: 2560 });
   });
 });
 

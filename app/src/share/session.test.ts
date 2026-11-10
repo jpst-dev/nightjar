@@ -136,6 +136,24 @@ describe("ShareSession", () => {
     expect(deps.log.lines().join(" ")).toContain("published video sid=TR_3 codec=h264");
   });
 
+  it("captured_line_reports_the_size_of_the_sent_track", async () => {
+    const { session, deps, pickers } = setup();
+    const c = fakeStream(false);
+    // Right after the picker getSettings() still reports the constraint box, not the frames.
+    c.video.settings = { width: 1920, height: 1080, frameRate: 30, displaySurface: "window" };
+    const publish = deps.publish.getMockImplementation()!;
+    deps.publish.mockImplementationOnce(async (track, o) => {
+      c.video.settings = { width: 1920, height: 808, frameRate: 30, displaySurface: "window" };
+      return publish(track, o);
+    });
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await result;
+    const text = deps.log.lines().join(" ");
+    expect(text).toContain("captured 1920x808@30 surface=window");
+    expect(text).not.toContain("captured 1920x1080");
+  });
+
   it("AV1 logs hint=motion even when the stored hint is detail", async () => {
     const { session, deps, pickers } = setup();
     const result = session.start(opts({ codec: "av1", contentHint: "detail" }));
