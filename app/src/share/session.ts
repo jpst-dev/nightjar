@@ -45,6 +45,10 @@ type Capture<P> = {
   codec: ShareCodec;
   videoPub: P | null;
   audioPub: P | null;
+  /** The picker gave no audio although it was asked for (share log). */
+  audioMissing: boolean;
+  /** The share log's `captured` line was written (once per capture, see logCaptured). */
+  capturedLogged: boolean;
   onEnded(): void;
 };
 
@@ -150,6 +154,8 @@ export class ShareSession<P> {
       codec: o.codec,
       videoPub: null,
       audioPub: null,
+      audioMissing: missing,
+      capturedLogged: false,
       // Window closed or Windows' "stop sharing" bar: once, and only for this capture.
       onEnded: () => {
         if (this.cur === cap) void this.stop("ended");
@@ -157,23 +163,13 @@ export class ShareSession<P> {
     };
     this.cur = cap;
     video.addEventListener("ended", cap.onEnded);
-    // Logged once the video publish settles: right after the picker getSettings() can still report
-    // the constraint box (1920x1080) instead of the size of the frames that are sent.
-    const logCaptured = () => {
-      const vs = video.getSettings();
-      log.add(
-        `captured ${vs.width ?? "?"}x${vs.height ?? "?"}@${vs.frameRate ?? "?"} surface=${vs.displaySurface ?? "?"} ${video.label || "video"}${audio ? " + audio" : ""}${missing ? " (audio missing)" : ""}`,
-      );
-    };
     if (audio) {
       const as = audio.getSettings() as MediaTrackSettings & { restrictOwnAudio?: boolean };
       log.add(`audio getSettings channelCount=${as.channelCount ?? "?"} restrictOwnAudio=${as.restrictOwnAudio ?? "?"}`);
     }
 
     try {
-      const vp = await this.deps
-        .publish(video, videoPublishOptions({ codec: o.codec, encoding: o.encoding }))
-        .finally(logCaptured);
+      const vp = await this.deps.publish(video, videoPublishOptions({ codec: o.codec, encoding: o.encoding }));
       if (this.cur !== cap) {
         await this.deps.unpublish(vp).catch(() => {});
         return "cancelled";
@@ -215,6 +211,7 @@ export class ShareSession<P> {
       return this.stopping ?? Promise.resolve();
     }
     cap.video.removeEventListener("ended", cap.onEnded);
+    this.logCaptured(cap);
     // Tracks first: the capture indicator goes away even if an unpublish hangs.
     for (const t of cap.stream.getTracks()) t.stop();
     this.deps.log.add(`stop reason=${reason}`);
@@ -265,6 +262,20 @@ export class ShareSession<P> {
     this.detector.reset();
   }
 
+  /**
+   * The `captured` line, once per capture: from the first sample with frames, or at stop. Until the
+   * first frame, getSettings() reports the constraint box (e.g. 2560x1080) instead of the size of the
+   * frames that are sent (1918x1080 for a 16:9 window).
+   */
+  private logCaptured(cap: Capture<P>): void {
+    if (cap.capturedLogged) return;
+    cap.capturedLogged = true;
+    const vs = cap.video.getSettings();
+    this.deps.log.add(
+      `captured ${vs.width ?? "?"}x${vs.height ?? "?"}@${vs.frameRate ?? "?"} surface=${vs.displaySurface ?? "?"} ${cap.video.label || "video"}${cap.audio ? " + audio" : ""}${cap.audioMissing ? " (audio missing)" : ""}`,
+    );
+  }
+
   private startWatchdog(cap: Capture<P>): void {
     this.stopWatchdog();
     this.stalls = 0;
@@ -292,6 +303,7 @@ export class ShareSession<P> {
       });
       const active = sender.getParameters().encodings.some((e) => e.active !== false);
       if (this.cur !== cap) return;
+      if (sourceFrames > 0) this.logCaptured(cap);
       if (this.detector.push({ t: Date.now(), sourceFrames, framesEncoded, active }) === "stall") {
         await this.onStallDetected(cap);
       }

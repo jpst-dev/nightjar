@@ -119,39 +119,19 @@ describe("ShareSession", () => {
     expect(session.videoSender()).toBe(published[0]!.sender);
   });
 
-  it("log_has_captured_audio_and_published_lines", async () => {
+  it("log_has_audio_and_published_lines", async () => {
     const { session, deps, pickers } = setup();
     const c = fakeStream(true);
-    c.video.settings = { width: 1920, height: 1080, frameRate: 60, displaySurface: "window" };
     c.audio!.settings = { channelCount: 2, restrictOwnAudio: true };
     const result = session.start(opts());
     pickers[0]!.resolve(c.stream);
     await result;
     const text = deps.log.lines().join(" ");
-    expect(text).toContain("captured 1920x1080@60 surface=window");
     expect(text).toContain("audio getSettings channelCount=2 restrictOwnAudio=true");
     expect(text).toContain("published video sid=TR_1 codec=av1");
     expect(text).toContain("published audio sid=TR_2");
     await session.republish("h264");
     expect(deps.log.lines().join(" ")).toContain("published video sid=TR_3 codec=h264");
-  });
-
-  it("captured_line_reports_the_size_of_the_sent_track", async () => {
-    const { session, deps, pickers } = setup();
-    const c = fakeStream(false);
-    // Right after the picker getSettings() still reports the constraint box, not the frames.
-    c.video.settings = { width: 1920, height: 1080, frameRate: 30, displaySurface: "window" };
-    const publish = deps.publish.getMockImplementation()!;
-    deps.publish.mockImplementationOnce(async (track, o) => {
-      c.video.settings = { width: 1920, height: 808, frameRate: 30, displaySurface: "window" };
-      return publish(track, o);
-    });
-    const result = session.start(opts({ includeAudio: false }));
-    pickers[0]!.resolve(c.stream);
-    await result;
-    const text = deps.log.lines().join(" ");
-    expect(text).toContain("captured 1920x808@30 surface=window");
-    expect(text).not.toContain("captured 1920x1080");
   });
 
   it("AV1 logs hint=motion even when the stored hint is detail", async () => {
@@ -297,6 +277,51 @@ describe("ShareSession", () => {
     expect(deps.getDisplayMedia).toHaveBeenCalledTimes(2);
     pickers[1]!.resolve(fakeStream(false).stream);
     expect(await r2).toBe("live");
+  });
+});
+
+describe("ShareSession captured line", () => {
+  afterEach(() => vi.useRealTimers());
+  const captured = (lines: string[]) => lines.filter((l) => l.includes(" captured "));
+
+  it("captured_line_waits_for_the_first_frame", async () => {
+    vi.useFakeTimers();
+    const { session, deps, pickers, probe } = setup();
+    const c = fakeStream(false);
+    // Until the first frame, getSettings() reports the constraint box, not the frames that are sent.
+    c.video.settings = { width: 2560, height: 1080, frameRate: 30, displaySurface: "window" };
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await result).toBe("live");
+    expect(captured(deps.log.lines())).toEqual([]);
+    c.video.settings = { width: 1918, height: 1080, frameRate: 30, displaySurface: "window" };
+    await vi.advanceTimersByTimeAsync(2000); // a sample without frames logs nothing
+    expect(captured(deps.log.lines())).toEqual([]);
+    probe.source = 5;
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(4000);
+    const lines = captured(deps.log.lines());
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("captured 1918x1080@30 surface=window");
+  });
+
+  it("captured_line_logged_at_stop_before_any_frame", async () => {
+    vi.useFakeTimers();
+    const { session, deps, pickers } = setup();
+    const c = fakeStream(false);
+    c.video.settings = { width: 1920, height: 808, frameRate: 30, displaySurface: "window" };
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await vi.advanceTimersByTimeAsync(0);
+    await result;
+    await session.stop("user");
+    const lines = deps.log.lines();
+    expect(captured(lines)).toHaveLength(1);
+    expect(captured(lines)[0]).toContain("captured 1920x808@30 surface=window");
+    expect(lines.findIndex((l) => l.includes(" captured "))).toBeLessThan(
+      lines.findIndex((l) => l.includes("stop reason=user")),
+    );
   });
 });
 
