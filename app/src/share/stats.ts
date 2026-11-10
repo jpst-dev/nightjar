@@ -17,11 +17,12 @@ function val(v: unknown): string {
   return String(v);
 }
 
-function bitrateKbps(cur: Stat | undefined, prev: Stat | undefined, field: string): string {
-  if (!cur || !prev) return "-";
+/** kbps between two samples of the same RTP stream; null when there is no usable pair. */
+function bitrateKbps(cur: Stat | undefined, prev: Stat | undefined, field: string): string | null {
+  if (!cur || !prev) return null;
   const bytes = Number(cur[field]) - Number(prev[field]);
   const ms = Number(cur.timestamp) - Number(prev.timestamp);
-  if (!Number.isFinite(bytes) || !Number.isFinite(ms) || ms <= 0 || bytes < 0) return "-";
+  if (!Number.isFinite(bytes) || !Number.isFinite(ms) || ms <= 0 || bytes < 0) return null;
   return String(Math.round(((bytes * 8) / ms) * 10) / 10);
 }
 
@@ -32,7 +33,7 @@ function rtp(report: RTCStatsReport, type: string, kind: string): Stat | undefin
 
 /**
  * One `key=value` line per diagnostics field (names are the WebRTC ones), `-` when missing,
- * then the share log. `prev` (the previous sample) gives the bitrate.
+ * then the share log. `prev` (the previous sample) gives `bitrateKbps`, left out without one.
  */
 export function formatShareStats(
   role: StatsRole,
@@ -56,7 +57,9 @@ export function formatShareStats(
     ["sdpFmtpLine", codec?.sdpFmtpLine],
   ];
   const text: string[] = lines.map(([k, v]) => `${k}=${val(v)}`);
-  text.push(`bitrateKbps=${bitrateKbps(main, before, sender ? "bytesSent" : "bytesReceived")}`);
+  // Only with two samples (the panel's first refresh has none): no `-` placeholder for a rate.
+  const kbps = bitrateKbps(main, before, sender ? "bytesSent" : "bytesReceived");
+  if (kbps !== null) text.push(`bitrateKbps=${kbps}`);
   const add = (prefix: string, src: Stat | undefined, keys: string[]) => {
     for (const k of keys) text.push(`${prefix}${k}=${val(src?.[k])}`);
   };

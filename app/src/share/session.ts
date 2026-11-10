@@ -2,7 +2,7 @@ import type { TrackPublishOptions } from "livekit-client";
 import type { ShareCodec } from "@api/ShareCodec";
 import { audioMissing, audioPublishOptions, displayMediaOptions, videoPublishOptions } from "./capture";
 import type { ShareLog } from "./log";
-import type { ContentHint, Fps } from "./options";
+import { contentHintEnabled, type ContentHint, type Fps } from "./options";
 import { nextStallAction, SAMPLE_MS, StallDetector } from "./watchdog";
 
 /** What the watchdog did; the UI turns it into a notice / error. */
@@ -98,7 +98,9 @@ export class ShareSession<P> {
     const gen = ++this.gen;
     this.set({ status: "picking", codec: null, audio: false });
     const { log } = this.deps;
-    log.add(`share request fps=${o.fps} hint=${o.contentHint} audio=${o.includeAudio} codec=${o.codec}`);
+    // The hint the encoder gets: livekit-client forces "motion" for AV1 (see contentHintEnabled).
+    const hint: ContentHint = contentHintEnabled(o.codec) ? o.contentHint : "motion";
+    log.add(`share request fps=${o.fps} hint=${hint} audio=${o.includeAudio} codec=${o.codec}`);
     // A previous share ("Trocar") is fully unpublished before the picker opens. Only awaited
     // when pending, so the picker normally opens in the same task as the click.
     if (this.stopping) {

@@ -136,6 +136,16 @@ describe("ShareSession", () => {
     expect(deps.log.lines().join(" ")).toContain("published video sid=TR_3 codec=h264");
   });
 
+  it("AV1 logs hint=motion even when the stored hint is detail", async () => {
+    const { session, deps, pickers } = setup();
+    const result = session.start(opts({ codec: "av1", contentHint: "detail" }));
+    pickers[0]!.resolve(fakeStream(false).stream);
+    await result;
+    const request = deps.log.lines().find((l) => l.includes("share request"));
+    expect(request).toContain("hint=motion");
+    expect(request).not.toContain("hint=detail");
+  });
+
   it("cancelled_picker_publishes_nothing", async () => {
     const { session, deps, pickers } = setup();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});

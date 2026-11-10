@@ -56,10 +56,18 @@ describe("formatShareStats", () => {
     expect(field(t, "audio.concealedSamples")).toBe("960");
   });
 
-  it("bitrate_from_delta", () => {
-    const prev = report([{ id: "OT1", type: "outbound-rtp", kind: "video", timestamp: 1000, bytesSent: 0 }]);
-    expect(field(formatShareStats("sharer", sender, prev, []), "bitrateKbps")).toBe("1000");
-    expect(field(formatShareStats("sharer", sender, null, []), "bitrateKbps")).toBe("-");
+  it("bitrate from two samples 1 s apart (1,000,000 bytes → 8000 kbps)", () => {
+    const prev = report([{ id: "IV1", type: "inbound-rtp", kind: "video", timestamp: 2000, bytesReceived: 0 }]);
+    const cur = report([{ id: "IV1", type: "inbound-rtp", kind: "video", timestamp: 3000, bytesReceived: 1_000_000 }]);
+    expect(field(formatShareStats("viewer", cur, prev, []), "bitrateKbps")).toBe("8000");
+    const sPrev = report([{ id: "OT1", type: "outbound-rtp", kind: "video", timestamp: 1000, bytesSent: 0 }]);
+    expect(field(formatShareStats("sharer", sender, sPrev, []), "bitrateKbps")).toBe("1000");
+  });
+
+  it("single sample shows no bitrate field", () => {
+    for (const t of [formatShareStats("sharer", sender, null, []), formatShareStats("viewer", viewer, null, [])]) {
+      expect(t.split("\n").some((l) => l.startsWith("bitrateKbps"))).toBe(false);
+    }
   });
 
   it("missing_fields_print_dash", () => {
