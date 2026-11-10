@@ -67,7 +67,8 @@ group on Windows. Success = voice calls and screen share that work well.
   in 3b, viewer CPU/RAM + `decoderImplementation` with two AV1 1080p shares.
 - Visual identity: palette "Noite" and the color rules in the spec ("Visual
   identity") are the source; `spikes/ui-prototype/` is reference only, never reused.
-  "Pátio" is a provisional name.
+  The app is named **Nightjar** (user, 2026-11-09; "Pátio" was provisional). Identifier stays
+  `dev.jpst.voiceapp` (keeps login/preferences); binary and crate keep the internal name `patio`.
 - Remove user = disable (`users.disabled_at`); an admin is never disabled; `User`
   carries `disabled: bool` and clients filter for display.
 - One share per person ("trocar" stops it and reopens the dialog). "Destacar" = video
@@ -91,6 +92,8 @@ group on Windows. Success = voice calls and screen share that work well.
   the user).
 - 3a is merged (2026-11-09). Carry-overs for 3b and plan 4:
   `docs/plans/2026-11-08-plan-3a-results.md`, "Carry into 3b".
+- 3b (screen share) is merged (2026-11-09). Results, M1/M2 and items for 3c:
+  `docs/plans/2026-11-09-plan-3b-results.md`.
 - Noise gate "P3" is the decided gate (floor = min over 8 s, +12 dB, threshold clamp
   [−55, −20], opens after 30 ms, 30 ms lookahead). Known issue: typing while talking
   still leaks (cri; per-person gate adjustment helps); the fix is RNNoise in 3c, not

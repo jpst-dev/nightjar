@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Patio",
+  "productName": "Nightjar",
   "version": "0.1.0",
   "identifier": "dev.jpst.voiceapp",
   "build": {
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "Pátio",
+        "title": "Nightjar",
         "width": 1280,
         "height": 800,
         "minWidth": 960,

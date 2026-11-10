@@ -84,5 +84,5 @@ export function formatShareStats(
 
 /** First line of the copied text: app version, user agent, time, person. */
 export function shareStatsHeader(h: { version: string; userAgent: string; now: Date; person: string }): string {
-  return `Pátio ${h.version} | ${h.userAgent} | ${h.now.toISOString()} | ${h.person}`;
+  return `Nightjar ${h.version} | ${h.userAgent} | ${h.now.toISOString()} | ${h.person}`;
 }

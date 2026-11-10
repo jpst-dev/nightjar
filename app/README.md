@@ -1,6 +1,6 @@
-# Pátio app
+# Nightjar app
 
-Tauri 2 + React + TypeScript desktop client (Windows, WebView2). "Pátio" is a provisional name.
+Tauri 2 + React + TypeScript desktop client (Windows, WebView2). The product name is "Nightjar" (decided 2026-11-09); the binary and crate keep the internal name `patio`.
 
 ## Commands (run in `app/`)
 

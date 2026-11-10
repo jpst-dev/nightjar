@@ -143,7 +143,9 @@ result). Reasons:
 ### Visual identity (plan 3; user-approved 2026-11-08)
 Chosen on the throwaway prototype `spikes/ui-prototype/` (identity "B", palette
 "Noite"). Spike code is not reused, so this section is the source of truth.
-- **Name:** "Pátio" is a provisional working name; the final name is open (user).
+- **Name:** **Nightjar** (user, 2026-11-09; "Pátio" was the provisional working name). The
+  app identifier stays `dev.jpst.voiceapp`.
+- **Status:** milestone 3b (screen share) merged on 2026-11-09.
   Name, logo and assets are original; the layout may feel familiar to Discord but
   must not copy its look.
 - **Type:** Segoe UI Variable (`"Segoe UI Variable Text"` for body,
@@ -609,7 +611,6 @@ trigger it); the backend user-management rules
 
 ## Open decisions (user to decide)
 - How the backend and LiveKit run as services on the home PC (see Operations).
-- The app's final name ("Pátio" is provisional).
 
 ## Left to the builder
 - Exact crates/libraries (web framework, DB access layer, React state management),
