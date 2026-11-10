@@ -25,7 +25,10 @@ Tauri 2 + React + TypeScript desktop client (Windows, WebView2). The product nam
   always call `CallNextHookEx` (input is never swallowed). Closed = silence in the gate worklet, never a LiveKit mute;
   mute wins. A dropped hook is re-installed by itself; if that fails, Voz e áudio shows a notice with `Tentar de novo`.
   The key is chosen only while Nightjar's window is in front. **Injected input (`SendInput`) is ignored** unless the app
-  was started with `NIGHTJAR_PTT_ALLOW_INJECTED=1` — harness only, never for real use.
+  was started with `NIGHTJAR_PTT_ALLOW_INJECTED=1` — harness only, never for real use. So a key sent by software
+  (Stream Deck, AutoHotkey, a mouse/keyboard vendor tool) does not work as the push-to-talk key: held, it opens the mic
+  once, ~0.5 s in (the idle check takes it for a dropped hook), once per binding, then never again. A waiting
+  `Definir tecla` ends when the window is hidden (X to the tray) or after 30 s.
 - **Tray**: the X hides the window to the tray (`Fechar a janela deixa o Nightjar na bandeja`, on by default); tray menu
   `Abrir Nightjar` / `Silenciar microfone` (only in a call) / `Sair` (leaves the call first, exits within ~2 s if the
   leave hangs). A second launch shows the running window (single instance).
@@ -47,6 +50,12 @@ app settings (WebView2 local storage, keyed by the stable identifier
 
 Scripts in `scripts/` start a capture target plus two clients with CDP ports, so share checks run without
 manual clicks. Needs Windows, Edge, Node (no npm dependencies) and PowerShell 7 (`pwsh`).
+
+**Quit the installed Nightjar from the tray (`Sair`) first.** Nightjar is single instance, keyed on the identifier, so
+a dev or harness start while another `patio` runs (e.g. the installed app hidden in the tray) exits at once and brings
+the user's real window to the front. `share-clients.ps1 -Start` (like `measure-idle-ram.ps1`) refuses while any `patio`
+process exists, and while the harness pid file exists `ptt-input.ps1` sends to a `patio` window only if the harness
+started it.
 
 - `pwsh scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<title>"] [-TargetQuery "?still=1"] [-FakeUi]
   [-MicFileA <wav>] [-MicFileB <wav>] [-TargetSize <WxH>]`
@@ -76,10 +85,11 @@ manual clicks. Needs Windows, Edge, Node (no npm dependencies) and PowerShell 7 
   `%TEMP%\patio-share-harness`).
 - `pwsh scripts/ptt-input.ps1 -Foreground patio -UserConfirmedNoGame -Hold F13 -Ms 1500` injects keys/mouse buttons
   with `SendInput` for push-to-talk checks. It is real input for the PC, so it **refuses by default**: it sends only
-  with `-UserConfirmedNoGame`, with `patio` or `notepad` owning the foreground, with no anti-cheat process or service
-  running, and after 2 s without user input (rechecked before every send; releases of its own presses always go out).
-  Each run needs the user's ok in chat, never with a game open (`CLAUDE.md`). Prefer F13–F24. The app must be started
-  with `NIGHTJAR_PTT_ALLOW_INJECTED=1` to see the injected input.
+  with `-UserConfirmedNoGame`, with `patio` or `notepad` owning the foreground (a `patio` started by the harness while
+  its pid file exists), with no anti-cheat process or service running, and after 2 s without user input (rechecked
+  before every send, the foreground last; releases of its own presses always go out). Each run needs the user's ok in
+  chat, never with a game open (`CLAUDE.md`). Prefer F13–F24; `-Down` (a key left down) takes only F13–F24. The app must
+  be started with `NIGHTJAR_PTT_ALLOW_INJECTED=1` to see the injected input.
 - `--use-fake-ui-for-media-stream` is opt-in (`-FakeUi`): it makes `getDisplayMedia` return a fake screen.
 - `node scripts/cdp.mjs <port> [--target <url substring>] eval "<js>" | click "<selector>" | screenshot <out.png> | wait "<js>" [ms] | targets`
   (`click` sends real mouse events, so user-activation APIs work).

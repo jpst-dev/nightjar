@@ -257,6 +257,37 @@ Installer (`npm run tauri build -- --bundles nsis`, from `5f7da88`):
 
 **Step 2 not run** (idle RAM and call load start the app window logged in: user's ok). See the pending list.
 
+## Final review fixes (2026-11-10)
+
+From the whole-branch review (ruling in the ledger; I2, when the PTT hooks are installed, is left for the user).
+
+- **I1 — single instance vs the harness.** The plugin keys on the identifier, so with the installed Nightjar running
+  (tray) a dev/harness start exits and brings the user's real window to the front. `share-clients.ps1 -Start` now
+  refuses while any `patio` process exists (same check as `measure-idle-ram.ps1`); while the harness pid file
+  (`%TEMP%\patio-share-harness\pids.json`) exists, `ptt-input.ps1` sends to a `patio` window only if it is a recorded
+  harness process or a descendant of one (notepad unchanged). **Quit the installed Nightjar from the tray (`Sair`)
+  before any harness run.**
+- **I3 — smoke tests without hooks** (`ptt.rs`): `Ptt::start` → unbind (what `ptt_set_binding(null)` sends) → `Ok`;
+  after `shutdown` both commands answer `"closed"`; and `Worker::run` on its own thread with `Send` fakes handles a
+  queued binding and press, parks between polls (≤ 10 loop rounds in 500 ms), and on close releases and removes the
+  hooks. No test reaches `SetWindowsHookExW`.
+- **I4 — a waiting `Definir tecla` never ended while hidden** (X to the tray keeps the dialog mounted, both hooks
+  installed): the capture is now abandoned when the window gets hidden or after 30 s (`ui/capture-limit.ts`).
+- **M1:** `Win32_Foundation` added to the `windows-sys` features (`ptt.rs` imports it). **M2:** `ptt-input.ps1` reads
+  the foreground last (after the anti-cheat scan and the idle check), right before `SendInput`; `-Down` only takes
+  F13–F24. Parse-checked (0 errors) and its C# compiled with `Add-Type` in a separate `pwsh`; not run.
+- **M4 (behaviour, for the user):** a key sent by software (Stream Deck, AutoHotkey, mouse/keyboard vendor tools) is
+  injected input, which push-to-talk ignores: held, it opens the mic once, ~0.5 s in, once per binding, then never.
+- **M8:** stale comments fixed (`ptt.rs` `on_poll` said no poll opens the mic; `stop_running` assumed WM_QUIT was
+  always queued on timeout; `Shell.tsx` "one listener per call Mic").
+- **Capabilities deviation (Tasks 4–6, accepted in review):** no entry was added to `capabilities/default.json` for
+  the `ptt_*`, tray or `quit_now` commands. The app has no app ACL manifest, so Tauri allows its own commands to the
+  local origin only (checked in Tauri's `webview/mod.rs`); remote pages cannot call them.
+- Checks: `cargo fmt --check` ok, clippy clean, `cargo test` 81/81, `npm run check` 465/465, build ok. Hook callback
+  bodies unchanged (diff vs `65681cf` empty).
+- **The installer in Task 8 (from `5f7da88`) predates these fixes** (I4 changes the app): rebuild it
+  (`npm run tauri build -- --bundles nsis`) and update its size and SHA-256 above before M1.
+
 ## Rulings and user decisions (plan 3c)
 
 From the ledger (`.superpowers/sdd/2026-11-09-plan-3c-extras/progress.md`):
@@ -310,7 +341,9 @@ anti-cheat) and the user's ok **for that run** (`CLAUDE.md`); the definitive sta
 3. Task 6 — real tray clicks (X, Abrir, Silenciar, Sair), second launch, toggle off.
 4. Task 7 — cri's 2560×1080 screen share, read on both sides (can be done in M1 with "copiar estatísticas").
 
-**Agent checks (harness, each needs the user's ok):**
+**Agent checks (harness, each needs the user's ok):** before any of them, the user **quits the installed Nightjar from
+the tray (`Sair`)**: it is single instance, so a harness start would exit and show the user's window instead
+(`share-clients.ps1 -Start` refuses while a `patio` runs).
 
 5. Task 5 Step 5, injected (release exe with `NIGHTJAR_PTT_ALLOW_INJECTED=1`, `ptt-input.ps1 -UserConfirmedNoGame`,
    F13; setup and meters as in `task-5-step5-report.md`):
@@ -342,6 +375,10 @@ anti-cheat) and the user's ok **for that run** (`CLAUDE.md`); the definitive sta
 Installer: `Nightjar_0.1.0_x64-setup.exe` (SHA-256 above). Definitive server. One test at a time; write ✅/❌ and what
 was seen after each one. If something fails, stop at that test and report.
 
+**Avise os amigos antes:** neste Nightjar o **X da janela não fecha mais o app**: ele esconde a janela na bandeja (perto
+do relógio) e **continua na chamada** (os outros ainda te ouvem). Para sair de verdade: ícone da bandeja → **Sair**
+(ou desligar `Fechar a janela deixa o Nightjar na bandeja` em Configurações → Voz e áudio).
+
 ### Teste 0 — Instalar e conferir que nada se perdeu
 
 Quem tem o **Patio** instalado (o instalador do 3b antes do nome novo) faz os passos 1–5. Quem já tem o **Nightjar**
@@ -357,7 +394,10 @@ Nightjar (Sair) e roda o instalador novo **por cima** (passo 4), depois o passo 
 3. Desinstale o antigo: Configurações do Windows → Aplicativos → Aplicativos instalados → **Patio** → Desinstalar.
    **Não** marque "apagar os dados do aplicativo" se o desinstalador perguntar: é a mesma pasta de dados
    (`dev.jpst.voiceapp`) que o Nightjar usa.
-4. Rode `Nightjar_0.1.0_x64-setup.exe` e abra o Nightjar.
+4. Rode `Nightjar_0.1.0_x64-setup.exe` e abra o Nightjar. Por cima do Nightjar do 3b (mesma versão 0.1.0), o
+   instalador pode mostrar a página **Already Installed** ("Nightjar 0.1.0 is already installed"): escolha
+   **Add/Reinstall components** (a primeira opção, já marcada) e Next. **Não** escolha `Uninstall Nightjar`: isso só
+   desinstala e não instala o novo.
 5. Confira: **já está logado** no mesmo servidor, e as configurações do passo 1 são as mesmas. A supressão de ruído
    agora tem três opções: se estava ligada → **Padrão**; se estava desligada → **Desligada**. Se algo não bater:
    **pare e avise antes de fazer login de novo**, para dar para olhar a pasta de dados.
@@ -394,6 +434,11 @@ Nightjar (Sair) e roda o instalador novo **por cima** (passo 4), depois o passo 
 10. Durante `Definir tecla`, use Alt+Tab para outro app e volte: em até ~2 s o teclado no diálogo volta ao normal
     (Esc fecha, Tab anda).
 11. No fim, desligue **Apertar para falar** se não quiser usar no dia a dia.
+
+Teclas enviadas por programa (Stream Deck, AutoHotkey, software do mouse/teclado) **não servem** como tecla do apertar
+para falar: segurando, o microfone abre uma vez, ~0,5 s depois, uma vez por tecla escolhida, e depois nunca mais. Use
+uma tecla ou um botão de verdade. Se `Definir tecla` ficar esperando, ele desiste sozinho em 30 s ou ao esconder a
+janela (X).
 
 ### Teste 3 — Bandeja (cada um no seu PC, de preferência numa chamada)
 
