@@ -4,6 +4,7 @@ import { messageFor, type AppError } from "../lib/errors";
 import type { ConnectionStatus } from "../lib/ws";
 import type { ShareState } from "../share/session";
 import { voiceChannels, type ServerState } from "../state/reducer";
+import type { PttView } from "../voice/ptt";
 import type { CallStatus, CallView } from "../voice/room";
 
 export type SidebarPerson = {
@@ -60,6 +61,14 @@ export function withMySpeaking(call: CallView, meId: number, talk: boolean | nul
   const participants = new Map(call.participants);
   participants.set(meId, { ...mine, speaking: talk });
   return { ...call, participants };
+}
+
+/**
+ * The key the dock's mic pill names (`Aperte <tecla> para falar`), or null for the plain mic
+ * label: push-to-talk off, or failed (the key does nothing then).
+ */
+export function pttDockKey(view: PttView): string | null {
+  return view.enabled && !view.failed ? view.keyName : null;
 }
 
 /** A click on the channel the call is already in (or entering) does nothing. */

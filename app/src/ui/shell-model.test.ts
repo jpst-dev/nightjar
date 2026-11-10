@@ -26,6 +26,7 @@ import {
   statusMarks,
   stageTiles,
   type ShareCard,
+  pttDockKey,
   withMySpeaking,
 } from "./shell-model";
 
@@ -278,6 +279,19 @@ describe("withMySpeaking", () => {
     const call = inCall(10, { 2: { speaking: true, micMuted: false } });
     expect(withMySpeaking(call, 1, null)).toBe(call);
     expect(withMySpeaking(call, 1, true)).toBe(call);
+  });
+});
+
+describe("pttDockKey", () => {
+  const view = { enabled: true, keyName: "V", talk: false, failed: false };
+
+  it("names the key while push-to-talk is on and working", () => {
+    expect(pttDockKey(view)).toBe("V");
+  });
+
+  it("is null while off or failed, so the pill shows the plain mic label", () => {
+    expect(pttDockKey({ ...view, enabled: false })).toBeNull();
+    expect(pttDockKey({ ...view, failed: true })).toBeNull();
   });
 });
 

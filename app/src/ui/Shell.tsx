@@ -32,6 +32,7 @@ import {
   joinAction,
   joinErrorText,
   meLocation,
+  pttDockKey,
   rememberChannel,
   shareCards,
   sidebarChannels,
@@ -269,7 +270,7 @@ export function Shell(props: ShellProps) {
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
           audio={audio}
-          pttKey={pttView.enabled ? pttView.keyName : null}
+          pttKey={pttDockKey(pttView)}
           getVolume={(id) => getVolume(storage, id)}
           onVolume={(id, pct) => call.setVolume(id, pct)}
           onToggleMute={() => applyAudio(toggleMute(audio))}

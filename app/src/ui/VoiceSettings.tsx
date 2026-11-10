@@ -6,6 +6,7 @@ import { startMic, type Mic } from "../voice/mic";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
+import { createCaptureGuard, type CaptureGuard } from "./capture-guard";
 import { useEscapeLayer } from "./layers";
 import {
   deviceOptions,
@@ -471,43 +472,42 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
 }
 
 const NO_ESCAPE = () => {};
-/** How long keys stay blocked after the capture answered (its own key event may come later). */
-const GUARD_AFTER_MS = 300;
 
 /**
  * While a capture waits, and until the keys pressed for it are up again, the page ignores the
  * keyboard: the chosen key must not also press the focused button (a new capture) or close
- * the dialog (Escape is the capture's own cancel). Renders nothing.
+ * the dialog (Escape is the capture's own cancel). When it ends: `createCaptureGuard`.
+ * Renders nothing.
  */
 function CaptureKeyGuard({ waiting, onDone }: { waiting: boolean; onDone(): void }) {
   useEscapeLayer(NO_ESCAPE);
-  const held = useRef(new Set<string>()).current;
   const done = useRef(onDone);
   done.current = onDone;
+  const guard = useRef<CaptureGuard | null>(null);
   useEffect(() => {
-    let timer = 0;
-    const later = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (held.size === 0) done.current();
-      }, GUARD_AFTER_MS);
-    };
+    const g = createCaptureGuard(() => done.current());
+    guard.current = g;
     const block = (e: KeyboardEvent) => {
-      if (e.type === "keydown") held.add(e.code);
-      else held.delete(e.code);
+      g.key(e.type === "keydown" ? "keydown" : "keyup", e.code);
       e.preventDefault();
       e.stopPropagation();
-      if (!waiting && e.type === "keyup") later();
     };
+    const blur = () => g.blur();
     window.addEventListener("keydown", block, true);
     window.addEventListener("keyup", block, true);
-    if (!waiting) later();
+    window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("keydown", block, true);
       window.removeEventListener("keyup", block, true);
-      window.clearTimeout(timer);
+      window.removeEventListener("blur", blur);
+      g.dispose();
+      guard.current = null;
     };
-  }, [waiting, held]);
+  }, []);
+  // Declared after the effect above, so on every mount it runs with the guard in place.
+  useEffect(() => {
+    if (!waiting) guard.current?.settle();
+  }, [waiting]);
   return null;
 }
 
