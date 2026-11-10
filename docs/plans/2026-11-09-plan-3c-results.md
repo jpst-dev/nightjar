@@ -336,7 +336,7 @@ From the ledger (`.superpowers/sdd/2026-11-09-plan-3c-extras/progress.md`):
 
 ## Pending checks that need the user's ok
 
-None of these has run. Agent checks run on the **test stack** only, after a process check (no game, no
+Agent checks 5–8 ran on 2026-11-10 (results below the list); items 1–4 are for M1. Agent checks run on the **test stack** only, after a process check (no game, no
 anti-cheat) and the user's ok **for that run** (`CLAUDE.md`); the definitive stack is left running afterwards.
 
 **Only a human can do (M1, below):**
@@ -377,6 +377,45 @@ the tray (`Sair`)**: it is single instance, so a harness start would exit and sh
 8. Task 8 Step 2: release build, `measure-idle-ram.ps1` logged in (e2e-member, harness profile), not in a call, tray
    active, **Forte selected** → < 150 MB (3b: median 104.2 MB); then in a call on Forte
    `measure-call-load.ps1 -Seconds 30`.
+
+### Agent checks — results (2026-11-10, 05:36–06:12, HEAD `fe06308`, release exe)
+
+User's ok at ~05:35 (no game, installed Nightjar quit from the tray). Test stack, A = e2e-member (release exe),
+B = e2e-admin (Edge). 61 process/service checks before injections, all clean (no anti-cheat or game process,
+nothing from `steamapps\common`, `EAAntiCheatService` stopped); input only to the harness A (`-Foreground patio`),
+never to the user's Notepad (unsaved text), so the capture-focus and Alt+Tab checks moved to M1. 19 runs were
+refused by the 2 s idle guard right after the previous run's own key-up and passed on retry. Full report:
+`.superpowers/sdd/2026-11-09-plan-3c-extras/live-checks-report.md`.
+
+- **5 (PTT, injected F13): pass.** One `ptt {pressed:true}` per hold (also with key repeat), ring on; B's level
+  rises 108–124 ms after the press (incl. network and jitter buffer). Release timing (release-to-silence) −
+  (press-to-rise): 284 / 288 / 295 ms at 200 ms (bound 300), 80 / 83 / 85 ms at 0 (bound 100). 20 taps: 40 events
+  strictly alternating, no `ptt_hook_lost`. Mute + hold silent, ring off, pill `Microfone`; unmute without pressing
+  stays closed. After leaving the call a hold emits nothing. Not run: capture focus and Alt+Tab (→ M1), debug-build
+  priority (optional), extra hook swap (needs a debug build's stderr).
+- **6 (tray): pass, partly by equivalents.** `WM_CLOSE` with A focused and unfocused → hidden, still in the call,
+  watched share unsubscribed. Second launch → first window shown and focused, one process, share resubscribed (same
+  `show_main` as `Abrir`). Tray mute and `Sair` driven by emitting `tray-mute` / `quit-requested` from A's page (the
+  Rust menu handler was not exercised): B sees the mute mark, dock muted, PTT held stays silent; `Sair` in a call →
+  B sees A leave at +103 ms, process gone at +189 ms. `closeToTray` off + X → leave at +504 ms, exit at +573 ms,
+  setting kept after restart. Left for M1: real tray clicks, tooltip, greyed mute item, taskbar thumbnail and jump
+  list.
+- **7 (2560×1080): fail — capped at 1920 wide; root cause found, not fixed.** Harness window 2560×1080 css
+  (devicePixelRatio 1.5). Capture settings, sender `media-source`, sender `outbound-rtp` and viewer `inbound-rtp`
+  all **1920×808**; share log says `captured 1920x1080@30`. Encoder not limiting (libaom, quality limitation `none`,
+  0 resolution changes, `scaleResolutionDownBy 1`). `applyConstraints` on the live track: + `width.max 2560` →
+  2560×1078 end to end; `height.max 720` → 1280×540; no size constraint → native 3822×1610. **Cause:**
+  `share/capture.ts:11` sets only `height.max`, and WebView2 fits the capture into a 16:9 box from the height
+  (1080 → width ≤ 1920). Second finding: the share log's `captured WxH` is not the real frame size. Fix (width bound
+  in `displayMediaOptions`, and a truthful log) is the user's decision.
+- **8 (RAM/CPU): pass.** Idle, logged in, not in a call, Forte from launch: median 104.9 MB (104.0–105.5), bound 150
+  (a run with Forte set during warm-up: median 108.1 MB). In a call on Forte, 30 s: CPU median 0.6 % of the whole
+  CPU (max 1.9), private RAM median 230.3 MB (219.8–239.9); A used the fake media device and CDP flags.
+
+Harness quirks seen, not fixed: `share-clients.ps1 -Start` does not return to the calling shell; the harness
+`taskkill` on A once lost a `localStorage` write made just before `-Stop`. The harness profile was left with Forte,
+AGC/EC on, PTT off, AV1. The definitive stack was restored (backend on 3100 with `config.local.toml`, LiveKit on
+7880) and orphan launcher shells were closed.
 
 ## M1 (user + cri)
 
@@ -468,6 +507,10 @@ janela (X).
 8. Na tela de login (se aparecer, ex.: depois de sair da conta), o item Silenciar do menu da bandeja fica cinza.
 
 ### Teste 4 — Tela 2560×1080 do cri (opcional)
+
+A checagem do agente já mostrou o problema: com a versão atual, uma tela 2560×1080 sai em **1920×808**, e a linha
+`captured` mostra 1920×1080, que não é o tamanho real. Este teste só confirma isso no PC do cri, ou confere a
+correção, se você decidir corrigir antes do M1.
 
 1. cri compartilha a **tela inteira** (o monitor ultrawide), AV1, 60 fps; você assiste.
 2. cri: na própria transmissão → Estatísticas → **copiar estatísticas** e manda o texto (`frameWidth`,
