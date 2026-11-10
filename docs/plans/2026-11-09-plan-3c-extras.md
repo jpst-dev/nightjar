@@ -32,6 +32,7 @@ User rule (2026-11-09, revised after Task 2): **Fable** (`model: "fable"`, alway
 | 2 RNNoise in the mic chain | Fable (done, before the rule) |
 | 2b RNNoise load timeout | Opus |
 | 3 Voice settings UI (noise mode) | Opus |
+| 3b Fallback notice follows the mode / shows in settings | Opus |
 | 4 PTT native hooks | **Fable, xhigh** (+ reviewer) |
 | 5 PTT in the app (gate + settings + dock) | **Fable, xhigh** (+ reviewer) |
 | 6 Tray, close-to-tray, single instance | Opus |
@@ -157,7 +158,28 @@ User request after Task 2: joining a call must never hang waiting for the wasm.
 - [ ] **Step 3:** Visual check in the harness (test stack): the three options switch, the hint follows, the meter keeps running. Screenshot in the report.
 - [ ] **Step 4:** Commit `feat(app): noise suppression mode in voice settings`.
 
+### Task 3b: Fallback notice follows the mode and shows in settings (Opus)
+
+User decisions after Task 3 (2026-11-09). The selection stays on "Forte" during a fallback, as it is.
+
+**Files:** Modify `app/src/ui/Shell.tsx`, `app/src/ui/VoiceSettings.tsx` (+ a small pure helper and its test where there is logic, next to the existing view-model files).
+
+- **Clear on mode change:** when the noise mode changes (any change of `settings.noiseMode`), the fallback notice is cleared wherever it is shown — the stage banner (today it stays until the next join/leave and can say "Usando a padrão" with "Desligada" picked) and the settings dialog. Only the fallback notice is cleared, never another notice occupying the same slot (`deviceGone`, drop reason, …). A new fallback after the change (picking "Forte" again and failing again) shows it again.
+- **In a call with settings open:** a fallback of the call's Mic shows the notice inside the settings dialog too (same notice pattern as the preview Mic's), not only on the stage behind the dialog. Shown once per place, no duplicate inside the dialog.
+- [ ] **Step 1: Failing tests** for the logic (names free, behaviours fixed): `mode change clears the fallback notice`; `mode change keeps another notice`; `a fallback after the change shows again`; and, if the in-call dialog notice goes through a helper/store, `call fallback reaches the open settings dialog once`.
+- [ ] **Step 2:** `npm run check` → FAIL (RED lines verbatim). **Step 3:** Implement. **Step 4:** `npm run check` + `npm run build` pass.
+- [ ] **Step 5: Visual check** (test stack, forced fallback as in Task 3): in a call on "Forte" with the fallback banner up → pick "Desligada" → the stage banner is gone; in a call with settings open → pick "Forte" (failing) → the notice is visible in the dialog and on the stage; pick "Padrão" → both gone. Screenshot in the report.
+- [ ] **Step 6:** Commit `fix(app): noise fallback notice follows the mode and shows in settings`.
+
 ### Task 4: Push-to-talk native hooks (Fable, xhigh)
+
+**User requirements added before this task (2026-11-09), binding and to be shown as tested/verified in the report:**
+
+1. **The hook callback does nothing but enqueue the event and call `CallNextHookEx`.** No heavy allocation, no lock that can block, no logging, no syscall beyond what enqueuing needs, no panic path (`unwrap`/indexing) — a slow low-level hook delays the keyboard and mouse of the whole PC. Concretely: the callback reads only atomics / a pre-created bounded channel (`try_send`, never a blocking `send`; a full queue drops the event and counts it), returns at once for messages it does not care about (`WM_MOUSEMOVE`, wheel, left/right buttons) before touching the queue, and matching against the binding happens on the worker thread. Install **only the hook the binding needs** (`WH_KEYBOARD_LL` for a key, `WH_MOUSE_LL` for a mouse button; both only during `ptt_capture_next`), so a key binding never puts our code in the mouse path.
+2. **The hooks are always removed:** on binding removal/change, when the app exits (any exit path: window close, `Sair`, `quit_now` later in Task 6 → `RunEvent::Exit`/`ExitRequested` stops the hook thread and waits for it, bounded), and if the hook thread or the worker dies (panic) — the hook handles live in an RAII guard whose `Drop` calls `UnhookWindowsHookEx`, the hook thread owns the guard, and a dead worker (closed channel) makes the hook thread quit and unhook instead of running hooks nobody listens to.
+- Verification required in the report: (a) the callback body quoted, with each call it makes; (b) unit tests `guard_unhooks_on_drop` and `guard_unhooks_when_the_thread_panics` (the guard takes the unhook function as a parameter so the test counts calls; the panic case via `catch_unwind` or a joined panicking thread) and `worker_gone_stops_the_hook_thread` (closed channel → the loop's stop decision, pure); (c) a debug-build-only measurement of the callback's duration (max and count, logged once when the hooks are removed: `ptt: hooks removed (events=N dropped=D max_callback_us=M)`), read in Step 5 after typing and moving the mouse for ~10 s with a mouse binding active — expected max well under 1 ms; (d) Step 5 also quits the app with a binding active and shows the `ptt: hooks removed` line from the exit path.
+
+**Controller ruling (injected events vs the harness):** the product ignores injected events as written below; because every agent check (Step 5 here, Task 5 Step 5) can only press keys with `SendInput` (injected), the env var `NIGHTJAR_PTT_ALLOW_INJECTED=1`, read once when the hooks are installed, makes the hooks accept injected events. Harness use only; documented in `app/README.md` in Task 8. Real, non-injected presses are checked by the user in M1 (Task 8).
 
 **Files:**
 - Create: `app/src-tauri/src/ptt.rs` (hook thread + pure state machine), `app/src-tauri/src/ptt_keys.rs` (pt-BR key names)
