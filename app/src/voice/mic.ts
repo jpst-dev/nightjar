@@ -10,7 +10,7 @@ import {
   watchEnded,
   type CaptureSettings,
 } from "./input-swap";
-import { createNoiseControl } from "./noise-chain";
+import { createFallbackSignal, createNoiseControl } from "./noise-chain";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
 export type MeterValue = { levelDb: number; floorDb: number; thresholdDb: number; open: boolean };
@@ -29,8 +29,8 @@ export type Mic = {
   setNoiseMode(m: NoiseMode): Promise<void>;
   /**
    * "strong" could not load RNNoise and runs as "standard". Called each time that happens;
-   * a fallback from before anyone listened (while the Mic was starting) goes to the first
-   * listener.
+   * a fallback from before anyone listened (while the Mic was starting) is delivered once,
+   * in a microtask after a subscribe, to the listeners subscribed then.
    */
   onNoiseFallback(fn: () => void): () => void;
   onMeter(fn: (m: MeterValue) => void): () => void;
@@ -90,8 +90,7 @@ export async function startMic(s: Settings): Promise<Mic> {
     let wanted = baseOf(s);
     let denoiser: AudioNode | null = null;
     let denoised = false; // gain -> denoiser -> gate (true) or gain -> gate
-    let fallbackPending = false;
-    const fallbackListeners = new Set<() => void>();
+    const fallback = createFallbackSignal();
     const noise = createNoiseControl(
       {
         async load() {
@@ -108,10 +107,7 @@ export async function startMic(s: Settings): Promise<Mic> {
           denoised = on;
         },
         captureNs: () => swap(request()),
-        onFallback() {
-          if (fallbackListeners.size === 0) fallbackPending = true;
-          for (const fn of [...fallbackListeners]) fn();
-        },
+        onFallback: () => fallback.fire(),
         discard() {
           denoiser?.disconnect();
           denoiser = null;
@@ -220,18 +216,7 @@ export async function startMic(s: Settings): Promise<Mic> {
         gate.port.postMessage({ type: "mode", mode: m });
       },
       setNoiseMode: (m) => noise.set(m),
-      onNoiseFallback(fn) {
-        fallbackListeners.add(fn);
-        if (fallbackPending) {
-          fallbackPending = false;
-          queueMicrotask(() => {
-            if (fallbackListeners.has(fn)) fn();
-          });
-        }
-        return () => {
-          fallbackListeners.delete(fn);
-        };
-      },
+      onNoiseFallback: (fn) => fallback.subscribe(fn),
       onMeter(fn) {
         listeners.add(fn);
         return () => {
@@ -250,7 +235,7 @@ export async function startMic(s: Settings): Promise<Mic> {
         swap.stop();
         listeners.clear();
         lostListeners.clear();
-        fallbackListeners.clear();
+        fallback.clear();
         gate.port.onmessage = null;
         if (current) close(current);
         dest.stream.getTracks().forEach((t) => t.stop());

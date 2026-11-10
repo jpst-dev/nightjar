@@ -123,3 +123,50 @@ export function createNoiseControl(deps: NoiseControlDeps, initial: NoiseMode): 
     mode: () => mode,
   };
 }
+
+export type FallbackSignal = {
+  /** "strong" is running as "standard": tells the listeners, or keeps it for the first one. */
+  fire(): void;
+  subscribe(fn: () => void): () => void;
+  /** The Mic stopped: no listeners, nothing pending. */
+  clear(): void;
+};
+
+/**
+ * A Mic's fallback notifications (see Mic.onNoiseFallback). One from before anyone listened
+ * stays pending until it is delivered: in a microtask after a subscribe, to whoever is still
+ * subscribed then (so a subscribe, unsubscribe, subscribe again in one task still gets it).
+ */
+export function createFallbackSignal(): FallbackSignal {
+  const listeners = new Set<() => void>();
+  let pending = false;
+  let scheduled = false;
+  const notify = () => {
+    pending = false;
+    for (const fn of [...listeners]) fn();
+  };
+  const flush = () => {
+    scheduled = false;
+    if (pending && listeners.size > 0) notify();
+  };
+  return {
+    fire() {
+      if (listeners.size === 0) pending = true;
+      else notify();
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      if (pending && !scheduled) {
+        scheduled = true;
+        queueMicrotask(flush);
+      }
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    clear() {
+      listeners.clear();
+      pending = false;
+    },
+  };
+}

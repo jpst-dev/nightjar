@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { copy } from "../copy";
-import { setMicGain, type Settings, type SettingsStore } from "../settings/settings";
+import { setMicGain, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
 import type { Call } from "../voice/room";
@@ -114,6 +114,10 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
           if (!alive) return;
           if (lost) onFallback({ ...settings.get(), inputDeviceId: null });
           else setPreview({ state: "failed" });
+        });
+        // One listener per preview Mic: "Forte" that could not load RNNoise.
+        m.onNoiseFallback(() => {
+          if (alive) setNotice(copy.voiceSettings.noiseFallback);
         });
         // Becoming the target applies what changed while it was starting.
         setPreview({ state: "on", mic: m });
@@ -281,16 +285,43 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
           on={s.echoCancellation}
           onChange={(on) => commit({ ...settings.get(), echoCancellation: on })}
         />
-        <Toggle
-          label={copy.voiceSettings.noise}
-          hint={copy.voiceSettings.noiseHint}
-          on={s.noiseMode !== "off"}
-          onChange={(on) => commit({ ...settings.get(), noiseMode: on ? "standard" : "off" })}
-        />
+        <div className="toggle-row">
+          <div>
+            <div className="legend" id={`${ids}-noise`}>
+              {copy.voiceSettings.noise}
+            </div>
+            <div className="hint">{NOISE[s.noiseMode].hint}</div>
+          </div>
+          <div className="seg" role="radiogroup" aria-labelledby={`${ids}-noise`}>
+            {NOISE_MODES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={s.noiseMode === m}
+                onClick={() => {
+                  if (settings.get().noiseMode === m) return;
+                  // A new mode makes an old fallback notice stale; "Forte" reports it again.
+                  setNotice((n) => (n === copy.voiceSettings.noiseFallback ? null : n));
+                  commit({ ...settings.get(), noiseMode: m });
+                }}
+              >
+                {NOISE[m].label}
+              </button>
+            ))}
+          </div>
+        </div>
       </section>
     </>
   );
 }
+
+const NOISE_MODES = ["off", "standard", "strong"] as const satisfies readonly NoiseMode[];
+const NOISE: Record<NoiseMode, { label: string; hint: string }> = {
+  off: { label: copy.voiceSettings.noiseOff, hint: copy.voiceSettings.noiseOffHint },
+  standard: { label: copy.voiceSettings.noiseStandard, hint: copy.voiceSettings.noiseStandardHint },
+  strong: { label: copy.voiceSettings.noiseStrong, hint: copy.voiceSettings.noiseStrongHint },
+};
 
 function Toggle(p: { label: string; hint: string | null; on: boolean; onChange(on: boolean): void }) {
   const id = useId();

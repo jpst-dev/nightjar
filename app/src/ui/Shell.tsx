@@ -78,6 +78,8 @@ export function Shell(props: ShellProps) {
             setError(copy.stage.micLost);
           }
         });
+        // One listener per call Mic (subscribed once it started, not from an effect).
+        m.onNoiseFallback(() => setNotice(copy.voiceSettings.noiseFallback));
         return m;
       });
     const c = new Call({ api, startMic: start, storage });

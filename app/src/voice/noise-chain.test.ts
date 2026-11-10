@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NoiseMode } from "../settings/settings";
-import { createNoiseControl, DENOISE_LOAD_TIMEOUT_MS, noisePlan } from "./noise-chain";
+import { createFallbackSignal, createNoiseControl, DENOISE_LOAD_TIMEOUT_MS, noisePlan } from "./noise-chain";
 
 describe("noisePlan", () => {
   it("strong with RNNoise available: RNNoise on, the capture's own suppression off", () => {
@@ -298,5 +298,86 @@ describe("createNoiseControl load timeout", () => {
     await strong;
     expect(t.calls).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("createFallbackSignal", () => {
+  const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+
+  it("a fallback with listeners goes to each of them, every time", () => {
+    const sig = createFallbackSignal();
+    const a = vi.fn();
+    const b = vi.fn();
+    sig.subscribe(a);
+    sig.subscribe(b);
+    sig.fire();
+    sig.fire();
+    expect(a).toHaveBeenCalledTimes(2);
+    expect(b).toHaveBeenCalledTimes(2);
+  });
+
+  it("a fallback before anyone listened goes once to the first listener, after it subscribed", async () => {
+    const sig = createFallbackSignal();
+    sig.fire();
+    const fn = vi.fn();
+    sig.subscribe(fn);
+    expect(fn).not.toHaveBeenCalled();
+    await tick();
+    expect(fn).toHaveBeenCalledTimes(1);
+    const later = vi.fn();
+    sig.subscribe(later);
+    await tick();
+    expect(later).not.toHaveBeenCalled();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("fallback during start is shown once even when the first subscriber resubscribes", async () => {
+    const sig = createFallbackSignal();
+    sig.fire();
+    // StrictMode: subscribe, unsubscribe, subscribe again with a new closure, in one task.
+    const first = vi.fn();
+    sig.subscribe(first)();
+    const second = vi.fn();
+    sig.subscribe(second);
+    await tick();
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("a pending fallback whose subscriber left before delivery waits for the next one", async () => {
+    const sig = createFallbackSignal();
+    sig.fire();
+    const gone = vi.fn();
+    sig.subscribe(gone)();
+    await tick();
+    const next = vi.fn();
+    sig.subscribe(next);
+    await tick();
+    expect(gone).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it("a pending fallback is not delivered again by a live one in the same task", async () => {
+    const sig = createFallbackSignal();
+    sig.fire();
+    const fn = vi.fn();
+    sig.subscribe(fn);
+    sig.fire();
+    await tick();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("clear drops the listeners and what was pending", async () => {
+    const sig = createFallbackSignal();
+    const fn = vi.fn();
+    sig.subscribe(fn);
+    sig.clear();
+    sig.fire();
+    sig.clear();
+    const after = vi.fn();
+    sig.subscribe(after);
+    await tick();
+    expect(fn).not.toHaveBeenCalled();
+    expect(after).not.toHaveBeenCalled();
   });
 });
