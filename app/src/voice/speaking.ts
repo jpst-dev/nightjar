@@ -42,6 +42,12 @@ export class SpeakingDetector {
     return this.on === before ? null : this.on;
   }
 
+  /** Off at once, with no report (the caller already shows it off). */
+  reset(): void {
+    this.on = false;
+    this.quietMs = 0;
+  }
+
   private block(loud: boolean): void {
     if (loud) {
       this.on = true;

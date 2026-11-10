@@ -18,6 +18,7 @@ export class GateWindow {
   private target = 0;
   private delta = 0;
   private level = -100;
+  private noInput = false;
 
   constructor(
     private readonly gate: NoiseGate,
@@ -37,8 +38,18 @@ export class GateWindow {
   get thresholdDb(): number {
     return this.gate.thresholdDb;
   }
+  /** The gate is open; never while there is no input (see `idle`). */
   get open(): boolean {
-    return this.gate.isOpen;
+    return !this.noInput && this.gate.isOpen;
+  }
+
+  /**
+   * A quantum with no input (a capture swap gap, a device gone): silence out, and `open` is
+   * false until input comes back. The gate is not stepped, so its floor keeps no gap.
+   */
+  idle(output: Float32Array): void {
+    output.fill(0);
+    this.noInput = true;
   }
 
   /**
@@ -48,6 +59,7 @@ export class GateWindow {
    * are not attenuated.
    */
   process(input: Float32Array, output: Float32Array): void {
+    this.noInput = false;
     const n = input.length;
     for (let i = 0; i < n; i++) {
       const x = input[i];

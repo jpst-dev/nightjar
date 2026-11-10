@@ -26,6 +26,9 @@ class FakeSource extends FakeNode {
 const contexts: FakeContext[] = [];
 class FakeContext {
   closed = false;
+  state: string = "running";
+  onstatechange: (() => void) | null = null;
+  resumes = 0;
   modules: string[] = [];
   destination = new FakeNode();
   sources: FakeSource[] = [];
@@ -39,9 +42,18 @@ class FakeContext {
       this.modules.push(url);
     },
   };
-  async resume() {}
+  async resume() {
+    this.resumes++;
+  }
   async close() {
     this.closed = true;
+    this.state = "closed";
+    this.onstatechange?.();
+  }
+  /** The browser changes the state (device lost, suspended by the system, ...). */
+  becomes(state: string) {
+    this.state = state;
+    this.onstatechange?.();
   }
   createGain() {
     return new FakeGain();
@@ -68,7 +80,7 @@ class FakeWorkletNode extends FakeNode {
   }
 }
 
-import { createSpeakingMonitor } from "./speaking-monitor";
+import { createSpeakingMonitor, IDLE_CLOSE_MS } from "./speaking-monitor";
 
 const tick = async () => {
   for (let k = 0; k < 20; k++) await Promise.resolve();
@@ -89,6 +101,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("SpeakingMonitor", () => {
@@ -99,6 +113,8 @@ describe("SpeakingMonitor", () => {
     monitor.add(track("b"), () => {});
     await tick();
     expect(contexts).toHaveLength(1);
+    // No output device: the graph is still rendered, without a device stream.
+    expect(contexts[0]!.options).toMatchObject({ sampleRate: 48000, sinkId: { type: "none" } });
     expect(contexts[0]!.modules).toEqual(["/speaking-worklet.js"]);
     expect(nodes.map((n) => n.name)).toEqual(["speaking-detector", "speaking-detector"]);
     // The track itself, not anything after LiveKit's volume (or deafen) gain.
@@ -117,6 +133,7 @@ describe("SpeakingMonitor", () => {
   });
 
   it("remove_disconnects_the_nodes_stops_the_processor_and_closes_the_idle_context", async () => {
+    vi.useFakeTimers();
     const monitor = createSpeakingMonitor();
     const seen: boolean[] = [];
     const removeA = monitor.add(track("a"), (s) => seen.push(s));
@@ -134,6 +151,9 @@ describe("SpeakingMonitor", () => {
     expect(sourceA!.disconnected).toBe(1);
     removeB();
     await tick();
+    expect(contexts[0]!.closed).toBe(false); // idle grace
+    vi.advanceTimersByTime(IDLE_CLOSE_MS);
+    await tick();
     expect(contexts[0]!.closed).toBe(true);
     expect(seen).toEqual([]);
     // The next detector gets a new context.
@@ -144,12 +164,69 @@ describe("SpeakingMonitor", () => {
   });
 
   it("a_detector_removed_before_the_worklet_loaded_builds_nothing", async () => {
+    vi.useFakeTimers();
     const monitor = createSpeakingMonitor();
     monitor.add(track("a"), () => {})();
+    await tick();
+    vi.advanceTimersByTime(IDLE_CLOSE_MS);
     await tick();
     expect(nodes).toHaveLength(0);
     expect(contexts[0]!.sources).toHaveLength(0);
     expect(contexts[0]!.closed).toBe(true);
+  });
+
+  it("a_detector_added_within_the_idle_grace_reuses_the_context", async () => {
+    vi.useFakeTimers();
+    const monitor = createSpeakingMonitor();
+    // A resubscribe or a full reconnect: the only detector goes, a new one comes a moment later.
+    monitor.add(track("a"), () => {})();
+    await tick();
+    vi.advanceTimersByTime(IDLE_CLOSE_MS - 1);
+    const removeB = monitor.add(track("b"), () => {});
+    await tick();
+    vi.advanceTimersByTime(IDLE_CLOSE_MS * 2);
+    await tick();
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]!.closed).toBe(false);
+    expect(nodes).toHaveLength(1);
+    removeB();
+    vi.advanceTimersByTime(IDLE_CLOSE_MS);
+    await tick();
+    expect(contexts[0]!.closed).toBe(true);
+  });
+
+  it("a_context_that_stops_running_is_logged_turns_the_rings_off_and_is_resumed_once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const monitor = createSpeakingMonitor();
+    const seen: boolean[] = [];
+    monitor.add(track("a"), (s) => seen.push(s));
+    await tick();
+    const ctx = contexts[0]!;
+    const resumes = ctx.resumes;
+    nodes[0]!.port.onmessage!({ data: true });
+    ctx.becomes("suspended");
+    expect(warn).toHaveBeenCalledWith("speaking: context suspended");
+    expect(seen).toEqual([true, false]);
+    // The worklet's own state goes off too, so the next speech reports on again.
+    expect(nodes[0]!.posted).toEqual(["reset"]);
+    expect(ctx.resumes).toBe(resumes + 1);
+    ctx.becomes("interrupted"); // still not running: no second resume
+    expect(ctx.resumes).toBe(resumes + 1);
+    ctx.becomes("running");
+    ctx.becomes("suspended"); // a new stop: one more try
+    expect(ctx.resumes).toBe(resumes + 2);
+  });
+
+  it("closing_the_idle_context_is_not_reported_as_a_stop", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const monitor = createSpeakingMonitor();
+    monitor.add(track("a"), () => {})();
+    await tick();
+    vi.advanceTimersByTime(IDLE_CLOSE_MS);
+    await tick();
+    expect(contexts[0]!.closed).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("a_failed_load_is_retried_by_the_next_detector", async () => {

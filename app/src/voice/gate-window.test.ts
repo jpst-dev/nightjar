@@ -96,6 +96,19 @@ describe("GateWindow", () => {
     expect(w.open).toBe(false);
   });
 
+  it("counts as closed while it has no input, and decides again when input comes back", () => {
+    const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
+    run(w, loud, 480 * 10);
+    expect(w.open).toBe(true);
+    // A capture swap gap or an unplugged device: the worklet gets no input at all.
+    const out = new Float32Array(Q).fill(1);
+    w.idle(out);
+    expect(w.open).toBe(false);
+    expect(Math.max(...out.map(Math.abs))).toBe(0);
+    run(w, loud, Q);
+    expect(w.open).toBe(true);
+  });
+
   it("starts closed on silence", () => {
     const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
     const out = run(w, () => 0, 4800);

@@ -448,7 +448,7 @@ export class Call {
   private addDetector(room: Room, participant: RemoteParticipant, track: RemoteTrack): void {
     const id = userIdOf(participant.identity);
     if (id === null || (this.room !== room && this.pendingRoom !== room)) return;
-    this.removeDetector(id);
+    const old = this.detectors.get(id);
     const d: Detector = { room, track, speaking: false, remove: () => {} };
     this.detectors.set(id, d);
     // The received track itself: per-person volume and deafen never hide a ring.
@@ -457,6 +457,8 @@ export class Call {
       d.speaking = speaking;
       if (this.room === room) this.emit();
     });
+    // The old one after the new one: the shared context never sees zero detectors.
+    old?.remove();
   }
 
   /** Removes `id`'s detector (only if it reads `track`, when given). */

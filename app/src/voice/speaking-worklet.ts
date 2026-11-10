@@ -21,8 +21,10 @@ class SpeakingProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     // "stop": the node was disconnected; returning false lets it be collected.
-    this.port.onmessage = () => {
-      this.alive = false;
+    // "reset": the main thread turned the ring off (the context stopped running).
+    this.port.onmessage = (e: MessageEvent<string>) => {
+      if (e.data === "stop") this.alive = false;
+      if (e.data === "reset") this.detector.reset();
     };
   }
 

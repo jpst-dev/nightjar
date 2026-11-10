@@ -668,14 +668,19 @@ describe("speaking ring", () => {
   function fakeMonitor() {
     type Entry = { track: MediaStreamTrack; onChange: (s: boolean) => void; removes: number };
     const entries: Entry[] = [];
+    const log: string[] = [];
     const monitor: SpeakingMonitor = {
       add(track, onChange) {
         const e: Entry = { track, onChange, removes: 0 };
         entries.push(e);
-        return () => void e.removes++;
+        log.push(`add ${entries.length - 1}`);
+        return () => {
+          e.removes++;
+          log.push(`remove ${entries.indexOf(e)}`);
+        };
       },
     };
-    return { entries, monitor, live: () => entries.filter((e) => e.removes === 0) };
+    return { entries, log, monitor, live: () => entries.filter((e) => e.removes === 0) };
   }
 
   function remoteAudio(source = "microphone") {
@@ -698,7 +703,7 @@ describe("speaking ring", () => {
       body: { appendChild() {} },
     });
     const { mic, setGate } = gateMic();
-    const { entries, monitor, live } = fakeMonitor();
+    const { entries, log, monitor, live } = fakeMonitor();
     const api = { post: vi.fn(async () => ({ url: "wss://lk", token: "t" })) };
     const call = new Call({
       api: api as never,
@@ -713,7 +718,7 @@ describe("speaking ring", () => {
     const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
     const track = remoteAudio();
     room.emit("TrackSubscribed", track, pubs.microphone, remote);
-    return { call, views, setGate, entries, live, room, remote, pubs, track };
+    return { call, views, setGate, entries, log, live, room, remote, pubs, track };
   }
 
   afterEach(() => {
@@ -754,7 +759,8 @@ describe("speaking ring", () => {
 
   it("the_detector_drives_the_remote_ring_not_the_server_isSpeaking", async () => {
     const { call, views, entries, room, remote, track } = await inCall();
-    expect(entries.map((e) => e.track)).toEqual([track.mediaStreamTrack]);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.track).toBe(track.mediaStreamTrack);
     // The server's speaker update changes nothing (and emits nothing).
     remote.isSpeaking = true;
     const before = views.length;
@@ -793,12 +799,15 @@ describe("speaking ring", () => {
   });
 
   it("a_resubscribed_mic_replaces_its_detector", async () => {
-    const { call, entries, live, room, remote, pubs } = await inCall();
+    const { call, entries, log, live, room, remote, pubs } = await inCall();
     entries[0]!.onChange(true);
     const again = remoteAudio();
     room.emit("TrackSubscribed", again, pubs.microphone, remote);
     expect(entries[0]!.removes).toBe(1);
-    expect(live().map((e) => e.track)).toEqual([again.mediaStreamTrack]);
+    expect(live()).toHaveLength(1);
+    expect(live()[0]!.track).toBe(again.mediaStreamTrack);
+    // The new one first: the shared context never sees zero detectors.
+    expect(log).toEqual(["add 0", "add 1", "remove 0"]);
     expect(speaking(call, 2)).toBe(false);
     entries[0]!.onChange(true);
     expect(speaking(call, 2)).toBe(false);

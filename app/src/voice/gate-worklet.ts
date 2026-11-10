@@ -32,7 +32,7 @@ class NoiseGateProcessor extends AudioWorkletProcessor {
     if (!out) return true;
     const inp = inputs[0]?.[0];
     if (!inp) {
-      out.fill(0);
+      this.win.idle(out); // no input counts as closed (my ring goes off)
     } else {
       this.win.process(inp, out);
     }

@@ -58,6 +58,14 @@ describe("SpeakingDetector", () => {
     expect(changes(feed(det, -20, 2000, 128))).toEqual([]);
   });
 
+  it("reset_turns_it_off_without_a_report_so_the_next_speech_reports_on", () => {
+    const det = new SpeakingDetector(RATE);
+    feed(det, -20, 100);
+    det.reset();
+    expect(det.speaking).toBe(false);
+    expect(feed(det, -20, 10)).toEqual([true]);
+  });
+
   it("digital_silence_and_nan_count_as_quiet", () => {
     const det = new SpeakingDetector(RATE);
     feed(det, -20, 100);
