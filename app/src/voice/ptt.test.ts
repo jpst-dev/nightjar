@@ -19,7 +19,7 @@ const flush = async () => {
 };
 
 /** A controller with fake native calls; `press`/`lose` play the native events. */
-function rig(initial: Partial<Settings> = {}) {
+function rig(initial: Partial<Settings> = {}, opts: { inCall?: boolean } = {}) {
   const settings = createSettingsStore(memoryStorage());
   settings.save({ ...defaultSettings, ...initial });
   const talk: (boolean | null)[] = [];
@@ -54,6 +54,7 @@ function rig(initial: Partial<Settings> = {}) {
     setTalk: (open) => talk.push(open),
   };
   const ptt = createPtt(deps);
+  if (opts.inCall ?? true) ptt.setInCall(true);
   return {
     ptt,
     settings,
@@ -261,5 +262,82 @@ describe("createPtt", () => {
     expect(r.sent).toEqual([V, null]);
     r.press(true);
     expect(r.last()).toBe(false);
+  });
+
+  it("not in a call → binding null", async () => {
+    const r = rig(on, { inCall: false });
+    await flush();
+    // No hook outside a call, even with push-to-talk on.
+    expect(r.sent).toEqual([]);
+    expect(r.ptt.view().enabled).toBe(true);
+    expect(r.last()).toBe(false);
+    // A stale press (no hook should exist) does not open anything.
+    r.press(true);
+    expect(r.last()).toBe(false);
+    // Settings changes outside a call send nothing either.
+    r.settings.save({ ...r.settings.get(), pttBinding: B });
+    await flush();
+    expect(r.sent).toEqual([]);
+  });
+
+  it("joining a call sends the binding", async () => {
+    const r = rig(on, { inCall: false });
+    await flush();
+    r.ptt.setInCall(true);
+    await flush();
+    expect(r.sent).toEqual([V]);
+    r.press(true);
+    expect(r.last()).toBe(true);
+    // Joining again (same call) sends nothing new.
+    r.ptt.setInCall(true);
+    await flush();
+    expect(r.sent).toEqual([V]);
+  });
+
+  it("leaving the call sends null", async () => {
+    const r = rig(on);
+    await flush();
+    r.press(true);
+    r.ptt.setInCall(false);
+    await flush();
+    expect(r.sent).toEqual([V, null]);
+    // The press ends with the call, without the release time.
+    expect(r.last()).toBe(false);
+    vi.advanceTimersByTime(1000);
+    expect(r.talk).toEqual([false, true, false]);
+    // Joining again installs it again.
+    r.ptt.setInCall(true);
+    await flush();
+    expect(r.sent).toEqual([V, null, V]);
+  });
+
+  it("capture outside a call still works and restores null", async () => {
+    const r = rig({}, { inCall: false });
+    await flush();
+    const binding = await r.ptt.capture();
+    expect(binding).toEqual(V);
+    r.settings.save({ ...r.settings.get(), pttEnabled: true, pttBinding: binding });
+    await flush();
+    // The capture's own hooks are the native side's; no binding is installed for it.
+    expect(r.sent).toEqual([]);
+    // A failed or abandoned capture resyncs: outside a call that is "no binding".
+    r.ptt.resync();
+    await flush();
+    expect(r.sent).toEqual([null]);
+    expect(r.ptt.view().failed).toBe(false);
+  });
+
+  it("a hook lost in a call is not reported after leaving it", async () => {
+    const r = rig(on);
+    await flush();
+    r.lose();
+    expect(r.ptt.view().failed).toBe(true);
+    r.ptt.setInCall(false);
+    await flush();
+    expect(r.ptt.view().failed).toBe(false);
+    r.ptt.setInCall(true);
+    await flush();
+    expect(r.sent).toEqual([V, V]);
+    expect(r.ptt.view().failed).toBe(false);
   });
 });

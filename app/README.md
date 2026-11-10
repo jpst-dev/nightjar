@@ -21,7 +21,8 @@ Tauri 2 + React + TypeScript desktop client (Windows, WebView2). The product nam
   Mic; a load that fails or takes more than 3 s falls back to "Padrão" with a notice. The wasm needs
   `'wasm-unsafe-eval'` in the CSP (`src-tauri/tauri.conf.json`).
 - **Push-to-talk** (`Apertar para falar`, off by default): Windows low-level keyboard/mouse hooks in
-  `src-tauri/src/ptt.rs`, installed only while a key is bound or `Definir tecla` waits. Callbacks only enqueue and
+  `src-tauri/src/ptt.rs`, installed only while a key is bound **and you are in a call** (connecting included; leaving,
+  disconnecting, logout or quit removes them), or while `Definir tecla` waits (in or out of a call). Callbacks only enqueue and
   always call `CallNextHookEx` (input is never swallowed). Closed = silence in the gate worklet, never a LiveKit mute;
   mute wins. A dropped hook is re-installed by itself; if that fails, Voz e áudio shows a notice with `Tentar de novo`.
   The key is chosen only while Nightjar's window is in front. **Injected input (`SendInput`) is ignored** unless the app

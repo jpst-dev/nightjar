@@ -149,6 +149,9 @@ export function Shell(props: ShellProps) {
   }, [call, settings]);
   // Muted always wins over push-to-talk (deafen mutes too).
   useEffect(() => ptt?.setMuted(audio.micMuted), [ptt, audio.micMuted]);
+  // The native hooks exist only during a call (connecting included); leaving removes them.
+  const pttInCall = view.status !== "idle";
+  useEffect(() => ptt?.setInCall(pttInCall), [ptt, pttInCall]);
   const pttView = useSyncExternalStore(ptt?.subscribe ?? noPttSubscribe, ptt?.view ?? noPttView);
   useEffect(
     () =>

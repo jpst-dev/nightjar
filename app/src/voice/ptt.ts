@@ -1,6 +1,7 @@
 // Push-to-talk on the page: the native key state (Rust hooks, `ptt` event), the settings and
 // the mute decide the talk state of the call Mic's gate (`Call.setTalk`). Pure apart from the
-// injected native calls; the Tauri side is `lib/ptt-native.ts`.
+// injected native calls; the Tauri side is `lib/ptt-native.ts`. The binding (and so the native
+// hooks) is sent only while in a call (`setInCall`); outside one the native side has none.
 import type { PttBinding, Settings, SettingsStore } from "../settings/settings";
 
 /**
@@ -39,7 +40,10 @@ export type PttView = {
   /** Name of the saved binding (on or off); null while unknown. */
   keyName: string | null;
   talk: boolean | null;
-  /** On, but the key could not be hooked (or the hook was lost): closed until `resync` works. */
+  /**
+   * On and in a call, but the key could not be hooked (or the hook was lost): closed until
+   * `resync` works.
+   */
   failed: boolean;
 };
 
@@ -47,6 +51,8 @@ export type Ptt = {
   view(): PttView;
   subscribe(fn: () => void): () => void;
   setMuted(muted: boolean): void;
+  /** In a call (connecting included): only then is the binding sent; leaving sends none. */
+  setInCall(inCall: boolean): void;
   /** Waits for the next key or side/middle button (see `PttDeps.captureNext`); binds nothing. */
   capture(): Promise<PttBinding>;
   /** Sends the current binding again: retries after a failure, and cancels a waiting capture. */
@@ -61,8 +67,8 @@ export function sameBinding(a: PttBinding | null, b: PttBinding | null): boolean
   return b.kind === "mouse" && a.button === b.button;
 }
 
-/** The binding the native side must have: none while push-to-talk is off. */
-function wanted(s: Settings): PttBinding | null {
+/** The binding push-to-talk uses: none while it is off. */
+function configured(s: Settings): PttBinding | null {
   return s.pttEnabled ? s.pttBinding : null;
 }
 
@@ -71,6 +77,7 @@ export function createPtt(deps: PttDeps): Ptt {
   let disposed = false;
   let pressed = false;
   let muted = false;
+  let inCall = false;
   let releaseTimer: ReturnType<typeof setTimeout> | null = null;
   let failed = false;
   /** The binding last sent to the native side (null after it reported it lost). */
@@ -94,14 +101,14 @@ export function createPtt(deps: PttDeps): Ptt {
   const update = () => {
     if (disposed) return;
     const s = deps.settings.get();
-    const enabled = wanted(s) !== null;
+    const enabled = configured(s) !== null;
     const talk = talkState({ enabled, pressed, muted, releasePending: releaseTimer !== null });
     if (talk !== appliedTalk) {
       appliedTalk = talk;
       deps.setTalk(talk);
     }
     const keyName = sameBinding(named.binding, s.pttBinding) ? named.name : null;
-    const next: PttView = { enabled, keyName, talk, failed: enabled && failed };
+    const next: PttView = { enabled, keyName, talk, failed: enabled && inCall && failed };
     if (
       next.enabled !== view.enabled ||
       next.keyName !== view.keyName ||
@@ -150,6 +157,9 @@ export function createPtt(deps: PttDeps): Ptt {
     );
   };
 
+  /** The binding the native side must have: none while off or outside a call. */
+  const wanted = (s: Settings) => (inCall ? configured(s) : null);
+
   const onSettings = () => {
     if (disposed) return;
     const s = deps.settings.get();
@@ -167,7 +177,8 @@ export function createPtt(deps: PttDeps): Ptt {
   const offPressed = deps.onPressed((p) => {
     if (disposed) return;
     if (p) {
-      if (failed) return; // not hooked: a stale press must not open the mic
+      // Not hooked (or no call, so no hook): a stale press must not open the mic.
+      if (failed || !inCall) return;
       pressed = true;
       clearRelease();
     } else if (pressed) {
@@ -203,6 +214,13 @@ export function createPtt(deps: PttDeps): Ptt {
       muted = m;
       if (m) clearRelease();
       update();
+    },
+    setInCall(c) {
+      if (disposed || c === inCall) return;
+      inCall = c;
+      // Out of a call no hook exists, so there is nothing left to report as failed.
+      if (!c) failed = false;
+      onSettings();
     },
     capture: () => deps.captureNext(),
     resync() {

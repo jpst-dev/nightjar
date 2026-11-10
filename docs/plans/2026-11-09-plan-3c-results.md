@@ -261,6 +261,15 @@ Installer (`npm run tauri build -- --bundles nsis`, rebuilt after the final fix 
 
 From the whole-branch review (ruling in the ledger; I2, when the PTT hooks are installed, is left for the user).
 
+- **I2 — decided by the user (2026-11-10): PTT hooks only during a call.** Before, with PTT on, the binding (low-level
+  hooks + the 250 ms idle read) stayed installed whenever the user was logged in, also outside a call (e.g. gaming
+  with a kernel anti-cheat, Nightjar in the tray). Now `ptt.ts` sends the binding only while `setInCall(true)`
+  (Shell: call status not `idle`, so connecting included) and `ptt_set_binding(null)` outside a call; leaving,
+  disconnecting, logout and quit remove it. The talk state does not depend on the call (closed with PTT on), so the
+  gate is still closed before the Mic publishes. `Definir tecla` is unchanged (its hooks only for the capture, in or
+  out of a call; afterwards the native side keeps no binding outside a call). Presses outside a call are ignored and
+  a lost-hook notice is cleared on leaving. Rust untouched. Commit `fix(app): push-to-talk hooks only during a call`.
+
 - **I1 — single instance vs the harness.** The plugin keys on the identifier, so with the installed Nightjar running
   (tray) a dev/harness start exits and brings the user's real window to the front. `share-clients.ps1 -Start` now
   refuses while any `patio` process exists (same check as `measure-idle-ram.ps1`); while the harness pid file
