@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::async_runtime::{Sender as ReplySender, channel as reply_channel};
+#[cfg(debug_assertions)]
+use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -549,6 +551,9 @@ fn hook_thread(
 trait Hooks {
     /// Replaces the installed hooks with `kinds`. On failure none is left installed.
     fn set(&mut self, kinds: &'static [HookKind]) -> Result<(), PttError>;
+    /// Whether the hooks ended on their own (the hook thread's message loop failed) since the
+    /// last `set`; it then has no hook installed. True once per ending.
+    fn ended(&mut self) -> bool;
 }
 
 /// The real `Hooks`: one hook thread at a time, stopped before the next one starts.
@@ -565,22 +570,71 @@ struct Running {
     ended: Receiver<()>,
 }
 
+/// Held by the hook thread. When it is dropped (the thread ends or unwinds) it disconnects
+/// `ended` and then wakes the worker, so a hook thread that ends on its own is noticed at once.
+struct EndSignal {
+    ended: Option<mpsc::Sender<()>>,
+    worker: Thread,
+}
+
+impl Drop for EndSignal {
+    fn drop(&mut self) {
+        drop(self.ended.take());
+        self.worker.unpark();
+    }
+}
+
 impl HookThread {
     fn stop(&mut self) {
         let Some(running) = self.running.take() else {
             return;
         };
-        // `running.thread` still holds the thread's handle, so its id cannot have been reused:
-        // the message reaches this thread or, if it already ended, nobody.
-        // SAFETY: no pointers.
-        unsafe { PostThreadMessageW(running.thread_id, WM_QUIT, 0, 0) };
-        if let Err(RecvTimeoutError::Timeout) = running.ended.recv_timeout(HOOK_STOP_WAIT) {
-            // Not waited for any longer. WM_QUIT is already in its queue: it removes its hooks
-            // as soon as it is back in `GetMessageW`.
-            return;
-        }
-        let _ = running.thread.join();
+        stop_running(running, post_quit, HOOK_STOP_WAIT);
     }
+}
+
+/// Posts WM_QUIT to a hook thread; false if Windows refused it.
+fn post_quit(thread_id: u32) -> bool {
+    // SAFETY: no pointers.
+    let posted = unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) } != 0;
+    #[cfg(debug_assertions)]
+    if !posted {
+        use std::io::Write;
+        // SAFETY: no arguments; read right after the failed call.
+        let error = unsafe { GetLastError() };
+        // Not `eprintln!`: a closed stderr must not panic the worker.
+        let _ = writeln!(
+            std::io::stderr(),
+            "ptt: WM_QUIT not posted to the hook thread (error {error})"
+        );
+    }
+    posted
+}
+
+/// How long to wait before posting WM_QUIT again after a failed post.
+const QUIT_RETRY: Duration = Duration::from_millis(50);
+
+/// Asks a hook thread to quit and joins it, waiting at most `wait`; returns whether it ended.
+/// `running.thread` still holds the thread's handle, so its id cannot have been reused: the
+/// message reaches this thread or, if it already ended, nobody. A thread that already ended is
+/// joined at once. After a failed post nothing would make the thread quit, so the post is retried
+/// within the same bounded wait. On timeout the thread is left behind: with WM_QUIT in its queue
+/// it removes its hooks as soon as it is back in `GetMessageW`.
+fn stop_running(running: Running, post: impl Fn(u32) -> bool, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        let posted = post(running.thread_id);
+        let left = deadline.saturating_duration_since(Instant::now());
+        let step = if posted { left } else { left.min(QUIT_RETRY) };
+        match running.ended.recv_timeout(step) {
+            // Nothing is ever sent on `ended`: it only disconnects, when the thread ends.
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) if posted || Instant::now() >= deadline => return false,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+    let _ = running.thread.join();
+    true
 }
 
 impl Hooks for HookThread {
@@ -596,7 +650,10 @@ impl Hooks for HookThread {
             .name("ptt-hooks".into())
             .spawn(move || {
                 // Dropped when this closure ends or unwinds: that is the `ended` signal.
-                let _ended: mpsc::Sender<()> = ended_tx;
+                let _ended = EndSignal {
+                    ended: Some(ended_tx),
+                    worker: worker.clone(),
+                };
                 hook_thread(kinds, queue, worker, &ready_tx);
             })
             .map_err(|_| PttError::HookFailed)?;
@@ -616,6 +673,20 @@ impl Hooks for HookThread {
                 Err(PttError::HookFailed)
             }
         }
+    }
+
+    fn ended(&mut self) -> bool {
+        let Some(running) = &self.running else {
+            return false;
+        };
+        // Nothing is ever sent on `ended`: it only disconnects, when the thread ends.
+        if !matches!(running.ended.try_recv(), Err(TryRecvError::Disconnected)) {
+            return false;
+        }
+        if let Some(running) = self.running.take() {
+            let _ = running.thread.join();
+        }
+        true
     }
 }
 
@@ -675,6 +746,7 @@ impl<H: Hooks> Worker<H> {
     fn run(mut self, inbox: &Receiver<Msg>, closing: &AtomicBool) {
         while !closing.load(Ordering::Acquire) {
             let now = Instant::now();
+            self.notice_ended_hooks();
             self.tick(now);
             match inbox.try_recv() {
                 Ok(msg) => self.handle(msg, now),
@@ -764,7 +836,22 @@ impl<H: Hooks> Worker<H> {
         result
     }
 
+    /// A hook thread that ended on its own took its hooks with it. Forget the binding and fail a
+    /// waiting capture, so "bound" still means "hooked" and the same binding set again installs
+    /// its hook. (Not re-installed here: that is the page's call.)
+    fn notice_ended_hooks(&mut self) {
+        if !self.hooks.ended() {
+            return;
+        }
+        if let Some(reply) = self.capture.take() {
+            let _ = reply.try_send(Err(PttError::HookFailed));
+        }
+        self.release();
+        self.state = None;
+    }
+
     fn set_binding(&mut self, binding: Option<Binding>) -> Result<(), PttError> {
+        self.notice_ended_hooks();
         let was_capturing = self.cancel_capture();
         if !was_capturing && self.binding() == binding {
             return Ok(());
@@ -1149,6 +1236,87 @@ mod tests {
         assert!(must_stop(-1, false));
     }
 
+    /// A stand-in for a hook thread: no hooks, no message queue; it ends when `quit` gets a
+    /// message or is dropped.
+    fn fake_hook_thread(quit: mpsc::Receiver<()>) -> Running {
+        let (ended_tx, ended) = mpsc::channel();
+        let thread = thread::spawn(move || {
+            let _ended: mpsc::Sender<()> = ended_tx;
+            let _ = quit.recv();
+        });
+        Running {
+            thread,
+            thread_id: 0,
+            ended,
+        }
+    }
+
+    #[test]
+    fn a_failed_quit_post_is_retried_until_the_thread_ends() {
+        let (quit, quit_rx) = mpsc::channel();
+        let attempts = Cell::new(0);
+        let post = |_id| {
+            attempts.set(attempts.get() + 1);
+            attempts.get() >= 3 && quit.send(()).is_ok()
+        };
+        assert!(stop_running(
+            fake_hook_thread(quit_rx),
+            post,
+            Duration::from_secs(5)
+        ));
+        assert_eq!(attempts.get(), 3);
+    }
+
+    #[test]
+    fn a_hook_thread_that_already_ended_is_joined_without_waiting() {
+        let (quit, quit_rx) = mpsc::channel::<()>();
+        let running = fake_hook_thread(quit_rx);
+        drop(quit);
+        let started = Instant::now();
+        assert!(stop_running(running, |_id| false, Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_hook_thread_that_never_quits_is_left_after_the_wait() {
+        let (quit, quit_rx) = mpsc::channel::<()>();
+        let attempts = Cell::new(0);
+        let post = |_id| {
+            attempts.set(attempts.get() + 1);
+            false
+        };
+        let started = Instant::now();
+        assert!(!stop_running(
+            fake_hook_thread(quit_rx),
+            post,
+            Duration::from_millis(200)
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        // Retried within the wait, not once and not in a busy loop.
+        assert!((2..=10).contains(&attempts.get()), "{}", attempts.get());
+        drop(quit);
+    }
+
+    #[test]
+    fn a_hook_thread_that_ends_on_its_own_is_reported_once() {
+        let (queue, _inbox) = mpsc::sync_channel(1);
+        let (quit, quit_rx) = mpsc::channel::<()>();
+        let mut hooks = HookThread {
+            queue,
+            worker: thread::current(),
+            running: Some(fake_hook_thread(quit_rx)),
+        };
+        assert!(!hooks.ended());
+        drop(quit);
+        let started = Instant::now();
+        while !hooks.ended() {
+            assert!(started.elapsed() < Duration::from_secs(5), "never noticed");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(hooks.running.is_none());
+        assert!(!hooks.ended());
+    }
+
     #[test]
     fn full_queue_drops_and_counts() {
         let (queue, worker_end) = mpsc::sync_channel(2);
@@ -1258,10 +1426,13 @@ mod tests {
         log: HookLog,
         /// How many of the next installs fail.
         failures: Rc<Cell<u32>>,
+        /// Set by a test: the hook thread ended on its own (`GetMessageW` returned -1).
+        ended: Rc<Cell<bool>>,
     }
 
     impl Hooks for FakeHooks {
         fn set(&mut self, kinds: &'static [HookKind]) -> Result<(), PttError> {
+            self.ended.set(false);
             if !kinds.is_empty() && self.failures.get() > 0 {
                 self.failures.set(self.failures.get() - 1);
                 self.log.borrow_mut().push(&[]);
@@ -1269,6 +1440,10 @@ mod tests {
             }
             self.log.borrow_mut().push(kinds);
             Ok(())
+        }
+
+        fn ended(&mut self) -> bool {
+            self.ended.replace(false)
         }
     }
 
@@ -1278,6 +1453,7 @@ mod tests {
         emitted: Rc<RefCell<Vec<bool>>>,
         hooks: HookLog,
         hook_failures: Rc<Cell<u32>>,
+        hook_thread_ended: Rc<Cell<bool>>,
         held: Rc<Cell<bool>>,
         polls: Rc<Cell<u32>>,
         t0: Instant,
@@ -1288,12 +1464,14 @@ mod tests {
             let emitted = Rc::new(RefCell::new(Vec::new()));
             let hooks = HookLog::default();
             let hook_failures = Rc::new(Cell::new(0));
+            let hook_thread_ended = Rc::new(Cell::new(false));
             let held = Rc::new(Cell::new(true));
             let polls = Rc::new(Cell::new(0));
             let worker = Worker::new(
                 FakeHooks {
                     log: Rc::clone(&hooks),
                     failures: Rc::clone(&hook_failures),
+                    ended: Rc::clone(&hook_thread_ended),
                 },
                 Box::new({
                     let emitted = Rc::clone(&emitted);
@@ -1312,6 +1490,7 @@ mod tests {
                 emitted,
                 hooks,
                 hook_failures,
+                hook_thread_ended,
                 held,
                 polls,
                 t0: Instant::now(),
@@ -1560,6 +1739,32 @@ mod tests {
         assert!(rig.emitted().is_empty());
         assert_eq!(rig.set(Some(key(V))), Ok(()));
         assert_eq!(rig.hooks(), [KEYBOARD, NONE, NONE, KEYBOARD]);
+    }
+
+    #[test]
+    fn a_hook_thread_that_ended_on_its_own_is_reinstalled_by_the_same_binding() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        // `GetMessageW` failed: the hook thread removed its hooks and ended.
+        rig.hook_thread_ended.set(true);
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        // The press could not be followed any more, so it was released first.
+        assert_eq!(rig.emitted(), [true, false]);
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(rig.emitted(), [true, false, true]);
+    }
+
+    #[test]
+    fn a_hook_thread_that_ended_during_a_capture_fails_the_capture() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        let mut answer = rig.capture();
+        rig.hook_thread_ended.set(true);
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::HookFailed));
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH, KEYBOARD]);
     }
 
     #[test]

@@ -55,10 +55,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // Every exit path of the app passes here, and none may leave the global push-to-talk
-            // hooks installed. Nothing prevents an exit today: if `api.prevent_exit()` is ever
-            // used, the hooks must stay for an exit that does not go ahead.
-            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit)
+            // Every exit path of the app ends in `Exit`, and none may leave the global push-to-talk
+            // hooks installed. Only `Exit`, not `ExitRequested`: Tauri emits `Exit` after every
+            // `ExitRequested` that is not prevented, and `shutdown` is final, so with Task 6's
+            // close-to-tray (`api.prevent_exit()`) an `ExitRequested` arm would end push-to-talk
+            // for an exit that does not go ahead.
+            if matches!(event, RunEvent::Exit)
                 && let Some(ptt) = app.try_state::<ptt::Ptt>()
             {
                 ptt.shutdown();
