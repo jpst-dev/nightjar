@@ -111,6 +111,8 @@ vi.mock("livekit-client", () => ({
 
 import { Call, type CallView } from "./room";
 import type { Mic } from "./mic";
+import type { SpeakingMonitor } from "./speaking-monitor";
+import { withMySpeaking } from "../ui/shell-model";
 
 const tick = async () => {
   for (let k = 0; k < 20; k++) await Promise.resolve();
@@ -126,6 +128,8 @@ function fakeMic(): Mic {
     setNoiseMode: async () => {},
     onNoiseFallback: () => () => {},
     onMeter: () => () => {},
+    gateOpen: false,
+    onGate: () => () => {},
     onInputLost: () => () => {},
     stop: () => {},
     debugInfo: () => ({
@@ -636,5 +640,234 @@ describe("Call", () => {
     // The share (video), then the mic, then the room.
     expect(order).toEqual(["unpublish", "unpublish", "disconnect"]);
     expect(call.current.share.status).toBe("idle");
+  });
+});
+
+describe("speaking ring", () => {
+  /** A Mic whose gate the test opens and closes. */
+  function gateMic() {
+    const listeners = new Set<(open: boolean) => void>();
+    const mic = {
+      ...fakeMic(),
+      gateOpen: false,
+      onGate(fn: (open: boolean) => void) {
+        listeners.add(fn);
+        return () => void listeners.delete(fn);
+      },
+    };
+    return {
+      mic,
+      setGate(open: boolean) {
+        mic.gateOpen = open;
+        for (const fn of [...listeners]) fn(open);
+      },
+    };
+  }
+
+  /** Records every detector the Call asks for; `set` plays the worklet's change message. */
+  function fakeMonitor() {
+    type Entry = { track: MediaStreamTrack; onChange: (s: boolean) => void; removes: number };
+    const entries: Entry[] = [];
+    const monitor: SpeakingMonitor = {
+      add(track, onChange) {
+        const e: Entry = { track, onChange, removes: 0 };
+        entries.push(e);
+        return () => void e.removes++;
+      },
+    };
+    return { entries, monitor, live: () => entries.filter((e) => e.removes === 0) };
+  }
+
+  function remoteAudio(source = "microphone") {
+    return {
+      kind: "audio",
+      source,
+      mediaStreamTrack: { id: `mst-${source}` } as MediaStreamTrack,
+      attach: () => ({ remove() {} }),
+      detach: () => [],
+    };
+  }
+
+  function mutablePub() {
+    return { ...fakePub(), isMuted: false };
+  }
+
+  async function inCall() {
+    vi.stubGlobal("document", {
+      createElement: () => ({ hidden: false, appendChild() {} }),
+      body: { appendChild() {} },
+    });
+    const { mic, setGate } = gateMic();
+    const { entries, monitor, live } = fakeMonitor();
+    const api = { post: vi.fn(async () => ({ url: "wss://lk", token: "t" })) };
+    const call = new Call({
+      api: api as never,
+      startMic: async () => mic,
+      storage: memoryStorage(),
+      speaking: monitor,
+    });
+    const views: CallView[] = [];
+    call.onChange((v) => views.push(v));
+    const pubs = { microphone: mutablePub(), screen_share_audio: mutablePub() };
+    const remote = fakeRemote(pubs);
+    const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
+    const track = remoteAudio();
+    room.emit("TrackSubscribed", track, pubs.microphone, remote);
+    return { call, views, setGate, entries, live, room, remote, pubs, track };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const speaking = (call: Call, id: number) => call.current.participants.get(id)?.speaking;
+
+  it("own_ring_follows_the_gate", async () => {
+    const { call, views, setGate } = await inCall();
+    expect(speaking(call, 1)).toBe(false);
+    const before = views.length;
+    setGate(true);
+    expect(views.length).toBe(before + 1);
+    expect(speaking(call, 1)).toBe(true);
+    setGate(false);
+    expect(speaking(call, 1)).toBe(false);
+  });
+
+  it("own_ring_is_off_while_muted_even_with_the_gate_open", async () => {
+    const { call, setGate } = await inCall();
+    call.setMicMuted(true);
+    await tick();
+    setGate(true);
+    expect(speaking(call, 1)).toBe(false);
+    call.setMicMuted(false);
+    await tick();
+    expect(speaking(call, 1)).toBe(true);
+  });
+
+  it("own_ring_with_push_to_talk_follows_the_talk_state", async () => {
+    const { call, setGate } = await inCall();
+    setGate(true);
+    expect(withMySpeaking(call.current, 1, false).participants.get(1)?.speaking).toBe(false);
+    setGate(false);
+    expect(withMySpeaking(call.current, 1, true).participants.get(1)?.speaking).toBe(true);
+  });
+
+  it("the_detector_drives_the_remote_ring_not_the_server_isSpeaking", async () => {
+    const { call, views, entries, room, remote, track } = await inCall();
+    expect(entries.map((e) => e.track)).toEqual([track.mediaStreamTrack]);
+    // The server's speaker update changes nothing (and emits nothing).
+    remote.isSpeaking = true;
+    const before = views.length;
+    room.emit("ActiveSpeakersChanged", [remote]);
+    expect(views.length).toBe(before);
+    expect(speaking(call, 2)).toBe(false);
+    entries[0]!.onChange(true);
+    expect(views.length).toBe(before + 1);
+    expect(speaking(call, 2)).toBe(true);
+    entries[0]!.onChange(true); // no change: no view
+    expect(views.length).toBe(before + 1);
+    remote.isSpeaking = false;
+    room.emit("ActiveSpeakersChanged", []);
+    expect(speaking(call, 2)).toBe(true);
+    entries[0]!.onChange(false);
+    expect(speaking(call, 2)).toBe(false);
+  });
+
+  it("a_remote_mic_mute_turns_the_ring_off", async () => {
+    const { call, entries, room, pubs } = await inCall();
+    entries[0]!.onChange(true);
+    pubs.microphone.isMuted = true;
+    room.emit("TrackMuted");
+    expect(speaking(call, 2)).toBe(false);
+  });
+
+  it("unsubscribe_removes_the_detector_and_turns_the_ring_off", async () => {
+    const { call, entries, live, room, remote, pubs, track } = await inCall();
+    entries[0]!.onChange(true);
+    room.emit("TrackUnsubscribed", track, pubs.microphone, remote);
+    expect(live()).toEqual([]);
+    expect(entries[0]!.removes).toBe(1);
+    expect(speaking(call, 2)).toBe(false);
+    entries[0]!.onChange(true); // a late message from the removed detector
+    expect(speaking(call, 2)).toBe(false);
+  });
+
+  it("a_resubscribed_mic_replaces_its_detector", async () => {
+    const { call, entries, live, room, remote, pubs } = await inCall();
+    entries[0]!.onChange(true);
+    const again = remoteAudio();
+    room.emit("TrackSubscribed", again, pubs.microphone, remote);
+    expect(entries[0]!.removes).toBe(1);
+    expect(live().map((e) => e.track)).toEqual([again.mediaStreamTrack]);
+    expect(speaking(call, 2)).toBe(false);
+    entries[0]!.onChange(true);
+    expect(speaking(call, 2)).toBe(false);
+    entries[1]!.onChange(true);
+    expect(speaking(call, 2)).toBe(true);
+  });
+
+  it("a_participant_leaving_removes_the_detector", async () => {
+    const { call, entries, live, room, remote } = await inCall();
+    entries[0]!.onChange(true);
+    room.remoteParticipants.clear();
+    room.emit("ParticipantDisconnected", remote);
+    expect(live()).toEqual([]);
+    expect(speaking(call, 2)).toBeUndefined();
+    // Back in the call, before a new subscription: no ring from the old detector.
+    room.remoteParticipants.set("PA_2", remote);
+    room.emit("ParticipantConnected", remote);
+    expect(speaking(call, 2)).toBe(false);
+  });
+
+  it("leave_removes_every_detector", async () => {
+    const { call, entries, live } = await inCall();
+    entries[0]!.onChange(true);
+    await call.leave();
+    expect(live()).toEqual([]);
+    expect(entries[0]!.removes).toBe(1);
+  });
+
+  it("a_switch_removes_every_detector_of_the_old_room", async () => {
+    const { call, entries, live } = await inCall();
+    entries[0]!.onChange(true);
+    const next = call.join(2);
+    expect(live()).toEqual([]); // synchronously, with the old room
+    await tick();
+    fake.rooms.at(-1)!.pending!.resolve();
+    await next;
+    entries[0]!.onChange(true);
+    expect(call.current.participants.get(2)).toBeUndefined();
+  });
+
+  it("a_dropped_call_removes_every_detector", async () => {
+    const { call, entries, live, room } = await inCall();
+    entries[0]!.onChange(true);
+    room.emit("Disconnected", "SERVER_SHUTDOWN");
+    expect(live()).toEqual([]);
+    expect(call.current.status).toBe("idle");
+  });
+
+  it("deafened_the_others_rings_still_work", async () => {
+    const { call, entries, live } = await inCall();
+    call.setDeafened(true);
+    expect(live()).toHaveLength(1);
+    entries[0]!.onChange(true);
+    expect(speaking(call, 2)).toBe(true);
+  });
+
+  it("at_volume_0_that_persons_ring_still_lights", async () => {
+    const { call, entries, live, remote } = await inCall();
+    call.setVolume(2, 0);
+    expect(remote.setVolume).toHaveBeenCalledWith(0, "microphone");
+    expect(live()).toHaveLength(1);
+    entries[0]!.onChange(true);
+    expect(speaking(call, 2)).toBe(true);
+  });
+
+  it("share_audio_never_gets_a_detector", async () => {
+    const { call, entries, room, remote, pubs } = await inCall();
+    room.emit("TrackSubscribed", remoteAudio("screen_share_audio"), pubs.screen_share_audio, remote);
+    expect(entries).toHaveLength(1); // the mic's only
+    expect(speaking(call, 2)).toBe(false);
   });
 });

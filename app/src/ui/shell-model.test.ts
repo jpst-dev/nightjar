@@ -125,6 +125,15 @@ describe("sidebarChannels", () => {
     ]);
   });
 
+  it("never shows speaking in a room I am not in (no audio arrives from there)", () => {
+    const s = state({ 10: { 1: off }, 11: { 3: off } });
+    // Even a stale unmuted, speaking entry for caio (in Jogando) stays off.
+    const call = inCall(10, { 1: { speaking: false, micMuted: false }, 3: { speaking: true, micMuted: false } });
+    const jogando = sidebarChannels(s, call)[1]!;
+    expect(jogando.people.map((p) => [p.name, p.speaking])).toEqual([["caio", false]]);
+    expect(sidebarChannels(s, idle)[1]!.people.map((p) => p.speaking)).toEqual([false]);
+  });
+
   it("marks deafened only on my own row", () => {
     const s = state({ 10: { 1: off, 2: off } });
     const call = inCall(10, {

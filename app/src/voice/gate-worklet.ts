@@ -17,6 +17,7 @@ class NoiseGateProcessor extends AudioWorkletProcessor {
   private readonly gate = new NoiseGate({ kind: "auto" });
   private readonly win = new GateWindow(this.gate, sampleRate);
   private sinceMeter = 0;
+  private wasOpen = false;
 
   constructor() {
     super();
@@ -34,6 +35,11 @@ class NoiseGateProcessor extends AudioWorkletProcessor {
       out.fill(0);
     } else {
       this.win.process(inp, out);
+    }
+    // Each open/close at once (the speaking ring), not only in the 50 ms meter message.
+    if (this.win.open !== this.wasOpen) {
+      this.wasOpen = this.win.open;
+      this.port.postMessage({ type: "gate", open: this.wasOpen });
     }
     this.sinceMeter += (out.length * 1000) / sampleRate;
     if (this.sinceMeter >= METER_EVERY_MS) {

@@ -39,6 +39,10 @@ export type Mic = {
    */
   onNoiseFallback(fn: () => void): () => void;
   onMeter(fn: (m: MeterValue) => void): () => void;
+  /** The gate is open now (also while muted: the gate keeps running). */
+  readonly gateOpen: boolean;
+  /** Called on each gate open/close, as it happens (the meter only carries it every 50 ms). */
+  onGate(fn: (open: boolean) => void): () => void;
   /**
    * The capture device went away mid-call: `fallback` is the capture now in use (system
    * default), or null if reopening failed and there is no capture left.
@@ -142,8 +146,16 @@ export async function startMic(s: Settings): Promise<Mic> {
     gate.connect(dest);
 
     const listeners = new Set<(m: MeterValue) => void>();
-    gate.port.onmessage = (e: MessageEvent<MeterValue>) => {
-      for (const fn of listeners) fn(e.data);
+    const gateListeners = new Set<(open: boolean) => void>();
+    let gateOpen = false;
+    gate.port.onmessage = (e: MessageEvent<MeterValue | { type: "gate"; open: boolean }>) => {
+      const m = e.data;
+      if ("type" in m) {
+        gateOpen = m.open;
+        for (const fn of gateListeners) fn(m.open);
+        return;
+      }
+      for (const fn of listeners) fn(m);
     };
 
     let capSettings = request();
@@ -231,6 +243,15 @@ export async function startMic(s: Settings): Promise<Mic> {
           listeners.delete(fn);
         };
       },
+      get gateOpen() {
+        return gateOpen;
+      },
+      onGate(fn) {
+        gateListeners.add(fn);
+        return () => {
+          gateListeners.delete(fn);
+        };
+      },
       onInputLost(fn) {
         lostListeners.add(fn);
         return () => {
@@ -242,6 +263,7 @@ export async function startMic(s: Settings): Promise<Mic> {
         stopped = true;
         swap.stop();
         listeners.clear();
+        gateListeners.clear();
         lostListeners.clear();
         fallback.clear();
         gate.port.onmessage = null;

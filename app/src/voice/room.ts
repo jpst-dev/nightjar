@@ -32,6 +32,7 @@ import {
 } from "../share/watching";
 import { dropReason, effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, type DropReason } from "./call-state";
 import type { Mic } from "./mic";
+import { createSpeakingMonitor, type SpeakingMonitor } from "./speaking-monitor";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
 
@@ -67,6 +68,9 @@ export type CallView = {
  */
 type SharePub = { room: Room; track: LocalTrack; sid: string };
 
+/** A remote mic's speaking detector, in the room whose track feeds it. */
+type Detector = { room: Room; track: RemoteTrack; speaking: boolean; remove: () => void };
+
 export type CallDeps = {
   api: Api;
   startMic: () => Promise<Mic>;
@@ -75,6 +79,8 @@ export type CallDeps = {
   webAudioMix?: boolean;
   /** Default: `navigator.mediaDevices.getDisplayMedia`. */
   getDisplayMedia?: (o: DisplayMediaStreamOptions) => Promise<MediaStream>;
+  /** The others' speaking rings. Default: `createSpeakingMonitor()`. */
+  speaking?: SpeakingMonitor;
 };
 
 /** LiveKit identity is the user id as a decimal string; anything else is ignored. */
@@ -111,6 +117,9 @@ export class Call {
   private lastDrop: DropReason | null = null;
   /** Last logged share subscription per user id ("video=... audio=..."). */
   private readonly subLogged = new Map<number, string>();
+  private readonly speakingMonitor: SpeakingMonitor;
+  /** Speaking detector per remote user id (their Microphone track only). */
+  private readonly detectors = new Map<number, Detector>();
   webAudioMix: boolean;
   /** Diagnostics of this session's shares. */
   readonly shareLog = new ShareLog();
@@ -120,6 +129,7 @@ export class Call {
 
   constructor(private readonly deps: CallDeps) {
     this.webAudioMix = deps.webAudioMix ?? true;
+    this.speakingMonitor = deps.speaking ?? createSpeakingMonitor();
     this.shareSession = new ShareSession<SharePub>({
       getDisplayMedia: deps.getDisplayMedia ?? ((o) => navigator.mediaDevices.getDisplayMedia(o)),
       publish: async (track, opts) => {
@@ -227,6 +237,7 @@ export class Call {
       this.emit();
     } catch (e) {
       if (room) {
+        this.removeDetectors(room);
         if (this.pendingRoom === room) this.pendingRoom = null;
         if (this.room === room) {
           this.room = null;
@@ -392,6 +403,10 @@ export class Call {
           this.micValue = m;
           // A change between the two callbacks found no `micValue` to reach.
           if (this.talk !== applied) m.setTalk(this.talk);
+          // My speaking ring follows the gate; a muted mic shows none, so nothing to redraw.
+          m.onGate(() => {
+            if (this.micValue === m && !this.micMuted) this.emit();
+          });
           this.emit(); // `mic` changed: the settings dialog applies its settings to it
         },
         () => {
@@ -410,6 +425,7 @@ export class Call {
     this.room = null;
     this.micTrack = null;
     this.pendingRoom = null;
+    this.removeDetectors();
     // The share goes before the room does (also cancels a picker still open).
     const shareGone = this.shareSession.stop("room-teardown");
     // Its join then sees a stale ticket (or the rejected connect) and stops on its own.
@@ -426,6 +442,39 @@ export class Call {
     }
     await room.disconnect(false).catch(() => {});
     await pendingGone;
+  }
+
+  /** Starts the speaking detector of a remote mic track (replacing an older one of that user). */
+  private addDetector(room: Room, participant: RemoteParticipant, track: RemoteTrack): void {
+    const id = userIdOf(participant.identity);
+    if (id === null || (this.room !== room && this.pendingRoom !== room)) return;
+    this.removeDetector(id);
+    const d: Detector = { room, track, speaking: false, remove: () => {} };
+    this.detectors.set(id, d);
+    // The received track itself: per-person volume and deafen never hide a ring.
+    d.remove = this.speakingMonitor.add(track.mediaStreamTrack, (speaking) => {
+      if (this.detectors.get(id) !== d || d.speaking === speaking) return;
+      d.speaking = speaking;
+      if (this.room === room) this.emit();
+    });
+  }
+
+  /** Removes `id`'s detector (only if it reads `track`, when given). */
+  private removeDetector(id: number, track?: RemoteTrack): void {
+    const d = this.detectors.get(id);
+    if (!d || (track && d.track !== track)) return;
+    this.detectors.delete(id);
+    d.remove();
+  }
+
+  /** Removes the detectors of `room` (default: all). */
+  private removeDetectors(room?: Room): void {
+    for (const [id, d] of [...this.detectors]) {
+      if (!room || d.room === room) {
+        this.detectors.delete(id);
+        d.remove();
+      }
+    }
   }
 
   private findRemote(userId: number): RemoteParticipant | undefined {
@@ -558,10 +607,16 @@ export class Call {
         // Volume first: attach() applies LiveKit's stored element volume.
         this.applyVolume(room, participant);
         if (track.kind === Track.Kind.Audio) this.host().appendChild(track.attach());
+        // Share audio never lights a ring.
+        if (track.kind === Track.Kind.Audio && track.source === Track.Source.Microphone) {
+          this.addDetector(room, participant, track);
+        }
         refresh();
       })
-      .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+      .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, _pub, participant: RemoteParticipant) => {
         for (const el of track.detach()) el.remove();
+        const id = userIdOf(participant.identity);
+        if (id !== null) this.removeDetector(id, track);
         refresh();
       })
       .on(RoomEvent.ParticipantConnected, (p) => {
@@ -569,7 +624,9 @@ export class Call {
         resubscribe();
         refresh();
       })
-      .on(RoomEvent.ParticipantDisconnected, () => {
+      .on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
+        const id = userIdOf(p.identity);
+        if (id !== null && this.detectors.get(id)?.room === room) this.removeDetector(id);
         resubscribe();
         queueMicrotask(() => this.pruneLeft(room));
         refresh();
@@ -585,7 +642,6 @@ export class Call {
       })
       .on(RoomEvent.TrackMuted, refresh)
       .on(RoomEvent.TrackUnmuted, refresh)
-      .on(RoomEvent.ActiveSpeakersChanged, refresh)
       // A resume (SignalReconnecting) may escalate to a full reconnect (Reconnecting).
       .on(RoomEvent.SignalReconnecting, () => {
         if (!mine()) return;
@@ -605,6 +661,7 @@ export class Call {
         this.emit();
       })
       .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
+        this.removeDetectors(room);
         for (const p of room.remoteParticipants.values()) {
           for (const pub of p.trackPublications.values()) {
             for (const el of pub.track?.detach() ?? []) el.remove();
@@ -638,9 +695,12 @@ export class Call {
         if (id === null) continue;
         const pub = p.getTrackPublication(Track.Source.Microphone);
         const sharePub = p.getTrackPublication(Track.Source.ScreenShare);
+        const micMuted = pub?.isMuted ?? false;
+        const detector = this.detectors.get(id);
         participants.set(id, {
-          speaking: p.isSpeaking,
-          micMuted: pub?.isMuted ?? false,
+          // From the received audio (speaking-monitor), not the server's speaker updates.
+          speaking: !micMuted && detector?.room === room && detector.speaking,
+          micMuted,
           sharing: sharePub !== undefined,
           shareAudio: p.getTrackPublication(Track.Source.ScreenShareAudio) !== undefined,
         });
@@ -649,9 +709,11 @@ export class Call {
       const local = room.localParticipant;
       const localId = userIdOf(local.identity);
       if (localId !== null) {
+        const micMuted = this.micTrack?.isMuted ?? this.micMuted;
         participants.set(localId, {
-          speaking: local.isSpeaking,
-          micMuted: this.micTrack?.isMuted ?? this.micMuted,
+          // My mic's gate (with push-to-talk, `withMySpeaking` draws the talk state instead).
+          speaking: !micMuted && (this.micValue?.gateOpen ?? false),
+          micMuted,
           sharing: this.shareSession.state.status === "live",
           shareAudio: false,
         });
