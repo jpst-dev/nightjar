@@ -1,13 +1,18 @@
 /** How long keys stay blocked after the capture answered (its own key event may come later). */
 export const GUARD_AFTER_MS = 300;
-/** Longest the guard lasts after the capture answered, whatever the page thinks is held. */
+/**
+ * After the capture answered, how long the page trusts what it thinks is held. Past it the
+ * guard ends on the next key-up of any key (or a blur), not at once: the chosen key may still be
+ * held, and its auto-repeat would press the focused button.
+ */
 export const GUARD_MAX_MS = 2000;
 
 /**
  * When the page may take the keyboard back after a `Definir tecla` capture: once the capture
  * answered (`settle`) and the keys pressed for it are up again, plus `GUARD_AFTER_MS`. A key-up
  * that goes to another window (Alt+Tab) never comes back, so a blur forgets the held keys, and
- * `GUARD_MAX_MS` after the answer it ends anyway. `onDone` runs once.
+ * `GUARD_MAX_MS` after the answer the held keys are forgotten too: the next key-up then ends
+ * it. `onDone` runs once.
  */
 export type CaptureGuard = {
   key(type: "keydown" | "keyup", code: string): void;
@@ -21,6 +26,7 @@ export type CaptureGuard = {
 export function createCaptureGuard(onDone: () => void): CaptureGuard {
   const held = new Set<string>();
   let settled = false;
+  let capped = false;
   let ended = false;
   let quiet: ReturnType<typeof setTimeout> | undefined;
   let cap: ReturnType<typeof setTimeout> | undefined;
@@ -45,8 +51,12 @@ export function createCaptureGuard(onDone: () => void): CaptureGuard {
 
   return {
     key(type, code) {
-      if (type === "keydown") held.add(code);
-      else {
+      if (type === "keydown") {
+        // Past the cap only a key-up ends it; auto-repeat keydowns change nothing.
+        if (!capped) held.add(code);
+      } else if (capped) {
+        end();
+      } else {
         held.delete(code);
         later();
       }
@@ -59,7 +69,12 @@ export function createCaptureGuard(onDone: () => void): CaptureGuard {
       if (settled || ended) return;
       settled = true;
       later();
-      cap = setTimeout(end, GUARD_MAX_MS);
+      cap = setTimeout(() => {
+        capped = true;
+        held.clear();
+        // A "keys up" wait in flight would now see nothing held and end with the key down.
+        clearTimeout(quiet);
+      }, GUARD_MAX_MS);
     },
     dispose: stop,
   };

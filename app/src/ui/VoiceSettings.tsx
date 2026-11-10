@@ -476,7 +476,8 @@ const NO_ESCAPE = () => {};
 /**
  * While a capture waits, and until the keys pressed for it are up again, the page ignores the
  * keyboard: the chosen key must not also press the focused button (a new capture) or close
- * the dialog (Escape is the capture's own cancel). When it ends: `createCaptureGuard`.
+ * the dialog (Escape is the capture's own cancel). When it ends (keys up, a blur, or the next
+ * key-up after a cap): `createCaptureGuard`.
  * Renders nothing.
  */
 function CaptureKeyGuard({ waiting, onDone }: { waiting: boolean; onDone(): void }) {

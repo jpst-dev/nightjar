@@ -817,6 +817,13 @@ struct Worker<H: Hooks> {
     idle_due: Option<Instant>,
     /// Idle reads in a row that found the key down.
     idle_downs: u32,
+    /// The current press was opened by the idle reads (and the hook re-installed), and the
+    /// hook has not delivered an event of the binding since. Cleared by any such event.
+    idle_suspect: bool,
+    /// Idle reads are off for this binding until the next `set_binding`: a press they opened
+    /// ended through the pressed poll, so the fresh hook missed the key-up as well. That is a
+    /// key the hook skips on purpose (injected input), not a dropped hook.
+    idle_off: bool,
 }
 
 impl<H: Hooks> Worker<H> {
@@ -841,6 +848,8 @@ impl<H: Hooks> Worker<H> {
             ended_streak: 0,
             idle_due: None,
             idle_downs: 0,
+            idle_suspect: false,
+            idle_off: false,
         }
     }
 
@@ -904,8 +913,12 @@ impl<H: Hooks> Worker<H> {
         }
         // An event of the binding came through the hook, so the hook is alive: a re-install
         // scheduled for a key-up the poll thought missed is not needed (it was only late).
-        if self.binding() == Some(ev.input) && self.reinstall.is_some_and(|r| r.missed_key_up) {
-            self.reinstall = None;
+        if self.binding() == Some(ev.input) {
+            if self.reinstall.is_some_and(|r| r.missed_key_up) {
+                self.reinstall = None;
+            }
+            // The hook sees this key, so a press the idle reads opened was a real drop.
+            self.idle_suspect = false;
         }
         let changed = self.state.as_mut().and_then(|state| state.on_input(ev));
         if let Some(pressed) = changed {
@@ -943,6 +956,13 @@ impl<H: Hooks> Worker<H> {
         match state.on_poll(down) {
             Some(pressed) => {
                 self.changed(pressed, now);
+                if std::mem::take(&mut self.idle_suspect) {
+                    // The hook just installed missed this key's down and up alike: it skips
+                    // the key (injected input), it was not dropped. Another swap would not
+                    // help, and the idle reads would open the mic on every such press.
+                    self.idle_off = true;
+                    return;
+                }
                 self.reinstall = Some(Reinstall {
                     failures: 0,
                     due: now + MISSED_KEY_UP_GRACE,
@@ -953,9 +973,11 @@ impl<H: Hooks> Worker<H> {
         }
     }
 
-    /// Whether the idle read runs: bound, not pressed, no capture, no re-install pending.
+    /// Whether the idle read runs: bound, not pressed, no capture, no re-install pending, and
+    /// not turned off for this binding (`idle_off`).
     fn idle_watch(&self) -> bool {
-        self.capture.is_none()
+        !self.idle_off
+            && self.capture.is_none()
             && self.reinstall.is_none()
             && self.state.as_ref().is_some_and(|state| !state.pressed)
     }
@@ -988,6 +1010,7 @@ impl<H: Hooks> Worker<H> {
         }
         if let Some(pressed) = self.state.as_mut().and_then(|state| state.set(true)) {
             self.changed(pressed, now);
+            self.idle_suspect = true;
         }
         self.reinstall = Some(Reinstall::now(now));
     }
@@ -1022,6 +1045,7 @@ impl<H: Hooks> Worker<H> {
     /// Ends a press before the binding or the hooks change under it.
     fn release(&mut self) {
         self.poll_due = None;
+        self.idle_suspect = false;
         if let Some(state) = self.state.as_mut()
             && state.set(false).is_some()
         {
@@ -1109,6 +1133,8 @@ impl<H: Hooks> Worker<H> {
         // notice) also gets the full count again.
         self.last_ended = None;
         self.ended_streak = 0;
+        // Every binding from the page gets the idle reads again (`idle_off`).
+        self.idle_off = false;
         self.notice_ended_hooks(now);
         let was_capturing = self.cancel_capture();
         // Not a no-op while a re-install is pending: the same binding is not hooked then.
@@ -1157,6 +1183,7 @@ impl<H: Hooks> Worker<H> {
         self.state = None;
         self.reinstall = None;
         self.idle_due = None;
+        self.idle_off = false;
         let _ = self.hooks.set(&[]);
     }
 }
@@ -2346,6 +2373,76 @@ mod tests {
         rig.worker.tick(rig.at(base + 2 * idle_ms()));
         assert_eq!(rig.emitted(), [true, false]);
         assert_eq!(rig.hooks(), [KEYBOARD]);
+    }
+
+    fn poll_ms() -> u64 {
+        u64::try_from(POLL_INTERVAL.as_millis()).unwrap()
+    }
+
+    /// Binds V with the key held and runs the idle reads until they take it as a dropped hook.
+    /// Returns when that happened.
+    fn idle_detected_press(rig: &mut Rig) -> u64 {
+        rig.set(Some(key(V))).unwrap();
+        rig.held.set(true);
+        rig.worker.tick(rig.at(0));
+        let detected = u64::from(IDLE_DOWN_POLLS) * idle_ms();
+        for n in 1..=u64::from(IDLE_DOWN_POLLS) {
+            rig.worker.tick(rig.at(n * idle_ms()));
+        }
+        assert_eq!(rig.emitted(), [true]);
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        detected
+    }
+
+    #[test]
+    fn a_key_held_by_injected_input_swaps_the_hook_once_then_idle_reads_stop() {
+        let mut rig = Rig::new();
+        let detected = idle_detected_press(&mut rig);
+        // Injected input (a macro tool): the fresh hook skips it too, so its key-up never comes
+        // through either; only the pressed poll ends the press.
+        rig.held.set(false);
+        rig.worker.tick(rig.at(detected + poll_ms()));
+        assert_eq!(rig.emitted(), [true, false]);
+        rig.worker.tick(rig.at(detected + 1_000));
+        // The fresh hook was not dropped: it ignores that key. No second swap.
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        assert!(rig.worker.reinstall.is_none());
+        // Held again by the macro: idle detection is off for this binding.
+        let polls = rig.polls.get();
+        rig.held.set(true);
+        for n in 0..40 {
+            rig.worker.tick(rig.at(detected + 1_000 + n * idle_ms()));
+        }
+        assert_eq!(rig.polls.get(), polls);
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        assert_eq!(rig.worker.next_due(), None);
+        // The page's next set_binding turns it back on.
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        rig.worker.tick(rig.at(60_000));
+        assert_eq!(rig.worker.next_due(), Some(rig.at(60_000 + idle_ms())));
+    }
+
+    #[test]
+    fn a_real_drop_whose_key_up_the_fresh_hook_sees_keeps_idle_detection_on() {
+        let mut rig = Rig::new();
+        let detected = idle_detected_press(&mut rig);
+        // The fresh hook is alive: it delivers the key-up.
+        rig.input_at(raw_key(WM_KEYUP, V), detected + 50);
+        rig.held.set(false);
+        assert_eq!(rig.emitted(), [true, false]);
+        let polls = rig.polls.get();
+        rig.worker.tick(rig.at(detected + 1_000));
+        rig.worker.tick(rig.at(detected + 1_000 + idle_ms()));
+        assert!(rig.polls.get() > polls);
+        // Dropped again later: still noticed.
+        rig.held.set(true);
+        let base = detected + 1_000 + idle_ms();
+        for n in 1..=u64::from(IDLE_DOWN_POLLS) {
+            rig.worker.tick(rig.at(base + n * idle_ms()));
+        }
+        assert_eq!(rig.emitted(), [true, false, true]);
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD, KEYBOARD]);
     }
 
     #[test]
