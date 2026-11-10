@@ -158,8 +158,9 @@ impl PttState {
         self.set(ev.down)
     }
 
-    /// `key_down_now` is the key's real state. A poll only ever releases: it ends a press whose
-    /// key-up never arrived, and never opens the mic.
+    /// `key_down_now` is the key's real state. This poll of a pressed key only ever releases: it
+    /// ends a press whose key-up never arrived. The idle reads (`Worker::idle_poll`) are what can
+    /// open the mic without a hook event (a dropped hook; a key the hook skips, once per binding).
     fn on_poll(&mut self, key_down_now: bool) -> Option<bool> {
         if key_down_now {
             return None;
@@ -651,8 +652,9 @@ const QUIT_RETRY: Duration = Duration::from_millis(50);
 /// `running.thread` still holds the thread's handle, so its id cannot have been reused: the
 /// message reaches this thread or, if it already ended, nobody. A thread that already ended is
 /// joined at once. After a failed post nothing would make the thread quit, so the post is retried
-/// within the same bounded wait. On timeout the thread is left behind: with WM_QUIT in its queue
-/// it removes its hooks as soon as it is back in `GetMessageW`.
+/// within the same bounded wait. On timeout the thread is left behind. If a post went through,
+/// WM_QUIT waits in its queue and it removes its hooks as soon as it is back in `GetMessageW`; if
+/// every post failed, its hooks stay until it ends some other way (at the latest with the process).
 fn stop_running(running: Running, post: impl Fn(u32) -> bool, wait: Duration) -> bool {
     let deadline = Instant::now() + wait;
     loop {
@@ -2579,6 +2581,118 @@ mod tests {
         rig.worker.close();
         assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
         assert_eq!(rig.hooks(), [BOTH, NONE]);
+    }
+
+    // --- worker thread and app handle (no hook installed) ------------------------------------
+
+    /// Like `FakeHooks`, but it can cross threads, for `Worker::run` on a thread of its own.
+    struct SendHooks {
+        log: Arc<Mutex<Vec<&'static [HookKind]>>>,
+        /// `run` asks `ended` once per round of its loop: this counts the rounds.
+        rounds: Arc<AtomicU32>,
+    }
+
+    impl Hooks for SendHooks {
+        fn set(&mut self, kinds: &'static [HookKind]) -> Result<(), PttError> {
+            self.log.lock().unwrap().push(kinds);
+            Ok(())
+        }
+
+        fn ended(&mut self) -> bool {
+            self.rounds.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+    }
+
+    fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_worker_loop_handles_queued_messages_sleeps_between_polls_and_ends_on_close() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let rounds = Arc::new(AtomicU32::new(0));
+        let emitted = Arc::new(Mutex::new(Vec::new()));
+        let closing = Arc::new(AtomicBool::new(false));
+        let (queue, inbox) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let worker = {
+            let hooks = SendHooks {
+                log: Arc::clone(&log),
+                rounds: Arc::clone(&rounds),
+            };
+            let (emitted, closing) = (Arc::clone(&emitted), Arc::clone(&closing));
+            thread::spawn(move || {
+                Worker::new(
+                    hooks,
+                    Box::new(move |pressed| emitted.lock().unwrap().push(pressed)),
+                    // Held: the poll of the pressed key finds nothing to release.
+                    Box::new(|_binding| true),
+                    Box::new(|| {}),
+                    Box::new(|| true),
+                )
+                .run(&inbox, &closing);
+            })
+        };
+        let send = |msg| {
+            queue.try_send(msg).unwrap();
+            worker.thread().unpark();
+        };
+
+        let (reply, mut answer) = tauri::async_runtime::channel(1);
+        send(Msg::SetBinding(Some(key(V)), reply));
+        assert_eq!(tauri::async_runtime::block_on(answer.recv()), Some(Ok(())));
+        send(Msg::Raw(raw_key(WM_KEYDOWN, V)));
+        wait_for("the press", || *emitted.lock().unwrap() == [true]);
+
+        // Pressed: the only scheduled work is the poll every `POLL_INTERVAL` (100 ms), so the
+        // loop parks in between; a busy loop would make thousands of rounds.
+        let before = rounds.load(Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(500));
+        let spent = rounds.load(Ordering::Relaxed) - before;
+        assert!(spent <= 10, "{spent} loop rounds in 500 ms");
+
+        closing.store(true, Ordering::Release);
+        worker.thread().unpark();
+        wait_for("the worker to end", || worker.is_finished());
+        worker.join().unwrap();
+        assert_eq!(*log.lock().unwrap(), [KEYBOARD, NONE]);
+        assert_eq!(*emitted.lock().unwrap(), [true, false]);
+    }
+
+    /// The real entry the app uses, with nothing that installs a hook: no binding and no
+    /// capture reach the worker (the capture is only asked after the shutdown).
+    #[test]
+    fn ptt_answers_until_shutdown_and_closed_after_it() {
+        let emitted = Arc::new(AtomicU32::new(0));
+        let ptt = Ptt::start(
+            {
+                let emitted = Arc::clone(&emitted);
+                move |_pressed| {
+                    emitted.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            || {},
+        )
+        .expect("the worker starts");
+        let unbind = |ptt: &Ptt| {
+            tauri::async_runtime::block_on(ask(ptt, |reply| Msg::SetBinding(None, reply)))
+        };
+        // What `ptt_set_binding(null)` does.
+        assert_eq!(unbind(&ptt), Ok(()));
+
+        ptt.shutdown();
+        assert_eq!(unbind(&ptt), Err("closed"));
+        assert_eq!(
+            tauri::async_runtime::block_on(ask(&ptt, Msg::Capture)),
+            Err("closed")
+        );
+        // A second shutdown does nothing (and `Drop` runs a third).
+        ptt.shutdown();
+        assert_eq!(emitted.load(Ordering::Relaxed), 0);
     }
 
     // --- wire format -----------------------------------------------------------------------

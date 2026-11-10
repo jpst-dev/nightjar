@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
+import { watchWindowHidden } from "../lib/window-visibility";
 import { setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
@@ -8,6 +9,7 @@ import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
 import { createCaptureGuard, type CaptureGuard } from "./capture-guard";
+import { limitCapture } from "./capture-limit";
 import { useEscapeLayer } from "./layers";
 import {
   deviceOptions,
@@ -416,6 +418,11 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
 
   // Closing the dialog while waiting: the capture goes, and without a key it stays off.
   useEffect(() => abandon, [abandon]);
+  // Hiding the window (X to the tray keeps this mounted) or 30 s without a key end it too.
+  useEffect(() => {
+    if (!waiting) return;
+    return limitCapture(watchWindowHidden, abandon);
+  }, [waiting, abandon]);
 
   const toggle = (on: boolean) => {
     if (!on) abandon();

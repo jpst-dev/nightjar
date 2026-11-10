@@ -89,7 +89,8 @@ export function Shell(props: ShellProps) {
             setError(copy.stage.micLost);
           }
         });
-        // One listener per call Mic (subscribed once it started, not from an effect).
+        // The stage's listener, one per call Mic (subscribed once it started, not from an effect);
+        // the settings dialog adds its own while it is open.
         m.onNoiseFallback(() => setNotice(copy.voiceSettings.noiseFallback));
         return m;
       });
