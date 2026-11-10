@@ -7,11 +7,13 @@ import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
 import {
   deviceOptions,
+  dropNoiseFallback,
   formatDb,
   METER_MAX_DB,
   METER_MIN_DB,
   meterPct,
   meterTone,
+  onNoiseModeChange,
   type DeviceInfo,
 } from "./settings-model";
 
@@ -79,6 +81,16 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
   useEffect(() => {
     if (target.set(mic) && mic) push(mic, null, settings.get());
   }, [mic, target, push, settings]);
+
+  // A new noise mode makes an old fallback notice stale; "Forte" reports it again.
+  useEffect(() => onNoiseModeChange(settings, () => setNotice(dropNoiseFallback)), [settings]);
+
+  // In a call: the call Mic's fallback shows here too, not only on the stage behind the dialog
+  // (Shell keeps its own listener; the preview Mic's listener is in the effect below).
+  useEffect(() => {
+    if (idle || !mic) return;
+    return mic.onNoiseFallback(() => setNotice(copy.voiceSettings.noiseFallback));
+  }, [idle, mic]);
 
   const refreshDevices = useCallback(() => {
     navigator.mediaDevices
@@ -301,8 +313,6 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
                 aria-checked={s.noiseMode === m}
                 onClick={() => {
                   if (settings.get().noiseMode === m) return;
-                  // A new mode makes an old fallback notice stale; "Forte" reports it again.
-                  setNotice((n) => (n === copy.voiceSettings.noiseFallback ? null : n));
                   commit({ ...settings.get(), noiseMode: m });
                 }}
               >

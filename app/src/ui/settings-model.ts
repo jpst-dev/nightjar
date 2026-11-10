@@ -1,6 +1,7 @@
 // View models for the settings dialog (pure).
 import { copy } from "../copy";
 import { messageFor, type AppError } from "../lib/errors";
+import type { SettingsStore } from "../settings/settings";
 
 export type DeviceInfo = Pick<MediaDeviceInfo, "kind" | "deviceId" | "label">;
 export type DeviceOption = { value: string; label: string };
@@ -24,6 +25,25 @@ export function meterTone(m: { open: boolean }): "speak" | "quiet" {
 export function formatDb(db: number): string {
   const n = Math.round(db);
   return `${n < 0 ? "−" : ""}${Math.abs(n)} dB`;
+}
+
+/** A notice slot after the noise mode changed: the fallback notice is stale, any other stays. */
+export function dropNoiseFallback(notice: string | null): string | null {
+  return notice === copy.voiceSettings.noiseFallback ? null : notice;
+}
+
+/**
+ * Calls `fn` on every save that changes `noiseMode` (synchronously, inside the save: before a
+ * new mode is applied to a Mic, so a fallback that follows is not cleared by it).
+ */
+export function onNoiseModeChange(settings: Pick<SettingsStore, "get" | "subscribe">, fn: () => void): () => void {
+  let mode = settings.get().noiseMode;
+  return settings.subscribe(() => {
+    const next = settings.get().noiseMode;
+    if (next === mode) return;
+    mode = next;
+    fn();
+  });
 }
 
 /**

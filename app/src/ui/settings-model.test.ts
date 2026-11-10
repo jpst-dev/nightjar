@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import { copy } from "../copy";
 import {
   deviceOptions,
+  dropNoiseFallback,
   formatDb,
   meterPct,
   meterTone,
+  onNoiseModeChange,
   passwordErrorText,
   passwordFormError,
   type DeviceInfo,
 } from "./settings-model";
+import { createSettingsStore, type StorageLike } from "../settings/settings";
+import { createFallbackSignal } from "../voice/noise-chain";
 
 const dev = (kind: MediaDeviceKind, deviceId: string, label = ""): DeviceInfo => ({ kind, deviceId, label });
 
@@ -115,5 +119,70 @@ describe("meterTone", () => {
   it("follows_the_gate_not_the_bar_position", () => {
     expect(meterTone({ open: true })).toBe("speak");
     expect(meterTone({ open: false })).toBe("quiet");
+  });
+});
+
+describe("noise fallback notice", () => {
+  const memory = (): StorageLike => {
+    const map = new Map<string, string>();
+    return {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => void map.set(k, v),
+      removeItem: (k) => void map.delete(k),
+    };
+  };
+  /** A notice slot (stage or dialog) wired like the components: fallback sets, mode change drops. */
+  function slot(initial: string | null) {
+    const settings = createSettingsStore(memory());
+    settings.save({ ...settings.get(), noiseMode: "strong" });
+    const s = { notice: initial };
+    onNoiseModeChange(settings, () => (s.notice = dropNoiseFallback(s.notice)));
+    return { settings, s };
+  }
+
+  it("mode change clears the fallback notice", () => {
+    const { settings, s } = slot(copy.voiceSettings.noiseFallback);
+    settings.save({ ...settings.get(), noiseMode: "off" });
+    expect(s.notice).toBeNull();
+  });
+
+  it("mode change keeps another notice", () => {
+    const { settings, s } = slot(copy.voiceSettings.deviceGone);
+    settings.save({ ...settings.get(), noiseMode: "standard" });
+    expect(s.notice).toBe(copy.voiceSettings.deviceGone);
+  });
+
+  it("a save that keeps the mode keeps the fallback notice", () => {
+    const { settings, s } = slot(copy.voiceSettings.noiseFallback);
+    settings.save({ ...settings.get(), echoCancellation: !settings.get().echoCancellation });
+    settings.save({ ...settings.get(), noiseMode: "strong" });
+    expect(s.notice).toBe(copy.voiceSettings.noiseFallback);
+  });
+
+  it("a fallback after the change shows again", () => {
+    const { settings, s } = slot(copy.voiceSettings.noiseFallback);
+    const signal = createFallbackSignal();
+    signal.subscribe(() => (s.notice = copy.voiceSettings.noiseFallback));
+    settings.save({ ...settings.get(), noiseMode: "off" });
+    expect(s.notice).toBeNull();
+    settings.save({ ...settings.get(), noiseMode: "strong" });
+    signal.fire();
+    expect(s.notice).toBe(copy.voiceSettings.noiseFallback);
+  });
+
+  it("call fallback reaches the open settings dialog once", () => {
+    // The call Mic's signal has the stage (Shell) and the open dialog as listeners.
+    const signal = createFallbackSignal();
+    const stage: string[] = [];
+    const dialog: string[] = [];
+    signal.subscribe(() => stage.push(copy.voiceSettings.noiseFallback));
+    const off = signal.subscribe(() => dialog.push(copy.voiceSettings.noiseFallback));
+    signal.fire();
+    expect(stage).toHaveLength(1);
+    expect(dialog).toHaveLength(1);
+    off(); // dialog closed
+    signal.fire();
+    expect(stage).toHaveLength(2);
+    expect(dialog).toHaveLength(1);
   });
 });

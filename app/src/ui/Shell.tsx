@@ -37,6 +37,7 @@ import {
   type ChannelMemo,
   type DockShareButton,
 } from "./shell-model";
+import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { Sidebar } from "./Sidebar";
 import { Stage } from "./Stage";
 import "./shell.css";
@@ -94,6 +95,8 @@ export function Shell(props: ShellProps) {
     () => call.current,
   );
   useEffect(() => () => void call.leave(), [call]);
+  // A new noise mode makes the call Mic's fallback notice stale; "Forte" reports it again.
+  useEffect(() => onNoiseModeChange(settings, () => setNotice(dropNoiseFallback)), [settings]);
   // Minimized/hidden: watched share video is unsubscribed (WebView2 stays "visible").
   useEffect(() => watchWindowHidden((hidden) => call.setWindowHidden(hidden)), [call]);
 
