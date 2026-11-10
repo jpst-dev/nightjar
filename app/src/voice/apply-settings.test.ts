@@ -25,6 +25,8 @@ function fakeMic(): MicControls & { calls: string[] } {
     setGateMode: vi.fn((m) => {
       calls.push(m.kind === "auto" ? "gate:auto" : `gate:manual:${m.thresholdDb}`);
     }),
+    // Not in `calls`: asserted on the mock itself.
+    setNoiseMode: vi.fn(async () => {}),
   };
 }
 
@@ -79,6 +81,35 @@ describe("applyToMic", () => {
     const mic = fakeMic();
     await applyToMic(mic, base, { ...base, noiseMode: "off" });
     expect(mic.calls).toEqual(["input:a:true:false:true"]);
+  });
+
+  it("standard -> strong calls setNoiseMode(\"strong\") and swaps capture with noiseSuppression false", async () => {
+    const mic = fakeMic();
+    await applyToMic(mic, base, { ...base, noiseMode: "strong" });
+    expect(mic.setNoiseMode).toHaveBeenCalledTimes(1);
+    expect(mic.setNoiseMode).toHaveBeenCalledWith("strong");
+    expect(mic.calls).toEqual(["input:a:true:false:true"]);
+    // RNNoise is in the chain before the capture loses its own suppression.
+    const noiseAt = vi.mocked(mic.setNoiseMode).mock.invocationCallOrder[0]!;
+    const inputAt = vi.mocked(mic.setInput).mock.invocationCallOrder[0]!;
+    expect(noiseAt).toBeLessThan(inputAt);
+  });
+
+  it("strong -> off calls setNoiseMode(\"off\") and does not swap capture", async () => {
+    const mic = fakeMic();
+    const strong = { ...base, noiseMode: "strong" as const };
+    await applyToMic(mic, strong, { ...strong, noiseMode: "off" });
+    expect(mic.setNoiseMode).toHaveBeenCalledTimes(1);
+    expect(mic.setNoiseMode).toHaveBeenCalledWith("off");
+    expect(mic.setInput).not.toHaveBeenCalled();
+  });
+
+  it("strong -> strong does nothing", async () => {
+    const mic = fakeMic();
+    const strong = { ...base, noiseMode: "strong" as const };
+    await applyToMic(mic, strong, { ...strong });
+    expect(mic.setNoiseMode).not.toHaveBeenCalled();
+    expect(mic.calls).toEqual([]);
   });
 
   it("gate mode switch and manual threshold change call setGateMode", async () => {
@@ -185,6 +216,17 @@ describe("applyAllToMic", () => {
     await applyAllToMic(mic, s);
     expect(mic.calls).toEqual(["gain:130", "gate:manual:-40", "input:a:true:true:true"]);
     expect(mic.setInput).toHaveBeenCalledWith(s);
+  });
+
+  it("applies the noise mode before the capture", async () => {
+    const mic = fakeMic();
+    const s = { ...base, noiseMode: "strong" as const };
+    await applyAllToMic(mic, s);
+    expect(mic.setNoiseMode).toHaveBeenCalledWith("strong");
+    expect(mic.calls).toEqual(["gain:100", "gate:auto", "input:a:true:false:true"]);
+    const noiseAt = vi.mocked(mic.setNoiseMode).mock.invocationCallOrder[0]!;
+    const inputAt = vi.mocked(mic.setInput).mock.invocationCallOrder[0]!;
+    expect(noiseAt).toBeLessThan(inputAt);
   });
 });
 

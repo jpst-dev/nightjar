@@ -122,10 +122,16 @@ function fakeMic(): Mic {
     setInput: async () => {},
     setGain: () => {},
     setGateMode: () => {},
+    setNoiseMode: async () => {},
+    onNoiseFallback: () => () => {},
     onMeter: () => () => {},
     onInputLost: () => () => {},
     stop: () => {},
-    debugInfo: () => ({ captureSettings: null, contextState: "running" }),
+    debugInfo: () => ({
+      captureSettings: null,
+      contextState: "running",
+      noise: { mode: "standard", rnnoise: false, fellBack: false },
+    }),
   };
 }
 

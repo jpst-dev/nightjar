@@ -1,5 +1,5 @@
 // Settings -> running Mic, and the missing-device fallback (pure; Mic is injected).
-import { captureNoiseSuppression, type Settings } from "../settings/settings";
+import { captureNoiseSuppression, type NoiseMode, type Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
 
 /** The Mic methods a settings change drives. */
@@ -7,6 +7,7 @@ export type MicControls = {
   setInput(s: Settings): Promise<void>;
   setGain(pct: number): void;
   setGateMode(m: GateMode): void;
+  setNoiseMode(m: NoiseMode): Promise<void>;
 };
 
 export function gateModeOf(s: Settings): GateMode {
@@ -28,12 +29,15 @@ function gateChanged(a: Settings, b: Settings): boolean {
 }
 
 /**
- * Applies what changed between two settings to a running Mic: gain and gate at once,
- * device/EC/NS/AGC through `setInput` (a new capture). The output device is not the Mic's.
+ * Applies what changed between two settings to a running Mic: gain and gate at once, the
+ * noise mode through `setNoiseMode` (RNNoise in or out of the chain), device/EC/NS/AGC
+ * through `setInput` (a new capture). The noise mode goes first, so RNNoise is already in
+ * when the capture loses its own suppression. The output device is not the Mic's.
  */
 export async function applyToMic(mic: MicControls, prev: Settings, next: Settings): Promise<void> {
   if (prev.micGainPct !== next.micGainPct) mic.setGain(next.micGainPct);
   if (gateChanged(prev, next)) mic.setGateMode(gateModeOf(next));
+  if (prev.noiseMode !== next.noiseMode) await mic.setNoiseMode(next.noiseMode);
   if (captureChanged(prev, next)) await mic.setInput(next);
 }
 
@@ -91,6 +95,7 @@ export function lateFallback(current: Settings, missingDeviceId: string): Settin
 export async function applyAllToMic(mic: MicControls, s: Settings): Promise<void> {
   mic.setGain(s.micGainPct);
   mic.setGateMode(gateModeOf(s));
+  await mic.setNoiseMode(s.noiseMode);
   await mic.setInput(s);
 }
 

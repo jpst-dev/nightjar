@@ -11,6 +11,7 @@
     "test": "vitest"
   },
   "dependencies": {
+    "@sapphi-red/web-noise-suppressor": "0.4.1",
     "@tauri-apps/api": "2.12.4",
     "livekit-client": "2.23.0",
     "react": "19.3.1",

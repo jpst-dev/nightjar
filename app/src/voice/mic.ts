@@ -1,6 +1,7 @@
-import { captureNoiseSuppression, type Settings } from "../settings/settings";
+import type { NoiseMode, Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
 import { gateModeOf, rampGain } from "./apply-settings";
+import { createDenoiser } from "./denoise";
 import {
   createEndedRecovery,
   createInputSwapper,
@@ -9,6 +10,7 @@ import {
   watchEnded,
   type CaptureSettings,
 } from "./input-swap";
+import { createNoiseControl } from "./noise-chain";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
 export type MeterValue = { levelDb: number; floorDb: number; thresholdDb: number; open: boolean };
@@ -19,6 +21,18 @@ export type Mic = {
   setInput(s: Settings): Promise<void>;
   setGain(pct: number): void;
   setGateMode(m: GateMode): void;
+  /**
+   * Switches the noise suppression: RNNoise goes in or out between the gain and the gate,
+   * and the capture's own suppression follows (through the capture swapper). The published
+   * track stays the same. Never rejects because RNNoise failed to load: see onNoiseFallback.
+   */
+  setNoiseMode(m: NoiseMode): Promise<void>;
+  /**
+   * "strong" could not load RNNoise and runs as "standard". Called each time that happens;
+   * a fallback from before anyone listened (while the Mic was starting) goes to the first
+   * listener.
+   */
+  onNoiseFallback(fn: () => void): () => void;
   onMeter(fn: (m: MeterValue) => void): () => void;
   /**
    * The capture device went away mid-call: `fallback` is the capture now in use (system
@@ -26,8 +40,12 @@ export type Mic = {
    */
   onInputLost(fn: (fallback: CaptureSettings | null) => void): () => void;
   stop(): void;
-  /** Dev diagnostics: the capture track's actual settings and the AudioContext state. */
-  debugInfo(): { captureSettings: MediaTrackSettings | null; contextState: AudioContextState };
+  /** Dev diagnostics: the capture track's actual settings, the AudioContext state, the noise chain. */
+  debugInfo(): {
+    captureSettings: MediaTrackSettings | null;
+    contextState: AudioContextState;
+    noise: { mode: NoiseMode; rnnoise: boolean; fellBack: boolean };
+  };
 };
 
 type Capture = { stream: MediaStream; source: MediaStreamAudioSourceNode; unwatch: () => void };
@@ -44,11 +62,13 @@ function capture(s: CaptureSettings): Promise<MediaStream> {
   });
 }
 
-function captureOf(s: Settings): CaptureSettings {
+/** The capture settings that do not depend on the noise mode. */
+type CaptureBase = Omit<CaptureSettings, "noiseSuppression">;
+
+function baseOf(s: Settings): CaptureBase {
   return {
     inputDeviceId: s.inputDeviceId,
     echoCancellation: s.echoCancellation,
-    noiseSuppression: captureNoiseSuppression(s),
     autoGainControl: s.autoGainControl,
   };
 }
@@ -60,10 +80,45 @@ function stopStream(stream: MediaStream): void {
 export async function startMic(s: Settings): Promise<Mic> {
   const ctx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
   let stream: MediaStream | null = null;
+  let stopped = false;
   try {
     ctx.resume().catch(() => {});
     await ctx.audioWorklet.addModule(workletUrl);
-    stream = await capture(captureOf(s));
+
+    // Noise suppression. `wanted` is the last capture asked for, minus its suppression,
+    // which always comes from the noise plan (so "strong" without RNNoise captures with it).
+    let wanted = baseOf(s);
+    let denoiser: AudioNode | null = null;
+    let denoised = false; // gain -> denoiser -> gate (true) or gain -> gate
+    let fallbackPending = false;
+    const fallbackListeners = new Set<() => void>();
+    const noise = createNoiseControl(
+      {
+        async load() {
+          const node = await createDenoiser(ctx);
+          if (stopped) return;
+          node.connect(gate);
+          denoiser = node;
+        },
+        route(on) {
+          if (on === denoised || !denoiser) return;
+          // New path first: the gate never gets a quantum with no input.
+          gain.connect(on ? denoiser : gate);
+          gain.disconnect(on ? gate : denoiser);
+          denoised = on;
+        },
+        captureNs: () => swap(request()),
+        onFallback() {
+          if (fallbackListeners.size === 0) fallbackPending = true;
+          for (const fn of [...fallbackListeners]) fn();
+        },
+        stopped: () => stopped,
+      },
+      s.noiseMode,
+    );
+    const request = (): CaptureSettings => ({ ...wanted, noiseSuppression: noise.plan().captureNs });
+
+    stream = await capture(request());
 
     const gain = ctx.createGain();
     gain.gain.value = s.micGainPct / 100;
@@ -86,8 +141,7 @@ export async function startMic(s: Settings): Promise<Mic> {
       for (const fn of listeners) fn(e.data);
     };
 
-    let stopped = false;
-    let capSettings = captureOf(s);
+    let capSettings = request();
     let current: Capture | null = null;
     const lostListeners = new Set<(fallback: CaptureSettings | null) => void>();
     const watch = (st: MediaStream): (() => void) => {
@@ -134,6 +188,7 @@ export async function startMic(s: Settings): Promise<Mic> {
       swapper: swap,
       now: () => Date.now(),
       onFallback: (next) => {
+        wanted = { ...wanted, inputDeviceId: next.inputDeviceId };
         for (const fn of lostListeners) fn(next);
       },
       onError: () => {
@@ -141,16 +196,37 @@ export async function startMic(s: Settings): Promise<Mic> {
       },
     });
 
-    return {
+    const mic: Mic = {
       track: dest.stream.getAudioTracks()[0],
       async setInput(next) {
-        await swap(captureOf(next));
+        const before = wanted;
+        const mine = baseOf(next);
+        wanted = mine;
+        try {
+          await swap(request());
+        } catch (err) {
+          if (wanted === mine) wanted = before; // the swapper went back to the old capture
+          throw err;
+        }
       },
       setGain(pct) {
         rampGain(gain.gain, ctx.currentTime, pct);
       },
       setGateMode(m) {
         gate.port.postMessage({ type: "mode", mode: m });
+      },
+      setNoiseMode: (m) => noise.set(m),
+      onNoiseFallback(fn) {
+        fallbackListeners.add(fn);
+        if (fallbackPending) {
+          fallbackPending = false;
+          queueMicrotask(() => {
+            if (fallbackListeners.has(fn)) fn();
+          });
+        }
+        return () => {
+          fallbackListeners.delete(fn);
+        };
       },
       onMeter(fn) {
         listeners.add(fn);
@@ -170,21 +246,37 @@ export async function startMic(s: Settings): Promise<Mic> {
         swap.stop();
         listeners.clear();
         lostListeners.clear();
+        fallbackListeners.clear();
         gate.port.onmessage = null;
         if (current) close(current);
         dest.stream.getTracks().forEach((t) => t.stop());
         gain.disconnect();
+        denoiser?.disconnect();
         gate.disconnect();
         void ctx.close();
       },
       debugInfo() {
         const t = current?.stream.getAudioTracks()[0];
-        return { captureSettings: t ? t.getSettings() : null, contextState: ctx.state };
+        const plan = noise.plan();
+        return {
+          captureSettings: t ? t.getSettings() : null,
+          contextState: ctx.state,
+          noise: { mode: noise.mode(), rnnoise: denoised, fellBack: plan.fellBack },
+        };
       },
     };
+    // "strong" from the start: RNNoise is in before the track is published. A failed load
+    // is a fallback, not a failed start; only a failed capture swap rejects.
+    try {
+      await noise.start();
+    } catch (err) {
+      mic.stop();
+      throw err;
+    }
+    return mic;
   } catch (err) {
     if (stream) stopStream(stream);
-    void ctx.close();
+    if (!stopped) void ctx.close();
     throw err;
   }
 }
