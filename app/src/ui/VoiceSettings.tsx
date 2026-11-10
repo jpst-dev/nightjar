@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { copy } from "../copy";
-import { setMicGain, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
+import { setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
+import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
+import { useEscapeLayer } from "./layers";
 import {
   deviceOptions,
   dropNoiseFallback,
@@ -25,7 +27,16 @@ type Preview = { state: "starting" } | { state: "on"; mic: Mic } | { state: "fai
  * stopped when this unmounts). A Mic that becomes the target gets the full settings once
  * (it may have started from older ones), then only what changes.
  */
-export function VoiceSettings({ call, settings }: { call: Call; settings: SettingsStore }) {
+export function VoiceSettings({
+  call,
+  settings,
+  ptt,
+}: {
+  call: Call;
+  settings: SettingsStore;
+  /** Push-to-talk; null outside Tauri, where the section is hidden. */
+  ptt: Ptt | null;
+}) {
   // Saves from elsewhere (the join fallback in Shell) show up here too.
   const s = useSyncExternalStore(settings.subscribe, settings.get);
   const [notice, setNotice] = useState<string | null>(null);
@@ -206,6 +217,8 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
         </div>
       </section>
 
+      {ptt && <PttSection ptt={ptt} settings={settings} />}
+
       <section>
         <div className="toggle-row">
           <div>
@@ -324,6 +337,178 @@ export function VoiceSettings({ call, settings }: { call: Call; settings: Settin
       </section>
     </>
   );
+}
+
+/**
+ * "Apertar para falar": the switch, the key (`Definir tecla` waits for the next key or button
+ * pressed with Nightjar in front) and the release time. Turning it on without a key opens the
+ * capture at once; a capture that ends without a key turns it back off.
+ */
+function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
+  const s = useSyncExternalStore(settings.subscribe, settings.get);
+  const view = useSyncExternalStore(ptt.subscribe, ptt.view);
+  const ids = useId();
+  const [waiting, setWaiting] = useState(false);
+  const [guard, setGuard] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The capture whose answer counts; bumped when it is abandoned.
+  const captureSeq = useRef(0);
+  const waitingRef = useRef(false);
+
+  const noKeyTurnsOff = useCallback(() => {
+    const cur = settings.get();
+    if (cur.pttBinding === null && cur.pttEnabled) settings.save({ ...cur, pttEnabled: false });
+  }, [settings]);
+
+  /** Abandons a waiting capture: its answer is ignored and the native side stops waiting. */
+  const abandon = useCallback(() => {
+    if (!waitingRef.current) return;
+    captureSeq.current++;
+    waitingRef.current = false;
+    setWaiting(false);
+    noKeyTurnsOff();
+    ptt.resync();
+  }, [ptt, noKeyTurnsOff]);
+
+  const capture = () => {
+    const mine = ++captureSeq.current;
+    waitingRef.current = true;
+    setWaiting(true);
+    setGuard(true);
+    setError(null);
+    ptt
+      .capture()
+      .then(
+        (binding) => {
+          if (mine !== captureSeq.current) return;
+          settings.save({ ...settings.get(), pttEnabled: true, pttBinding: binding });
+        },
+        (code: unknown) => {
+          if (mine !== captureSeq.current) return;
+          if (code !== "cancelled") {
+            console.warn("ptt: capture failed", code);
+            setError(copy.voiceSettings.pttCaptureFailed);
+            // A failed capture may have taken the binding's hook with it.
+            ptt.resync();
+          }
+          noKeyTurnsOff();
+        },
+      )
+      .finally(() => {
+        if (mine !== captureSeq.current) return;
+        waitingRef.current = false;
+        setWaiting(false);
+      });
+  };
+
+  // Closing the dialog while waiting: the capture goes, and without a key it stays off.
+  useEffect(() => abandon, [abandon]);
+
+  const toggle = (on: boolean) => {
+    if (!on) abandon();
+    settings.save({ ...settings.get(), pttEnabled: on });
+    if (on && settings.get().pttBinding === null) capture();
+  };
+
+  const keyText = waiting
+    ? copy.voiceSettings.pttWaiting
+    : s.pttBinding === null
+      ? copy.voiceSettings.pttNoKey
+      : (view.keyName ?? "…");
+
+  return (
+    <section>
+      {view.failed && (
+        <Banner
+          tone="info"
+          text={copy.voiceSettings.pttFailed}
+          action={
+            <button type="button" className="btn" onClick={() => ptt.resync()}>
+              {copy.voiceSettings.pttRetry}
+            </button>
+          }
+        />
+      )}
+      {error && <Banner text={error} />}
+      <Toggle label={copy.voiceSettings.ptt} hint={copy.voiceSettings.pttHint} on={s.pttEnabled} onChange={toggle} />
+      {s.pttEnabled && (
+        <>
+          <div className="toggle-row">
+            <div>
+              <div id={`${ids}-key`}>{copy.voiceSettings.pttKey}</div>
+              {waiting && <div className="hint">{copy.voiceSettings.pttEscCancels}</div>}
+            </div>
+            <div className="ptt-key">
+              <kbd className={waiting ? "waiting" : undefined} aria-labelledby={`${ids}-key`} aria-live="polite">
+                {keyText}
+              </kbd>
+              <button type="button" className="btn" aria-busy={waiting} onClick={capture}>
+                {copy.voiceSettings.pttSetKey}
+              </button>
+            </div>
+          </div>
+          <div className="gain-row">
+            <label htmlFor={`${ids}-rel`} className="small">
+              {copy.voiceSettings.pttRelease}
+            </label>
+            <output htmlFor={`${ids}-rel`}>{copy.voiceSettings.pttReleaseMs(s.pttReleaseMs)}</output>
+            <input
+              id={`${ids}-rel`}
+              type="range"
+              min={0}
+              max={1000}
+              step={10}
+              value={s.pttReleaseMs}
+              aria-valuetext={copy.voiceSettings.pttReleaseMs(s.pttReleaseMs)}
+              onChange={(e) => settings.save(setPttRelease(settings.get(), Number(e.target.value)))}
+            />
+          </div>
+        </>
+      )}
+      {guard && <CaptureKeyGuard waiting={waiting} onDone={() => setGuard(false)} />}
+    </section>
+  );
+}
+
+const NO_ESCAPE = () => {};
+/** How long keys stay blocked after the capture answered (its own key event may come later). */
+const GUARD_AFTER_MS = 300;
+
+/**
+ * While a capture waits, and until the keys pressed for it are up again, the page ignores the
+ * keyboard: the chosen key must not also press the focused button (a new capture) or close
+ * the dialog (Escape is the capture's own cancel). Renders nothing.
+ */
+function CaptureKeyGuard({ waiting, onDone }: { waiting: boolean; onDone(): void }) {
+  useEscapeLayer(NO_ESCAPE);
+  const held = useRef(new Set<string>()).current;
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    let timer = 0;
+    const later = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (held.size === 0) done.current();
+      }, GUARD_AFTER_MS);
+    };
+    const block = (e: KeyboardEvent) => {
+      if (e.type === "keydown") held.add(e.code);
+      else held.delete(e.code);
+      e.preventDefault();
+      e.stopPropagation();
+      if (!waiting && e.type === "keyup") later();
+    };
+    window.addEventListener("keydown", block, true);
+    window.addEventListener("keyup", block, true);
+    if (!waiting) later();
+    return () => {
+      window.removeEventListener("keydown", block, true);
+      window.removeEventListener("keyup", block, true);
+      window.clearTimeout(timer);
+    };
+  }, [waiting, held]);
+  return null;
 }
 
 const NOISE_MODES = ["off", "standard", "strong"] as const satisfies readonly NoiseMode[];

@@ -122,6 +122,7 @@ function fakeMic(): Mic {
     setInput: async () => {},
     setGain: () => {},
     setGateMode: () => {},
+    setTalk: () => {},
     setNoiseMode: async () => {},
     onNoiseFallback: () => () => {},
     onMeter: () => () => {},
@@ -342,6 +343,26 @@ describe("Call", () => {
     call.setMicMuted(false);
     await tick();
     expect(track.isMuted).toBe(false);
+  });
+
+  it("talk_state_reaches_the_mic_before_it_is_published", async () => {
+    const log: string[] = [];
+    const api = { post: vi.fn(async () => ({ url: "wss://lk", token: "t" })) };
+    const mic = { ...fakeMic(), setTalk: (open: boolean | null) => log.push(`talk ${open}`) };
+    const call = new Call({ api: api as never, startMic: async () => mic, storage: memoryStorage() });
+    call.setTalk(false);
+    const room = await joined(call, (r) => {
+      const publish = r.localParticipant.publishTrack;
+      r.localParticipant.publishTrack = async (mst, opts) => {
+        if (opts?.source === "microphone") log.push("publish");
+        return publish(mst, opts);
+      };
+    });
+    expect(log).toEqual(["talk false", "publish"]);
+    call.setTalk(true);
+    call.setTalk(null);
+    expect(log).toEqual(["talk false", "publish", "talk true", "talk null"]);
+    expect(room.pub.track).toBeDefined();
   });
 
   it("leave_unpublishes_the_mic_track", async () => {

@@ -49,6 +49,19 @@ function isSpeaking(p: { speaking: boolean; micMuted: boolean } | undefined): bo
   return !!p && p.speaking && !p.micMuted;
 }
 
+/**
+ * With push-to-talk on, my own speaking ring follows the talk state (`true` = key held or in
+ * its release time, not muted) instead of the voice level. `null` (push-to-talk off) or a
+ * call I am not in yet leaves the view unchanged.
+ */
+export function withMySpeaking(call: CallView, meId: number, talk: boolean | null): CallView {
+  const mine = call.participants.get(meId);
+  if (talk === null || !mine) return call;
+  const participants = new Map(call.participants);
+  participants.set(meId, { ...mine, speaking: talk });
+  return { ...call, participants };
+}
+
 /** A click on the channel the call is already in (or entering) does nothing. */
 export function joinAction(call: CallView, channelId: number): "join" | "ignore" {
   return inCallChannel(call) === channelId ? "ignore" : "join";

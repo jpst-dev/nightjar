@@ -9,6 +9,7 @@ import {
   saveSession,
   saveSettings,
   setMicGain,
+  setPttRelease,
   type StorageLike,
 } from "./settings";
 
@@ -238,6 +239,16 @@ describe("settings", () => {
     expect(reset.agcTurnedOff).toBe(false);
     expect(setMicGain(defaultSettings, 999).settings.micGainPct).toBe(200);
     expect(setMicGain(defaultSettings, 99.6).settings.micGainPct).toBe(100);
+  });
+
+  it("ptt_release_from_the_slider_is_a_whole_number_of_ms_in_range", () => {
+    expect(setPttRelease(defaultSettings, 249.6).pttReleaseMs).toBe(250);
+    expect(setPttRelease(defaultSettings, 1000.4).pttReleaseMs).toBe(1000);
+    expect(setPttRelease(defaultSettings, 5000).pttReleaseMs).toBe(1000);
+    expect(setPttRelease(defaultSettings, -3).pttReleaseMs).toBe(0);
+    expect(setPttRelease({ ...defaultSettings, pttReleaseMs: 300 }, Number.NaN).pttReleaseMs).toBe(300);
+    // Nothing else changes.
+    expect(setPttRelease(defaultSettings, 10)).toEqual({ ...defaultSettings, pttReleaseMs: 10 });
   });
 });
 

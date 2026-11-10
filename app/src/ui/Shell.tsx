@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { Api } from "../lib/api";
+import { nativePttDeps } from "../lib/ptt-native";
 import { watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
@@ -18,6 +20,7 @@ import { useStore, type Store } from "../state/store";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
+import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { Call } from "../voice/room";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdminPage } from "./AdminPage";
@@ -34,6 +37,7 @@ import {
   sidebarChannels,
   stageStatus,
   stageTiles,
+  withMySpeaking,
   type ChannelMemo,
   type DockShareButton,
 } from "./shell-model";
@@ -43,6 +47,10 @@ import { Stage } from "./Stage";
 import "./shell.css";
 
 const storage = window.localStorage;
+
+const NO_PTT_VIEW: PttView = { enabled: false, keyName: null, talk: null, failed: false };
+const noPttSubscribe = () => () => {};
+const noPttView = () => NO_PTT_VIEW;
 
 export type ShellProps = {
   session: Session;
@@ -104,6 +112,21 @@ export function Shell(props: ShellProps) {
   const audioRef = useRef(audio);
   audioRef.current = audio;
   const [error, setError] = useState<string | null>(null);
+  // Push-to-talk (Tauri only): an effect, so StrictMode's second mount gets its own controller.
+  const [ptt, setPtt] = useState<Ptt | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    const p = createPtt({ ...nativePttDeps(), settings, setTalk: (open) => call.setTalk(open) });
+    p.setMuted(audioRef.current.micMuted);
+    setPtt(p);
+    return () => {
+      p.dispose();
+      setPtt(null);
+    };
+  }, [call, settings]);
+  // Muted always wins over push-to-talk (deafen mutes too).
+  useEffect(() => ptt?.setMuted(audio.micMuted), [ptt, audio.micMuted]);
+  const pttView = useSyncExternalStore(ptt?.subscribe ?? noPttSubscribe, ptt?.view ?? noPttView);
   useEffect(
     () =>
       call.onMicMuteFailed((muted) => {
@@ -147,6 +170,8 @@ export function Shell(props: ShellProps) {
     disabled: false,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
+  // With push-to-talk on, my speaking ring shows the talk state.
+  const shown = withMySpeaking(view, me.id, pttView.talk);
   const shareSettings = state?.share ?? null;
   const shareDialogOpen = shareDialogFor !== null && shareDialogFor === view.channelId && view.status !== "idle";
   if (shareDialogFor !== null && !shareDialogOpen) setShareDialogFor(null);
@@ -216,7 +241,7 @@ export function Shell(props: ShellProps) {
   return (
     <div className="shell">
       <Sidebar
-        channels={state ? sidebarChannels(state, view, { id: me.id, deafened: audio.deafened }) : []}
+        channels={state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }) : []}
         me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
         location={meLocation(state, view, channelMemo.current)}
         audio={audio}
@@ -239,11 +264,12 @@ export function Shell(props: ShellProps) {
           inCall={inCall}
           channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
           status={stageStatus(props.status, view.status)}
-          tiles={state ? stageTiles(state, view, me.id, audio.deafened) : []}
+          tiles={state ? stageTiles(state, shown, me.id, audio.deafened) : []}
           error={error}
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
           audio={audio}
+          pttKey={pttView.enabled ? pttView.keyName : null}
           getVolume={(id) => getVolume(storage, id)}
           onVolume={(id, pct) => call.setVolume(id, pct)}
           onToggleMute={() => applyAudio(toggleMute(audio))}
@@ -293,6 +319,7 @@ export function Shell(props: ShellProps) {
           call={call}
           api={api}
           settings={settings}
+          ptt={ptt}
           share={state?.share ?? null}
           onClose={closeSettings}
           onLogout={() => {

@@ -22,6 +22,11 @@ export type Mic = {
   setGain(pct: number): void;
   setGateMode(m: GateMode): void;
   /**
+   * Push-to-talk state for the gate: null = off (the gate decides), false = closed (silence in
+   * the worklet; the track is never muted for it), true = pressed (the gate decides).
+   */
+  setTalk(open: boolean | null): void;
+  /**
    * Switches the noise suppression: RNNoise goes in or out between the gain and the gate,
    * and the capture's own suppression follows (through the capture swapper). The published
    * track stays the same. Never rejects because RNNoise failed to load: see onNoiseFallback.
@@ -214,6 +219,9 @@ export async function startMic(s: Settings): Promise<Mic> {
       },
       setGateMode(m) {
         gate.port.postMessage({ type: "mode", mode: m });
+      },
+      setTalk(open) {
+        gate.port.postMessage({ type: "talk", open });
       },
       setNoiseMode: (m) => noise.set(m),
       onNoiseFallback: (fn) => fallback.subscribe(fn),

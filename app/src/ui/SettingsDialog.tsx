@@ -3,6 +3,7 @@ import type { ShareSettings } from "@api/ShareSettings";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
 import type { SettingsStore } from "../settings/settings";
+import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { AccountSettings } from "./AccountSettings";
 import { trapTab, useEscapeLayer } from "./layers";
@@ -15,6 +16,8 @@ export type SettingsDialogProps = {
   call: Call;
   api: Api;
   settings: SettingsStore;
+  /** Push-to-talk; null outside Tauri. */
+  ptt: Ptt | null;
   /** Server share settings; null until the first server state arrives. */
   share: ShareSettings | null;
   /** Must be stable (it is the dialog's Escape layer). */
@@ -23,7 +26,7 @@ export type SettingsDialogProps = {
 };
 
 /** Modal settings: traps Tab, owns Escape while on top, returns focus to its opener. */
-export function SettingsDialog({ call, api, settings, share, onClose, onLogout }: SettingsDialogProps) {
+export function SettingsDialog({ call, api, settings, ptt, share, onClose, onLogout }: SettingsDialogProps) {
   const [section, setSection] = useState<Section>("voice");
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -81,7 +84,7 @@ export function SettingsDialog({ call, api, settings, share, onClose, onLogout }
             </button>
           </header>
           {section === "voice" ? (
-            <VoiceSettings call={call} settings={settings} />
+            <VoiceSettings call={call} settings={settings} ptt={ptt} />
           ) : section === "sharing" ? (
             <ShareSettingsSection share={share} settings={settings} />
           ) : (

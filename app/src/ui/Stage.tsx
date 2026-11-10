@@ -22,6 +22,8 @@ export type StageProps = {
   /** Non-error note (e.g. the saved mic was gone and the default is in use). */
   notice: string | null;
   audio: Audio;
+  /** Push-to-talk key name while push-to-talk is on (the mic pill says to hold it); else null. */
+  pttKey: string | null;
   getVolume(userId: number): number;
   onVolume(userId: number, pct: number): void;
   onToggleMute(): void;
@@ -175,7 +177,12 @@ export function Stage(p: StageProps) {
 
       {p.inCall && (
         <div className="dock">
-          <MicButton audio={p.audio} onClick={p.onToggleMute} className="btn" label={copy.stage.dock.mic} />
+          <MicButton
+            audio={p.audio}
+            onClick={p.onToggleMute}
+            className="btn"
+            label={p.pttKey && !p.audio.micMuted ? copy.stage.dock.pttHint(p.pttKey) : copy.stage.dock.mic}
+          />
           <DeafenButton
             audio={p.audio}
             onClick={p.onToggleDeafen}

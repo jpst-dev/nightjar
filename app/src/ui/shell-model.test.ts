@@ -26,6 +26,7 @@ import {
   statusMarks,
   stageTiles,
   type ShareCard,
+  withMySpeaking,
 } from "./shell-model";
 
 const user = (id: number, username: string, disabled = false): User => ({
@@ -253,6 +254,30 @@ describe("stageTiles", () => {
 
   it("is empty when not in a call", () => {
     expect(stageTiles(state(), idle, 1)).toEqual([]);
+  });
+});
+
+describe("withMySpeaking", () => {
+  it("push-to-talk sets my speaking ring from the talk state, nobody else's", () => {
+    const call = inCall(10, {
+      1: { speaking: false, micMuted: false },
+      2: { speaking: true, micMuted: false },
+    });
+    const talking = withMySpeaking(call, 1, true);
+    expect(stageTiles(state(), talking, 1).map((t) => [t.name, t.speaking])).toEqual([
+      ["ana", true],
+      ["bia", true],
+    ]);
+    const closed = withMySpeaking(inCall(10, { 1: { speaking: true, micMuted: false } }), 1, false);
+    expect(closed.participants.get(1)?.speaking).toBe(false);
+    // The original view is not changed.
+    expect(call.participants.get(1)?.speaking).toBe(false);
+  });
+
+  it("null (push-to-talk off) or me not in the call leaves the view as it is", () => {
+    const call = inCall(10, { 2: { speaking: true, micMuted: false } });
+    expect(withMySpeaking(call, 1, null)).toBe(call);
+    expect(withMySpeaking(call, 1, true)).toBe(call);
   });
 });
 

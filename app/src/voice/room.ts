@@ -101,6 +101,8 @@ export class Call {
   private channelId: number | null = null;
   private status: CallStatus = "idle";
   private micMuted = false;
+  /** Push-to-talk state for the Mic's gate (see `Mic.setTalk`); null = push-to-talk off. */
+  private talk: boolean | null = null;
   private deafened = false;
   private outputDeviceId: string | null = null;
   private audioHost: HTMLElement | null = null;
@@ -303,6 +305,12 @@ export class Call {
     this.emit();
   }
 
+  /** Push-to-talk: applied to the running Mic and, before it is published, to the next one. */
+  setTalk(open: boolean | null): void {
+    this.talk = open;
+    this.micValue?.setTalk(open);
+  }
+
   setDeafened(b: boolean): void {
     this.deafened = b;
     if (this.room) {
@@ -370,12 +378,20 @@ export class Call {
 
   private ensureMic(): Promise<Mic> {
     if (!this.micPromise) {
-      const p = this.deps.startMic();
+      // The talk state goes in before anyone gets the Mic, so before it is published.
+      let applied: boolean | null = null;
+      const p = this.deps.startMic().then((m) => {
+        applied = this.talk;
+        m.setTalk(applied);
+        return m;
+      });
       this.micPromise = p;
       p.then(
         (m) => {
           if (this.micPromise !== p) return;
           this.micValue = m;
+          // A change between the two callbacks found no `micValue` to reach.
+          if (this.talk !== applied) m.setTalk(this.talk);
           this.emit(); // `mic` changed: the settings dialog applies its settings to it
         },
         () => {

@@ -165,6 +165,66 @@ describe("NoiseGate", () => {
     expect(rmsDb(sine)).toBeCloseTo(-3.01, 1);
   });
 
+  // --- push-to-talk ---------------------------------------------------------------------
+
+  it("talk false outputs silence even above threshold", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    run(gate, -60, 1000);
+    gate.setTalk(false);
+    expect(run(gate, -20, 2000).every((g) => g === 0)).toBe(true);
+    expect(gate.isOpen).toBe(false);
+    // The floor is still tracked while closed.
+    expect(gate.floorDb).toBeCloseTo(-60, 5);
+  });
+
+  it("talk false while open closes with the release ramp", () => {
+    const gate = new NoiseGate({ kind: "manual", thresholdDb: -40 });
+    expect(run(gate, -20, 30)).toEqual([0, 0, 1]);
+    gate.setTalk(false);
+    // No hold: the 80 ms release starts at once, even with speech going on.
+    const gains = run(gate, -20, 100);
+    expect(gains[0]).toBeLessThan(1);
+    expect(gains[0]).toBeGreaterThan(0);
+    expect(gains[6]).toBeGreaterThan(0);
+    expect(gains[7]).toBe(0);
+    expect(gains.slice(7).every((g) => g === 0)).toBe(true);
+    expect(gate.isOpen).toBe(false);
+  });
+
+  it("talk true behaves like null", () => {
+    const plain = new NoiseGate({ kind: "auto" });
+    const talking = new NoiseGate({ kind: "auto" });
+    talking.setTalk(true);
+    const drive = (g: NoiseGate) => [
+      ...run(g, -60, 1000),
+      ...run(g, -20, 300),
+      ...run(g, -60, 600),
+      ...run(g, -20, 20),
+      ...run(g, -60, 100),
+    ];
+    expect(drive(talking)).toEqual(drive(plain));
+    // Back to null from true changes nothing either.
+    talking.setTalk(null);
+    plain.setTalk(null);
+    expect(run(talking, -20, 50)).toEqual(run(plain, -20, 50));
+  });
+
+  it("talk false → true opens without the 30 ms open delay", () => {
+    const gate = new NoiseGate({ kind: "auto" });
+    run(gate, -60, 1000);
+    gate.setTalk(false);
+    expect(run(gate, -20, 100).every((g) => g === 0)).toBe(true);
+    gate.setTalk(true);
+    // The press opens at once: no 3-window persistence.
+    expect(gate.step(-20, WINDOW_MS)).toBe(1);
+    expect(gate.isOpen).toBe(true);
+    // Then the normal gate decides: silence closes after hold + release.
+    const gains = run(gate, -70, 600);
+    expect(gains[0]).toBe(1);
+    expect(gains.at(-1)).toBe(0);
+    expect(gate.isOpen).toBe(false);
+  });
+
   it("nan_level_counts_as_silence", () => {
     const gate = new NoiseGate({ kind: "auto" });
     const gains = run(gate, Number.NaN, 2000);

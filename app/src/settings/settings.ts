@@ -174,6 +174,12 @@ export function setMicGain(
   };
 }
 
+/** The release time the slider writes: whole milliseconds, 0-1000 (a bad value keeps the old one). */
+export function setPttRelease(s: Settings, ms: number): Settings {
+  const pttReleaseMs = Number.isFinite(ms) ? Math.round(clamp(ms, 0, 1000)) : s.pttReleaseMs;
+  return { ...s, pttReleaseMs };
+}
+
 export function loadSession(storage: StorageLike): Session | null {
   const raw = readJson(storage, SESSION_KEY);
   if (typeof raw !== "object" || raw === null) return null;

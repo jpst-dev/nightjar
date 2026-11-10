@@ -20,8 +20,9 @@ class NoiseGateProcessor extends AudioWorkletProcessor {
 
   constructor() {
     super();
-    this.port.onmessage = (e: MessageEvent<{ type: string; mode?: GateMode }>) => {
+    this.port.onmessage = (e: MessageEvent<{ type: string; mode?: GateMode; open?: boolean | null }>) => {
       if (e.data.type === "mode" && e.data.mode) this.gate.setMode(e.data.mode);
+      if (e.data.type === "talk" && e.data.open !== undefined) this.gate.setTalk(e.data.open);
     };
   }
 

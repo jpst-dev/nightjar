@@ -45,6 +45,7 @@ export class NoiseGate {
   private blockPower = 0; // sum of power * ms
   private blockElapsed = 0;
   private floor = INITIAL_FLOOR_DB;
+  private talk: boolean | null = null;
 
   constructor(mode: GateMode) {
     this.mode = mode;
@@ -53,6 +54,25 @@ export class NoiseGate {
   setMode(mode: GateMode): void {
     this.mode = mode;
     this.aboveCount = 0;
+  }
+
+  /**
+   * Push-to-talk. `null`: off, the gate alone decides. `false`: closed, silence whatever the
+   * level (an open gate ramps down over the release time, no hold). `true`: pressed, the gate
+   * decides as with `null`, but a press after `false` opens at once (no 30 ms persistence).
+   */
+  setTalk(open: boolean | null): void {
+    const was = this.talk;
+    if (open === was) return;
+    this.talk = open;
+    this.aboveCount = 0;
+    if (open === false && (this.state === OPEN || this.state === HOLD)) {
+      this.state = RELEASE;
+      this.stateMs = HOLD_MS;
+    } else if (open === true && was === false) {
+      this.state = OPEN;
+      this.stateMs = 0;
+    }
   }
 
   get floorDb(): number {
@@ -75,6 +95,12 @@ export class NoiseGate {
     // Written so that NaN (fails every comparison) also counts as silence.
     const level = levelDb >= MIN_LEVEL_DB ? levelDb : MIN_LEVEL_DB;
     this.trackFloor(level, ms);
+
+    if (this.talk === false) {
+      // Closed by push-to-talk: only a release already under way goes on.
+      if (this.state === CLOSED) return 0;
+      return this.released(ms);
+    }
 
     const threshold = this.thresholdDb;
     const closeThreshold = threshold - HYSTERESIS_DB;
@@ -100,6 +126,11 @@ export class NoiseGate {
       return 1;
     }
 
+    return this.released(ms);
+  }
+
+  /** HOLD, then RELEASE (a linear ramp), then CLOSED; `stateMs` counts from the last open. */
+  private released(ms: number): number {
     this.stateMs += ms;
     if (this.stateMs <= HOLD_MS) {
       this.state = HOLD;

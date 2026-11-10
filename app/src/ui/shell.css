@@ -1301,3 +1301,29 @@ button.pill:hover {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* ---------- push-to-talk key ---------- */
+/* The bound key as a key cap; the accent outline while a capture waits for the next key. */
+.ptt-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.ptt-key kbd {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+.ptt-key kbd.waiting {
+  border-color: var(--accent);
+  color: var(--muted);
+  font-weight: 400;
+}
