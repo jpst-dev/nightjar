@@ -1,5 +1,8 @@
+mod ptt;
+mod ptt_keys;
+
 use tauri::webview::NewWindowResponse;
-use tauri::{Url, WebviewWindowBuilder};
+use tauri::{DeviceEventFilter, Emitter, Manager, RunEvent, Url, WebviewWindowBuilder};
 
 /// The page never opens an app window ("Destacar" is the browser's video picture-in-picture), so
 /// every new-window request is denied; future external links must go through an external-open
@@ -11,7 +14,23 @@ fn allow_new_window(_url: &Url) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // The window library registers for raw keyboard input by default, and while a window of
+        // a process registered like that has the focus, Windows does not call that process's own
+        // low-level keyboard hook: push-to-talk would stop whenever Nightjar is in front.
+        // `Always` filters the device events out (we use none), which removes the registration.
+        .device_event_filter(DeviceEventFilter::Always)
+        .invoke_handler(tauri::generate_handler![
+            ptt::ptt_set_binding,
+            ptt::ptt_capture_next,
+            ptt_keys::ptt_key_name
+        ])
         .setup(|app| {
+            // Managed before the window exists, so no command can run without it. This starts
+            // only a parked thread: hooks are installed when the page sets a binding.
+            let handle = app.handle().clone();
+            app.manage(ptt::Ptt::start(move |pressed| {
+                let _ = handle.emit("ptt", ptt::PttEvent { pressed });
+            })?);
             // The main window comes from tauri.conf.json (`create: false`) but is built here so it can
             // answer WebView2's new-window request: without a handler WebView2 opens its default popup.
             let config = app
@@ -33,8 +52,18 @@ pub fn run() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Every exit path of the app passes here, and none may leave the global push-to-talk
+            // hooks installed. Nothing prevents an exit today: if `api.prevent_exit()` is ever
+            // used, the hooks must stay for an exit that does not go ahead.
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit)
+                && let Some(ptt) = app.try_state::<ptt::Ptt>()
+            {
+                ptt.shutdown();
+            }
+        });
 }
 
 #[cfg(test)]

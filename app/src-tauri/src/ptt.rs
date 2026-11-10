@@ -1,0 +1,1684 @@
+//! Global push-to-talk for Windows: low-level keyboard/mouse hooks report the press and release of
+//! one chosen key or mouse button to the page as the `ptt` event (`{ "pressed": bool }`).
+//!
+//! Two threads. The hook thread installs the hooks, pumps messages and owns the guard that removes
+//! them. Its callbacks run for every keyboard or mouse event of the whole PC, so they only hand
+//! the raw event to a bounded queue and return `CallNextHookEx`: never swallowed, never waiting.
+//! The worker thread owns everything else: the binding, the pressed state, the capture of the next
+//! key, the poll that releases a key whose key-up was missed, and the hook thread itself.
+//! Hooks exist only while a binding is set or a capture is pending.
+
+use std::cell::Cell;
+use std::io;
+use std::marker::PhantomData;
+use std::num::NonZeroU8;
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle, Thread};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use tauri::async_runtime::{Sender as ReplySender, channel as reply_channel};
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_ESCAPE, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetMessageW, HC_ACTION, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostQuitMessage,
+    PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WM_KEYDOWN, WM_KEYUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+};
+
+/// Raw events and requests waiting for the worker. The worker spends microseconds on each, so the
+/// queue only fills if the worker is stuck; the callbacks then drop events instead of waiting.
+const QUEUE_CAPACITY: usize = 256;
+/// How often the key's real state is read while it is pressed.
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// Longest wait for the hook thread after WM_QUIT. It ends at once unless it is inside another
+/// program's slow hook (`CallNextHookEx`); it is then left to end on its own.
+const HOOK_STOP_WAIT: Duration = Duration::from_secs(1);
+/// Longest wait for the worker when the app exits; covers a `HOOK_STOP_WAIT` it may be inside.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(1500);
+/// Harness only: with the value `1`, the hooks also accept injected (`SendInput`) events, the
+/// only kind an automated check can produce (`app/scripts/ptt-input.ps1`).
+const ALLOW_INJECTED_ENV: &str = "NIGHTJAR_PTT_ALLOW_INJECTED";
+
+/// What push-to-talk is bound to. Same JSON as the page's `PttBinding`:
+/// `{"kind":"key","vk":86}` or `{"kind":"mouse","button":"x1"|"x2"|"middle"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Binding {
+    /// A Windows virtual-key code, 1 to 255. Left and right Ctrl/Shift/Alt have their own codes.
+    Key {
+        vk: NonZeroU8,
+    },
+    Mouse {
+        button: MouseButton,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MouseButton {
+    X1,
+    X2,
+    Middle,
+}
+
+/// Payload of the `ptt` event, sent only when the pressed state changes.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PttEvent {
+    pub pressed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PttError {
+    /// The capture ended without a choice: Escape, a newer capture, or `ptt_set_binding`.
+    Cancelled,
+    /// Windows refused the hook.
+    HookFailed,
+    /// The worker's queue is full.
+    Busy,
+    /// The app is exiting (or the worker is gone).
+    Closed,
+}
+
+impl PttError {
+    /// The error string the page gets from a command.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::HookFailed => "hook_failed",
+            Self::Busy => "busy",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+// --- pressed state -----------------------------------------------------------------------------
+
+/// A key or button going down or up; `input` names it the way a binding does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InputEvent {
+    input: Binding,
+    down: bool,
+}
+
+/// Whether the bound key is pressed. Both methods return the new state only when it changes.
+#[derive(Debug)]
+struct PttState {
+    binding: Binding,
+    pressed: bool,
+}
+
+impl PttState {
+    fn new(binding: Binding) -> Self {
+        Self {
+            binding,
+            pressed: false,
+        }
+    }
+
+    fn on_input(&mut self, ev: InputEvent) -> Option<bool> {
+        if ev.input != self.binding {
+            return None;
+        }
+        self.set(ev.down)
+    }
+
+    /// `key_down_now` is the key's real state. A poll only ever releases: it ends a press whose
+    /// key-up never arrived, and never opens the mic.
+    fn on_poll(&mut self, key_down_now: bool) -> Option<bool> {
+        if key_down_now {
+            return None;
+        }
+        self.set(false)
+    }
+
+    fn set(&mut self, pressed: bool) -> Option<bool> {
+        if self.pressed == pressed {
+            return None;
+        }
+        self.pressed = pressed;
+        Some(pressed)
+    }
+}
+
+/// What an input means while the page waits for the next key: a key-down or a side/middle
+/// button-down is the choice, Escape cancels, releases are not a choice.
+fn capture_choice(ev: InputEvent) -> Option<Result<Binding, PttError>> {
+    if !ev.down {
+        return None;
+    }
+    Some(match ev.input {
+        Binding::Key { vk } if u16::from(vk.get()) == VK_ESCAPE => Err(PttError::Cancelled),
+        chosen => Ok(chosen),
+    })
+}
+
+// --- raw events --------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Device {
+    Keyboard,
+    Mouse,
+}
+
+/// A hook event as the callback saw it: the window message, and the virtual-key code (keyboard)
+/// or `mouseData` (mouse). Making sense of it is the worker's job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RawEvent {
+    device: Device,
+    message: u32,
+    data: u32,
+    /// Produced by software (`SendInput`), not by a device.
+    injected: bool,
+}
+
+/// The only mouse messages the mouse hook passes on. Moves, wheel and the left/right buttons are
+/// not bindable, and the callback returns for them before anything else.
+fn is_button_message(message: u32) -> bool {
+    matches!(
+        message,
+        WM_XBUTTONDOWN | WM_XBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP
+    )
+}
+
+fn translate(raw: RawEvent) -> Option<InputEvent> {
+    let (input, down) = match raw.device {
+        Device::Keyboard => {
+            // With Alt held, keys arrive as the SYS variants.
+            let down = match raw.message {
+                WM_KEYDOWN | WM_SYSKEYDOWN => true,
+                WM_KEYUP | WM_SYSKEYUP => false,
+                _ => return None,
+            };
+            let vk = NonZeroU8::new(u8::try_from(raw.data).ok()?)?;
+            (Binding::Key { vk }, down)
+        }
+        Device::Mouse => {
+            let button = match raw.message {
+                WM_MBUTTONDOWN | WM_MBUTTONUP => MouseButton::Middle,
+                // Which X button is in the high word.
+                WM_XBUTTONDOWN | WM_XBUTTONUP => match (raw.data >> 16) as u16 {
+                    XBUTTON1 => MouseButton::X1,
+                    XBUTTON2 => MouseButton::X2,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            let down = matches!(raw.message, WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+            (Binding::Mouse { button }, down)
+        }
+    };
+    Some(InputEvent { input, down })
+}
+
+// --- hook thread -------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HookKind {
+    Keyboard,
+    Mouse,
+}
+
+/// The hooks a mode needs: only the device of the binding, so a key binding never puts our code
+/// in the mouse path (and the reverse); both only while a capture waits for the next key.
+fn hooks_for(capturing: bool, binding: Option<Binding>) -> &'static [HookKind] {
+    match (capturing, binding) {
+        (true, _) => &[HookKind::Keyboard, HookKind::Mouse],
+        (false, Some(Binding::Key { .. })) => &[HookKind::Keyboard],
+        (false, Some(Binding::Mouse { .. })) => &[HookKind::Mouse],
+        (false, None) => &[],
+    }
+}
+
+/// The installed hooks. Dropping it removes them, whether the hook thread leaves its loop or
+/// unwinds from a panic; nothing else ever holds a hook handle.
+struct HookGuard<H: Copy, F: FnMut(H)> {
+    hooks: Vec<H>,
+    unhook: F,
+}
+
+impl<H: Copy, F: FnMut(H)> HookGuard<H, F> {
+    fn new(unhook: F) -> Self {
+        Self {
+            hooks: Vec::new(),
+            unhook,
+        }
+    }
+
+    fn push(&mut self, hook: H) {
+        self.hooks.push(hook);
+    }
+}
+
+impl<H: Copy, F: FnMut(H)> Drop for HookGuard<H, F> {
+    fn drop(&mut self) {
+        while let Some(hook) = self.hooks.pop() {
+            (self.unhook)(hook);
+        }
+    }
+}
+
+type Reply<T> = ReplySender<Result<T, PttError>>;
+
+/// Everything the worker receives, in one queue: raw events from the hook callbacks and requests
+/// from the commands.
+enum Msg {
+    Raw(RawEvent),
+    SetBinding(Option<Binding>, Reply<()>),
+    Capture(Reply<Binding>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// Injected, and injected events are not accepted.
+    Ignored,
+    Sent,
+    /// The queue is full: the event is lost and counted.
+    Dropped,
+    /// The worker's end of the queue is closed.
+    WorkerGone,
+}
+
+/// All a hook callback can reach: the queue to the worker and a few counters.
+struct HookCtx {
+    queue: SyncSender<Msg>,
+    worker: Thread,
+    allow_injected: bool,
+    worker_gone: AtomicBool,
+    dropped: AtomicU32,
+    #[cfg(debug_assertions)]
+    timing: timing::CallTiming,
+}
+
+impl HookCtx {
+    fn new(queue: SyncSender<Msg>, worker: Thread, allow_injected: bool) -> Self {
+        Self {
+            queue,
+            worker,
+            allow_injected,
+            worker_gone: AtomicBool::new(false),
+            dropped: AtomicU32::new(0),
+            #[cfg(debug_assertions)]
+            timing: timing::CallTiming::default(),
+        }
+    }
+
+    /// Hands a raw event to the worker without ever waiting. The worker never waits inside the
+    /// channel (it parks, see `Worker::run`), so `try_send` on the pre-allocated queue has no
+    /// waiter to wake and stays on its lock-free path; `unpark` is an atomic swap, plus a wake
+    /// only if the worker is asleep.
+    fn offer(&self, raw: RawEvent) -> Offer {
+        if raw.injected && !self.allow_injected {
+            return Offer::Ignored;
+        }
+        match self.queue.try_send(Msg::Raw(raw)) {
+            Ok(()) => {
+                self.worker.unpark();
+                Offer::Sent
+            }
+            Err(TrySendError::Full(_)) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                Offer::Dropped
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.worker_gone.store(true, Ordering::Relaxed);
+                Offer::WorkerGone
+            }
+        }
+    }
+
+    fn worker_gone(&self) -> bool {
+        self.worker_gone.load(Ordering::Relaxed)
+    }
+
+    /// Read by the debug build's "hooks removed" line.
+    #[cfg(any(test, debug_assertions))]
+    fn dropped(&self) -> u32 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+}
+
+/// Whether the hook thread leaves its message loop, which removes the hooks: on WM_QUIT
+/// (`GetMessageW` returns 0), on a failed `GetMessageW` (-1), or when nobody listens any more.
+fn must_stop(get_message: i32, worker_gone: bool) -> bool {
+    worker_gone || get_message <= 0
+}
+
+thread_local! {
+    /// The context of the hooks this thread installed; null when it has none. Windows calls a
+    /// low-level hook on the thread that installed it, so a thread-local is all the sharing the
+    /// callbacks need: no lock, and no other thread can change it under a running callback.
+    static HOOK_CTX: Cell<*const HookCtx> = const { Cell::new(ptr::null()) };
+}
+
+/// Publishes a `HookCtx` to this thread's callbacks until dropped. It borrows the context, so the
+/// pointer is cleared before the context can go away; the raw-pointer marker keeps it on its
+/// thread. It must be dropped, never forgotten.
+struct CtxSlot<'a>(PhantomData<(&'a HookCtx, *const ())>);
+
+impl<'a> CtxSlot<'a> {
+    fn publish(ctx: &'a HookCtx) -> Self {
+        let _ = HOOK_CTX.try_with(|slot| slot.set(ctx));
+        Self(PhantomData)
+    }
+}
+
+impl Drop for CtxSlot<'_> {
+    fn drop(&mut self) {
+        let _ = HOOK_CTX.try_with(|slot| slot.set(ptr::null()));
+    }
+}
+
+/// Runs `f` with this thread's hook context, if it has one. One thread-local read.
+fn with_ctx(f: impl FnOnce(&HookCtx)) {
+    let Ok(ctx) = HOOK_CTX.try_with(Cell::get) else {
+        return;
+    };
+    // SAFETY: a non-null pointer was published on this thread by a `CtxSlot` that is still alive
+    // (it clears the pointer when dropped), and that slot borrows the context it points to.
+    if let Some(ctx) = unsafe { ctx.as_ref() } {
+        f(ctx);
+    }
+}
+
+/// All a hook callback does with an event it keeps: queue it for the worker. If the worker is
+/// gone, end this thread's message loop instead of running hooks nobody listens to.
+fn deliver(raw: RawEvent) {
+    with_ctx(|ctx| {
+        if ctx.offer(raw) == Offer::WorkerGone {
+            // SAFETY: no pointers; makes this thread's `GetMessageW` return 0.
+            unsafe { PostQuitMessage(0) };
+        }
+    });
+}
+
+/// `WH_KEYBOARD_LL` callback: runs for every key event of the PC, before the system delivers it.
+unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        #[cfg(debug_assertions)]
+        let entered = Instant::now();
+        // SAFETY: with HC_ACTION, `lparam` points to a KBDLLHOOKSTRUCT valid for this call.
+        if let Some(key) = unsafe { (lparam as *const KBDLLHOOKSTRUCT).as_ref() } {
+            deliver(RawEvent {
+                device: Device::Keyboard,
+                message: wparam as u32,
+                data: key.vkCode,
+                injected: key.flags & LLKHF_INJECTED != 0,
+            });
+        }
+        #[cfg(debug_assertions)]
+        timing::record(entered);
+    }
+    // SAFETY: passes the arguments on unchanged; the event is never swallowed.
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// `WH_MOUSE_LL` callback: runs for every mouse event of the PC, moves included, so everything
+/// but a side or middle button goes straight to `CallNextHookEx`.
+unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        #[cfg(debug_assertions)]
+        let entered = Instant::now();
+        if is_button_message(wparam as u32) {
+            // SAFETY: with HC_ACTION, `lparam` points to a MSLLHOOKSTRUCT valid for this call.
+            if let Some(mouse) = unsafe { (lparam as *const MSLLHOOKSTRUCT).as_ref() } {
+                deliver(RawEvent {
+                    device: Device::Mouse,
+                    message: wparam as u32,
+                    data: mouse.mouseData,
+                    injected: mouse.flags & LLMHF_INJECTED != 0,
+                });
+            }
+        }
+        #[cfg(debug_assertions)]
+        timing::record(entered);
+    }
+    // SAFETY: passes the arguments on unchanged; the event is never swallowed.
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// Debug builds time our part of every callback (moves included) and print the worst case when
+/// the hooks are removed. Release builds have none of this.
+#[cfg(debug_assertions)]
+mod timing {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    #[derive(Default)]
+    pub(super) struct CallTiming {
+        pub(super) events: AtomicU64,
+        max_ns: AtomicU64,
+    }
+
+    /// Called at the end of a callback, just before `CallNextHookEx`.
+    pub(super) fn record(entered: Instant) {
+        let ns = u64::try_from(entered.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        super::with_ctx(|ctx| {
+            ctx.timing.events.fetch_add(1, Ordering::Relaxed);
+            ctx.timing.max_ns.fetch_max(ns, Ordering::Relaxed);
+        });
+    }
+
+    impl super::HookCtx {
+        /// `events` counts the hook events our callbacks saw, not only the queued ones.
+        pub(super) fn log_removed(&self) {
+            // Not `eprintln!`: a closed stderr must not panic the hook thread.
+            let _ = writeln!(
+                std::io::stderr(),
+                "ptt: hooks removed (events={} dropped={} max_callback_us={})",
+                self.timing.events.load(Ordering::Relaxed),
+                self.dropped(),
+                self.timing.max_ns.load(Ordering::Relaxed).div_ceil(1000),
+            );
+        }
+    }
+}
+
+fn install(kind: HookKind) -> Option<HHOOK> {
+    let (id, callback): (_, HOOKPROC) = match kind {
+        HookKind::Keyboard => (WH_KEYBOARD_LL, Some(keyboard_proc)),
+        HookKind::Mouse => (WH_MOUSE_LL, Some(mouse_proc)),
+    };
+    // SAFETY: the callback has the HOOKPROC signature and lives as long as the program; a null
+    // module name asks for the handle of this executable, which contains the callback.
+    let hook = unsafe { SetWindowsHookExW(id, callback, GetModuleHandleW(ptr::null()), 0) };
+    (!hook.is_null()).then_some(hook)
+}
+
+/// Body of the hook thread: installs `kinds`, reports its thread id (`None` if a hook failed)
+/// and pumps messages until WM_QUIT. Windows calls the hooks on this thread, inside `GetMessageW`.
+fn hook_thread(
+    kinds: &[HookKind],
+    queue: SyncSender<Msg>,
+    worker: Thread,
+    ready: &mpsc::Sender<Option<u32>>,
+) {
+    // Read once per install.
+    let allow_injected = std::env::var_os(ALLOW_INJECTED_ENV).is_some_and(|v| v == "1");
+    let ctx = HookCtx::new(queue, worker, allow_injected);
+    let mut msg = MSG::default();
+    // The first message call creates this thread's queue; without one, the WM_QUIT that stops
+    // the thread would have nowhere to go.
+    // SAFETY: `msg` is a valid MSG to write to.
+    unsafe { PeekMessageW(&mut msg, ptr::null_mut(), WM_USER, WM_USER, PM_NOREMOVE) };
+    // Declared before the guard, so dropped after it: the callbacks lose the context only once
+    // the hooks are gone.
+    let _slot = CtxSlot::publish(&ctx);
+    let mut hooks = HookGuard::new(|hook: HHOOK| {
+        // SAFETY: `hook` came from SetWindowsHookExW on this thread and is removed only here.
+        unsafe { UnhookWindowsHookEx(hook) };
+    });
+    for &kind in kinds {
+        match install(kind) {
+            Some(hook) => hooks.push(hook),
+            None => {
+                let _ = ready.send(None);
+                return;
+            }
+        }
+    }
+    // SAFETY: no arguments.
+    let thread_id = unsafe { GetCurrentThreadId() };
+    if ready.send(Some(thread_id)).is_err() {
+        return;
+    }
+    loop {
+        // SAFETY: `msg` is a valid MSG to write to. A thread message has no window to dispatch to.
+        let got = unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) };
+        if must_stop(got, ctx.worker_gone()) {
+            break;
+        }
+    }
+    drop(hooks);
+    #[cfg(debug_assertions)]
+    ctx.log_removed();
+}
+
+/// Starts and stops the hook thread for the worker; `set(&[])` leaves no hook installed.
+trait Hooks {
+    /// Replaces the installed hooks with `kinds`. On failure none is left installed.
+    fn set(&mut self, kinds: &'static [HookKind]) -> Result<(), PttError>;
+}
+
+/// The real `Hooks`: one hook thread at a time, stopped before the next one starts.
+struct HookThread {
+    queue: SyncSender<Msg>,
+    worker: Thread,
+    running: Option<Running>,
+}
+
+struct Running {
+    thread: JoinHandle<()>,
+    thread_id: u32,
+    /// Disconnects when the thread ends, however it ends.
+    ended: Receiver<()>,
+}
+
+impl HookThread {
+    fn stop(&mut self) {
+        let Some(running) = self.running.take() else {
+            return;
+        };
+        // `running.thread` still holds the thread's handle, so its id cannot have been reused:
+        // the message reaches this thread or, if it already ended, nobody.
+        // SAFETY: no pointers.
+        unsafe { PostThreadMessageW(running.thread_id, WM_QUIT, 0, 0) };
+        if let Err(RecvTimeoutError::Timeout) = running.ended.recv_timeout(HOOK_STOP_WAIT) {
+            // Not waited for any longer. WM_QUIT is already in its queue: it removes its hooks
+            // as soon as it is back in `GetMessageW`.
+            return;
+        }
+        let _ = running.thread.join();
+    }
+}
+
+impl Hooks for HookThread {
+    fn set(&mut self, kinds: &'static [HookKind]) -> Result<(), PttError> {
+        self.stop();
+        if kinds.is_empty() {
+            return Ok(());
+        }
+        let (ready_tx, ready) = mpsc::channel();
+        let (ended_tx, ended) = mpsc::channel();
+        let (queue, worker) = (self.queue.clone(), self.worker.clone());
+        let thread = thread::Builder::new()
+            .name("ptt-hooks".into())
+            .spawn(move || {
+                // Dropped when this closure ends or unwinds: that is the `ended` signal.
+                let _ended: mpsc::Sender<()> = ended_tx;
+                hook_thread(kinds, queue, worker, &ready_tx);
+            })
+            .map_err(|_| PttError::HookFailed)?;
+        // Waits only for the installs: the thread answers, or drops `ready_tx` if it dies.
+        match ready.recv() {
+            Ok(Some(thread_id)) => {
+                self.running = Some(Running {
+                    thread,
+                    thread_id,
+                    ended,
+                });
+                Ok(())
+            }
+            Ok(None) | Err(_) => {
+                // The thread is already on its way out; its guard removes what it installed.
+                let _ = thread.join();
+                Err(PttError::HookFailed)
+            }
+        }
+    }
+}
+
+impl Drop for HookThread {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// --- worker ------------------------------------------------------------------------------------
+
+/// The key or button's real state right now, whatever the hooks saw.
+fn is_down(binding: Binding) -> bool {
+    let vk = match binding {
+        Binding::Key { vk } => u16::from(vk.get()),
+        Binding::Mouse { button } => match button {
+            MouseButton::X1 => VK_XBUTTON1,
+            MouseButton::X2 => VK_XBUTTON2,
+            MouseButton::Middle => VK_MBUTTON,
+        },
+    };
+    // SAFETY: no pointers.
+    let state = unsafe { GetAsyncKeyState(i32::from(vk)) };
+    // The sign bit is "down now".
+    state < 0
+}
+
+struct Worker<H: Hooks> {
+    hooks: H,
+    /// Sends the `ptt` event.
+    emit: Box<dyn Fn(bool)>,
+    is_down: Box<dyn Fn(Binding) -> bool>,
+    /// The binding and whether it is pressed; `None` while push-to-talk is off.
+    state: Option<PttState>,
+    /// The answer channel of a `ptt_capture_next` that is waiting for a key.
+    capture: Option<Reply<Binding>>,
+    /// When to next read the key's real state; set only while pressed.
+    poll_due: Option<Instant>,
+}
+
+impl<H: Hooks> Worker<H> {
+    fn new(hooks: H, emit: Box<dyn Fn(bool)>, is_down: Box<dyn Fn(Binding) -> bool>) -> Self {
+        Self {
+            hooks,
+            emit,
+            is_down,
+            state: None,
+            capture: None,
+            poll_due: None,
+        }
+    }
+
+    /// The worker thread's loop. It never blocks inside the channel: it drains with `try_recv`
+    /// and parks, and senders unpark it, which keeps the hook callbacks' `try_send` lock-free.
+    /// An unpark that lands between the last `try_recv` and `park` makes that `park` return at
+    /// once, so no message waits for the next one.
+    fn run(mut self, inbox: &Receiver<Msg>, closing: &AtomicBool) {
+        while !closing.load(Ordering::Acquire) {
+            let now = Instant::now();
+            self.tick(now);
+            match inbox.try_recv() {
+                Ok(msg) => self.handle(msg, now),
+                Err(TryRecvError::Empty) => match self.poll_due {
+                    Some(due) => thread::park_timeout(due.saturating_duration_since(now)),
+                    None => thread::park(),
+                },
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        self.close();
+    }
+
+    fn handle(&mut self, msg: Msg, now: Instant) {
+        match msg {
+            Msg::Raw(raw) => {
+                if let Some(ev) = translate(raw) {
+                    self.on_input(ev, now);
+                }
+            }
+            Msg::SetBinding(binding, reply) => {
+                let _ = reply.try_send(self.set_binding(binding));
+            }
+            Msg::Capture(reply) => self.start_capture(reply),
+        }
+    }
+
+    fn on_input(&mut self, ev: InputEvent, now: Instant) {
+        if self.capture.is_some() {
+            if let Some(choice) = capture_choice(ev) {
+                self.end_capture(choice);
+            }
+            return;
+        }
+        let changed = self.state.as_mut().and_then(|state| state.on_input(ev));
+        if let Some(pressed) = changed {
+            self.changed(pressed, now);
+        }
+    }
+
+    /// While pressed, reads the key's real state on schedule: a key-up the hook never delivered
+    /// (Windows drops a hook that answers late; a release can fall in a hook swap) must not
+    /// leave the mic open. The schedule is a deadline, so other keys arriving cannot delay it.
+    fn tick(&mut self, now: Instant) {
+        let (Some(due), Some(state)) = (self.poll_due, self.state.as_mut()) else {
+            // Nothing pressed, nothing to poll (and `run` must not wake up for it).
+            self.poll_due = None;
+            return;
+        };
+        if now < due {
+            return;
+        }
+        let down = (self.is_down)(state.binding);
+        match state.on_poll(down) {
+            Some(pressed) => self.changed(pressed, now),
+            None => self.poll_due = Some(now + POLL_INTERVAL),
+        }
+    }
+
+    fn changed(&mut self, pressed: bool, now: Instant) {
+        self.poll_due = pressed.then(|| now + POLL_INTERVAL);
+        (self.emit)(pressed);
+    }
+
+    /// Ends a press before the binding or the hooks change under it.
+    fn release(&mut self) {
+        self.poll_due = None;
+        if let Some(state) = self.state.as_mut()
+            && state.set(false).is_some()
+        {
+            (self.emit)(false);
+        }
+    }
+
+    fn binding(&self) -> Option<Binding> {
+        self.state.as_ref().map(|state| state.binding)
+    }
+
+    /// Installs exactly the hooks the current mode needs. If the binding's hook cannot be
+    /// installed the binding is dropped, so "bound" always means "hooked".
+    fn apply_hooks(&mut self) -> Result<(), PttError> {
+        let capturing = self.capture.is_some();
+        let result = self.hooks.set(hooks_for(capturing, self.binding()));
+        if result.is_err() && !capturing {
+            self.state = None;
+        }
+        result
+    }
+
+    fn set_binding(&mut self, binding: Option<Binding>) -> Result<(), PttError> {
+        let was_capturing = self.cancel_capture();
+        if !was_capturing && self.binding() == binding {
+            return Ok(());
+        }
+        self.release();
+        self.state = binding.map(PttState::new);
+        self.apply_hooks()
+    }
+
+    /// Both hooks are installed only from here until the capture ends.
+    fn start_capture(&mut self, reply: Reply<Binding>) {
+        self.cancel_capture();
+        self.release();
+        self.capture = Some(reply);
+        if let Err(failed) = self.apply_hooks() {
+            self.end_capture(Err(failed));
+        }
+    }
+
+    /// Answers the capture and goes back to the binding's own hook (or none).
+    fn end_capture(&mut self, choice: Result<Binding, PttError>) {
+        let Some(reply) = self.capture.take() else {
+            return;
+        };
+        let restored = self.apply_hooks();
+        let _ = reply.try_send(restored.and(choice));
+    }
+
+    /// Answers a waiting capture with "cancelled"; the caller sets the hooks next.
+    fn cancel_capture(&mut self) -> bool {
+        let Some(reply) = self.capture.take() else {
+            return false;
+        };
+        let _ = reply.try_send(Err(PttError::Cancelled));
+        true
+    }
+
+    fn close(&mut self) {
+        self.cancel_capture();
+        self.release();
+        self.state = None;
+        let _ = self.hooks.set(&[]);
+    }
+}
+
+// --- app side ----------------------------------------------------------------------------------
+
+/// Handle to push-to-talk, kept in the app state. `shutdown` must run on every exit path.
+pub struct Ptt {
+    queue: SyncSender<Msg>,
+    worker: Thread,
+    closing: Arc<AtomicBool>,
+    /// The worker's join handle and its "ended" signal, taken by the first `shutdown`.
+    exit: Mutex<Option<(JoinHandle<()>, Receiver<()>)>>,
+}
+
+impl Ptt {
+    /// Starts the worker. No hook is installed until a binding is set or a capture starts.
+    /// `emit` sends the `ptt` event to the page.
+    pub fn start(emit: impl Fn(bool) + Send + 'static) -> io::Result<Self> {
+        let (queue, inbox) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let closing = Arc::new(AtomicBool::new(false));
+        let (ended_tx, ended) = mpsc::channel();
+        let (hook_queue, worker_closing) = (queue.clone(), Arc::clone(&closing));
+        let thread = thread::Builder::new()
+            .name("ptt-worker".into())
+            .spawn(move || {
+                // Dropped when this closure ends or unwinds: that is the `ended` signal.
+                let _ended: mpsc::Sender<()> = ended_tx;
+                let hooks = HookThread {
+                    queue: hook_queue,
+                    worker: thread::current(),
+                    running: None,
+                };
+                Worker::new(hooks, Box::new(emit), Box::new(is_down)).run(&inbox, &worker_closing);
+            })?;
+        Ok(Self {
+            queue,
+            worker: thread.thread().clone(),
+            closing,
+            exit: Mutex::new(Some((thread, ended))),
+        })
+    }
+
+    fn send(&self, msg: Msg) -> Result<(), PttError> {
+        match self.queue.try_send(msg) {
+            Ok(()) => {
+                self.worker.unpark();
+                Ok(())
+            }
+            Err(TrySendError::Full(_)) => Err(PttError::Busy),
+            Err(TrySendError::Disconnected(_)) => Err(PttError::Closed),
+        }
+    }
+
+    /// Removes the hooks and ends the worker, for good: later commands answer "closed". Waits for
+    /// the worker, but never longer than `SHUTDOWN_WAIT`, so the app's exit cannot hang on it.
+    /// A second call does nothing.
+    pub fn shutdown(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.worker.unpark();
+        let Some((thread, ended)) = self.exit.lock().ok().and_then(|mut exit| exit.take()) else {
+            return;
+        };
+        if let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(SHUTDOWN_WAIT) {
+            return;
+        }
+        let _ = thread.join();
+    }
+}
+
+impl Drop for Ptt {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Sends a request to the worker and waits for the answer without holding a thread.
+async fn ask<T>(ptt: &Ptt, request: impl FnOnce(Reply<T>) -> Msg) -> Result<T, &'static str> {
+    let (reply, mut answer) = reply_channel(1);
+    ptt.send(request(reply)).map_err(PttError::code)?;
+    // No answer at all means the worker ended first.
+    let result = answer.recv().await.unwrap_or(Err(PttError::Closed));
+    result.map_err(PttError::code)
+}
+
+/// Binds push-to-talk to a key or mouse button; `null` removes the binding and the hooks.
+/// Setting the same binding again changes nothing. Also cancels a waiting `ptt_capture_next`.
+#[tauri::command]
+pub async fn ptt_set_binding(
+    ptt: State<'_, Ptt>,
+    binding: Option<Binding>,
+) -> Result<(), &'static str> {
+    ask(&ptt, |reply| Msg::SetBinding(binding, reply)).await
+}
+
+/// Resolves with the next key-down or side/middle mouse button-down, without binding it.
+/// Escape, a newer capture or `ptt_set_binding` end it with the error `"cancelled"`.
+#[tauri::command]
+pub async fn ptt_capture_next(ptt: State<'_, Ptt>) -> Result<Binding, &'static str> {
+    ask(&ptt, Msg::Capture).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::mpsc;
+    use std::thread;
+
+    use serde::de::DeserializeOwned;
+    use tauri::ipc::{InvokeResponseBody, IpcResponse};
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+        WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+        WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    };
+
+    const V: u8 = 0x56;
+    const B: u8 = 0x42;
+    const F13: u8 = 0x7C;
+    const ESCAPE: u8 = 0x1B;
+    const LEFT_CTRL: u8 = 0xA2;
+    const RIGHT_CTRL: u8 = 0xA3;
+
+    fn key(vk: u8) -> Binding {
+        Binding::Key {
+            vk: NonZeroU8::new(vk).unwrap(),
+        }
+    }
+
+    fn mouse(button: MouseButton) -> Binding {
+        Binding::Mouse { button }
+    }
+
+    fn down(input: Binding) -> InputEvent {
+        InputEvent { input, down: true }
+    }
+
+    fn up(input: Binding) -> InputEvent {
+        InputEvent { input, down: false }
+    }
+
+    /// What the keyboard hook queues for a real (not injected) key message.
+    fn raw_key(message: u32, vk: u8) -> RawEvent {
+        RawEvent {
+            device: Device::Keyboard,
+            message,
+            data: u32::from(vk),
+            injected: false,
+        }
+    }
+
+    /// What the mouse hook queues: for the X buttons the button number is the high word of the data.
+    fn raw_mouse(message: u32, xbutton: u16) -> RawEvent {
+        RawEvent {
+            device: Device::Mouse,
+            message,
+            data: u32::from(xbutton) << 16,
+            injected: false,
+        }
+    }
+
+    // --- pressed state ---------------------------------------------------------------------
+
+    #[test]
+    fn repeat_keydown_emits_once() {
+        let mut state = PttState::new(key(V));
+        assert_eq!(state.on_input(down(key(V))), Some(true));
+        assert_eq!(state.on_input(down(key(V))), None);
+        assert_eq!(state.on_input(down(key(V))), None);
+    }
+
+    #[test]
+    fn other_key_is_ignored() {
+        let mut state = PttState::new(key(V));
+        assert_eq!(state.on_input(down(key(B))), None);
+        assert_eq!(state.on_input(down(mouse(MouseButton::X1))), None);
+        assert_eq!(state.on_input(down(key(V))), Some(true));
+        // Another key going up does not close the mic.
+        assert_eq!(state.on_input(up(key(B))), None);
+        assert_eq!(state.on_input(up(key(V))), Some(false));
+    }
+
+    #[test]
+    fn release_emits_false() {
+        let mut state = PttState::new(key(V));
+        assert_eq!(state.on_input(down(key(V))), Some(true));
+        assert_eq!(state.on_input(up(key(V))), Some(false));
+        assert_eq!(state.on_input(up(key(V))), None);
+    }
+
+    #[test]
+    fn mouse_x2_binding_matches_xbutton2_only() {
+        let mut state = PttState::new(mouse(MouseButton::X2));
+        let x1_down = translate(raw_mouse(WM_XBUTTONDOWN, 1)).unwrap();
+        let x2_down = translate(raw_mouse(WM_XBUTTONDOWN, 2)).unwrap();
+        let x2_up = translate(raw_mouse(WM_XBUTTONUP, 2)).unwrap();
+        let middle_down = translate(raw_mouse(WM_MBUTTONDOWN, 0)).unwrap();
+        assert_eq!(state.on_input(x1_down), None);
+        assert_eq!(state.on_input(middle_down), None);
+        // VK_XBUTTON2 (0x06) as a keyboard key is not the mouse button.
+        assert_eq!(state.on_input(down(key(0x06))), None);
+        assert_eq!(state.on_input(x2_down), Some(true));
+        assert_eq!(
+            state.on_input(translate(raw_mouse(WM_XBUTTONUP, 1)).unwrap()),
+            None
+        );
+        assert_eq!(state.on_input(x2_up), Some(false));
+    }
+
+    #[test]
+    fn left_and_right_ctrl_are_distinct() {
+        // The low-level hook reports the side-specific codes, never the generic VK_CONTROL.
+        let mut state = PttState::new(key(RIGHT_CTRL));
+        let event = |message, vk| translate(raw_key(message, vk)).unwrap();
+        assert_eq!(state.on_input(event(WM_KEYDOWN, LEFT_CTRL)), None);
+        assert_eq!(state.on_input(event(WM_KEYDOWN, RIGHT_CTRL)), Some(true));
+        assert_eq!(state.on_input(event(WM_KEYUP, LEFT_CTRL)), None);
+        assert_eq!(state.on_input(event(WM_KEYUP, RIGHT_CTRL)), Some(false));
+    }
+
+    #[test]
+    fn poll_releases_a_stuck_key() {
+        let mut state = PttState::new(key(V));
+        assert_eq!(state.on_input(down(key(V))), Some(true));
+        assert_eq!(state.on_poll(true), None);
+        assert_eq!(state.on_poll(false), Some(false));
+        assert_eq!(state.on_poll(false), None);
+    }
+
+    #[test]
+    fn poll_while_released_is_quiet() {
+        let mut state = PttState::new(key(V));
+        assert_eq!(state.on_poll(false), None);
+        // A poll never opens the mic: only a key-down from the hook does.
+        assert_eq!(state.on_poll(true), None);
+        assert_eq!(state.on_input(down(key(V))), Some(true));
+    }
+
+    // --- raw events ------------------------------------------------------------------------
+
+    #[test]
+    fn keys_held_with_alt_arrive_as_syskey_messages() {
+        assert_eq!(translate(raw_key(WM_SYSKEYDOWN, V)), Some(down(key(V))));
+        assert_eq!(translate(raw_key(WM_SYSKEYUP, V)), Some(up(key(V))));
+    }
+
+    #[test]
+    fn events_without_a_bindable_code_are_dropped() {
+        // vk 0 and codes above 255 cannot be a binding.
+        for data in [0, 256, 0x1_0056] {
+            let raw = RawEvent {
+                data,
+                ..raw_key(WM_KEYDOWN, V)
+            };
+            assert_eq!(translate(raw), None);
+        }
+        // An X button other than 1 or 2, and a message of neither kind.
+        assert_eq!(translate(raw_mouse(WM_XBUTTONDOWN, 3)), None);
+        assert_eq!(translate(raw_mouse(WM_MOUSEMOVE, 0)), None);
+        assert_eq!(translate(raw_key(WM_MOUSEMOVE, V)), None);
+    }
+
+    #[test]
+    fn mouse_moves_wheel_and_main_buttons_never_reach_the_queue() {
+        for message in [
+            WM_MOUSEMOVE,
+            WM_MOUSEWHEEL,
+            WM_MOUSEHWHEEL,
+            WM_LBUTTONDOWN,
+            WM_LBUTTONUP,
+            WM_RBUTTONDOWN,
+            WM_RBUTTONUP,
+        ] {
+            assert!(!is_button_message(message), "{message:#x}");
+        }
+        for message in [WM_XBUTTONDOWN, WM_XBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP] {
+            assert!(is_button_message(message), "{message:#x}");
+        }
+    }
+
+    // --- hook thread: which hooks, the guard, the queue, when to stop ---------------------
+
+    #[test]
+    fn only_the_hook_the_binding_needs() {
+        use HookKind::{Keyboard, Mouse};
+        assert_eq!(hooks_for(false, None), []);
+        assert_eq!(hooks_for(false, Some(key(V))), [Keyboard]);
+        assert_eq!(hooks_for(false, Some(mouse(MouseButton::X1))), [Mouse]);
+        assert_eq!(hooks_for(true, None), [Keyboard, Mouse]);
+        assert_eq!(hooks_for(true, Some(key(V))), [Keyboard, Mouse]);
+    }
+
+    #[test]
+    fn guard_unhooks_on_drop() {
+        let unhooked = RefCell::new(Vec::new());
+        {
+            let mut guard = HookGuard::new(|hook: u32| unhooked.borrow_mut().push(hook));
+            guard.push(1);
+            guard.push(2);
+            assert!(unhooked.borrow().is_empty());
+        }
+        assert_eq!(*unhooked.borrow(), [2, 1]);
+    }
+
+    #[test]
+    fn guard_unhooks_when_the_thread_panics() {
+        let unhooked = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&unhooked);
+        let hook_thread = thread::spawn(move || {
+            let mut guard = HookGuard::new(move |_hook: u32| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            guard.push(1);
+            guard.push(2);
+            panic!("simulated hook thread panic (expected in this test)");
+        });
+        assert!(hook_thread.join().is_err());
+        assert_eq!(unhooked.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn worker_gone_stops_the_hook_thread() {
+        let (queue, worker_end) = mpsc::sync_channel(4);
+        let ctx = HookCtx::new(queue, thread::current(), false);
+        assert_eq!(ctx.offer(raw_key(WM_KEYDOWN, V)), Offer::Sent);
+        assert!(!must_stop(1, ctx.worker_gone()));
+        // The worker died: its end of the queue is closed.
+        drop(worker_end);
+        assert_eq!(ctx.offer(raw_key(WM_KEYUP, V)), Offer::WorkerGone);
+        assert!(must_stop(1, ctx.worker_gone()));
+    }
+
+    #[test]
+    fn quit_message_or_pump_failure_stops_the_hook_thread() {
+        assert!(!must_stop(1, false));
+        assert!(must_stop(0, false));
+        assert!(must_stop(-1, false));
+    }
+
+    #[test]
+    fn full_queue_drops_and_counts() {
+        let (queue, worker_end) = mpsc::sync_channel(2);
+        let ctx = HookCtx::new(queue, thread::current(), false);
+        assert_eq!(ctx.offer(raw_key(WM_KEYDOWN, V)), Offer::Sent);
+        assert_eq!(ctx.offer(raw_key(WM_KEYDOWN, V)), Offer::Sent);
+        assert_eq!(ctx.offer(raw_key(WM_KEYDOWN, V)), Offer::Dropped);
+        assert_eq!(ctx.offer(raw_key(WM_KEYUP, V)), Offer::Dropped);
+        assert_eq!(ctx.dropped(), 2);
+        assert!(!ctx.worker_gone());
+        assert_eq!(worker_end.try_iter().count(), 2);
+    }
+
+    #[test]
+    fn injected_events_are_ignored_unless_allowed() {
+        let injected = RawEvent {
+            injected: true,
+            ..raw_key(WM_KEYDOWN, V)
+        };
+        let (queue, worker_end) = mpsc::sync_channel(4);
+        let product = HookCtx::new(queue.clone(), thread::current(), false);
+        assert_eq!(product.offer(injected), Offer::Ignored);
+        assert_eq!(worker_end.try_iter().count(), 0);
+        let harness = HookCtx::new(queue, thread::current(), true);
+        assert_eq!(harness.offer(injected), Offer::Sent);
+        assert_eq!(worker_end.try_iter().count(), 1);
+    }
+
+    /// Calls the real hook callbacks the way Windows does, on a thread with a published context
+    /// (no hook is installed: outside a hook, `CallNextHookEx` just returns).
+    #[test]
+    fn callbacks_queue_only_the_events_they_keep() {
+        let (queue, worker_end) = mpsc::sync_channel(8);
+        let ctx = HookCtx::new(queue, thread::current(), false);
+        let slot = CtxSlot::publish(&ctx);
+        let key = KBDLLHOOKSTRUCT {
+            vkCode: u32::from(V),
+            scanCode: 0,
+            flags: 0,
+            time: 0,
+            dwExtraInfo: 0,
+        };
+        let injected_key = KBDLLHOOKSTRUCT {
+            flags: LLKHF_INJECTED,
+            ..key
+        };
+        let x2 = MSLLHOOKSTRUCT {
+            pt: POINT { x: 0, y: 0 },
+            mouseData: u32::from(XBUTTON2) << 16,
+            flags: 0,
+            time: 0,
+            dwExtraInfo: 0,
+        };
+        let key_hook = |code: i32, message: u32, info: &KBDLLHOOKSTRUCT| {
+            // SAFETY: `info` is valid for the call, as Windows guarantees for HC_ACTION.
+            unsafe { keyboard_proc(code, message as WPARAM, ptr::from_ref(info) as LPARAM) };
+        };
+        let mouse_hook = |message: u32, info: &MSLLHOOKSTRUCT| {
+            let (code, info) = (HC_ACTION as i32, ptr::from_ref(info) as LPARAM);
+            // SAFETY: as above.
+            unsafe { mouse_proc(code, message as WPARAM, info) };
+        };
+
+        key_hook(HC_ACTION as i32, WM_KEYDOWN, &key);
+        key_hook(HC_ACTION as i32, WM_KEYUP, &injected_key);
+        // A negative code is only passed on.
+        key_hook(-1, WM_KEYUP, &key);
+        mouse_hook(WM_MOUSEMOVE, &x2);
+        mouse_hook(WM_MOUSEWHEEL, &x2);
+        mouse_hook(WM_LBUTTONDOWN, &x2);
+        mouse_hook(WM_XBUTTONDOWN, &x2);
+        let queued: Vec<RawEvent> = worker_end
+            .try_iter()
+            .map(|msg| match msg {
+                Msg::Raw(raw) => raw,
+                _ => panic!("the hooks only queue raw events"),
+            })
+            .collect();
+        assert_eq!(
+            queued,
+            [raw_key(WM_KEYDOWN, V), raw_mouse(WM_XBUTTONDOWN, 2)]
+        );
+        // Debug builds time every event the callbacks see, the ignored ones included.
+        #[cfg(debug_assertions)]
+        assert_eq!(ctx.timing.events.load(Ordering::Relaxed), 6);
+
+        // The worker died: the next kept event tells the hook thread to stop.
+        drop(worker_end);
+        assert!(!ctx.worker_gone());
+        mouse_hook(WM_MOUSEMOVE, &x2);
+        assert!(!ctx.worker_gone());
+        key_hook(HC_ACTION as i32, WM_KEYUP, &key);
+        assert!(must_stop(1, ctx.worker_gone()));
+
+        // Without a context (this thread has no hooks) a callback only passes the event on.
+        drop(slot);
+        key_hook(HC_ACTION as i32, WM_KEYDOWN, &key);
+        assert_eq!(ctx.dropped(), 0);
+    }
+
+    // --- worker ----------------------------------------------------------------------------
+
+    type HookLog = Rc<RefCell<Vec<&'static [HookKind]>>>;
+
+    /// Records what the worker asks for; like the real thing, a failed install leaves no hook.
+    struct FakeHooks {
+        log: HookLog,
+        /// How many of the next installs fail.
+        failures: Rc<Cell<u32>>,
+    }
+
+    impl Hooks for FakeHooks {
+        fn set(&mut self, kinds: &'static [HookKind]) -> Result<(), PttError> {
+            if !kinds.is_empty() && self.failures.get() > 0 {
+                self.failures.set(self.failures.get() - 1);
+                self.log.borrow_mut().push(&[]);
+                return Err(PttError::HookFailed);
+            }
+            self.log.borrow_mut().push(kinds);
+            Ok(())
+        }
+    }
+
+    /// A worker with fake hooks, a fake key state and a recorded `ptt` event.
+    struct Rig {
+        worker: Worker<FakeHooks>,
+        emitted: Rc<RefCell<Vec<bool>>>,
+        hooks: HookLog,
+        hook_failures: Rc<Cell<u32>>,
+        held: Rc<Cell<bool>>,
+        polls: Rc<Cell<u32>>,
+        t0: Instant,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let emitted = Rc::new(RefCell::new(Vec::new()));
+            let hooks = HookLog::default();
+            let hook_failures = Rc::new(Cell::new(0));
+            let held = Rc::new(Cell::new(true));
+            let polls = Rc::new(Cell::new(0));
+            let worker = Worker::new(
+                FakeHooks {
+                    log: Rc::clone(&hooks),
+                    failures: Rc::clone(&hook_failures),
+                },
+                Box::new({
+                    let emitted = Rc::clone(&emitted);
+                    move |pressed| emitted.borrow_mut().push(pressed)
+                }),
+                Box::new({
+                    let (held, polls) = (Rc::clone(&held), Rc::clone(&polls));
+                    move |_binding| {
+                        polls.set(polls.get() + 1);
+                        held.get()
+                    }
+                }),
+            );
+            Self {
+                worker,
+                emitted,
+                hooks,
+                hook_failures,
+                held,
+                polls,
+                t0: Instant::now(),
+            }
+        }
+
+        fn at(&self, ms: u64) -> Instant {
+            self.t0 + Duration::from_millis(ms)
+        }
+
+        fn set(&mut self, binding: Option<Binding>) -> Result<(), PttError> {
+            let (reply, mut answer) = tauri::async_runtime::channel(1);
+            self.worker.handle(Msg::SetBinding(binding, reply), self.t0);
+            answer.try_recv().expect("set_binding always answers")
+        }
+
+        fn capture(&mut self) -> tauri::async_runtime::Receiver<Result<Binding, PttError>> {
+            let (reply, answer) = tauri::async_runtime::channel(1);
+            self.worker.handle(Msg::Capture(reply), self.t0);
+            answer
+        }
+
+        fn input(&mut self, raw: RawEvent) {
+            self.input_at(raw, 0);
+        }
+
+        fn input_at(&mut self, raw: RawEvent, ms: u64) {
+            let now = self.at(ms);
+            self.worker.tick(now);
+            self.worker.handle(Msg::Raw(raw), now);
+        }
+
+        fn emitted(&self) -> Vec<bool> {
+            self.emitted.borrow().clone()
+        }
+
+        fn hooks(&self) -> Vec<&'static [HookKind]> {
+            self.hooks.borrow().clone()
+        }
+    }
+
+    const KEYBOARD: &[HookKind] = &[HookKind::Keyboard];
+    const MOUSE: &[HookKind] = &[HookKind::Mouse];
+    const BOTH: &[HookKind] = &[HookKind::Keyboard, HookKind::Mouse];
+    const NONE: &[HookKind] = &[];
+
+    #[test]
+    fn binding_installs_its_hook_and_removal_removes_it() {
+        let mut rig = Rig::new();
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        assert_eq!(rig.set(None), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE]);
+        assert_eq!(rig.set(Some(mouse(MouseButton::X2))), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, MOUSE]);
+        assert!(rig.emitted().is_empty());
+    }
+
+    #[test]
+    fn same_binding_again_leaves_the_hooks_alone() {
+        let mut rig = Rig::new();
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        // Still pressed: nothing was reset.
+        assert_eq!(rig.emitted(), [true]);
+        assert_eq!(rig.set(None), Ok(()));
+        assert_eq!(rig.set(None), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE]);
+    }
+
+    #[test]
+    fn press_and_release_reach_the_page_once_each() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        for _ in 0..3 {
+            rig.input(raw_key(WM_KEYDOWN, V));
+        }
+        rig.input(raw_key(WM_KEYDOWN, B));
+        rig.input(raw_key(WM_KEYUP, B));
+        rig.input(raw_key(WM_KEYUP, V));
+        assert_eq!(rig.emitted(), [true, false]);
+    }
+
+    #[test]
+    fn nothing_is_emitted_without_a_binding() {
+        let mut rig = Rig::new();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.input(raw_mouse(WM_XBUTTONDOWN, 1));
+        assert!(rig.emitted().is_empty());
+        assert!(rig.hooks().is_empty());
+    }
+
+    #[test]
+    fn binding_change_while_pressed_releases() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(rig.set(Some(key(B))), Ok(()));
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        // The old key no longer talks; the new one does.
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(rig.emitted(), [true, false]);
+        rig.input(raw_key(WM_KEYDOWN, B));
+        assert_eq!(rig.emitted(), [true, false, true]);
+    }
+
+    #[test]
+    fn removing_the_binding_while_pressed_releases() {
+        let mut rig = Rig::new();
+        rig.set(Some(mouse(MouseButton::Middle))).unwrap();
+        rig.input(raw_mouse(WM_MBUTTONDOWN, 0));
+        assert_eq!(rig.set(None), Ok(()));
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [MOUSE, NONE]);
+        // No watchdog left running for a binding that is gone.
+        rig.worker.tick(rig.at(1_000));
+        assert_eq!(rig.polls.get(), 0);
+    }
+
+    #[test]
+    fn hook_failure_is_reported_and_leaves_no_binding() {
+        let mut rig = Rig::new();
+        rig.hook_failures.set(1);
+        assert_eq!(rig.set(Some(key(V))), Err(PttError::HookFailed));
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert!(rig.emitted().is_empty());
+        // Setting it again retries the install.
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.hooks(), [NONE, KEYBOARD]);
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(rig.emitted(), [true]);
+    }
+
+    #[test]
+    fn capture_resolves_with_the_next_key_down_and_restores_the_bound_hook() {
+        let mut rig = Rig::new();
+        rig.set(Some(mouse(MouseButton::X1))).unwrap();
+        let mut answer = rig.capture();
+        assert_eq!(rig.hooks(), [MOUSE, BOTH]);
+        // A release (of the key that opened the capture, say) is not a choice.
+        rig.input(raw_key(WM_KEYUP, B));
+        assert!(answer.try_recv().is_err());
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(answer.try_recv().unwrap(), Ok(key(F13)));
+        assert_eq!(rig.hooks(), [MOUSE, BOTH, MOUSE]);
+        // The capture only reports: the binding is still the old one and nothing was "pressed".
+        assert!(rig.emitted().is_empty());
+        rig.input(raw_mouse(WM_XBUTTONDOWN, 1));
+        assert_eq!(rig.emitted(), [true]);
+    }
+
+    #[test]
+    fn capture_takes_a_side_or_middle_mouse_button() {
+        for (raw, button) in [
+            (raw_mouse(WM_XBUTTONDOWN, 1), MouseButton::X1),
+            (raw_mouse(WM_XBUTTONDOWN, 2), MouseButton::X2),
+            (raw_mouse(WM_MBUTTONDOWN, 0), MouseButton::Middle),
+        ] {
+            let mut rig = Rig::new();
+            let mut answer = rig.capture();
+            rig.input(raw);
+            assert_eq!(answer.try_recv().unwrap(), Ok(mouse(button)));
+            // No binding was set, so no hook stays behind.
+            assert_eq!(rig.hooks(), [BOTH, NONE]);
+        }
+    }
+
+    #[test]
+    fn capture_escape_cancels() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        let mut answer = rig.capture();
+        rig.input(raw_key(WM_KEYDOWN, ESCAPE));
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH, KEYBOARD]);
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(rig.emitted(), [true]);
+    }
+
+    #[test]
+    fn capture_while_pressed_releases_first_and_does_not_talk() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        let mut answer = rig.capture();
+        assert_eq!(rig.emitted(), [true, false]);
+        // Choosing the bound key again is a capture, not a press.
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(answer.try_recv().unwrap(), Ok(key(V)));
+        assert_eq!(rig.emitted(), [true, false]);
+        rig.worker.tick(rig.at(1_000));
+        assert_eq!(rig.polls.get(), 0);
+    }
+
+    #[test]
+    fn set_binding_cancels_a_pending_capture() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        let mut answer = rig.capture();
+        // Same binding as before: the capture's two hooks must still go away.
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH, KEYBOARD]);
+        let mut answer = rig.capture();
+        assert_eq!(rig.set(None), Ok(()));
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
+        assert_eq!(rig.hooks().last(), Some(&NONE));
+    }
+
+    #[test]
+    fn a_new_capture_cancels_the_older_one() {
+        let mut rig = Rig::new();
+        let mut first = rig.capture();
+        let mut second = rig.capture();
+        assert_eq!(first.try_recv().unwrap(), Err(PttError::Cancelled));
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(second.try_recv().unwrap(), Ok(key(V)));
+    }
+
+    #[test]
+    fn capture_reports_a_hook_failure_and_keeps_the_binding() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.hook_failures.set(1);
+        let mut answer = rig.capture();
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::HookFailed));
+        // The capture's hooks failed; the binding's own hook went back in.
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, KEYBOARD]);
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert_eq!(rig.emitted(), [true]);
+    }
+
+    #[test]
+    fn a_binding_whose_hook_cannot_be_restored_is_dropped() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.hook_failures.set(2);
+        let mut answer = rig.capture();
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::HookFailed));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, NONE]);
+        // Not hooked, so not bound: setting the same binding again installs it.
+        rig.input(raw_key(WM_KEYDOWN, V));
+        assert!(rig.emitted().is_empty());
+        assert_eq!(rig.set(Some(key(V))), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, NONE, KEYBOARD]);
+    }
+
+    #[test]
+    fn stuck_key_is_released_by_the_poll() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.worker.tick(rig.at(99));
+        assert_eq!(rig.polls.get(), 0);
+        rig.worker.tick(rig.at(100));
+        assert_eq!((rig.polls.get(), rig.emitted()), (1, vec![true]));
+        // The key goes up and the hook never reports it.
+        rig.held.set(false);
+        rig.worker.tick(rig.at(150));
+        assert_eq!(rig.polls.get(), 1);
+        rig.worker.tick(rig.at(200));
+        assert_eq!(rig.emitted(), [true, false]);
+        // Released: the poll stops until the next press.
+        rig.worker.tick(rig.at(5_000));
+        assert_eq!(rig.polls.get(), 2);
+    }
+
+    #[test]
+    fn other_keys_do_not_delay_the_poll() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.held.set(false);
+        // Another key repeating every 30 ms (W held in a game) while V's release was missed.
+        for ms in [30, 60, 90] {
+            rig.input_at(raw_key(WM_KEYDOWN, 0x57), ms);
+        }
+        assert_eq!(rig.emitted(), [true]);
+        rig.input_at(raw_key(WM_KEYDOWN, 0x57), 120);
+        assert_eq!(rig.emitted(), [true, false]);
+    }
+
+    #[test]
+    fn a_normal_release_stops_the_poll() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.input_at(raw_key(WM_KEYUP, V), 50);
+        rig.worker.tick(rig.at(1_000));
+        assert_eq!((rig.polls.get(), rig.emitted()), (0, vec![true, false]));
+    }
+
+    #[test]
+    fn close_releases_cancels_the_capture_and_removes_the_hooks() {
+        let mut rig = Rig::new();
+        rig.set(Some(key(V))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.worker.close();
+        assert_eq!(rig.emitted(), [true, false]);
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE]);
+
+        let mut rig = Rig::new();
+        let mut answer = rig.capture();
+        rig.worker.close();
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
+        assert_eq!(rig.hooks(), [BOTH, NONE]);
+    }
+
+    // --- wire format -----------------------------------------------------------------------
+
+    /// JSON as the IPC layer writes it for a command result or an event payload.
+    fn to_json(value: impl Serialize) -> String {
+        match IpcResponse::body(value).unwrap() {
+            InvokeResponseBody::Json(json) => json,
+            InvokeResponseBody::Raw(_) => panic!("expected JSON"),
+        }
+    }
+
+    fn from_json<T: DeserializeOwned>(json: &str) -> Option<T> {
+        InvokeResponseBody::Json(json.into()).deserialize().ok()
+    }
+
+    #[test]
+    fn binding_json_matches_the_page_shape() {
+        assert_eq!(to_json(key(V)), r#"{"kind":"key","vk":86}"#);
+        assert_eq!(
+            to_json(mouse(MouseButton::X1)),
+            r#"{"kind":"mouse","button":"x1"}"#
+        );
+        assert_eq!(from_json(r#"{"kind":"key","vk":86}"#), Some(key(V)));
+        for (name, button) in [
+            ("x1", MouseButton::X1),
+            ("x2", MouseButton::X2),
+            ("middle", MouseButton::Middle),
+        ] {
+            let json = format!(r#"{{"kind":"mouse","button":"{name}"}}"#);
+            assert_eq!(from_json(&json), Some(mouse(button)));
+            assert_eq!(to_json(mouse(button)), json);
+        }
+        // `null` is "no binding" for ptt_set_binding.
+        assert_eq!(from_json::<Option<Binding>>("null"), Some(None));
+    }
+
+    #[test]
+    fn binding_json_rejects_what_the_page_rejects() {
+        for json in [
+            r#"{"kind":"key","vk":0}"#,
+            r#"{"kind":"key","vk":256}"#,
+            r#"{"kind":"key","vk":-1}"#,
+            r#"{"kind":"key","vk":86.5}"#,
+            r#"{"kind":"key"}"#,
+            r#"{"kind":"mouse","button":"left"}"#,
+            r#"{"kind":"mouse","button":"right"}"#,
+            r#"{"kind":"wheel"}"#,
+            r#"{"vk":86}"#,
+        ] {
+            assert_eq!(from_json::<Binding>(json), None, "{json}");
+        }
+    }
+
+    #[test]
+    fn ptt_event_and_error_codes_are_what_the_page_reads() {
+        assert_eq!(to_json(PttEvent { pressed: true }), r#"{"pressed":true}"#);
+        assert_eq!(to_json(PttEvent { pressed: false }), r#"{"pressed":false}"#);
+        assert_eq!(PttError::Cancelled.code(), "cancelled");
+    }
+}
