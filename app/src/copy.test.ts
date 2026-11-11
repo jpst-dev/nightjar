@@ -24,4 +24,35 @@ describe("copy", () => {
     expect(copy.update.retry).toBe("Tentar de novo");
     expect(copy.update.logout).toBe("Sair");
   });
+
+  it("has the chat sketch's strings", () => {
+    expect(copy.chat.placeholder("Sala principal")).toBe("Mensagem em Sala principal");
+    expect(copy.chat.at("Hoje", "21:05")).toBe("Hoje às 21:05");
+    expect(copy.chat.inCall(4)).toBe("4 na chamada");
+    expect(copy.chat.sending).toBe("enviando…");
+    expect([copy.chat.failed, copy.chat.retry, copy.chat.discard]).toEqual([
+      "Não foi enviada",
+      "Tentar de novo",
+      "Descartar",
+    ]);
+    expect(copy.chat.editHint).toEqual({ saveKey: "Enter", save: "salva", cancelKey: "Esc", cancel: "cancela" });
+    expect(copy.chat.confirmDelete.body).toBe("Ela some para todos na sala, e não dá para desfazer.");
+  });
+
+  it("names the chat buttons by room", () => {
+    expect(copy.chat.open("Sala principal")).toBe("Abrir chat de Sala principal");
+  });
+
+  it("maps the chat's error codes", () => {
+    expect(copy.errors.byCode.empty_message).toBe("A mensagem está vazia.");
+    expect(copy.errors.byCode.message_too_long).toBe("A mensagem passa de 4.000 caracteres.");
+    expect(copy.errors.byCode.invalid_client_id).toBe("Algo deu errado ao enviar.");
+    expect(copy.errors.byCode.invalid_query).toBe("Algo deu errado ao carregar as mensagens.");
+  });
+
+  it("warns_that_deleting_a_room_deletes_its_chat_history", () => {
+    expect(copy.admin.channels.confirmDelete("Sala principal")).toBe(
+      "Apagar Sala principal? Quem estiver nele sai da chamada. O histórico do chat será apagado junto.",
+    );
+  });
 });

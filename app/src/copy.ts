@@ -359,7 +359,7 @@ export const copy = {
       empty_message: "A mensagem está vazia.",
       message_too_long: "A mensagem passa de 4.000 caracteres.",
       invalid_client_id: "Algo deu errado ao enviar.",
-      invalid_query: "Algo deu errado ao enviar.",
+      invalid_query: "Algo deu errado ao carregar as mensagens.", // provisional
     } as Readonly<Record<string, string>>,
     unknown: (code: string) => `Algo deu errado (código: ${code}).`,
   },
