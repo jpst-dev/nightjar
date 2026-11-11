@@ -112,7 +112,6 @@ export const copy = {
     watch: "Assistir",
     unwatch: "Parar de assistir",
     live: "ao vivo",
-    youSharing: "Você está compartilhando",
     yourScreen: "Sua tela",
     stopped: (name: string) => `${name} parou de compartilhar`,
     sound: "Som da tela",

@@ -150,7 +150,7 @@ export function SharePlayer(p: SharePlayerProps) {
   return (
     <div
       ref={box}
-      className={`player${p.detached ? " detached" : ""}${compact ? " compact" : ""}${full ? " full" : ""}`}
+      className={`player${p.detached ? " detached" : ""}${full ? " full" : ""}`}
     >
       <div ref={frame} className="player-frame">
         <video

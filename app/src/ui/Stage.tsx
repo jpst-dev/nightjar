@@ -156,7 +156,7 @@ export function Stage(p: StageProps) {
           <MicButton
             audio={p.audio}
             onClick={p.onToggleMute}
-            className="btn"
+            className="btn dock-mic"
             label={p.pttKey && !p.audio.micMuted ? copy.stage.dock.pttHint(p.pttKey) : copy.stage.dock.mic}
           />
           <DeafenButton

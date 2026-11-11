@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { perchLayout, perchRows } from "./perch-model";
+import { perchLayout, perchRows, popoverShift, slotCentre } from "./perch-model";
 
 describe("perchLayout", () => {
   it("one branch at the normal spacing while it fits", () => {
@@ -57,5 +57,41 @@ describe("perchRows", () => {
       ["a", "b", "c"],
       ["d", "e"],
     ]);
+  });
+});
+
+describe("slotCentre", () => {
+  it("one person sits in the middle of the perch", () => {
+    expect(slotCentre(654, 40, 1, 0)).toBe(327);
+  });
+
+  it("the branch is centred, so the slots go out from the middle", () => {
+    // 4 × 124 + 3 × 18 = 550 wide, in 654: starts at 52.
+    expect(slotCentre(654, 18, 4, 0)).toBe(114);
+    expect(slotCentre(654, 18, 4, 3)).toBe(540);
+  });
+});
+
+describe("popoverShift", () => {
+  it("stays centred when the whole popover fits", () => {
+    expect(popoverShift(327, 260, 654)).toBe(0);
+  });
+
+  it("fits exactly at either end: no shift", () => {
+    expect(popoverShift(130, 260, 654)).toBe(0);
+    expect(popoverShift(524, 260, 654)).toBe(0);
+  });
+
+  it("too far left: moves right until its left edge is at 0", () => {
+    expect(popoverShift(114, 260, 654)).toBe(16);
+  });
+
+  it("too far right: moves left until its right edge is at the container's", () => {
+    expect(popoverShift(540, 260, 654)).toBe(-16);
+  });
+
+  it("a container narrower than the popover: aligns the left edge", () => {
+    expect(popoverShift(100, 260, 200)).toBe(30);
+    expect(popoverShift(180, 260, 200)).toBe(-50);
   });
 });

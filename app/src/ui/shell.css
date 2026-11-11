@@ -102,22 +102,11 @@
   height: 24px;
   font-size: 11px;
 }
-.avatar-lg {
-  width: 64px;
-  height: 64px;
-  font-size: 24px;
-}
 .avatar.speaking {
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--speak),
     0 0 14px 2px color-mix(in srgb, var(--speak) 45%, transparent);
-}
-.avatar-lg.speaking {
-  box-shadow:
-    0 0 0 3px var(--panel),
-    0 0 0 6px var(--speak),
-    0 0 20px 4px color-mix(in srgb, var(--speak) 40%, transparent);
 }
 .avatar-xl {
   width: 84px;
@@ -685,9 +674,11 @@ button.perch-person:hover {
   position: static;
   width: auto;
 }
+/* Centred on .perch-place, so the shift that keeps it inside the perch does not apply. */
 .call-area.watching .pop {
   top: auto;
   bottom: calc(100% + 8px);
+  transform: translateX(-50%);
 }
 .call-area.watching .perch-person {
   display: flex;
@@ -739,7 +730,7 @@ button.perch-person:hover {
   position: absolute;
   top: calc(100% + 8px);
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(calc(-50% + var(--pop-shift, 0px)));
   width: 260px;
   z-index: 5;
   background: var(--raised);
@@ -791,6 +782,8 @@ button.perch-person:hover {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
   margin: 8px 0 10px;
   padding: 5px;
   background: var(--panel);
@@ -798,11 +791,33 @@ button.perch-person:hover {
   border-radius: var(--radius-pill);
   box-shadow: 0 12px 30px #0006;
 }
+/* The microphone: the only label that gives way when the bar reaches the stage's width.
+   `block`, because an ellipsis needs a block around the text; the margin stands for the flex gap,
+   and the -4px centres the 18 px icon on the text, as the flex items' icons are. */
+.dock .dock-mic {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock .dock-mic .icon {
+  margin-right: 8px;
+  vertical-align: -4px;
+}
+/* Flat items: the bar is the one floating surface. */
 .dock .btn {
   height: 42px;
   padding: 0 16px;
   gap: 8px;
   border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+}
+.dock .btn:hover {
+  background: var(--hover);
+}
+.dock .btn:disabled {
+  background: transparent;
 }
 .dock-sep {
   flex: none;
@@ -813,29 +828,29 @@ button.perch-person:hover {
 }
 .dock .btn.off {
   background: color-mix(in srgb, var(--danger) 16%, var(--panel));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, var(--panel));
   color: var(--text);
+}
+.dock .btn.off:hover {
+  background: color-mix(in srgb, var(--danger) 32%, var(--panel));
 }
 .dock .btn.off .icon {
   color: var(--danger);
 }
 .dock .leave {
   background: var(--danger);
-  box-shadow: none;
   color: var(--danger-ink);
   font-weight: 600;
 }
 .dock .leave:hover {
   background: var(--danger);
-  filter: brightness(1.08);
+  filter: brightness(1.33);
 }
 /* My share is live: the --live pill, always with the screen icon. */
 .dock .btn.live {
   background: color-mix(in srgb, var(--live) 16%, var(--panel));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 55%, var(--panel));
 }
 .dock .btn.live:hover {
-  background: color-mix(in srgb, var(--live) 22%, var(--panel));
+  background: color-mix(in srgb, var(--live) 28%, var(--panel));
 }
 .dock .btn.live .icon:first-child {
   color: var(--live);
@@ -1016,7 +1031,7 @@ button.perch-person:hover {
 .share-thumb {
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #05060a;
+  background: var(--screen);
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -1046,7 +1061,7 @@ button.perch-person:hover {
   display: grid;
   place-items: center;
   container-type: size;
-  background: #05060a;
+  background: var(--screen);
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -1093,6 +1108,7 @@ button.perch-person:hover {
   font-size: var(--t-sm);
   pointer-events: none;
   white-space: nowrap;
+  overflow: hidden;
 }
 .player-name .avatar-sm {
   width: 22px;

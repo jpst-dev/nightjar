@@ -64,7 +64,7 @@ function keyframesBody(css: string, name: string): string | null {
   return new RegExp(`@keyframes\\s+${name}\\s*\\{((?:[^{}]*\\{[^{}]*\\})*)\\s*\\}`).exec(text)?.[1] ?? null;
 }
 
-const IN_THE_FLOW = ["side", "stage", "ptile", "player", "card", "share-card"];
+const IN_THE_FLOW = ["side", "stage", "perch-person", "player", "card", "share-card"];
 
 const flowBorderOffenders = (css: string) =>
   offenders(

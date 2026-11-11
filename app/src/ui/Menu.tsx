@@ -112,6 +112,8 @@ export function MenuButton<Id extends string>(p: MenuButtonProps<Id>) {
           onClose={close}
           onChoose={(id) => {
             setOpen(false);
+            // Whatever opens now (the diagnostics panel) sees this button as its opener.
+            buttonRef.current?.focus();
             p.onSelect(id);
           }}
         />

@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } fr
 import { copy } from "../copy";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
-import { perchLayout, perchRows } from "./perch-model";
+import { PERCH, perchLayout, perchRows, popoverShift, slotCentre } from "./perch-model";
 import { statusMarks, type ShareCard, type Tile } from "./shell-model";
 import { VolumePopover } from "./VolumePopover";
 
@@ -48,13 +48,17 @@ export function Perch(p: PerchProps) {
 
   const layout = perchLayout(p.tiles.length, width);
   const vars = { "--perch-gap": `${layout.gap}px`, "--perch-pad": `${layout.pad}px` } as CSSProperties;
+  const popVars = (count: number, index: number) => {
+    const centre = slotCentre(width, layout.gap, count, index);
+    return { "--pop-shift": `${popoverShift(centre, PERCH.popover, width)}px` } as CSSProperties;
+  };
 
   return (
     <div ref={root} className="perch" style={vars}>
       {perchRows(p.tiles, layout).map((row, i) => (
         <ul key={i} className="perch-branch">
-          {row.map((t) => (
-            <li key={t.id} className="perch-slot">
+          {row.map((t, j) => (
+            <li key={t.id} className="perch-slot" style={open?.id === t.id ? popVars(row.length, j) : undefined}>
               <Person
                 tile={t}
                 open={open?.id === t.id}
