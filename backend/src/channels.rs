@@ -54,8 +54,8 @@ fn validate_name(raw: &str) -> Result<&str, ApiError> {
     Ok(name)
 }
 
-/// A non-numeric path id is just a channel that does not exist.
-fn parse_id(raw: &str) -> Result<i64, ApiError> {
+/// A non-numeric path id is just a channel (or message) that does not exist.
+pub(crate) fn parse_id(raw: &str) -> Result<i64, ApiError> {
     raw.parse().map_err(|_| ApiError::not_found())
 }
 

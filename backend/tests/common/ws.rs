@@ -1,6 +1,6 @@
-//! WebSocket test helpers. Included only by `tests/ws.rs`, `tests/users.rs` and
-//! `tests/ws_sessions.rs` (`#[path]`), so the other test binaries do not depend on
-//! `futures-util` / `tokio-tungstenite`.
+//! WebSocket test helpers. Included only by `tests/ws.rs`, `tests/users.rs`,
+//! `tests/ws_sessions.rs` and `tests/messages.rs` (`#[path]`), so the other test
+//! binaries do not depend on `futures-util` / `tokio-tungstenite`.
 
 #![allow(dead_code)] // each including test binary uses a subset
 

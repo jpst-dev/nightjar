@@ -34,12 +34,6 @@ fn message_from_row(
     }
 }
 
-/// A non-numeric path id is just a message (or channel) that does not exist, as in
-/// `channels`.
-fn parse_id(raw: &str) -> Result<i64, ApiError> {
-    raw.parse().map_err(|_| ApiError::not_found())
-}
-
 /// 1-64 chars of `[A-Za-z0-9-]`.
 fn validate_client_id(raw: &str) -> Result<&str, ApiError> {
     let ok = (1..=MAX_CLIENT_ID_CHARS).contains(&raw.len())
@@ -76,7 +70,8 @@ pub async fn history(
     Path(id): Path<String>,
     ApiQuery(query): ApiQuery<HistoryQuery>,
 ) -> Result<Json<MessagePage>, ApiError> {
-    let id = parse_id(&id)?;
+    // The query extractor runs before this handler, so a bad query wins over a 404.
+    let id = channels::parse_id(&id)?;
     let limit = query.limit.unwrap_or(DEFAULT_PAGE);
     if !(1..=MAX_PAGE).contains(&limit) || (query.before.is_some() && query.after.is_some()) {
         return Err(ApiError::bad_request("invalid_query"));
@@ -124,7 +119,7 @@ pub async fn create(
     Path(id): Path<String>,
     ApiJson(req): ApiJson<CreateMessageRequest>,
 ) -> Result<(StatusCode, Json<Message>), ApiError> {
-    let channel_id = parse_id(&id)?;
+    let channel_id = channels::parse_id(&id)?;
     let client_id = validate_client_id(&req.client_id)?;
     let body = validate_body(&req.body)?;
     let mut tx = state
@@ -141,6 +136,8 @@ pub async fn create(
         return Err(ApiError::not_found());
     }
     // A retry of a send that already went through: the stored message, no new event.
+    // By (author_id, client_id) only, the spec's UNIQUE rule: a repeat sent to another
+    // channel returns the original message.
     let stored: Option<MessageRow> = sqlx::query_as(
         "SELECT id, channel_id, author_id, client_id, body, created_at, edited_at
          FROM messages WHERE author_id = ? AND client_id = ?",
@@ -180,7 +177,7 @@ pub async fn update(
     Path(id): Path<String>,
     ApiJson(req): ApiJson<UpdateMessageRequest>,
 ) -> Result<Json<Message>, ApiError> {
-    let id = parse_id(&id)?;
+    let id = channels::parse_id(&id)?;
     let mut tx = state
         .pool
         .begin_with("BEGIN IMMEDIATE")
@@ -219,7 +216,7 @@ pub async fn remove(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let id = parse_id(&id)?;
+    let id = channels::parse_id(&id)?;
     let mut tx = state
         .pool
         .begin_with("BEGIN IMMEDIATE")
