@@ -3,10 +3,13 @@ import { loadSession, loadSettings, safeSetItem, type StorageLike } from "./sett
 
 /** Keys keyed by user id: ids are per server, so these live under the server's origin. */
 export const PER_SERVER_KEYS = ["volumes.v1", "share-volumes.v1", "share-prefs.v1"] as const;
-/** absent → "copied" (old keys copied, kept) → "2" (old keys deleted). */
+/**
+ * absent → `"copied:<origin>"` (old keys copied under that origin, kept) → "2" (old keys deleted).
+ * A bare "copied" or any other value counts as absent.
+ */
 export const LAYOUT_KEY = "storage-layout";
 
-const COPIED = "copied";
+const COPIED_PREFIX = "copied:";
 const DONE = "2";
 
 function originOf(serverUrl: string): string {
@@ -55,24 +58,31 @@ function removeOldKeys(storage: StorageLike): void {
 /**
  * Moves the per-person keys under the saved server's origin over two starts. Safe to run on
  * every start. Two starts because WebView2 can lose a write when the process is killed: the old
- * keys are deleted only on a later start that finds every copy in place.
+ * keys are deleted only on a later start that finds every copy in place. The first start takes
+ * the origin from the session (else settings.v1) and records it in the marker; later starts
+ * verify and finish against that recorded origin only, whatever server is saved by then.
  */
 export function migrateToServerStorage(storage: StorageLike): void {
   try {
     const marker = storage.getItem(LAYOUT_KEY);
     if (marker === DONE) return;
-    const serverUrl = loadSession(storage)?.serverUrl || loadSettings(storage).serverUrl;
-    if (!serverUrl) {
-      // No server to attach them to.
-      removeOldKeys(storage);
-      safeSetItem(storage, LAYOUT_KEY, DONE);
+    const recorded =
+      marker !== null && marker.startsWith(COPIED_PREFIX) ? marker.slice(COPIED_PREFIX.length) : "";
+    if (!recorded) {
+      // First start (or a marker this version does not know: start over).
+      const serverUrl = loadSession(storage)?.serverUrl || loadSettings(storage).serverUrl;
+      if (!serverUrl) {
+        // No server to attach them to.
+        removeOldKeys(storage);
+        safeSetItem(storage, LAYOUT_KEY, DONE);
+        return;
+      }
+      const origin = originOf(serverUrl);
+      if (copyMissing(storage, origin)) safeSetItem(storage, LAYOUT_KEY, COPIED_PREFIX + origin);
       return;
     }
-    const origin = originOf(serverUrl);
-    if (marker !== COPIED) {
-      if (copyMissing(storage, origin)) safeSetItem(storage, LAYOUT_KEY, COPIED);
-      return;
-    }
+    // A later start: only the origin the first start copied under.
+    const origin = recorded;
     const lost = PER_SERVER_KEYS.some(
       (key) => storage.getItem(key) !== null && storage.getItem(prefixed(origin, key)) === null,
     );

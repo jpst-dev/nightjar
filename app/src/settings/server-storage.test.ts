@@ -2,22 +2,28 @@ import { describe, expect, it, vi } from "vitest";
 import type { StorageLike } from "./settings";
 import { LAYOUT_KEY, migrateToServerStorage, serverStorage } from "./server-storage";
 
-type FakeStorage = StorageLike & { map: Map<string, string> };
+/** `failing` keys throw on setItem; `garbled` keys store something else without throwing. */
+type FakeStorage = StorageLike & { map: Map<string, string>; failing: Set<string>; garbled: Set<string> };
 
 function fakeStorage(failKey?: string): FakeStorage {
   const map = new Map<string, string>();
+  const failing = new Set<string>(failKey === undefined ? [] : [failKey]);
+  const garbled = new Set<string>();
   return {
     map,
+    failing,
+    garbled,
     getItem: (k) => map.get(k) ?? null,
     setItem: (k, v) => {
-      if (k === failKey) throw new Error("QuotaExceededError");
-      map.set(k, v);
+      if (failing.has(k)) throw new Error("QuotaExceededError");
+      map.set(k, garbled.has(k) ? `${v}?` : v);
     },
     removeItem: (k) => void map.delete(k),
   };
 }
 
 const A = "https://a.ts.net";
+const B = "https://b.ts.net";
 const session = (serverUrl: string) => JSON.stringify({ serverUrl, token: "t", userId: 1 });
 
 /** A storage as plan 3 left it: a session on server A and all three per-person keys. */
@@ -61,7 +67,7 @@ describe("migrateToServerStorage", () => {
     expect(s.getItem("volumes.v1")).toBe(JSON.stringify({ "5": 30 }));
     expect(s.getItem("share-volumes.v1")).not.toBeNull();
     expect(s.getItem("share-prefs.v1")).not.toBeNull();
-    expect(s.getItem(LAYOUT_KEY)).toBe("copied");
+    expect(s.getItem(LAYOUT_KEY)).toBe(`copied:${A}`);
   });
 
   it("second start deletes the old keys once the copies are there", () => {
@@ -84,7 +90,7 @@ describe("migrateToServerStorage", () => {
     expect(s.getItem("volumes.v1")).toBe(JSON.stringify({ "5": 30 }));
     expect(s.getItem("share-volumes.v1")).not.toBeNull();
     expect(s.getItem("share-prefs.v1")).not.toBeNull();
-    expect(s.getItem(LAYOUT_KEY)).toBe("copied");
+    expect(s.getItem(LAYOUT_KEY)).toBe(`copied:${A}`);
     migrateToServerStorage(s);
     expect(s.getItem("volumes.v1")).toBeNull();
     expect(s.getItem(`srv:${A}:volumes.v1`)).toBe(JSON.stringify({ "5": 30 }));
@@ -97,7 +103,7 @@ describe("migrateToServerStorage", () => {
     s.setItem("volumes.v1", JSON.stringify({ "5": 30 }));
     migrateToServerStorage(s);
     expect(s.getItem("srv:https://b.ts.net:volumes.v1")).toBe(JSON.stringify({ "5": 30 }));
-    expect(s.getItem(LAYOUT_KEY)).toBe("copied");
+    expect(s.getItem(LAYOUT_KEY)).toBe(`copied:${B}`);
   });
 
   it("migration without any server drops the old keys", () => {
@@ -130,7 +136,7 @@ describe("migrateToServerStorage", () => {
     migrateToServerStorage(s);
     expect(s.getItem(`srv:${A}:volumes.v1`)).toBe(JSON.stringify({ "5": 120 }));
     expect(s.getItem("volumes.v1")).toBe(JSON.stringify({ "5": 30 }));
-    expect(s.getItem(LAYOUT_KEY)).toBe("copied");
+    expect(s.getItem(LAYOUT_KEY)).toBe(`copied:${A}`);
   });
 
   it("migration_keeps_old_keys_when_a_write_fails", () => {
@@ -143,6 +149,64 @@ describe("migrateToServerStorage", () => {
     expect(s.getItem("share-volumes.v1")).not.toBeNull();
     expect(s.getItem("share-prefs.v1")).not.toBeNull();
     expect(s.getItem(LAYOUT_KEY)).toBeNull();
+  });
+
+  it("later_starts_finish_on_the_recorded_origin_after_a_server_change", () => {
+    const s = legacy();
+    migrateToServerStorage(s);
+    s.setItem("session.v1", session(B)); // logged in to another server before the second start
+    migrateToServerStorage(s);
+    migrateToServerStorage(s);
+    expect([...s.map.keys()].filter((k) => k.startsWith(`srv:${B}:`))).toEqual([]);
+    expect(s.getItem(`srv:${A}:volumes.v1`)).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem(`srv:${A}:share-volumes.v1`)).toBe(JSON.stringify({ "5": 80 }));
+    expect(s.getItem(`srv:${A}:share-prefs.v1`)).not.toBeNull();
+    for (const key of ["volumes.v1", "share-volumes.v1", "share-prefs.v1"]) expect(s.getItem(key)).toBeNull();
+    expect(s.getItem(LAYOUT_KEY)).toBe("2");
+  });
+
+  it("later_start_finishes_on_the_recorded_origin_without_a_saved_server", () => {
+    const s = legacy();
+    migrateToServerStorage(s);
+    s.removeItem("session.v1"); // logged out, and no settings.v1 either
+    migrateToServerStorage(s);
+    expect(s.getItem("volumes.v1")).toBeNull();
+    expect(s.getItem(`srv:${A}:volumes.v1`)).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem(LAYOUT_KEY)).toBe("2");
+  });
+
+  it("a_bare_copied_marker_starts_over", () => {
+    const s = legacy();
+    s.setItem(LAYOUT_KEY, "copied");
+    migrateToServerStorage(s);
+    expect(s.getItem("volumes.v1")).not.toBeNull();
+    expect(s.getItem(`srv:${A}:volumes.v1`)).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem(LAYOUT_KEY)).toBe(`copied:${A}`);
+  });
+
+  it("migration_keeps_old_keys_when_a_read_back_differs", () => {
+    const s = legacy();
+    s.garbled.add(`srv:${A}:volumes.v1`);
+    migrateToServerStorage(s);
+    expect(s.getItem("volumes.v1")).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem("share-volumes.v1")).not.toBeNull();
+    expect(s.getItem("share-prefs.v1")).not.toBeNull();
+    expect(s.getItem(LAYOUT_KEY)).toBeNull();
+  });
+
+  it("a_failed_recopy_on_a_later_start_keeps_old_keys_and_the_marker", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = legacy();
+    migrateToServerStorage(s);
+    s.removeItem(`srv:${A}:volumes.v1`); // a lost write
+    s.failing.add(`srv:${A}:volumes.v1`);
+    expect(() => migrateToServerStorage(s)).not.toThrow();
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+    expect(s.getItem("volumes.v1")).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem("share-volumes.v1")).not.toBeNull();
+    expect(s.getItem("share-prefs.v1")).not.toBeNull();
+    expect(s.getItem(LAYOUT_KEY)).toBe(`copied:${A}`);
   });
 
   it("share-prefs keep the user id inside the server prefix", () => {
