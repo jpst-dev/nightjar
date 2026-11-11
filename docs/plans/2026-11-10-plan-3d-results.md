@@ -124,13 +124,14 @@ Headless Edge, not WebView2: the Windows option itself is in the M1 guide.
 
 ### Final installer
 
-`npm run tauri build -- --bundles nsis` at `0060f3d`, exit 0. **This is the installer for M1.**
+`npm run tauri build -- --bundles nsis` after the M1 icon fix (see "M1 bug 1"), exit 0. **This is the installer for M1.** Before it: `npm run check` `Tests 676 passed (676)`, `npm run build` `✓ built in 252ms`, `cargo test` `85 passed; 0 failed`, `cargo clippy --all-targets -- -D warnings` clean.
 
-- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,952,947 bytes** (1.86 MiB), 2026-11-11 06:33
-- **SHA-256: `90C2E66E7EEA8E4792810FB6894017B708831820C30E6FA055C1FE04D679DF9D`**
+- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,952,946 bytes** (1.86 MiB), 2026-11-11 10:13
+- **SHA-256: `5BE2DDF9CC6C76EB1D25291147CA4BA5381E8AA939F69799C6D3D8B744E6A3CE`**
 - `patio.exe`: 5,029,888 bytes
+- The generated `installer.nsi` includes `app/src-tauri/windows/hooks.nsh` and inserts `NSIS_HOOK_POSTINSTALL`.
 
-Superseded: `219734b` (1,952,587 bytes, `6CDDF9EB…59868`) and `43ffa27` (1,952,659 bytes, `F787033A…01647`). The exe of the final build ran only as client A of the harness, for the CPU pairs; the installer was not run.
+Superseded: `219734b` (`6CDDF9EB…59868`), `43ffa27` (`F787033A…01647`) and `0060f3d` (`90C2E66E…79DF9D`, the one that showed the bug).
 
 ## Decisions of the run
 
@@ -408,7 +409,7 @@ With the user's ok (2026-11-11). `CLAUDE.md`: palette "Crepúsculo"; the redesig
 
 ## M1 (você + cri)
 
-Instalador: `Nightjar_0.1.0_x64-setup.exe`. **Confira o SHA-256 no bloco "Final installer" acima (`90C2E66E…79DF9D`).** Servidor definitivo. Um teste de cada vez; depois de cada um, anote ✅ ou ❌ e o que viu. Se algo falhar, pare nesse teste e avise.
+Instalador: `Nightjar_0.1.0_x64-setup.exe`. **Confira o SHA-256 no bloco "Final installer" acima (`5BE2DDF9…E6A3CE`).** Servidor definitivo. Um teste de cada vez; depois de cada um, anote ✅ ou ❌ e o que viu. Se algo falhar, pare nesse teste e avise.
 
 A página de comparação é `Documents\www\nightjar-design\revisao.html`, direção B "Crepúsculo".
 
@@ -437,7 +438,7 @@ Antes de abrir jogo com anti-cheat, nenhum script do agente pode estar rodando: 
 
 1. Feche o Nightjar pela bandeja (**Sair**).
 2. Rode o instalador novo por cima. Se aparecer a página **Already Installed**, escolha **Add/Reinstall components** (primeira opção) e Next. **Não** escolha `Uninstall Nightjar`.
-3. Repare no ícone do próprio instalador e no ícone do Nightjar no menu Iniciar: o logo "Poleiro".
+3. Repare no ícone do próprio instalador e no ícone do Nightjar no menu Iniciar, no atalho da área de trabalho e na barra de tarefas: o logo "Poleiro", **sem precisar de nenhum comando** (o instalador agora avisa o Windows; no seu PC o ícone já foi atualizado à mão em 2026-11-11, então o teste que vale é o do cri, que atualiza a partir da versão antiga).
 4. Abra o Nightjar. Você já deve estar logado, com as mesmas configurações. Se não, **pare e avise antes de fazer login de novo**.
 
 ### Teste 1 — Ícone na barra e os três estados da bandeja
@@ -561,4 +562,11 @@ Com apertar para falar ligado, em chamada, sem apertar a tecla:
 
 ### Resultados do M1
 
-_A preencher._
+**Bug 1 (você, 2026-11-11): o atalho da área de trabalho e a barra de tarefas mostravam o ícone antigo do Tauri;** dentro do app e na bandeja estava certo.
+- Investigação (só leitura): os exes gerado e instalado já tinham o Poleiro embutido; a janela tinha o ícone pequeno novo e nenhum ícone grande; um processo novo já recebia o ícone novo do Windows.
+- `ie4uinit.exe -show` não mudou nada. O aviso `SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH)`, mandado uma vez pelo agente, atualizou os dois.
+- **Causa:** o instalador instala por cima, no mesmo caminho, e nunca avisava o Windows; o Explorer mantinha o ícone antigo do `patio.exe` na memória.
+- **Correção:** `app/src-tauri/windows/hooks.nsh` (`NSIS_HOOK_POSTINSTALL` manda o mesmo aviso), ligado em `bundle.windows.nsis.installerHooks`. Com o seu ok. A prova é o Teste 0 do cri.
+
+_O resto, a preencher._
+
