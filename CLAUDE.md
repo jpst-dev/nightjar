@@ -178,3 +178,11 @@ group on Windows. Success = voice calls and screen share that work well.
   `copied:<origin>`, then `2`) and never deletes an old key whose copy is not there.
 - Chat links (user exception, 2026-11-11): `--chat-link` sits 9.8 from `--muted`, below the 14.8 floor; accepted only
   with links always underlined. From 4a, links open in the system browser through a Rust command (http/https only).
+- 4a (voice-room chat) is merged and deployed (2026-11-11; migration `0003`, backup
+  `backend\data\main\app.db.2026-11-11-before-0003`). Results, rulings and known items:
+  `docs/plans/2026-11-11-plan-4a-results.md`; M1 with the group (installer) is pending.
+  - `message_deleted` carries `latest_message_id`; the plan's "leaves both alone" was wrong (the dot stayed lit).
+  - The message list is one Tab stop (roving tabindex; arrows/Home/End; the focused row shows Editar/Apagar)
+    (user, 2026-11-11).
+  - Agent checks that click a chat link in the Tauri app run with `NIGHTJAR_OPEN_URL_DRY_RUN=1`; `open_url` then
+    only logs `open_url (dry run): {url}` (user, 2026-11-11).
