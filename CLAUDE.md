@@ -137,5 +137,5 @@ group on Windows. Success = voice calls and screen share that work well.
     - every voice room has its own chat, which people outside the call can also read and write;
     - the room's chat button shows on hover and always shows the mention count;
     - a chat opened outside a call has a close button.
-- None of it is in the app or the spec yet. Palette B, the embedded font and the room chats need a spec amendment;
-  the icons and the redesign go in together in plan 3d, after 3c.
+- The spec was amended on 2026-11-10 ("Visual identity", "Chat structure", plan 3 milestone (d)). None of it is in
+  the app yet: the icons and the redesign go in together in plan 3d; the chat is built in plan 4.

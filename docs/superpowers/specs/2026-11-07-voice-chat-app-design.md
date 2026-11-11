@@ -3,7 +3,10 @@
 Date: 2026-11-07
 Status: approved 2026-11-07 (builder check done; review rounds 1–3 incorporated);
 amended 2026-11-08 for plan 3 (user-approved: spike results, voice/volume additions,
-user management, watching/detach, visual identity, plan 3 milestones)
+user management, watching/detach, visual identity, plan 3 milestones);
+amended for plan 3d (user decisions 2026-11-10: redesign — palette "Crepúsculo", title
+font, logo "Poleiro" and icons, tray icon states, screen structure — "Testar microfone",
+and the structure of the chat, including a chat in every voice room)
 
 ## Intent and why
 
@@ -26,7 +29,8 @@ time), and use the text chat to share links and screenshots.
 2. Screen sharing (screen or single window) that viewers opt into by clicking
    "assistir". v1 supports several people sharing at the same time (at most one share
    per person); the normal case is two people sharing their games while others watch.
-3. Text channels with messages, links (with preview) and pasted/dragged images.
+3. Text channels with messages, links (with preview) and pasted/dragged images; every
+   voice room also has its own chat (user, 2026-11-10; see Chat).
 4. **Measurably lighter than Discord** (targets, measured on Windows 11 release
    builds):
    - Installer (NSIS) **< 15 MB**.
@@ -125,8 +129,8 @@ result). Reasons:
 - Default Tauri origin on Windows is `http://tauri.localhost` (`useHttpsScheme`
   defaults to `false`). `*.localhost` is a secure context in Chromium, so
   `getUserMedia`/`getDisplayMedia` are allowed without changing it.
-- Native (Rust side of Tauri): push-to-talk hooks (see Voice), system tray,
-  desktop notifications.
+- Native (Rust side of Tauri): push-to-talk hooks (see Voice), system tray (its icon
+  shows three states, see Visual identity), desktop notifications.
 - Browser access (backend serving the React build) is **post-v1**. Keep Tauri calls
   behind a small module so a browser fallback can be added later.
 - **Distribution & updates:** NSIS installer + Tauri updater. Update artifacts are
@@ -140,61 +144,190 @@ result). Reasons:
   Releases, or on another host that serves them without per-user auth (e.g. the
   backend itself, which then has to survive the VPS move).
 
-### Visual identity (plan 3; user-approved 2026-11-08)
-Chosen on the throwaway prototype `spikes/ui-prototype/` (identity "B", palette
-"Noite"). Spike code is not reused, so this section is the source of truth.
+### Visual identity (plan 3d; user-approved 2026-11-10)
+Designed in a review session outside the repository (review page with prototypes in three
+versions; the user chose direction "B", approved the whole design on 2026-11-10 and
+answered the open points the same day). The review page and the prototypes stay outside
+the repository; this section is the source of truth. `design/` in the repository holds
+the logo SVGs, the generated icons and the scripts that generate them (user,
+2026-11-10); Claude's call: also the font file the wordmark script reads, with its
+licence, so the outlined name can be regenerated.
+It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", chosen on
+`spikes/ui-prototype/`), which shipped in milestones 3a–3c.
 - **Name:** **Nightjar** (user, 2026-11-09; "Pátio" was the provisional working name). The
   app identifier stays `dev.jpst.voiceapp`.
-- **Status:** milestone 3b (screen share) merged on 2026-11-09.
-  Name, logo and assets are original; the layout may feel familiar to Discord but
-  must not copy its look.
-- **Type:** Segoe UI Variable (`"Segoe UI Variable Text"` for body,
-  `"Segoe UI Variable Display"` for headings; fallback `"Segoe UI"`). Ships with
-  Windows 11; nothing is bundled. Headings weight 650, tracking −0.01em; body 400,
-  14 px base.
+- **Tone:** calm and nocturnal (user). Name, logo and assets are original; the layout may
+  feel familiar to Discord but must not copy its look.
+- **Logo: "Poleiro"** (user). The nightjar perched lengthwise on a branch, in silhouette
+  against the moon.
+  - One drawing per size range, never one drawing scaled down: 16 px; 20–40 px; 48 px;
+    64 px and up.
+  - **App icon:** `icon.ico` with 16, 20, 24, 32, 40, 48, 64 and 256 px, plus the PNGs
+    Tauri expects (32, 128, 256, 512). It is the window, taskbar and installer icon.
+  - **Tray icon, three states** (user): out of a call (dimmed drawing), in a call (green
+    dot), microphone muted (red bar across). The state is shape as well as colour. The
+    drawing carries its own dark background, so it works on dark and light taskbars with
+    no theme detection. Sizes 16, 20, 24 and 32 px, each drawn for its size; the app
+    shows the bitmap that matches the tray's pixel size at the display scale instead of
+    scaling one bitmap. Claude's call: "muted" is the explicit mute (which deafen also
+    sets); an idle push-to-talk key is "in a call". Tooltip and menu stay as built in
+    milestone (c). How the bitmaps are loaded is for the plan; a new Cargo feature or
+    crate needs the user's ok first.
+  - **Wordmark:** "Nightjar" in the title font. In the SVG assets it is outlines, so no
+    asset depends on an installed font.
+  - **Where the logo shows in the app:** sidebar head (30 px tile beside the name),
+    login (76 px tile above the name) and, large, only on the out-of-call screen.
+- **Type:**
+  - Body: Segoe UI Variable (`"Segoe UI Variable Text"`, fallback `"Segoe UI"`), 400,
+    14 px base. Ships with Windows 11.
+  - **Titles (`h1`, `h2`) and the app name: Bricolage Grotesque**, weight 600, tracking
+    −0.02em, fallback `"Segoe UI Variable Display"`. Section titles inside dialogs (`h3`)
+    and labels stay in Segoe.
+  - **The font is bundled with the app** (approved as a dependency by the user,
+    2026-11-10, SIL Open Font License 1.1) under four conditions: only the weight in use
+    (600), Latin subset, one `woff2` file, and the plan measures how much the installer
+    grows — above 200 KB the number goes to the user before anything ships. The licence
+    text ships next to the font file. Claude's call: the optical-size axis is kept if the
+    file stays within that budget (the approved prototypes rendered titles with automatic
+    optical size); otherwise a fixed cut is used and the difference is shown to the user.
+    The plan checks the licence header for a Reserved Font Name before subsetting.
+  - **Text scale:** six steps as tokens — 12, 13, 14, 16, 20, 28 px. Display sizes, title
+    font only: 24 px (stage title), 36 px (out-of-call headline), 40 px (name on the
+    login screen).
 - **Shapes:** radii 8 / 12 / 18 px (small controls / cards and menus / panels and
-  dialogs); control-dock buttons, chips and on-video controls are pills (999 px);
-  avatars are circles with initials.
-- **Layout:** no server rail (one installation = one group). Floating panels on the
-  background with a 10 px gap: left sidebar (~256 px: group name, voice channels with
-  presence, own-user bar with mic/deafen/settings) and the stage (channel header,
-  share grid with one focused share and a side rail, participant strip, control dock
-  with Microfone / Áudio / Compartilhar or "Trocar o que estou compartilhando" /
-  Sair da chamada). Settings and the share dialog are modal dialogs; admin is a page
-  in the stage area.
-- **Color tokens (palette "Noite"):**
+  dialogs); dock buttons, chips and on-video controls are pills (999 px); avatars are
+  circles with initials.
+- **Lines:** controls (buttons, inputs, segmented controls) keep a 1 px inset line.
+  Floating surfaces (dialogs, popovers, menus, the dock, the on-video bar, the login
+  card) carry a line and a shadow. The sidebar keeps a faint hairline. Everything in the
+  flow (stage, cards, rows, video frame, strips) has no border and separates by tone.
+- **Motion:** short transitions (at most 200 ms) when dialogs, popovers and menus open,
+  and the "canto" of whoever speaks (see Layout). All motion respects the Windows
+  reduce-animations option (`prefers-reduced-motion`): transitions are off and the canto
+  becomes a still double ring (user, 2026-11-10).
+- **Color tokens (palette "Crepúsculo"):** indigo neutrals, warm moonlight text, pale
+  gold accent. Speak, live and danger are unchanged from "Noite".
 
   | Token | Value | Use |
   |---|---|---|
-  | `--bg` | `#0f0e13` | window background |
-  | `--panel` | `#16151c` | sidebar, cards, dialogs |
-  | `--raised` | `#1f1d27` | buttons, popovers, selected rows |
-  | `--hover` | `#282532` | hover |
-  | `--line` | `#312d3c` | borders |
-  | `--text` | `#ece9f3` | primary text |
-  | `--muted` | `#a9a4b8` | secondary text |
-  | `--faint` | `#89849c` | tertiary text (labels, scales) |
-  | `--accent` | `#a184ff` | primary buttons, selection, focus ring |
-  | `--accent-ink` | `#140b30` | text on `--accent` |
-  | `--speak` | `#4fe08a` | speaking halo, mic meter above the gate |
+  | `--bg` | `#0b0d18` | base background, input fields |
+  | `--panel` | `#121526` | sidebar, cards, dialogs, dock |
+  | `--raised` | `#1a1e33` | buttons, popovers, selected rows |
+  | `--hover` | `#242944` | hover |
+  | `--line` | `#2e3454` | lines |
+  | `--text` | `#f1ecdf` | primary text |
+  | `--muted` | `#adb0c6` | secondary text |
+  | `--faint` | `#8a8eab` | tertiary text (labels, scales) |
+  | `--accent` | `#f2d58a` | primary buttons, selection marks, focus ring, slider fill |
+  | `--accent-ink` | `#2a1f04` | text on `--accent` |
+  | `--speak` | `#4fe08a` | speaking ring and canto, mic meter above the gate |
   | `--ok` | = `--speak` | connection good, "Em <canal>" |
   | `--live` | `#ff8a3d` | sharing / "ao vivo" marks |
   | `--danger` | `#f0495c` | mute icon, destructive actions, errors |
   | `--danger-ink` | `#2a050b` | text on `--danger` |
+  | `--sky` | `radial-gradient(110% 50% at 50% 116%, #3d2c5399 0%, transparent 70%), linear-gradient(180deg, #080a13 0%, #0b0d18 46%, #13142c 100%)` | window background |
+  | `--star` | `#f1ecdf99` | star dots on the sky |
+  | `--branch` | `#353c64` | the perch line |
 
+  `color-scheme: dark` is declared on the root, so scrollbars and native controls draw
+  dark.
 - **Color rules:**
   - The speaking color (`--speak`) is never the accent or the danger red: speaking
     must not look like a button or a mute.
   - "Ao vivo"/sharing (`--live`, orange) is always distinct from danger (red).
+  - **The accent is never a text color.** It sits 10.3 from `--text` (OKLab × 100), too
+    close to read as different. It is for fills, marks, icons and the focus ring. The two
+    places that used it as text (the admin tag, the first-account notice on the login
+    screen) become `--text` on a neutral chip (Claude's call).
+  - Colors that must not be confused stay at least 14.8 apart (OKLab × 100; the
+    live × danger pair, already accepted, is the floor). Measured: speak × accent 17.4,
+    speak × danger 38.3, live × danger 14.8, accent × live 17.0.
   - Text contrast at least WCAG AA (4.5:1) on `--bg`, `--panel` and `--raised`.
-    Measured for Noite: text 16.0 / 15.1 / 13.9, muted 8.0 / 7.5 / 6.9, faint 5.3 /
-    5.0 / 4.6; accent-ink on accent 6.5; danger text on raised 4.6; danger-ink on
-    danger 5.2. Speaking halo on bg 11.3 (graphic, ≥ 3:1).
+    Measured for Crepúsculo: text 16.4 / 15.3 / 13.9, muted 9.0 / 8.4 / 7.7, faint 6.0 /
+    5.6 / 5.1; accent-ink on accent 11.3; danger text on raised 4.55; danger-ink on
+    danger 5.2. Graphics (≥ 3:1): speaking ring on bg 11.4, live mark on panel 7.7, focus
+    ring on bg 13.5.
+  - Text that sits on the sky meets the same floors at the sky's lightest visible point
+    (the bottom edge, about `#211c39`: faint ≈ 5.1, muted ≈ 7.6, computed by hand; the
+    plan adds this point to the contrast script and records the measured values).
   - Never rely on color alone: mute has an icon, sharing has a screen icon, speaking
-    has the halo shape, disabled options carry a reason in text.
-  - Avatar colors: a fixed set with white initials at ≥ 4.5:1, kept away from the
-    accent and speak hues (Claude's call; the prototype's purple avatar sits too
-    close to the violet accent).
+    has the ring shape, disabled options carry a reason in text (this includes the
+    disabled share button: "Aguardando o servidor").
+  - Avatar colors: a fixed set with white initials at ≥ 4.5:1, kept away from the accent
+    and speak hues. The ochre of the old set sits on the gold accent's hue and is
+    replaced by a violet (user, 2026-11-10); the value is chosen and measured in the plan.
+- **Layout:** no server rail (one installation = one group). The window background is
+  the sky. The left sidebar (~256 px) is a floating panel with a 10 px gap; the stage is
+  not a panel and sits directly on the sky. Stars show on the login, the out-of-call
+  screen and the call without a watched share. Settings and the share dialog are modal
+  dialogs; administration is a page in the stage area. Window minimum stays 960 × 600.
+  - **Sidebar:** logo tile and name at the top, with the administration button (its own
+    icon, a shield, not the settings gear) for admins; the channel list with presence;
+    the own-user bar with mic / deafen / settings.
+  - **Out of a call:** the stage answers "where is everyone". Headline and primary
+    button point at the room with the most people; a tie goes by list order. Below, the
+    other rooms with who is in each and an "Entrar" button; the logo, large, on the
+    right. No "Fora de chamada" title: the header carries only the connection mark.
+    - Two or more people: "<Número> pessoas em <sala>" (e.g. "Três pessoas em Sala
+      principal") and "<nomes> estão conversando agora." One person: "Uma pessoa em
+      <sala>" and "<nome> está lá agora."
+    - Nobody in any room (user, 2026-11-10): "Ninguém em chamada agora"; the primary
+      button enters the first room in the list.
+    - No room at all: "Nenhuma sala ainda"; an admin gets "Criar sala", which opens the
+      administration page; other members read that an admin has to create one.
+    - Error, call-drop and notice banners keep showing at the top of the stage.
+    - Claude's call: the room name follows "em" ("Entrar em <sala>", as the app already
+      says), because the article cannot be derived from a user-chosen name; the
+      prototype's "na Sala principal" was sample text. Numbers are written out up to six;
+      from seven on, digits ("7 pessoas em <sala>").
+  - **In a call, the perch:** people sit on a line (the branch), without cards: avatar
+    (84 px), name, status ("falando", "você", "microfone desligado").
+    - **Canto:** whoever speaks gets the ring plus two rings that travel outwards from
+      the avatar; with reduced motion, a still double ring.
+    - Mic off is a badge on the avatar as well as the text (audio off shows its own
+      icon).
+    - Clicking a person opens the volume popover, as before.
+    - **Many people** (user, 2026-11-10): nobody shrinks, whatever the number. The gap
+      between people tightens (40 → 18 px); when the line still does not fit, the people
+      are split over as many branches as needed, each with its own line. The number of
+      branches is the smallest that fits (people ÷ how many fit on one line at the 18 px
+      gap, rounded up); the split is even, branches differ by at most one person and the
+      fuller ones come first. At the minimum window, where four fit on a line: 5 → 3 + 2,
+      6 → 3 + 3, 7 → 4 + 3, 8 → 4 + 4, 9 → 3 + 3 + 3.
+    - **Above six people** (defined at the user's request, 2026-11-10) the same rule
+      goes on: the layout has no cap and no "+N" summary. When the branches no longer
+      fit the height of the stage, the perch scrolls vertically; the header and the dock
+      stay in place, and the sidebar list keeps showing everyone in the room and who is
+      speaking.
+  - **Stage header in a call:** room name, "N na chamada" (or "N telas ao vivo"), and
+    the connection mark: small and faint while the connection is good, body size in the
+    state's color in any other state.
+  - **Dock:** one pill bar — Microfone, Áudio, Compartilhar, a separator, Sair. While
+    sharing, Compartilhar becomes **"Compartilhando"** with a menu: "Trocar o que
+    compartilho", "Estatísticas", "Parar de compartilhar".
+  - **Shares available, none watched** (user, 2026-11-10): the perch stays. A side rail
+    shows as soon as anyone shares, with the thumbnail of my own share ("Sua tela") and
+    one card per sharer ("ao vivo", "Assistir"). On the perch, whoever shares gets the
+    "ao vivo" mark with the screen icon under the name.
+  - **Watching:** the video takes the perch's place, the rail stays where it was and the
+    people move to a compact strip under the video. On-video controls are one icon bar
+    with tooltips (share volume, Destacar, Estatísticas, Tela cheia) with "Parar de
+    assistir" set apart; the sharer's name and "ao vivo" sit in a chip on the video.
+  - **Login:** logo, name and the line "Voz e tela para o seu grupo." above the card;
+    "Entrar / Criar conta" as a segmented control, so the card has one primary button; a
+    saved server address shows as one line with "Trocar"; fields use `--bg`.
+  - **Settings:** menu items with icons; every group has a title (in Voz e áudio:
+    Dispositivos, Apertar para falar, Sensibilidade do microfone, Tratamento do som,
+    Testar microfone — see Voice); sliders and selects drawn with the tokens (Claude's
+    call: the native elements, restyled); the gate meter is taller and its threshold
+    carries the label "limite"; close is an icon in the corner.
+  - **Notices:** banners use icons from the icon set instead of "!" and "i"; the
+    update-required screen is styled like the login.
+  - **Screens with no drawing** (administration, share dialog, volume popover,
+    diagnostics, account, share settings) get the tokens, the title font and the new
+    controls; their structure does not change (user, 2026-11-10).
+  - Styling stays in `ui/shell.css`, class-based on the tokens; the login screen and the
+    banners move from inline styles to classes.
 
 ### Backend (Rust)
 - Single binary + one config file + SQLite database + uploads directory, listening
@@ -279,9 +412,32 @@ milestone (a), not a follow-up.
 - **Push-to-talk — milestone (c):** opt-in in settings, with a user-chosen key. Needs
   press *and* release events, so it uses Windows low-level keyboard/mouse hooks on the
   Rust side; keyboard keys and mouse side buttons both bindable.
-- **Speaking indicator** (halo ring in `--speak` on the avatar), **self mute/deafen**.
-  Claude's call: deafen also mutes the mic; undeafen restores the previous mic state.
+- **Speaking indicator** (ring in `--speak` on the avatar; on the perch also the "canto",
+  see Visual identity), **self mute/deafen**. Claude's call: deafen also mutes the mic;
+  undeafen restores the previous mic state.
 - **Input/output device selection.**
+- **"Testar microfone" — milestone (d)** (user, 2026-11-10): in Configurações → Voz e
+  áudio, a button records about 5 s of the selected microphone after the same treatment
+  a call applies (mic gain, noise suppression, the gate) and plays it back on the
+  selected output device, so each person tunes their own mic by ear.
+  - It is its own group in Voz e áudio, after "Tratamento do som".
+  - It works in and out of a call. **In a call it records from the same treated audio
+    that goes to the call, without opening a second capture** (capture swaps are
+    serialized in `voice/input-swap.ts`, and WebView2 reuses an open capture's
+    processing). While it records, the call goes on as usual.
+  - **While the recording plays in a call, the microphone sent to the call is closed**,
+    with the notice "Os outros não ouvem você enquanto a gravação toca."; otherwise the
+    microphone picks up the speakers and the others hear the repetition (user,
+    2026-11-10). Claude's call: closed means silence on the published track, as with an
+    idle push-to-talk key (the mute state and its icons do not change), and the
+    microphone goes back to how it was when the playback ends or is stopped.
+  - It ignores push-to-talk: it records as an open microphone, because the point is to
+    hear the gate and the suppression. What goes to the call still follows the key.
+  - States: "Testar microfone" → "Gravando…" → "Reproduzindo…" → back to the start. A
+    second click, or closing the settings, stops it. A changed setting counts from the
+    next test on.
+  - Nothing is sent or saved: the recording stays in memory and is dropped after it
+    plays. No new dependency.
 
 ### Voice presence (source of truth)
 - **LiveKit is the source of truth** for who is in each voice channel, not the
@@ -300,9 +456,10 @@ milestone (a), not a follow-up.
 
 ### Screen share
 - Share a whole screen or a single window via WebView2 `getDisplayMedia`.
-- **At most one share per person** (user, 2026-11-08). While sharing, the share
-  button becomes **"Trocar o que estou compartilhando"**: it stops the current share
-  and opens the share dialog again.
+- **At most one share per person** (user, 2026-11-08). While sharing, the dock's share
+  button becomes **"Compartilhando"** and opens a menu (user, 2026-11-10): "Trocar o que
+  compartilho" stops the current share and opens the share dialog again; "Estatísticas"
+  opens the diagnostics panel for my share; "Parar de compartilhar" ends it.
 - **Share dialog** (own dialog before the system picker, verified in the spike):
   - **Fps: 30 or 60**, chosen only when a share starts. **Changing 30↔60 during an
     active share: out of v1** (user decision, 2026-11-07: switching via
@@ -364,6 +521,7 @@ milestone (a), not a follow-up.
   watched share can go element-fullscreen (verified in WebView2: covers the whole
   monitor including the taskbar). The player letterboxes (`object-fit: contain`) and
   follows size changes mid-share (a window share's frame size follows the window).
+  Controls and placement (rail, strip, icon bar): Visual identity, "Layout".
 - **"Destacar" = video Picture-in-Picture** (`HTMLVideoElement.requestPictureInPicture`,
   verified in `spikes/popout/`, 2026-11-08: always on top over a borderless game, keeps
   playing with the main window minimized or hidden; needs a user click). The browser's
@@ -401,7 +559,8 @@ milestone (a), not a follow-up.
   WebSocket.
 - **Unread indicators** (user decision): per user, per text channel, the server
   stores the last-read message; channels with newer messages are highlighted, and
-  read state syncs across the user's devices.
+  read state syncs across the user's devices. A voice room's chat marks only mentions
+  (see Chat structure).
 - **Mentions** (user decision): `@username` and `@todos` (whole group).
   - A mention highlights the message for the mentioned user(s) and adds a
     mention count to the channel's unread indicator.
@@ -410,6 +569,49 @@ milestone (a), not a follow-up.
   - Claude's call: in a muted channel, unread state is still tracked but shown
     dimmed, without a count.
   - Claude's call: any member can use `@todos` in v1 (small trusted group).
+
+#### Chat structure (user-approved 2026-11-10; built in plan 4)
+Only the structure is decided here. History storage, API, schema, unread state and
+permissions are designed in plan 4.
+- **Text channels** stay in the list, above the voice rooms, for general topics: a dot
+  for unread, a count for mentions, dimmed when muted. With no text channel the
+  "Canais de texto" label is hidden and the list holds only the rooms.
+- **Every voice room has its own chat**, in the simple form: one chat per room.
+  - Its history is kept.
+  - Anyone in the group can read and write it, also outside the call.
+  - Only a mention notifies and counts as unread; an ordinary message in a room lights
+    no indicator.
+  - It has no list item of its own. Clicking the room still joins the call.
+- **Opening a room's chat from outside its call:** a chat button in the room's row. It
+  shows on hover, on keyboard focus inside the row (Tab reaches the room first, then the
+  button) and, with the count, whenever the room has an unread mention. It is not kept
+  lit while that chat is open: the row itself stays marked.
+- **Out of a call, the open chat is the stage.** A text channel has a title row with its
+  name; a room's chat has the room's band on top (who is there, "Entrar na chamada").
+  Both end in a close button (X) in the stage's top right corner; closing goes back to
+  the out-of-call screen. The app starts on the out-of-call screen, not on the last chat.
+- **In a call, the chat opens and minimizes.**
+  - Minimized: the perch screen, dock untouched. A chat button sits in the stage's top
+    right corner; it carries a count only for unread mentions.
+  - Open: the room's chat takes the stage and the call shrinks to a band at the top —
+    room name, people on a line with the speaking ring, and the controls (mic, audio,
+    share, leave). The chat button is the last item of the band, in the same corner,
+    lit; the same click minimizes. Mic and audio also stay in the own-user bar.
+  - On joining a call the chat is minimized the first time; after that the last choice
+    holds, stored on this PC, one value for all rooms.
+- **Other chats during a call:** clicking a text channel, or another room's chat button,
+  shows that chat on the stage under my call's band, with its own title row and X; the
+  call does not change (switching calls is still the click on the room). The band's chat
+  button always leads to my room's chat and is lit only while that one is open. Closing
+  goes back to the perch.
+- **Watching a share, the video keeps the stage.** Any chat opens in a 340 px side panel
+  and the rail moves under the video. The panel sits beside the video while the video
+  keeps 560 px of width; below that it opens over the right side of the video.
+- **Esc** closes the chat out of a call and minimizes it in a call, when no dialog, menu
+  or fullscreen is open (those take Esc first).
+- The window minimum stays 960 × 600; the channel list never becomes a drawer.
+- **Left for plan 4:** what happens to a deleted room's history; message drafts; the
+  storage and API side of everything above.
 
 ### Client behavior (plan 3)
 - **Readable connection errors (pt-BR).** A failed request shows up as the browser's
@@ -536,7 +738,7 @@ milestone (a), not a follow-up.
   The PC's power plan must not sleep/hibernate while hosting.
 
 ## Plan 3 milestones (user decisions 2026-11-08)
-One spec for the whole app; plans 3a/3b/3c are written one after the other, each
+One spec for the whole app; plans 3a/3b/3c/3d are written one after the other, each
 when the previous one closes.
 
 | Milestone | Delivers |
@@ -544,6 +746,14 @@ when the previous one closes.
 | **(a) App + voice** | Tauri 2 + React app shell with the visual identity; login, register with invite, server address; readable connection errors; WebSocket client with the event rules above; voice channel list with presence; join/leave; open mic + DTX; **noise gate (automatic + manual with meter)**; mic gain; per-participant volume 0–200 %; mute/deafen; device selection; user management (backend + admin page: channels, invites, users, disabled) and own password change |
 | **(b) Screen share** | Share dialog (fps with default/ceiling/remembered choice, content hint, codec setting, audio hint and full-screen warning); one share per person with "trocar"; AV1/H.264 software encoding with backup codec; encoder watchdog; raw share audio with `windowAudio`; watching grid with focus, fullscreen and video PiP "destacar"; unsubscribe on minimize/hide; share-audio volume; diagnostics panel with "copiar estatísticas" |
 | **(c) Extras** | RNNoise "forte" (new dependency, user approval first), push-to-talk hooks, system tray |
+| **(d) Redesign** (user decisions 2026-11-10) | The identity in Visual identity applied to the app: palette "Crepúsculo", sky, bundled title font, text scale, logo "Poleiro" in the app, app and tray icons with the three tray states, `design/` folder; sidebar, out-of-call screen, perch with the canto, dock with the "Compartilhando" menu, share rail and on-video icon bar, login, settings, notices; lines, motion and `color-scheme: dark`. "Testar microfone" in Voz e áudio (see Voice). No chat UI: the stage's top right corner stays free for plan 4's chat button |
+
+**Plan 4 scope after the redesign (user, 2026-11-10):** plan 4 builds the chat in the new
+look and follows "Chat structure". On top of the text channels it gains the voice rooms'
+chat (messages bound to a voice room, kept history, mentions as the only unread mark),
+the call band, the stage's chat button, the room row's chat button and the side panel
+while watching a share. Its own brainstorming settles history storage, API, schema,
+unread state, permissions, the history of a deleted room and message drafts.
 
 **Mandatory checks:**
 - **End of milestone (a):** idle RAM measured on a **release** build (logged in,
@@ -552,6 +762,10 @@ when the previous one closes.
 - **Milestone (b):** two people sharing at the same time (one screen each, AV1
   1080p), a third PC watching both: viewer CPU % and RAM, plus `decoderImplementation`
   for each share (hardware vs software AV1 decode).
+- **Milestone (d):** installer size before and after the font (above 200 KB of growth
+  the number goes to the user); the contrast table including the sky's lightest point;
+  idle RAM on a release build again (< 150 MB); the icons seen by the user on a real
+  taskbar and tray; one pass with the Windows reduce-animations option on.
 
 **Test-driven (at least):** the automatic noise gate (threshold tracking, hold and
 release); share fps ceiling fallback and remembered choice; WebSocket event handling
@@ -560,6 +774,13 @@ release); share fps ceiling fallback and remembered choice; WebSocket event hand
 frames and `framesEncoded` both flat — does not trigger it; no subscriber does not
 trigger it); the backend user-management rules
 (disable/enable, admin cannot be disabled, reset-password transaction).
+
+**Test-driven in milestone (d) (at least):** the out-of-call headline and primary room
+(most people, tie by list order, nobody, no rooms); the perch rows (fits, tightened gap,
+second branch, even split, more than six people); the tray icon state and size choice;
+the avatar colors against the new accent; the microphone test's states (record, play,
+stop, closing the settings; in a call the microphone closes only while the recording
+plays and goes back to how it was).
 
 ## Known risks (validate early)
 1. **The full media path on the real stack** — first milestone is a throwaway
@@ -615,8 +836,8 @@ trigger it); the backend user-management rules
 ## Left to the builder
 - Exact crates/libraries (web framework, DB access layer, React state management),
   project layout, API shapes and DB schema.
-- UI details within the Visual identity section; `spikes/ui-prototype/` shows the
-  screens (login/invite, call, share dialog, voice settings, admin) as a reference,
-  not as code to reuse.
+- UI details within the Visual identity section. The review page and prototypes of the
+  2026-11-10 design session live outside the repository and are a reference, not code to
+  reuse; `spikes/ui-prototype/` shows the superseded 2026-11-08 identity.
 - Task order inside each plan. The plan order (roadmap) and the plan 3 milestones
   are decided; the media-path spike (risk 1) came first.
