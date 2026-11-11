@@ -60,6 +60,21 @@ pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, 
     }))
 }
 
+/// Whether the session stored as `token_hash` still authenticates: the same conditions
+/// as `lookup` (not expired, user not disabled).
+pub async fn is_live(pool: &SqlitePool, token_hash: &[u8]) -> Result<bool, ApiError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL)",
+    )
+    .bind(token_hash)
+    .bind(now())
+    .fetch_one(pool)
+    .await
+    .map_err(ApiError::internal)
+}
+
 pub async fn delete(pool: &SqlitePool, raw_token: &str) -> Result<(), ApiError> {
     sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
         .bind(hash_token(raw_token))
@@ -211,5 +226,40 @@ mod tests {
             .unwrap();
         assert_eq!(prune_expired(&pool, now()).await.unwrap(), 1);
         assert!(lookup(&pool, &valid).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn is_live_true_for_valid_session() {
+        let (_dir, pool, uid) = test_pool().await;
+        let token = create(&mut pool.acquire().await.unwrap(), uid, 30)
+            .await
+            .unwrap();
+        assert!(is_live(&pool, &hash_token(&token)).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn is_live_false_after_delete() {
+        let (_dir, pool, uid) = test_pool().await;
+        let token = create(&mut pool.acquire().await.unwrap(), uid, 30)
+            .await
+            .unwrap();
+        delete(&pool, &token).await.unwrap();
+        assert!(!is_live(&pool, &hash_token(&token)).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn is_live_false_for_expired_or_disabled() {
+        let (_dir, pool, uid) = test_pool().await;
+        insert_session(&pool, uid, "expired", now() - 1).await;
+        assert!(!is_live(&pool, &hash_token("expired")).await.unwrap());
+        let token = create(&mut pool.acquire().await.unwrap(), uid, 30)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE users SET disabled_at = 1 WHERE id = ?")
+            .bind(uid)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!is_live(&pool, &hash_token(&token)).await.unwrap());
     }
 }

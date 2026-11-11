@@ -18,6 +18,7 @@ use crate::api::{
 use crate::auth::{self, session};
 use crate::channels;
 use crate::config::ShareConfig;
+use crate::error::ApiError;
 use crate::state::AppState;
 
 const PING_INTERVAL: Duration = Duration::from_secs(20);
@@ -40,11 +41,19 @@ pub trait WsSink: Send {
     fn send(&mut self, msg: Message) -> impl Future<Output = Result<(), WsSendError>> + Send;
 }
 
+/// Re-checks the connection's session, so that a logout, password change, reset or
+/// expiry ends the connection. Generic (no `dyn`) so the loop can be tested with a fake.
+pub trait SessionCheck: Send {
+    /// Ok(true) = session still live; Ok(false) = gone; Err = could not tell.
+    fn is_live(&mut self) -> impl Future<Output = Result<bool, ApiError>> + Send;
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct LoopConfig {
     pub ping_interval: Duration,
     pub idle_timeout: Duration,
     pub send_timeout: Duration,
+    pub session_check_interval: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +64,7 @@ pub enum LoopExit {
     ClientClosed,
     SendError,
     HubClosed,
-    /// The account was disabled while connected.
+    /// The session ended or the account was disabled.
     Unauthorized,
 }
 
@@ -94,27 +103,46 @@ async fn send_bounded<S: WsSink>(
     }
 }
 
-/// Drives one connected client after hello: forwards hub events, pings, and enforces
-/// the idle deadline. Returns why it ended.
-pub(crate) async fn client_loop<S: WsSink>(
+/// Sends close 4001 and ends the loop: the session ended or the account was disabled.
+async fn close_unauthorized<S: WsSink>(sink: &mut S, send_timeout: Duration) -> LoopExit {
+    match send_bounded(sink, close_frame(CLOSE_UNAUTHORIZED), send_timeout).await {
+        Ok(()) => LoopExit::Unauthorized,
+        Err(exit) => exit,
+    }
+}
+
+/// Drives one connected client after hello: forwards hub events, pings, re-checks the
+/// session, and enforces the idle deadline. Returns why it ended.
+pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
     mut sink: S,
     mut hub_rx: broadcast::Receiver<ServerMessage>,
     mut incoming: mpsc::Receiver<Message>,
     cfg: LoopConfig,
     user_id: i64,
+    mut session: C,
 ) -> LoopExit {
+    // Checked once before the loop: a disable or password change that committed between
+    // the hello's lookup and the hub subscription would otherwise go unseen until the
+    // first tick.
+    match session.is_live().await {
+        Ok(true) => {}
+        Ok(false) => return close_unauthorized(&mut sink, cfg.send_timeout).await,
+        Err(e) => warn!("ws session check failed ({})", e.code),
+    }
     let mut ping = interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut session_tick = interval_at(
+        Instant::now() + cfg.session_check_interval,
+        cfg.session_check_interval,
+    );
+    session_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let idle = sleep(cfg.idle_timeout);
     tokio::pin!(idle);
     loop {
         tokio::select! {
             event = hub_rx.recv() => match event {
                 Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
-                    return match send_bounded(&mut sink, close_frame(CLOSE_UNAUTHORIZED), cfg.send_timeout).await {
-                        Ok(()) => LoopExit::Unauthorized,
-                        Err(exit) => exit,
-                    };
+                    return close_unauthorized(&mut sink, cfg.send_timeout).await;
                 }
                 Ok(msg) => {
                     if let Err(exit) =
@@ -147,6 +175,11 @@ pub(crate) async fn client_loop<S: WsSink>(
                     return exit;
                 }
             }
+            _ = session_tick.tick() => match session.is_live().await {
+                Ok(true) => {}
+                Ok(false) => return close_unauthorized(&mut sink, cfg.send_timeout).await,
+                Err(e) => warn!("ws session check failed ({})", e.code),
+            },
             () = &mut idle => return LoopExit::Idle,
         }
     }
@@ -259,12 +292,22 @@ async fn handshake<S: WsSink>(
     }
 }
 
+/// Temporary until the session check is wired to the database: always live.
+struct NoCheck;
+
+impl SessionCheck for NoCheck {
+    async fn is_live(&mut self) -> Result<bool, ApiError> {
+        Ok(true)
+    }
+}
+
 async fn handle_socket(state: AppState, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let cfg = LoopConfig {
         ping_interval: PING_INTERVAL,
         idle_timeout: IDLE_TIMEOUT,
         send_timeout: Duration::from_millis(state.config.server.ws_send_timeout_ms),
+        session_check_interval: PING_INTERVAL,
     };
     let Some((user_id, hub_rx, hello_ok)) = handshake(&state, &mut sink, &mut stream).await else {
         return;
@@ -286,14 +329,15 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
             }
         }
     });
-    let exit = client_loop(sink, hub_rx, incoming, cfg, user_id).await;
+    let exit = client_loop(sink, hub_rx, incoming, cfg, user_id, NoCheck).await;
     reader.abort();
     debug!("ws client done: {exit:?}");
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use tokio::sync::{Notify, mpsc, watch};
@@ -372,12 +416,70 @@ mod tests {
         ServerMessage::ChannelDeleted { channel_id: i }
     }
 
+    /// A session that never ends.
+    struct AlwaysLive;
+
+    impl SessionCheck for AlwaysLive {
+        async fn is_live(&mut self) -> Result<bool, ApiError> {
+            Ok(true)
+        }
+    }
+
+    /// Answers each check with the next scripted result; the last one repeats.
+    #[derive(Clone)]
+    struct FakeCheck {
+        answers: Arc<Mutex<VecDeque<Result<bool, ApiError>>>>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl FakeCheck {
+        fn new(answers: impl IntoIterator<Item = Result<bool, ApiError>>) -> Self {
+            FakeCheck {
+                answers: Arc::new(Mutex::new(answers.into_iter().collect())),
+                calls: Default::default(),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl SessionCheck for FakeCheck {
+        async fn is_live(&mut self) -> Result<bool, ApiError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let mut answers = self.answers.lock().unwrap();
+            if answers.len() > 1 {
+                answers.pop_front().unwrap()
+            } else {
+                *answers
+                    .front()
+                    .expect("FakeCheck needs at least one answer")
+            }
+        }
+    }
+
     fn cfg(send_timeout: Duration) -> LoopConfig {
         LoopConfig {
-            // Long, so neither pings nor the idle deadline fire during a test.
+            // Long, so neither pings, session checks nor the idle deadline fire during a test.
             ping_interval: Duration::from_secs(3600),
             idle_timeout: Duration::from_secs(3600),
             send_timeout,
+            session_check_interval: Duration::from_secs(3600),
+        }
+    }
+
+    fn cfg_checking_every(session_check_interval: Duration) -> LoopConfig {
+        LoopConfig {
+            session_check_interval,
+            ..cfg(Duration::from_secs(5))
+        }
+    }
+
+    fn assert_close_4001(msg: Option<&Message>) {
+        match msg {
+            Some(Message::Close(Some(frame))) => assert_eq!(frame.code, 4001),
+            other => panic!("expected close 4001, got {other:?}"),
         }
     }
 
@@ -395,6 +497,7 @@ mod tests {
                 incoming,
                 cfg(Duration::from_secs(5)),
                 1,
+                AlwaysLive,
             ));
 
             hub.send(event(0));
@@ -427,6 +530,7 @@ mod tests {
                 incoming,
                 cfg(Duration::from_millis(100)),
                 1,
+                AlwaysLive,
             ));
 
             hub.send(event(0));
@@ -451,6 +555,7 @@ mod tests {
                 incoming,
                 cfg(Duration::from_secs(5)),
                 7,
+                AlwaysLive,
             ));
 
             hub.send(ServerMessage::UserDisabled { user_id: 7 });
@@ -480,6 +585,7 @@ mod tests {
                 incoming,
                 cfg(Duration::from_secs(5)),
                 7,
+                AlwaysLive,
             ));
 
             hub.send(ServerMessage::UserDisabled { user_id: 8 });
@@ -495,6 +601,96 @@ mod tests {
                 matches!(&sent[0], Message::Text(t) if t.as_str().contains("user_disabled")),
                 "{sent:?}"
             );
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// The session was already gone when the loop started: nothing but the close frame
+    /// is sent.
+    #[tokio::test]
+    async fn gone_session_at_start_closes_4001_before_any_event() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (_incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let hub_rx = hub.subscribe();
+            hub.send(event(0));
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub_rx,
+                incoming,
+                cfg(Duration::from_secs(5)),
+                7,
+                FakeCheck::new([Ok(false)]),
+            ));
+
+            assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
+            let sent = probe.sent();
+            assert_eq!(sent.len(), 1, "only the close frame: {sent:?}");
+            assert_close_4001(sent.first());
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// Live at start, gone at the next tick.
+    #[tokio::test]
+    async fn session_gone_later_closes_4001() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (_incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg_checking_every(Duration::from_millis(50)),
+                7,
+                FakeCheck::new([Ok(true), Ok(false)]),
+            ));
+
+            assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
+            assert_close_4001(probe.sent().last());
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// A failed check keeps the connection.
+    #[tokio::test]
+    async fn session_check_error_keeps_connection() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let check = FakeCheck::new([Ok(true), Err(ApiError::internal("db busy"))]);
+            let check_probe = check.clone();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg_checking_every(Duration::from_millis(20)),
+                7,
+                check,
+            ));
+
+            // The start check plus at least two failed periodic checks.
+            while check_probe.calls() < 3 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            hub.send(event(0));
+            while !probe.sent().iter().any(|m| matches!(m, Message::Text(_))) {
+                tokio::task::yield_now().await;
+            }
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
         })
         .await
         .expect("test hung");
