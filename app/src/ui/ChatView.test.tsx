@@ -7,7 +7,9 @@ import { copy } from "../copy";
 import {
   ChatView,
   edgeLoads,
+  editCloseFocus,
   focusAfterClose,
+  mayRestoreFocus,
   initialScrollTop,
   nextBlocked,
   isAtBottom,
@@ -244,6 +246,21 @@ describe("scrolling", () => {
     expect(focusAfterClose("m:1", ["m:1"], true)).toEqual({ kind: "composer" });
     expect(focusAfterClose("m:7", keys, true)).toEqual({ kind: "composer" });
     expect(focusAfterClose("m:7", keys, false)).toEqual({ kind: "composer" });
+  });
+
+  it("closing an editor that is already closed sets no focus target", () => {
+    const keys = ["m:1", "m:2"];
+    expect(editCloseFocus(2, 2, keys)).toEqual({ kind: "row", key: "m:2" });
+    // Esc closed it while the save was in flight; the save's answer comes later and must not aim the focus.
+    expect(editCloseFocus(null, 2, keys)).toBeNull();
+    expect(editCloseFocus(1, 2, keys)).toBeNull();
+  });
+
+  it("a pending focus target moves the focus only from nowhere or from inside the chat", () => {
+    expect(mayRestoreFocus("none")).toBe(true);
+    expect(mayRestoreFocus("chat")).toBe(true);
+    expect(mayRestoreFocus("composer")).toBe(false);
+    expect(mayRestoreFocus("elsewhere")).toBe(false);
   });
 
   it("reports the newest loaded id only while active and at the end", () => {

@@ -75,6 +75,29 @@ export function focusAfterClose(key: string, keys: string[], deleted: boolean): 
   return target === undefined ? { kind: "composer" } : { kind: "row", key: target };
 }
 
+/**
+ * The focus target when an edit of message `id` ends: only when that editor is the open one. Esc may have closed
+ * it while the save was in flight; the save's answer then aims at nothing.
+ */
+export function editCloseFocus(editingId: number | null, id: number, keys: string[]): FocusTarget | null {
+  return editingId === id ? focusAfterClose(`m:${id}`, keys, false) : null;
+}
+
+/** Where the focus is when a pending target is applied: <body>, the composer, the rest of the chat, or outside. */
+export type FocusPlace = "none" | "composer" | "chat" | "elsewhere";
+
+/** A pending focus target moves the focus only from nowhere or from inside the chat, never from the composer or outside. */
+export function mayRestoreFocus(place: FocusPlace): boolean {
+  return place === "none" || place === "chat";
+}
+
+function focusPlace(root: HTMLElement | null, composer: HTMLElement | null): FocusPlace {
+  const active = document.activeElement;
+  if (!active || active === document.body) return "none";
+  if (active === composer) return "composer";
+  return root?.contains(active) ? "chat" : "elsewhere";
+}
+
 /** The first row still visible (its bottom below the scroller's top); offsets relative to that top. */
 export function pickAnchor(items: { key: string; top: number; bottom: number }[]): Anchor | null {
   const row = items.find((r) => r.bottom > 0);
@@ -167,6 +190,7 @@ export function ChatView(props: ChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const view = useRef<ViewState>({
     positionedFor: null,
     follow: true,
@@ -180,8 +204,10 @@ export function ChatView(props: ChatViewProps) {
   latest.current = { snapshot, active, onSeen, session };
   /** The message being deleted and the focusable rows when its dialog opened. */
   const deleteRef = useRef<{ id: number; keys: string[] } | null>(null);
-  /** Where the focus goes after the next render (an editor or the delete dialog just closed). */
+  /** Where the focus goes after the next render (an editor or the delete dialog just closed); used or dropped then. */
   const focusRef = useRef<FocusTarget | null>(null);
+  const editingRef = useRef(editingId);
+  editingRef.current = editingId;
 
   const rowList = useMemo(() => (list ? rows(list, me.id, now()) : []), [list, me.id, now]);
   const focusKeys = useMemo(
@@ -275,8 +301,11 @@ export function ChatView(props: ChatViewProps) {
     setDraft("");
   };
   const endEdit = (id: number) => {
-    focusRef.current = focusAfterClose(`m:${id}`, focusKeys, false);
-    setEditingId((current) => (current === id ? null : current));
+    const target = editCloseFocus(editingRef.current, id, focusKeys);
+    if (!target) return;
+    focusRef.current = target;
+    editingRef.current = null;
+    setEditingId(null);
   };
   const saveEdit = async (id: number, text: string): Promise<string | null> => {
     const error = await session.edit(id, text);
@@ -314,8 +343,8 @@ export function ChatView(props: ChatViewProps) {
   // ChatView puts the focus back, not the part that closed: the dialog's opener ("Apagar") is hidden by then.
   useEffect(() => {
     const target = focusRef.current;
-    if (!target) return;
     focusRef.current = null;
+    if (!target || !mayRestoreFocus(focusPlace(rootRef.current, composerRef.current))) return;
     const scroller = scrollRef.current;
     const row =
       target.kind === "row" && scroller ? rowElements(scroller).find((r) => r.dataset.key === target.key) : undefined;
@@ -323,7 +352,7 @@ export function ChatView(props: ChatViewProps) {
   });
 
   return (
-    <div className={`chat-view ${variant}`}>
+    <div ref={rootRef} className={`chat-view ${variant}`}>
       {ready ? (
         <div className="chat-scroll" ref={scrollRef} onScroll={settle}>
           <div className="chat-list" ref={listRef}>
