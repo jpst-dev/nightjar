@@ -105,6 +105,9 @@ group on Windows. Success = voice calls and screen share that work well.
 - 3b (screen share) is merged (2026-11-09). Results, M1/M2 and items for 3c:
   `docs/plans/2026-11-09-plan-3b-results.md`.
 - 3c (extras) is merged (2026-11-10). Results and M1: `docs/plans/2026-11-09-plan-3c-results.md`.
+- 3d (redesign) is merged (2026-11-11). Results and M1: `docs/plans/2026-11-10-plan-3d-results.md`.
+  M1 Test 5 (watched, detached and full-screen share, the cri sharing) is pending for the next
+  call with the cri; until then, the Task 12 Step 4 check stands.
 - Speaking ring (user, 2026-11-10): mine follows my mic gate; the others' comes from a detector on each received
   mic track (−45 dBFS, off after 500 ms; before volume and deafen; share audio never counts). The server's
   `isSpeaking` is not used, and the LiveKit config keeps its audio defaults (`docs/plans/2026-11-10-plan-3c-speaking-ring.md`).
