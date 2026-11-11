@@ -64,6 +64,8 @@ const hello = { type: "hello_ok" } as ServerMessage;
 /** Lets resolved requests run their continuations (the session's timers are fake, these are not). */
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
+const NOW_MS = (T0 + 500) * 1000 + 999;
+
 function setup() {
   const t = fakeTransport();
   const timers = fakeTimers();
@@ -73,6 +75,7 @@ function setup() {
     myId: ME,
     timers: timers.timers,
     newClientId: () => `c${++n}`,
+    now: () => NOW_MS,
   });
   const snap = () => session.store.get();
   const list = () => snap().list!;
@@ -238,8 +241,7 @@ describe("ChatSession: sending", () => {
     const s = setup();
     await openReady(s);
     s.session.send("oi");
-    expect(s.list().pending).toMatchObject([{ clientId: "c1", body: "oi", state: "sending" }]);
-    expect(s.list().pending[0]!.error).toBeUndefined();
+    expect(s.list().pending).toEqual([{ clientId: "c1", body: "oi", state: "sending", createdAt: T0 + 500 }]);
     const post = s.calls.at(-1)!;
     expect([post.method, post.path, post.body]).toEqual([
       "post",
@@ -323,6 +325,137 @@ describe("ChatSession: sending", () => {
     s.session.discard("c1");
     expect(s.list().pending).toEqual([]);
   });
+
+  it("a_late_4xx_after_the_timeout_makes_the_send_discard_only", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    const post = s.calls.at(-1)!;
+    s.timers.fireAll();
+    expect(s.list().pending[0]!.error).toBeUndefined();
+    const error: AppError = { kind: "api", status: 400, code: "empty_message" };
+    post.reject(error);
+    await flush();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", error: messageFor(error) }]);
+    const before = s.calls.length;
+    s.session.retry("c1");
+    expect(s.calls).toHaveLength(before);
+  });
+
+  it("retry_restarts_the_send_timer", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    s.timers.fireAll();
+    expect(s.timers.delays()).toEqual([]);
+    s.session.retry("c1");
+    expect(s.timers.delays()).toEqual([15000]);
+    s.timers.fireAll();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed" }]);
+    expect(s.list().pending[0]!.error).toBeUndefined();
+    // A retry answered in time leaves no timer behind.
+    s.session.retry("c1");
+    s.calls.at(-1)!.resolve(msg(4, { author_id: ME, client_id: "c1", body: "oi" }));
+    await flush();
+    expect(s.timers.delays()).toEqual([]);
+    expect(s.list().pending).toEqual([]);
+  });
+
+  it("unauthorized_fails_with_its_reason_and_no_retry", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    const error: AppError = { kind: "unauthorized" };
+    s.calls.at(-1)!.reject(error);
+    await flush();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", error: messageFor(error) }]);
+    const before = s.calls.length;
+    s.session.retry("c1");
+    expect(s.calls).toHaveLength(before);
+  });
+
+  it("close_during_a_send_clears_its_timer_and_ignores_the_late_answer", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    s.session.send("de novo");
+    const [first, second] = s.calls.slice(-2);
+    s.session.close();
+    expect(s.timers.delays()).toEqual([]);
+    first!.resolve(msg(4, { author_id: ME, client_id: "c1", body: "oi" }));
+    second!.reject(unreachable);
+    await flush();
+    expect(s.snap()).toEqual({ channelId: null, status: "idle", list: null, loadingOlder: false, loadingNewer: false });
+  });
+
+  it("a_send_answered_after_switching_chats_leaves_the_new_list_alone", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    s.session.send("de novo");
+    const [first, second] = s.calls.slice(-2);
+    const other = s.session.open(OTHER_ROOM, 1, 1);
+    s.calls.at(-1)!.resolve(page([1], false, { channel_id: OTHER_ROOM }));
+    await other;
+    const otherList = s.list();
+    first!.resolve(msg(4, { author_id: ME, client_id: "c1", body: "oi" }));
+    second!.reject(unreachable);
+    await flush();
+    expect(s.list()).toBe(otherList);
+    expect(s.timers.delays()).toEqual([]);
+  });
+
+  it("send_while_newer_pages_are_missing_leaves_no_gap", async () => {
+    const s = setup();
+    const opened = s.session.open(ROOM, 8, 300);
+    s.calls[0]!.resolve(page([6, 7, 8], true));
+    s.calls[1]!.resolve(page([9, 10], true));
+    await opened;
+    expect(s.list().hasNewer).toBe(true);
+
+    s.session.send("oi");
+    const sent = msg(301, { author_id: ME, client_id: "c1", body: "oi" });
+    s.calls.at(-1)!.resolve(sent);
+    await flush();
+    // Confirmed but not appended past the unloaded messages; the latest page is asked for.
+    expect(s.list().pending).toEqual([]);
+    expect(s.ids()).toEqual([6, 7, 8, 9, 10]);
+    const latest = s.calls.at(-1)!;
+    expect([latest.method, latest.path]).toEqual(["get", `/api/channels/${ROOM}/messages?limit=50`]);
+    // The event arrives while that page is in flight.
+    s.session.onServerMessage({ type: "message_created", message: sent });
+    latest.resolve({ messages: [msg(299), msg(300), sent], has_more: true });
+    await flush();
+    expect(s.ids()).toEqual([299, 300, 301]);
+    expect(s.list()).toMatchObject({ hasOlder: true, hasNewer: false, unreadFrom: 9, pending: [] });
+
+    // Older paging continues from the new start: no gap.
+    void s.session.loadOlder();
+    expect(s.calls.at(-1)!.path).toBe(`/api/channels/${ROOM}/messages?before=299&limit=50`);
+  });
+
+  it("send_confirmed_by_the_event_while_newer_pages_are_missing_jumps_to_the_end", async () => {
+    const s = setup();
+    const opened = s.session.open(ROOM, 8, 300);
+    s.calls[0]!.resolve(page([6, 7, 8], true));
+    s.calls[1]!.resolve(page([9, 10], true));
+    await opened;
+
+    s.session.send("oi");
+    const post = s.calls.at(-1)!;
+    const sent = msg(301, { author_id: ME, client_id: "c1", body: "oi" });
+    s.session.onServerMessage({ type: "message_created", message: sent });
+    const latest = s.calls.at(-1)!;
+    expect(latest.path).toBe(`/api/channels/${ROOM}/messages?limit=50`);
+    post.resolve(sent); // the 200 after the event: no second reload
+    await flush();
+    expect(s.calls.at(-1)).toBe(latest);
+    expect(s.ids()).toEqual([6, 7, 8, 9, 10]);
+    latest.resolve({ messages: [msg(300), sent], has_more: true });
+    await flush();
+    expect(s.ids()).toEqual([300, 301]);
+    expect(s.list()).toMatchObject({ hasNewer: false, unreadFrom: 9, pending: [] });
+  });
 });
 
 describe("ChatSession: reconnect", () => {
@@ -330,7 +463,7 @@ describe("ChatSession: reconnect", () => {
     const s = setup();
     s.session.onServerMessage(hello);
     await openReady(s);
-    expect(s.calls).toHaveLength(1); // the first hello_ok does not reload
+    expect(s.calls).toHaveLength(1); // no chat was open at that hello_ok: nothing to reload
 
     s.session.send("oi");
     const post = s.calls.at(-1)!;
@@ -408,6 +541,68 @@ describe("ChatSession: reconnect", () => {
     await flush();
     expect(s.snap().status).toBe("ready");
     expect(s.ids()).toEqual([1, 2, 3]);
+  });
+
+  it("every_hello_ok_reloads_an_open_chat", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.onServerMessage(hello);
+    expect(s.calls.map((c) => c.path)).toEqual([
+      `/api/channels/${ROOM}/messages?limit=50`,
+      `/api/channels/${ROOM}/messages?limit=50`,
+    ]);
+    s.calls[1]!.resolve(page([2, 3, 4]));
+    await flush();
+    expect(s.ids()).toEqual([2, 3, 4]);
+
+    // While the open is still loading, a hello_ok opens it again and the first answer is dropped.
+    const loading = s.session.open(OTHER_ROOM, 1, 1);
+    s.session.onServerMessage(hello);
+    expect(s.calls).toHaveLength(4);
+    s.calls[2]!.resolve(page([9], false, { channel_id: OTHER_ROOM }));
+    await loading;
+    expect(s.snap().status).toBe("loading");
+    s.calls[3]!.resolve(page([1], false, { channel_id: OTHER_ROOM }));
+    await flush();
+    expect(s.snap().status).toBe("ready");
+    expect(s.ids()).toEqual([1]);
+  });
+
+  it("a_page_asked_for_around_a_reload_is_dropped", async () => {
+    const s = setup();
+    const opened = s.session.open(ROOM, 3, 3);
+    s.calls[0]!.resolve(page([4, 5, 6], true));
+    await opened;
+
+    // Asked for before the reload started.
+    void s.session.loadOlder();
+    const before = s.calls.at(-1)!;
+    s.session.onServerMessage(hello);
+    const reload = s.calls.at(-1)!;
+    expect(s.snap().loadingOlder).toBe(false);
+    // Asked for while the reload was in flight (cut from the old list).
+    void s.session.loadOlder();
+    const during = s.calls.at(-1)!;
+    expect(during.path).toBe(`/api/channels/${ROOM}/messages?before=4&limit=50`);
+    reload.resolve(page([7, 8, 9], true));
+    await flush();
+    expect(s.ids()).toEqual([7, 8, 9]);
+    before.resolve(page([1, 2, 3], true));
+    during.resolve(page([1, 2, 3], true));
+    await flush();
+    expect(s.ids()).toEqual([7, 8, 9]);
+    expect(s.snap().loadingOlder).toBe(false);
+  });
+
+  it("replay_keeps_one_copy_when_the_page_already_holds_the_event", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.onServerMessage(hello);
+    const reload = s.calls.at(-1)!;
+    s.session.onServerMessage({ type: "message_created", message: msg(4) });
+    reload.resolve(page([1, 2, 3, 4]));
+    await flush();
+    expect(s.ids()).toEqual([1, 2, 3, 4]);
   });
 
   it("deleted_channel_closes_the_chat", async () => {

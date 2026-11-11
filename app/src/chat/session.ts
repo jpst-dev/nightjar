@@ -37,6 +37,8 @@ export interface ChatSessionDeps {
   newClientId: () => string;
   /** No answer to a send in this time marks it failed (a late success still confirms it). */
   sendTimeoutMs?: number;
+  /** Milliseconds, like `Date.now` (the default); gives a pending send its `createdAt`. */
+  now?: () => number;
 }
 
 const PAGE = 50;
@@ -80,11 +82,11 @@ export class ChatSession {
   private readonly timers: TimerLike;
   private readonly newClientId: () => string;
   private readonly sendTimeoutMs: number;
+  private readonly now: () => number;
 
   private opened: Opened | null = null;
   /** Bumped by open, close and reload: a load answer from an older epoch is dropped. */
   private epoch = 0;
-  private helloSeen = false;
   private readonly drafts = new Map<number, string>();
   private readonly attempts = new Map<string, Attempt>();
   /** Chat events seen while a load is in flight, replayed onto its page (the page may predate them). */
@@ -98,6 +100,7 @@ export class ChatSession {
     this.timers = deps.timers;
     this.newClientId = deps.newClientId;
     this.sendTimeoutMs = deps.sendTimeoutMs ?? SEND_TIMEOUT_MS;
+    this.now = deps.now ?? Date.now;
   }
 
   /** `latest <= readPosition`: the last 50, no line. Otherwise 25 up to the position and 50 after it. */
@@ -144,7 +147,7 @@ export class ChatSession {
     const list = this.store.get().list;
     if (!list) return;
     const clientId = this.newClientId();
-    const createdAt = Math.floor(Date.now() / 1000);
+    const createdAt = Math.floor(this.now() / 1000);
     this.update({ list: addPending(list, { clientId, body: text, state: "sending", createdAt }) });
     this.post(list.channelId, clientId, text);
   }
@@ -185,13 +188,10 @@ export class ChatSession {
 
   onServerMessage(m: ServerMessage): void {
     if (m.type === "hello_ok") {
-      if (!this.helloSeen) {
-        this.helloSeen = true;
-        return;
-      }
+      // A chat opens only after the main screen is up, so any hello_ok while one is open is a reconnect.
       const o = this.opened;
       if (!o) return;
-      if (this.store.get().list) void this.reload(o);
+      if (this.store.get().list) void this.reload(() => this.requestAround(o));
       else void this.open(o.channelId, o.readPosition, o.latest);
       return;
     }
@@ -202,7 +202,10 @@ export class ChatSession {
     if (!isChatEvent(m) || eventChannel(m) !== this.opened?.channelId) return;
     if (this.loads > 0) this.log.push({ seq: ++this.seq, msg: m });
     const list = this.store.get().list;
-    if (list) this.update({ list: applyEvent(list, m, this.myId) });
+    if (!list) return;
+    const away = m.type === "message_created" && this.confirmsAwayFromEnd(list, m.message);
+    this.update({ list: applyEvent(list, m, this.myId) });
+    if (away) this.reloadEnd();
   }
 
   draft(channelId: number): string {
@@ -214,11 +217,30 @@ export class ChatSession {
     else this.drafts.set(channelId, text);
   }
 
-  /** Same requests as `open`; the confirmed messages are replaced, the pending sends and the line stay. */
-  private async reload(o: Opened): Promise<void> {
+  /**
+   * My send was confirmed while newer pages are missing: it was not appended (that would leave a gap that
+   * `loadNewer` then skips), so the chat moves to its end.
+   */
+  private confirmsAwayFromEnd(list: ChatList, message: Message): boolean {
+    return (
+      message.author_id === this.myId &&
+      message.channel_id === list.channelId &&
+      list.hasNewer &&
+      list.pending.some((p) => p.clientId === message.client_id)
+    );
+  }
+
+  /** The latest page replaces the confirmed messages; the pending sends and the line stay. */
+  private reloadEnd(): void {
+    const o = this.opened;
+    if (o) void this.reload(() => this.requestLatest(o.channelId));
+  }
+
+  /** The confirmed messages are replaced by `request`'s pages; the pending sends and the line stay. */
+  private async reload(request: () => Promise<Around>): Promise<void> {
     const epoch = ++this.epoch;
     this.update({ loadingOlder: false, loadingNewer: false });
-    const r = await this.fetch(() => this.requestAround(o));
+    const r = await this.fetch(request);
     const current = this.store.get().list;
     if (epoch !== this.epoch || "error" in r || !current) return;
     const { before, after } = r.value;
@@ -241,12 +263,14 @@ export class ChatSession {
     else this.update({ list: this.replay(withPage(current, r.value, dir), r.events), ...loading(false) });
   }
 
+  private requestLatest(channelId: number): Promise<Around> {
+    return this.transport
+      .get<MessagePage>(this.pagePath(channelId, `limit=${PAGE}`))
+      .then((before) => ({ before, after: null }));
+  }
+
   private requestAround(o: Opened): Promise<Around> {
-    if (o.latest <= o.readPosition) {
-      return this.transport
-        .get<MessagePage>(this.pagePath(o.channelId, `limit=${PAGE}`))
-        .then((before) => ({ before, after: null }));
-    }
+    if (o.latest <= o.readPosition) return this.requestLatest(o.channelId);
     return Promise.all([
       this.transport.get<MessagePage>(this.pagePath(o.channelId, `before=${o.readPosition + 1}&limit=${BEFORE_UNREAD}`)),
       this.transport.get<MessagePage>(this.pagePath(o.channelId, `after=${o.readPosition}&limit=${PAGE}`)),
@@ -289,7 +313,10 @@ export class ChatSession {
       // Confirms even after the timeout marked it failed, or after a retry: the message is on the server.
       (message) => {
         const list = this.store.get().list;
-        if (list) this.update({ list: confirm(list, message) });
+        if (!list) return;
+        const away = this.confirmsAwayFromEnd(list, message);
+        this.update({ list: confirm(list, message) });
+        if (away) this.reloadEnd();
       },
       (e: unknown) => {
         if (this.attempts.get(clientId) !== attempt) return;

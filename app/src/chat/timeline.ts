@@ -114,10 +114,14 @@ export function addPending(list: ChatList, p: Pending): ChatList {
   return { ...list, pending: [...list.pending, p] };
 }
 
-/** My send succeeded: drops its pending and merges the message by id. */
+/**
+ * My send succeeded: drops its pending and merges the message by id. While newer pages are missing it is
+ * not appended (like `message_created`): it arrives with the newer pages, or the session reloads the end.
+ */
 export function confirm(list: ChatList, message: Message): ChatList {
   if (message.channel_id !== list.channelId) return list;
   const rest = withoutPending(list, message.client_id);
+  if (rest.hasNewer && !isLoaded(rest, message.id)) return rest;
   return { ...rest, messages: merge(rest.messages, [message]) };
 }
 

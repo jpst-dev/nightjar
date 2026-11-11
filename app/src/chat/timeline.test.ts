@@ -170,6 +170,17 @@ describe("timeline", () => {
     expect(list.hasNewer).toBe(true);
   });
 
+  it("confirm_while_newer_pages_are_missing_drops_without_appending", () => {
+    const list = addPending(loaded([msg(1), msg(2)], { hasNewer: true }), pending("abc"));
+    const confirmed = confirm(list, msg(8, { author_id: ME, client_id: "abc" }));
+    expect(ids(confirmed)).toEqual([1, 2]);
+    expect(confirmed.pending).toEqual([]);
+    expect(confirmed.hasNewer).toBe(true);
+    // An already loaded copy is still replaced by id.
+    const edited = msg(2, { author_id: ME, client_id: "def", body: "x" });
+    expect(confirm(addPending(list, pending("def")), edited).messages[1]).toEqual(edited);
+  });
+
   it("reload_replaces_confirmed_and_keeps_pending", () => {
     let list = addPending(loaded([msg(1), msg(2)], { unreadFrom: 2, hasOlder: false }), pending("abc"));
     list = replaceWith(list, page([msg(5), msg(6), msg(6)], true), false);
