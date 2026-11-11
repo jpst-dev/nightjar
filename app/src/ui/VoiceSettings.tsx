@@ -189,6 +189,7 @@ export function VoiceSettings({
   return (
     <>
       <section>
+        <h3>{copy.voiceSettings.groups.devices}</h3>
         {notice && <Banner tone="info" text={notice} />}
         {error && <Banner text={error} />}
         <div className="two">
@@ -226,9 +227,7 @@ export function VoiceSettings({
       <section>
         <div className="toggle-row">
           <div>
-            <div className="legend" id={`${ids}-sens`}>
-              {copy.voiceSettings.sensitivity}
-            </div>
+            <h3 id={`${ids}-sens`}>{copy.voiceSettings.groups.sensitivity}</h3>
             <div className="hint">{copy.voiceSettings.sensitivityHint}</div>
           </div>
           <div className="seg" role="radiogroup" aria-labelledby={`${ids}-sens`}>
@@ -274,10 +273,9 @@ export function VoiceSettings({
       </section>
 
       <section>
+        <h3>{copy.voiceSettings.groups.processing}</h3>
         <div className="gain-row">
-          <label htmlFor={`${ids}-gain`} className="legend">
-            {copy.voiceSettings.micVolume}
-          </label>
+          <label htmlFor={`${ids}-gain`}>{copy.voiceSettings.micVolume}</label>
           <output htmlFor={`${ids}-gain`}>{copy.volume.pct(s.micGainPct)}</output>
           <input
             id={`${ids}-gain`}
@@ -316,9 +314,7 @@ export function VoiceSettings({
         />
         <div className="toggle-row">
           <div>
-            <div className="legend" id={`${ids}-noise`}>
-              {copy.voiceSettings.noise}
-            </div>
+            <div id={`${ids}-noise`}>{copy.voiceSettings.noise}</div>
             <div className="hint">{NOISE[s.noiseMode].hint}</div>
           </div>
           <div className="seg" role="radiogroup" aria-labelledby={`${ids}-noise`}>
@@ -342,6 +338,7 @@ export function VoiceSettings({
 
       {isTauri() && (
         <section>
+          <h3>{copy.voiceSettings.groups.window}</h3>
           <Toggle
             label={copy.voiceSettings.closeToTray}
             hint={null}
@@ -438,6 +435,7 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
 
   return (
     <section>
+      <h3 id={`${ids}-title`}>{copy.voiceSettings.groups.ptt}</h3>
       {view.failed && (
         <Banner
           tone="info"
@@ -450,7 +448,7 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
         />
       )}
       {error && <Banner text={error} />}
-      <Toggle label={copy.voiceSettings.ptt} hint={copy.voiceSettings.pttHint} on={s.pttEnabled} onChange={toggle} />
+      <Toggle label={{ by: `${ids}-title` }} hint={copy.voiceSettings.pttHint} on={s.pttEnabled} onChange={toggle} />
       {s.pttEnabled && (
         <>
           <div className="toggle-row">
@@ -538,12 +536,13 @@ const NOISE: Record<NoiseMode, { label: string; hint: string }> = {
   strong: { label: copy.voiceSettings.noiseStrong, hint: copy.voiceSettings.noiseStrongHint },
 };
 
-function Toggle(p: { label: string; hint: string | null; on: boolean; onChange(on: boolean): void }) {
+/** `label` is the visible text, or `by`: the id of a title elsewhere that names the switch. */
+function Toggle(p: { label: string | { by: string }; hint: string | null; on: boolean; onChange(on: boolean): void }) {
   const id = useId();
   return (
     <div className="toggle-row">
       <div>
-        <div id={`${id}-l`}>{p.label}</div>
+        {typeof p.label === "string" && <div id={`${id}-l`}>{p.label}</div>}
         {p.hint && (
           <div className="hint" id={`${id}-h`}>
             {p.hint}
@@ -555,7 +554,7 @@ function Toggle(p: { label: string; hint: string | null; on: boolean; onChange(o
         role="switch"
         className="toggle"
         aria-checked={p.on}
-        aria-labelledby={`${id}-l`}
+        aria-labelledby={typeof p.label === "string" ? `${id}-l` : p.label.by}
         aria-describedby={p.hint ? `${id}-h` : undefined}
         onClick={() => p.onChange(!p.on)}
       />
@@ -594,7 +593,9 @@ function Meter({ mic }: { mic: Mic | null }) {
     <div ref={ref} className="meter idle" role="img" aria-label={copy.voiceSettings.meter}>
       <div className="floor" />
       <div className="lvl" />
-      <div className="thr" />
+      <div className="thr">
+        <span>{copy.voiceSettings.threshold}</span>
+      </div>
     </div>
   );
 }

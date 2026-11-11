@@ -6,6 +6,7 @@ import type { SettingsStore } from "../settings/settings";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { AccountSettings } from "./AccountSettings";
+import { Icon, type IconName } from "./icons";
 import { trapTab, useEscapeLayer } from "./layers";
 import { ShareSettingsSection } from "./ShareSettings";
 import { VoiceSettings } from "./VoiceSettings";
@@ -47,8 +48,9 @@ export function SettingsDialog({ call, api, settings, ptt, share, onClose, onLog
   }, []);
 
   const title = { voice: copy.settings.voice, sharing: copy.settings.sharing, account: copy.settings.account }[section];
-  const item = (s: Section, label: string) => (
+  const item = (s: Section, label: string, icon: IconName) => (
     <button type="button" aria-current={section === s ? "page" : undefined} onClick={() => setSection(s)}>
+      <Icon name={icon} size={16} />
       {label}
     </button>
   );
@@ -72,15 +74,21 @@ export function SettingsDialog({ call, api, settings, ptt, share, onClose, onLog
       >
         <nav className="set-nav">
           <h2>{copy.settings.title}</h2>
-          {item("voice", copy.settings.voice)}
-          {item("sharing", copy.settings.sharing)}
-          {item("account", copy.settings.account)}
+          {item("voice", copy.settings.voice, "mic")}
+          {item("sharing", copy.settings.sharing, "screen")}
+          {item("account", copy.settings.account, "user")}
         </nav>
         <div className="set-body">
           <header>
             <h2>{title}</h2>
-            <button ref={closeRef} type="button" className="btn btn-ghost" onClick={onClose}>
-              {copy.settings.close}
+            <button
+              ref={closeRef}
+              type="button"
+              className="btn icon-btn"
+              aria-label={copy.settings.close}
+              onClick={onClose}
+            >
+              <Icon name="close" />
             </button>
           </header>
           {section === "voice" ? (

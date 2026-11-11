@@ -756,8 +756,6 @@ button.perch-person:hover {
 .pop .row input {
   grid-column: 1 / -1;
   width: 100%;
-  accent-color: var(--accent);
-  margin: 0;
 }
 .pop output {
   color: var(--muted);
@@ -1188,8 +1186,6 @@ button.perch-person:hover {
 }
 .pvol input {
   width: 96px;
-  accent-color: var(--accent);
-  margin: 0;
 }
 .pill {
   display: inline-flex;
@@ -1216,7 +1212,7 @@ button.pill:hover {
 .scrim {
   position: fixed;
   inset: 0;
-  background: #0009;
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
   display: grid;
   place-items: center;
   z-index: 10;
@@ -1236,8 +1232,7 @@ button.pill:hover {
   grid-template-columns: 200px minmax(0, 1fr);
 }
 .set-nav {
-  background: var(--bg);
-  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 70%, var(--panel));
   padding: 18px 10px;
   display: grid;
   align-content: start;
@@ -1253,6 +1248,9 @@ button.pill:hover {
   letter-spacing: 0;
 }
 .set-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font: inherit;
   text-align: left;
   border: 0;
@@ -1278,22 +1276,27 @@ button.pill:hover {
   gap: 12px;
 }
 .set-body header {
-  padding: 20px 24px 6px;
+  padding: 16px 16px 2px 24px;
 }
 .set-body header h2 {
   font-size: var(--d-sm);
+  line-height: 1.2;
   margin: 0;
+}
+.set-body header .icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  flex: none;
 }
 .set-body {
   min-width: 0;
 }
 .set-body section {
-  padding: 14px 24px;
+  padding: 12px 24px;
   display: grid;
   gap: 10px;
-}
-.set-body section + section {
-  border-top: 1px solid var(--line);
 }
 .set-body section > .btn,
 .set-body form > .btn {
@@ -1301,9 +1304,12 @@ button.pill:hover {
 }
 
 /* ---------- settings controls ---------- */
+.set-body h3,
 .legend {
-  font-weight: 600;
-  font-size: var(--t-md);
+  font: 600 var(--t-sm) var(--font-text);
+  letter-spacing: 0;
+  color: var(--muted);
+  margin: 0;
 }
 .two {
   display: grid;
@@ -1331,6 +1337,23 @@ button.pill:hover {
   width: 100%;
   min-width: 0;
 }
+/* The chevron is two diagonal strokes, so it stays on the tokens (a data: SVG could not read them). */
+.field select {
+  appearance: none;
+  padding-right: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 32%, var(--muted) 40% 60%, transparent 68%),
+    linear-gradient(-45deg, transparent 32%, var(--muted) 40% 60%, transparent 68%);
+  background-size: 5px 5px;
+  background-position:
+    right 17px center,
+    right 12px center;
+  background-repeat: no-repeat;
+}
+.field input::placeholder,
+.input::placeholder {
+  color: var(--faint);
+}
 .set-body form {
   display: grid;
   gap: 10px;
@@ -1340,14 +1363,14 @@ button.pill:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
 }
 .seg {
   display: inline-flex;
-  background: var(--panel);
+  background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--line);
   border-radius: var(--radius-md);
-  padding: 4px;
+  padding: 3px;
   gap: 3px;
   flex: none;
 }
@@ -1355,7 +1378,7 @@ button.pill:hover {
   font: inherit;
   border: 0;
   background: transparent;
-  padding: 6px 14px;
+  padding: 7px 14px;
   border-radius: var(--radius-sm);
   color: var(--muted);
   cursor: pointer;
@@ -1374,11 +1397,10 @@ button.pill:hover {
   --thr: 50%;
   --floor: 0%;
   position: relative;
-  height: 26px;
+  height: 34px;
+  margin-top: 14px;
   border-radius: var(--radius-sm);
   background: var(--bg);
-  border: 1px solid var(--line);
-  overflow: hidden;
 }
 .meter .floor {
   position: absolute;
@@ -1386,16 +1408,16 @@ button.pill:hover {
   top: 0;
   bottom: 0;
   width: var(--floor);
-  background: repeating-linear-gradient(135deg, #ffffff0a 0 6px, transparent 6px 12px);
-  border-right: 1px dashed var(--faint);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: repeating-linear-gradient(135deg, #ffffff0d 0 6px, transparent 6px 12px);
 }
 /* Faint while the gate is closed, speak while it is open (class set from the gate state). */
 .meter .lvl {
   position: absolute;
   left: 0;
   right: 0;
-  top: 5px;
-  bottom: 5px;
+  top: 9px;
+  bottom: 9px;
   border-radius: 999px;
   background: var(--faint);
   clip-path: inset(0 calc(100% - var(--lvl)) 0 0 round 999px);
@@ -1405,12 +1427,21 @@ button.pill:hover {
 }
 .meter .thr {
   position: absolute;
-  top: -2px;
-  bottom: -2px;
+  top: -3px;
+  bottom: -3px;
   left: calc(var(--thr) - 1px);
-  width: 3px;
-  background: var(--accent);
+  width: 2px;
+  background: var(--text);
   border-radius: 2px;
+}
+.meter .thr span {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: var(--t-xs);
+  color: var(--text);
+  white-space: nowrap;
 }
 .meter.idle .lvl,
 .meter.idle .thr,
@@ -1432,15 +1463,37 @@ button.pill:hover {
 .gain-row input {
   grid-column: 1 / -1;
   width: 100%;
-  accent-color: var(--accent);
-  margin: 0;
 }
 .gain-row output {
-  color: var(--muted);
+  font-size: var(--t-xs);
+  color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 .gain-row.disabled {
   opacity: 0.5;
+}
+/* The fill is the thumb's own border-image reaching left, so it follows the value with no script;
+   `overflow` cuts it at the input's edge. The top and bottom widths leave the track's 4 px. */
+input[type="range"] {
+  appearance: none;
+  height: 14px;
+  margin: 0;
+  background: none;
+  overflow: hidden;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line);
+}
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--text);
+  border-image: linear-gradient(var(--accent) 0 0) 0 0 0 1 / 5px 0 5px 100vw / 0 0 0 100vw;
 }
 .toggle {
   width: 38px;
@@ -1534,7 +1587,6 @@ button.pill:hover {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--line);
 }
 .card-head h2 {
   font-size: var(--t-lg);
@@ -1546,8 +1598,9 @@ button.pill:hover {
 .rows {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 10px 10px;
   display: grid;
+  gap: 2px;
 }
 .r,
 .r-form {
@@ -1557,12 +1610,10 @@ button.pill:hover {
   gap: 12px;
 }
 .r {
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 8px;
   min-height: 52px;
-}
-.r:last-child {
-  border-bottom: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg) 62%, var(--panel));
 }
 .r-form {
   grid-column: 1 / -1;
@@ -1631,7 +1682,6 @@ button.pill:hover {
   flex-wrap: wrap;
   gap: 8px;
   padding: 12px 18px;
-  border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg) 40%, var(--panel));
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   align-items: end;
@@ -1653,14 +1703,12 @@ button.pill:hover {
   font-family: var(--font-text);
   letter-spacing: 0;
   color: var(--faint);
-  border-top: 1px solid var(--line);
 }
 .disabled-user .main {
   opacity: 0.7;
 }
 .card-msg {
-  padding: 10px 18px;
-  border-top: 1px solid var(--line);
+  padding: 0 18px 10px;
 }
 .add-row .hint .code {
   white-space: nowrap;
@@ -1697,9 +1745,6 @@ button.pill:hover {
   display: grid;
   gap: 12px;
 }
-.share-dialog section + section {
-  border-top: 1px solid var(--line);
-}
 .check-row {
   display: flex;
   align-items: center;
@@ -1721,7 +1766,6 @@ button.pill:hover {
   justify-content: flex-end;
   gap: 10px;
   padding: 14px 24px 20px;
-  border-top: 1px solid var(--line);
 }
 
 /* ---------- detached share (video picture-in-picture) ---------- */
@@ -1878,9 +1922,7 @@ button.pill:hover {
   height: 40px;
   padding: 0 12px;
 }
-.gate-card .field input::placeholder {
-  color: var(--faint);
-}
+
 .gate-card .btn {
   height: 42px;
   justify-content: center;
