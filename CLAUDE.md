@@ -130,8 +130,8 @@ group on Windows. Success = voice calls and screen share that work well.
   the real app. Every quit goes leave call → `quit_now` → `app.exit(0)` → `RunEvent::Exit`, where
   PTT removes its hooks; never `std::process::exit`, and never shut PTT down on `ExitRequested`.
   The X hides to the tray and keeps the call (setting `closeToTray`, default on).
-- Before plan 4 (chat over WebSocket): a password change and `--reset-password` must
-  also close the user's other WebSocket sessions (today only disabling does).
+- Done in plan 4.0: a password change, `--reset-password`, logout and expiry close the user's other
+  WebSocket connections (`4001` within 20 s); see "Plan 4 (chat)".
 
 ## Redesign (approved 2026-11-10, applied in plan 3d)
 - The design review, prototypes, chat sketches, logo and icons live outside the repo, in
@@ -165,3 +165,16 @@ group on Windows. Success = voice calls and screen share that work well.
   Edge on vite, CDP 9231/9232, temporary profiles). Windowed checks stay on `share-clients.ps1`.
 - "Testar microfone" records 5 s from the Mic's monitor (the processed signal, no second capture) and plays
   it back; during playback the published track is held silent, never muted.
+
+## Plan 4 (chat)
+- Design: spec section "Plan 4 (chat) — detailed design" (approved 2026-11-11). Stages, each with its own merge:
+  4.0 before the chat, 4a voice-room chat (text), 4b images, 4c text channels, 4d mentions/mute/notifications,
+  4e link previews. Each stage's plan is written when the previous one closes.
+- 4.0 results: `docs/plans/2026-11-11-plan-4-0-results.md`. Every WebSocket connection re-checks its session before
+  the first event and every 20 s (a failed check keeps the connection); server-initiated closes (`4001`, `4003`)
+  wait up to 2 s for the client's Close, or Windows can turn the close into `1006`.
+- Per-server storage: `volumes.v1`, `share-volumes.v1`, `share-prefs.v1` live under `srv:<origin>:<key>`;
+  `settings.v1` and `session.v1` stay global. The migration takes two app starts (marker `storage-layout`:
+  `copied:<origin>`, then `2`) and never deletes an old key whose copy is not there.
+- Chat links (user exception, 2026-11-11): `--chat-link` sits 9.8 from `--muted`, below the 14.8 floor; accepted only
+  with links always underlined. Links open in the system browser through the Rust command (http/https only).
