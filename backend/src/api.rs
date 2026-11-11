@@ -190,6 +190,27 @@ pub struct Message {
     pub edited_at: Option<i64>,
 }
 
+/// Body of `POST /api/channels/{id}/messages`.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct CreateMessageRequest {
+    pub client_id: String,
+    pub body: String,
+}
+
+/// Body of `PATCH /api/messages/{id}`.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct UpdateMessageRequest {
+    pub body: String,
+}
+
+/// A page of a channel's history, in ascending `id` order. `has_more`: more messages
+/// exist past the page in the direction asked (older, or newer for `after`).
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct MessagePage {
+    pub messages: Vec<Message>,
+    pub has_more: bool,
+}
+
 /// The user's read position in a channel (0 = nothing read).
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct ChannelRead {
@@ -276,6 +297,18 @@ pub enum ServerMessage {
         #[ts(type = "number")]
         user_id: i64,
     },
+    MessageCreated {
+        message: Message,
+    },
+    MessageUpdated {
+        message: Message,
+    },
+    MessageDeleted {
+        #[ts(type = "number")]
+        channel_id: i64,
+        #[ts(type = "number")]
+        message_id: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -307,6 +340,9 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     ShareCodec::export_all(&cfg).map_err(to_io)?;
     ShareSettings::export_all(&cfg).map_err(to_io)?;
     Message::export_all(&cfg).map_err(to_io)?;
+    CreateMessageRequest::export_all(&cfg).map_err(to_io)?;
+    UpdateMessageRequest::export_all(&cfg).map_err(to_io)?;
+    MessagePage::export_all(&cfg).map_err(to_io)?;
     ChannelRead::export_all(&cfg).map_err(to_io)?;
     ChannelLatest::export_all(&cfg).map_err(to_io)?;
     ClientMessage::export_all(&cfg).map_err(to_io)?;

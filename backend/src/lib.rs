@@ -7,6 +7,7 @@ pub mod error;
 pub mod extract;
 pub mod invites;
 pub mod media;
+pub mod messages;
 pub mod presence;
 pub mod reconcile;
 pub mod state;
@@ -70,6 +71,14 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/api/channels/{id}/voice-token",
             post(channels::voice_token),
+        )
+        .route(
+            "/api/channels/{id}/messages",
+            get(messages::history).post(messages::create),
+        )
+        .route(
+            "/api/messages/{id}",
+            patch(messages::update).delete(messages::remove),
         )
         .route("/ws", get(ws::ws_handler))
         .route("/livekit/webhook", post(webhook::livekit_webhook))

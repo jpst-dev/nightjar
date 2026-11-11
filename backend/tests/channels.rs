@@ -346,18 +346,25 @@ async fn deleting_a_channel_deletes_its_messages_and_reads() {
     .execute(&app.pool)
     .await
     .unwrap();
+    let counts = || async {
+        let messages: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE channel_id = ?")
+                .bind(id)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        let reads: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM channel_reads WHERE channel_id = ?")
+                .bind(id)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        (messages, reads)
+    };
+    // Non-zero before, so the check after the delete cannot pass vacuously.
+    assert_eq!(counts().await, (1, 1));
 
     assert_eq!(delete(&app, &admin, id).await.status(), 204);
 
-    let messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE channel_id = ?")
-        .bind(id)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
-    let reads: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channel_reads WHERE channel_id = ?")
-        .bind(id)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
-    assert_eq!((messages, reads), (0, 0));
+    assert_eq!(counts().await, (0, 0));
 }

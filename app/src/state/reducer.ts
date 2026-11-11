@@ -143,6 +143,10 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     }
     case "version_mismatch":
     case "unauthorized":
+    // Chat events: ignored until the chat UI (plan 4a, Task 7).
+    case "message_created":
+    case "message_updated":
+    case "message_deleted":
       return state;
     default: {
       const unhandled: never = msg;

@@ -1,8 +1,8 @@
 # backend
 
 Rust backend (axum, sqlx/SQLite) for the voice and screen-share app. LiveKit does
-the media; the backend handles accounts, invites, channels, voice tokens, voice
-presence and the WebSocket event stream.
+the media; the backend handles accounts, invites, channels, chat messages,
+voice tokens, voice presence and the WebSocket event stream.
 
 ## Run
 
