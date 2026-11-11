@@ -141,9 +141,17 @@ describe("timeline", () => {
     expect(updated.messages[1]).toEqual(edited);
     const unloadedUpdate = applyEvent(list, { type: "message_updated", message: msg(9) }, ME);
     expect(unloadedUpdate).toEqual(list);
-    const deleted = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 1, latest_message_id: 2 }, ME);
+    const deleted = applyEvent(
+      list,
+      { type: "message_deleted", channel_id: CHANNEL, message_id: 1, latest_message_id: 2 },
+      ME,
+    );
     expect(ids(deleted)).toEqual([2]);
-    const unloadedDelete = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 9, latest_message_id: 2 }, ME);
+    const unloadedDelete = applyEvent(
+      list,
+      { type: "message_deleted", channel_id: CHANNEL, message_id: 9, latest_message_id: 2 },
+      ME,
+    );
     expect(unloadedDelete).toEqual(list);
   });
 

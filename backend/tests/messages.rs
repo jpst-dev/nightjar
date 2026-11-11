@@ -447,7 +447,10 @@ async fn message_deleted_carries_the_channels_new_latest_id() {
                 channel_id,
                 message_id,
                 latest_message_id,
-            } => assert_eq!((channel_id, message_id, latest_message_id), (room, id, latest)),
+            } => assert_eq!(
+                (channel_id, message_id, latest_message_id),
+                (room, id, latest)
+            ),
             other => panic!("expected message_deleted, got {other:?}"),
         }
     };
