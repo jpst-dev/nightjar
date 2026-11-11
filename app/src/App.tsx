@@ -12,6 +12,7 @@ import {
   saveSettings,
   type Session,
 } from "./settings/settings";
+import { migrateToServerStorage } from "./settings/server-storage";
 import { createStore } from "./state/store";
 import { reduce, type ServerState } from "./state/reducer";
 import { Gate } from "./ui/Gate";
@@ -19,6 +20,8 @@ import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
 
 const storage = window.localStorage;
+// Before initialScreen() first reads the storage; runs on every start (it finishes over two).
+migrateToServerStorage(storage);
 const serverStore = createStore<ServerState | null>(null);
 
 type Screen =

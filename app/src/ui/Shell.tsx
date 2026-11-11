@@ -7,6 +7,7 @@ import { watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
+import { serverStorage } from "../settings/server-storage";
 import { getShareVolume, getVolume } from "../settings/volumes";
 import {
   effectiveCodec,
@@ -68,9 +69,11 @@ export function Shell(props: ShellProps) {
   const { session, onUnauthorized } = props;
   const state = useStore(props.serverStore);
   const [notice, setNotice] = useState<string | null>(null);
-  const { api, call, settings } = useMemo(() => {
+  const { api, call, settings, perServer } = useMemo(() => {
     const api = new Api(session.serverUrl, session.token, onUnauthorized);
     const settings = createSettingsStore(storage);
+    // Volumes and share choices are keyed by user id, which is per server.
+    const perServer = serverStorage(storage, session.serverUrl);
     // Settings are read at join time, so a change before the next join applies. A saved
     // mic that is gone falls back to the system default (saved, so an open settings dialog
     // sees it too) with a notice.
@@ -93,8 +96,8 @@ export function Shell(props: ShellProps) {
         m.onNoiseFallback(() => setNotice(copy.voiceSettings.noiseFallback));
         return m;
       });
-    const c = new Call({ api, startMic: start, storage });
-    return { api, call: c, settings };
+    const c = new Call({ api, startMic: start, storage: perServer });
+    return { api, call: c, settings, perServer };
   }, [session, onUnauthorized]);
   // An effect, not part of the memo: it must not run twice per mount under StrictMode.
   useEffect(() => {
@@ -222,7 +225,7 @@ export function Shell(props: ShellProps) {
   const startShare = (prefs: SharePrefs) => {
     setShareDialogFor(null);
     if (!shareSettings) return;
-    saveSharePrefs(storage, me.id, prefs);
+    saveSharePrefs(perServer, me.id, prefs);
     setShareAudioMissing(false);
     call
       .startShare({
@@ -295,7 +298,7 @@ export function Shell(props: ShellProps) {
           notice={notice}
           audio={audio}
           pttKey={pttDockKey(pttView)}
-          getVolume={(id) => getVolume(storage, id)}
+          getVolume={(id) => getVolume(perServer, id)}
           onVolume={(id, pct) => call.setVolume(id, pct)}
           onToggleMute={() => applyAudio(toggleMute(audio))}
           onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
@@ -307,7 +310,7 @@ export function Shell(props: ShellProps) {
           shareCards={state ? shareCards(state, view, me.id) : []}
           windowHidden={view.windowHidden}
           previewTrack={call.shareSession.previewTrack()}
-          getShareVolume={(id) => getShareVolume(storage, id)}
+          getShareVolume={(id) => getShareVolume(perServer, id)}
           onShareVolume={(id, pct) => call.setShareVolume(id, pct)}
           onFocusShare={(id) => call.focus(id)}
           shareTracks={view.shareTracks}
@@ -324,7 +327,7 @@ export function Shell(props: ShellProps) {
       {shareDialogOpen && shareSettings && (
         <ShareDialog
           share={shareSettings}
-          prefs={resolveSharePrefs(shareSettings, loadSharePrefs(storage, me.id))}
+          prefs={resolveSharePrefs(shareSettings, loadSharePrefs(perServer, me.id))}
           codec={effectiveCodec(settingsValue.shareCodec, shareSettings)}
           onCodec={(c) => settings.save({ ...settings.get(), shareCodec: c })}
           onStart={startShare}
