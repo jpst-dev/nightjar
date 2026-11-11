@@ -307,6 +307,11 @@ export function stageStatus(ws: ConnectionStatus, call: CallStatus): { text: str
   return { text: copy.main.status[ws], tone: ws === "online" ? "ok" : "muted" };
 }
 
+/** Stage header count: the people in the call or, while watching, the screens that are live. */
+export function stageMeta(people: number, liveShares: number, watching: boolean): string {
+  return watching ? copy.stage.meta.liveShares(liveShares) : copy.stage.meta.inCall(people);
+}
+
 function isAppError(e: unknown): e is AppError {
   return typeof e === "object" && e !== null && "kind" in e;
 }

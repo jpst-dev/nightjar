@@ -23,6 +23,7 @@ import {
   shareCards,
   shareLayout,
   sidebarChannels,
+  stageMeta,
   stageStatus,
   statusMarks,
   stageTiles,
@@ -626,5 +627,17 @@ describe("pipSizeVars", () => {
   it("is_null_for_an_empty_window", () => {
     // Not laid out yet: keep the grid size rather than a 0x0 element (lowest layer).
     expect(pipSizeVars({ width: 0, height: 360 })).toBeNull();
+  });
+});
+
+describe("stageMeta", () => {
+  it("counts the people in the call", () => {
+    expect(stageMeta(4, 0, false)).toBe("4 na chamada");
+    expect(stageMeta(1, 2, false)).toBe("1 na chamada");
+  });
+
+  it("counts the live screens while watching", () => {
+    expect(stageMeta(4, 1, true)).toBe("1 tela ao vivo");
+    expect(stageMeta(4, 3, true)).toBe("3 telas ao vivo");
   });
 });

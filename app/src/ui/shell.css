@@ -119,6 +119,17 @@
     0 0 0 6px var(--speak),
     0 0 20px 4px color-mix(in srgb, var(--speak) 40%, transparent);
 }
+.avatar-xl {
+  width: 84px;
+  height: 84px;
+  font-size: 30px;
+  transition: none;
+}
+.avatar-xl.speaking {
+  box-shadow: none;
+  outline: 2.5px solid var(--speak);
+  outline-offset: 3px;
+}
 
 /* ---------- sidebar ---------- */
 .side {
@@ -302,8 +313,13 @@
   padding: 8px 10px 12px;
   min-width: 0;
 }
+.stage-head.in-call {
+  align-items: baseline;
+  gap: 14px;
+}
 .stage-head h2 {
-  font-size: var(--t-xl);
+  font-size: var(--d-sm);
+  line-height: 1.2;
   margin: 0;
   min-width: 0;
   overflow: hidden;
@@ -312,6 +328,12 @@
 }
 .stage-head .grow {
   flex: 1;
+}
+.stage-meta {
+  flex: none;
+  font-size: var(--t-sm);
+  color: var(--muted);
+  white-space: nowrap;
 }
 .net {
   display: inline-flex;
@@ -333,6 +355,16 @@
 }
 .net.danger i {
   background: var(--danger);
+}
+.in-call .net.ok {
+  color: var(--faint);
+}
+.in-call .net.muted,
+.in-call .net.danger {
+  font-size: var(--t-md);
+}
+.in-call .net.danger {
+  color: var(--danger);
 }
 .stage-body {
   min-height: 0;
@@ -462,58 +494,132 @@
   }
 }
 
-.tiles {
-  flex: 1;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  justify-content: center;
-  gap: 12px;
-}
-.ptile-wrap {
-  position: relative;
-}
-.ptile {
-  width: 176px;
-  font: inherit;
-  color: var(--text);
+/* ---------- in a call: the perch ---------- */
+/* The block padding leaves room for the canto's rings above the first branch when the perch scrolls. */
+.perch {
+  flex: none;
+  margin-block: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 22px 12px 16px;
+  gap: 28px;
+  padding-block: 16px;
+}
+.perch-branch {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--perch-pad);
+  display: flex;
+  justify-content: center;
+  gap: var(--perch-gap);
+}
+/* At the height where the avatars end: people sit on it. */
+.perch-branch::before {
+  content: "";
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  top: 96px;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, transparent, var(--branch) 14%, var(--branch) 86%, transparent);
+}
+.perch-slot {
+  position: relative;
+  flex: none;
+  width: 124px;
+}
+.perch-person {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding: 12px 0 8px;
   border-radius: var(--radius-md);
-  background: var(--panel);
+  background: none;
   border: 0;
 }
-button.ptile {
+button.perch-person {
   cursor: pointer;
 }
-button.ptile:hover {
-  background: var(--raised);
+button.perch-person:hover {
+  background: color-mix(in srgb, var(--hover) 50%, transparent);
 }
-.ptile.open {
+.perch-person.open {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-.ptile .nm {
-  font-weight: 600;
-  font-size: var(--t-md);
-  line-height: 1.2;
+.perch-av {
+  position: relative;
+  display: block;
+  width: 84px;
+  height: 84px;
+}
+.perch-badge {
+  position: absolute;
+  left: 58px;
+  top: 56px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  color: var(--danger);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.perch-person .nm {
+  margin-top: 18px;
   max-width: 100%;
+  font-size: var(--t-md);
+  font-weight: 600;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ptile .st {
+.perch-person .st {
+  min-height: 18px;
   font-size: var(--t-xs);
   color: var(--muted);
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  min-height: 16px;
+  text-align: center;
+}
+
+/* The rings travel on their own elements; the avatar's ring stays still. */
+@keyframes canto {
+  from {
+    transform: scale(1.12);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(1.62);
+    opacity: 0;
+  }
+}
+.canto-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--speak);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: canto 2.6s ease-out infinite;
+}
+.canto-ring + .canto-ring {
+  animation-delay: 1.3s;
+}
+/* With the avatar's own ring this is the still double ring. */
+@media (prefers-reduced-motion: reduce) {
+  .canto-ring {
+    animation: none;
+    opacity: 0.3;
+    transform: scale(1.3);
+  }
+  .canto-ring + .canto-ring {
+    display: none;
+  }
 }
 
 /* ---------- volume popover ---------- */
@@ -612,8 +718,7 @@ button.ptile:hover {
 .dock .btn.live:hover {
   background: color-mix(in srgb, var(--live) 22%, var(--panel));
 }
-.dock .btn.live .icon,
-.ptile .st.sharing .icon {
+.dock .btn.live .icon {
   color: var(--live);
 }
 /* ---------- banners ---------- */
@@ -852,27 +957,6 @@ button.pill:hover {
 }
 .player.full {
   border-radius: 0;
-}
-.tiles.strip {
-  flex: none;
-  gap: 8px;
-}
-.tiles.strip .ptile {
-  flex-direction: row;
-  min-width: 0;
-  width: auto;
-  padding: 10px 14px 10px 10px;
-  gap: 8px;
-}
-.tiles.strip .avatar-lg {
-  width: 40px;
-  height: 40px;
-  font-size: 16px;
-}
-.tiles.strip .avatar-lg.speaking {
-  box-shadow:
-    0 0 0 2px var(--panel),
-    0 0 0 4px var(--speak);
 }
 
 /* ---------- dialog / pages ---------- */

@@ -1,6 +1,6 @@
 import { avatarColor, initials } from "./shell-model";
 
-export type AvatarSize = "sm" | "md" | "lg";
+export type AvatarSize = "sm" | "md" | "lg" | "xl";
 
 /** Circle with initials; `speaking` draws the --speak halo (a shape, not only a color). */
 export function Avatar({

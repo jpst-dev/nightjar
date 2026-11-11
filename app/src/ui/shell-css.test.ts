@@ -58,6 +58,12 @@ const motionOffenders = (css: string) =>
       .some((layer) => !(animation && namesCanto(layer)) && (layerMs(layer) ?? 0) > MAX_MOTION_MS);
   });
 
+// The steps of a `@keyframes` block, with the block's own braces taken off so `parse` can read them.
+function keyframesBody(css: string, name: string): string | null {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return new RegExp(`@keyframes\\s+${name}\\s*\\{((?:[^{}]*\\{[^{}]*\\})*)\\s*\\}`).exec(text)?.[1] ?? null;
+}
+
 const IN_THE_FLOW = ["side", "stage", "ptile", "player", "card", "share-card"];
 
 const flowBorderOffenders = (css: string) =>
@@ -120,5 +126,12 @@ describe("shell.css", () => {
 
   it("only what floats has a border", () => {
     expect(flowBorderOffenders(shellCss)).toEqual([]);
+  });
+
+  it("the canto animates only transform and opacity", () => {
+    const steps = keyframesBody(shellCss, "canto");
+    expect(steps).not.toBeNull();
+    expect(parse(steps!).flatMap((step) => step.declarations).length).toBeGreaterThan(0);
+    expect(offenders(steps!, (_, d) => d.prop !== "transform" && d.prop !== "opacity")).toEqual([]);
   });
 });

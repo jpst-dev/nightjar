@@ -68,6 +68,10 @@ export const copy = {
       connecting: "Entrando na chamada...",
       reconnecting: "Reconectando à chamada...",
     },
+    meta: {
+      inCall: (n: number) => `${n} na chamada`,
+      liveShares: (n: number) => (n === 1 ? "1 tela ao vivo" : `${n} telas ao vivo`),
+    },
     dock: {
       mic: "Microfone",
       pttHint: (key: string) => `Aperte ${key} para falar`,
