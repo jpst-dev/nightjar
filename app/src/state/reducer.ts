@@ -147,6 +147,7 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     case "message_created":
     case "message_updated":
     case "message_deleted":
+    case "read_updated":
       return state;
     default: {
       const unhandled: never = msg;

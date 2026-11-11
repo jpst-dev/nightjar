@@ -185,6 +185,8 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                 Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
                     return close_unauthorized(&mut sink, &mut incoming, &cfg).await;
                 }
+                // A read position goes only to its owner's connections.
+                Ok(ServerMessage::ReadUpdated { user_id: owner, .. }) if owner != user_id => {}
                 Ok(msg) => {
                     if let Err(exit) =
                         send_bounded(&mut sink, text_frame(&msg), cfg.send_timeout).await
@@ -667,6 +669,57 @@ mod tests {
             let sent = probe.sent();
             assert!(
                 matches!(&sent[0], Message::Text(t) if t.as_str().contains("user_disabled")),
+                "{sent:?}"
+            );
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// `read_updated` goes only to the owner's connections.
+    #[tokio::test]
+    async fn read_updated_for_another_user_is_not_forwarded() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(8);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+                7,
+                AlwaysLive,
+            ));
+
+            hub.send(ServerMessage::ReadUpdated {
+                channel_id: 1,
+                last_read_message_id: 10,
+                user_id: 8,
+            });
+            hub.send(ServerMessage::ReadUpdated {
+                channel_id: 2,
+                last_read_message_id: 20,
+                user_id: 7,
+            });
+            hub.send(event(0));
+            // Events arrive in order: two frames sent means the first event was skipped.
+            while probe.sent().len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
+            let sent = probe.sent();
+            assert_eq!(sent.len(), 2, "{sent:?}");
+            assert!(
+                matches!(&sent[0], Message::Text(t)
+                    if t.as_str() == r#"{"type":"read_updated","channel_id":2,"last_read_message_id":20}"#),
+                "{sent:?}"
+            );
+            assert!(
+                matches!(&sent[1], Message::Text(t) if t.as_str().contains("channel_deleted")),
                 "{sent:?}"
             );
         })

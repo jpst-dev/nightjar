@@ -4,8 +4,11 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
+use sqlx::SqliteConnection;
 
-use crate::api::{CreateMessageRequest, Message, MessagePage, ServerMessage, UpdateMessageRequest};
+use crate::api::{
+    CreateMessageRequest, Message, MessagePage, ReadRequest, ServerMessage, UpdateMessageRequest,
+};
 use crate::auth::session::AuthUser;
 use crate::channels;
 use crate::error::ApiError;
@@ -163,12 +166,92 @@ pub async fn create(
     .fetch_one(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
+    // Sending moves the author's read position: one's own messages never count as unread.
+    let moved = advance_read(&mut tx, user.id, channel_id, row.0).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     let message = message_from_row(row);
     state.hub.send(ServerMessage::MessageCreated {
         message: message.clone(),
     });
+    if let Some(last_read_message_id) = moved {
+        state.hub.send(ServerMessage::ReadUpdated {
+            channel_id,
+            last_read_message_id,
+            user_id: user.id,
+        });
+    }
     Ok((StatusCode::CREATED, Json(message)))
+}
+
+/// Moves `user_id`'s read position in `channel_id` forward to `message_id`, clamped to
+/// the channel's newest message (0 when it has none; a negative id is 0). Returns the new
+/// position only if it moved.
+async fn advance_read(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    channel_id: i64,
+    message_id: i64,
+) -> Result<Option<i64>, ApiError> {
+    let newest: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ?")
+            .bind(channel_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(ApiError::internal)?;
+    let target = message_id.clamp(0, newest);
+    let before: Option<i64> = sqlx::query_scalar(
+        "SELECT last_read_message_id FROM channel_reads WHERE user_id = ? AND channel_id = ?",
+    )
+    .bind(user_id)
+    .bind(channel_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    let after: i64 = sqlx::query_scalar(
+        "INSERT INTO channel_reads (user_id, channel_id, last_read_message_id) VALUES (?, ?, ?)
+         ON CONFLICT (user_id, channel_id) DO UPDATE
+         SET last_read_message_id = MAX(last_read_message_id, excluded.last_read_message_id)
+         RETURNING last_read_message_id",
+    )
+    .bind(user_id)
+    .bind(channel_id)
+    .bind(target)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok((after > before.unwrap_or(0)).then_some(after))
+}
+
+pub async fn read(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    ApiJson(req): ApiJson<ReadRequest>,
+) -> Result<StatusCode, ApiError> {
+    let channel_id = channels::parse_id(&id)?;
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels WHERE id = ?)")
+        .bind(channel_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    if !exists {
+        return Err(ApiError::not_found());
+    }
+    let moved = advance_read(&mut tx, user.id, channel_id, req.message_id).await?;
+    tx.commit().await.map_err(ApiError::internal)?;
+    if let Some(last_read_message_id) = moved {
+        state.hub.send(ServerMessage::ReadUpdated {
+            channel_id,
+            last_read_message_id,
+            user_id: user.id,
+        });
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn update(

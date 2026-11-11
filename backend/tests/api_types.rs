@@ -104,6 +104,45 @@ fn server_message_wire_format() {
     assert_eq!(token, "x");
 }
 
+/// `user_id` only routes the event to the owner's connections: it is never on the wire,
+/// in either direction, nor in the TypeScript type.
+#[test]
+fn read_updated_wire_has_no_user_id() {
+    let value = serde_json::to_value(ServerMessage::ReadUpdated {
+        channel_id: 3,
+        last_read_message_id: 42,
+        user_id: 7,
+    })
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({"type": "read_updated", "channel_id": 3, "last_read_message_id": 42})
+    );
+
+    let back: ServerMessage = serde_json::from_value(value).unwrap();
+    assert!(
+        matches!(
+            back,
+            ServerMessage::ReadUpdated {
+                channel_id: 3,
+                last_read_message_id: 42,
+                user_id: 0,
+            }
+        ),
+        "{back:?}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    backend::api::export_all(dir.path()).unwrap();
+    let ts = &read_ts_dir(dir.path())["ServerMessage.ts"];
+    assert!(
+        ts.contains(
+            r#"{ "type": "read_updated", channel_id: number, last_read_message_id: number, }"#
+        ),
+        "{ts}"
+    );
+}
+
 #[test]
 fn unauthorized_and_channel_kind_wire_format() {
     assert_eq!(

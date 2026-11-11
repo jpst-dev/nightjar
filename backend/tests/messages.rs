@@ -209,6 +209,11 @@ async fn same_client_id_returns_the_stored_message_without_an_event() {
         ws_next(&mut ws).await,
         ServerMessage::MessageCreated { .. }
     ));
+    // The first send also moved the author's own read position.
+    assert!(matches!(
+        ws_next(&mut ws).await,
+        ServerMessage::ReadUpdated { .. }
+    ));
 
     let (status, again) = post_msg(&app, &admin, room, "retry-1", "outro texto").await;
     assert_eq!(status, 200, "{again}");
@@ -499,4 +504,193 @@ async fn voice_room_messages_work_for_members_outside_the_call() {
     let (status, page) = get_page(&app, &admin, room, "").await;
     assert_eq!(status, 200, "{page}");
     assert_eq!(ids(&page), vec![msg["id"].as_i64().unwrap()]);
+}
+
+/// POST /api/channels/{channel}/read with `{message_id}`; returns the status and the JSON body.
+async fn post_read(
+    app: &TestApp,
+    token: &str,
+    channel: impl std::fmt::Display,
+    message_id: i64,
+) -> (u16, Value) {
+    let res = app
+        .client
+        .post(app.url(&format!("/api/channels/{channel}/read")))
+        .bearer_auth(token)
+        .json(&json!({ "message_id": message_id }))
+        .send()
+        .await
+        .unwrap();
+    (res.status().as_u16(), res.json().await.unwrap_or_default())
+}
+
+/// The stored read position of `user_id` in `channel` (None: no row).
+async fn read_pos(app: &TestApp, user_id: i64, channel: i64) -> Option<i64> {
+    sqlx::query_scalar(
+        "SELECT last_read_message_id FROM channel_reads WHERE user_id = ? AND channel_id = ?",
+    )
+    .bind(user_id)
+    .bind(channel)
+    .fetch_optional(&app.pool)
+    .await
+    .unwrap()
+}
+
+/// `count` messages posted by `token` in `channel`; returns their ids.
+async fn post_many(app: &TestApp, token: &str, channel: i64, count: usize) -> Vec<i64> {
+    let mut ids = Vec::new();
+    for i in 0..count {
+        let (status, msg) = post_msg(app, token, channel, &format!("m{i}"), "oi").await;
+        assert_eq!(status, 201, "{msg}");
+        ids.push(msg["id"].as_i64().unwrap());
+    }
+    ids
+}
+
+fn assert_read_updated(msg: ServerMessage, channel: i64, last_read: i64) {
+    match msg {
+        ServerMessage::ReadUpdated {
+            channel_id,
+            last_read_message_id,
+            ..
+        } => assert_eq!((channel_id, last_read_message_id), (channel, last_read)),
+        other => panic!("expected read_updated, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn read_moves_forward_only() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (bob, _) = register_member(&app, &admin, "bob").await;
+    let room = create_voice(&app, &admin).await;
+    let m = post_many(&app, &bob, room, 3).await;
+    assert_eq!(read_pos(&app, admin_id, room).await, Some(0));
+
+    for (target, want) in [(m[1], m[1]), (m[0], m[1]), (0, m[1]), (m[2], m[2])] {
+        let (status, body) = post_read(&app, &admin, room, target).await;
+        assert_eq!(status, 204, "{target}: {body}");
+        assert_eq!(read_pos(&app, admin_id, room).await, Some(want), "{target}");
+    }
+}
+
+#[tokio::test]
+async fn read_past_the_newest_is_clamped() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (bob, _) = register_member(&app, &admin, "bob").await;
+    let room = create_voice(&app, &admin).await;
+    let empty = create_channel(&app, &admin, "voice", "Vazia").await;
+    let other = create_channel(&app, &admin, "voice", "Outra").await;
+    let m = post_many(&app, &bob, room, 2).await;
+    // A newer message in another channel is not the room's newest.
+    let (_, elsewhere) = post_msg(&app, &bob, other, "x", "oi").await;
+    assert!(elsewhere["id"].as_i64().unwrap() > m[1]);
+
+    let (status, _) = post_read(&app, &admin, room, i64::MAX).await;
+    assert_eq!(status, 204);
+    assert_eq!(read_pos(&app, admin_id, room).await, Some(m[1]));
+
+    // No messages: clamped to 0; a negative id is 0 as well.
+    for target in [5, -3] {
+        let (status, _) = post_read(&app, &admin, empty, target).await;
+        assert_eq!(status, 204, "{target}");
+        assert_eq!(read_pos(&app, admin_id, empty).await, Some(0), "{target}");
+    }
+}
+
+#[tokio::test]
+async fn read_unknown_channel_is_404() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+
+    for channel in ["999", "abc"] {
+        let (status, body) = post_read(&app, &admin, channel, 1).await;
+        assert_eq!(
+            (status, body),
+            (404, json!({ "code": "not_found" })),
+            "{channel}"
+        );
+    }
+    assert_eq!(read_pos(&app, admin_id, 999).await, None);
+
+    // A bad body is refused like any other JSON route.
+    let room = create_voice(&app, &admin).await;
+    let res = app
+        .client
+        .post(app.url(&format!("/api/channels/{room}/read")))
+        .bearer_auth(&admin)
+        .json(&json!({ "message_id": "x" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 400);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body, json!({ "code": "invalid_body" }));
+}
+
+#[tokio::test]
+async fn sending_moves_the_authors_read_position() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (bob, bob_id) = register_member(&app, &admin, "bob").await;
+    let room = create_voice(&app, &admin).await;
+    let mut mine = connected(&app, &admin).await;
+    let mut theirs = connected(&app, &bob).await;
+
+    let (status, msg) = post_msg(&app, &admin, room, "c1", "oi").await;
+    assert_eq!(status, 201, "{msg}");
+    let id = msg["id"].as_i64().unwrap();
+    assert_eq!(read_pos(&app, admin_id, room).await, Some(id));
+    assert_eq!(read_pos(&app, bob_id, room).await, Some(0));
+
+    // message_created first, then read_updated, only on the author's connections.
+    assert!(matches!(
+        ws_next(&mut mine).await,
+        ServerMessage::MessageCreated { .. }
+    ));
+    assert_read_updated(ws_next(&mut mine).await, room, id);
+    assert!(matches!(
+        ws_next(&mut theirs).await,
+        ServerMessage::MessageCreated { .. }
+    ));
+    assert!(ws_try_next(&mut theirs, QUIET).await.is_none());
+}
+
+#[tokio::test]
+async fn read_updated_reaches_only_my_connections() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob, _) = register_member(&app, &admin, "bob").await;
+    let room = create_voice(&app, &admin).await;
+    let m = post_many(&app, &bob, room, 1).await;
+    let mut pc1 = connected(&app, &admin).await;
+    let mut pc2 = connected(&app, &admin).await;
+    let mut other = connected(&app, &bob).await;
+
+    let (status, _) = post_read(&app, &admin, room, m[0]).await;
+    assert_eq!(status, 204);
+    assert_read_updated(ws_next(&mut pc1).await, room, m[0]);
+    assert_read_updated(ws_next(&mut pc2).await, room, m[0]);
+    assert!(ws_try_next(&mut other, QUIET).await.is_none());
+}
+
+#[tokio::test]
+async fn read_that_does_not_move_sends_no_event() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob, _) = register_member(&app, &admin, "bob").await;
+    let room = create_voice(&app, &admin).await;
+    let m = post_many(&app, &bob, room, 2).await;
+    let mut ws = connected(&app, &admin).await;
+
+    let (status, _) = post_read(&app, &admin, room, m[1]).await;
+    assert_eq!(status, 204);
+    assert_read_updated(ws_next(&mut ws).await, room, m[1]);
+
+    for target in [m[1], m[0], 0, i64::MAX] {
+        let (status, _) = post_read(&app, &admin, room, target).await;
+        assert_eq!(status, 204, "{target}");
+    }
+    assert!(ws_try_next(&mut ws, QUIET).await.is_none());
 }

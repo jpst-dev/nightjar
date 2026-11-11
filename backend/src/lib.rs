@@ -76,6 +76,7 @@ pub fn build_app(state: AppState) -> Router {
             "/api/channels/{id}/messages",
             get(messages::history).post(messages::create),
         )
+        .route("/api/channels/{id}/read", post(messages::read))
         .route(
             "/api/messages/{id}",
             patch(messages::update).delete(messages::remove),

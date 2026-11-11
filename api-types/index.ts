@@ -14,6 +14,7 @@ export * from "./Invite";
 export * from "./LoginRequest";
 export * from "./Message";
 export * from "./MessagePage";
+export * from "./ReadRequest";
 export * from "./RegisterRequest";
 export * from "./ServerMessage";
 export * from "./SetupStatus";

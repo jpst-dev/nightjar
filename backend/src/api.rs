@@ -203,6 +203,13 @@ pub struct UpdateMessageRequest {
     pub body: String,
 }
 
+/// Body of `POST /api/channels/{id}/read`.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct ReadRequest {
+    #[ts(type = "number")]
+    pub message_id: i64,
+}
+
 /// A page of a channel's history, in ascending `id` order. `has_more`: more messages
 /// exist past the page in the direction asked (older, or newer for `after`).
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -309,6 +316,17 @@ pub enum ServerMessage {
         #[ts(type = "number")]
         message_id: i64,
     },
+    /// Sent only to the connections of `user_id`, which is not on the wire: the
+    /// connection loop drops it for everyone else.
+    ReadUpdated {
+        #[ts(type = "number")]
+        channel_id: i64,
+        #[ts(type = "number")]
+        last_read_message_id: i64,
+        #[serde(skip)]
+        #[ts(skip)]
+        user_id: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -342,6 +360,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     Message::export_all(&cfg).map_err(to_io)?;
     CreateMessageRequest::export_all(&cfg).map_err(to_io)?;
     UpdateMessageRequest::export_all(&cfg).map_err(to_io)?;
+    ReadRequest::export_all(&cfg).map_err(to_io)?;
     MessagePage::export_all(&cfg).map_err(to_io)?;
     ChannelRead::export_all(&cfg).map_err(to_io)?;
     ChannelLatest::export_all(&cfg).map_err(to_io)?;
