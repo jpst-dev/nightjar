@@ -17,7 +17,11 @@
 # Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
 # Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
-# -Stop closes only the process trees recorded in the scratch dir; never other Edge windows.
+# -Stop closes only the process trees recorded in the scratch dir; never other Edge windows. It first asks client A
+# to quit through the app's own path (quit-requested -> leave call -> quit_now -> app.exit(0), over CDP 9222), waits up
+# to 5 s and kills only what is left: killing WebView2 loses recent localStorage writes. Without CDP it just kills.
+# -Start gives the shell back: no long-lived child is started with Start-Process -Redirect*, which makes it inherit
+# this script's output handles and keeps a caller reading them waiting until that child dies. cmd writes the logs.
 # -Start refuses while any 'patio' process runs: quit the installed Nightjar from the tray (Sair) first.
 # -Start also refuses a saved Edge profile that holds an account. Both Edge profiles keep the test login and settings
 # between runs, and every Edge here starts with sync and implicit sign-in off.
@@ -62,9 +66,34 @@ function Assert-NoEdgeAccount([string]$profileDir) {
   }
 }
 
+# Returns true when client A ended by itself after being asked to quit.
+function Request-ClientAQuit($clientA) {
+  if (-not $clientA) { return $false }
+  try {
+    $proc = Get-Process -Id $clientA.pid -ErrorAction Stop
+    $js = "void window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'quit-requested', payload: null })"
+    $cdp = Start-Process node -WindowStyle Hidden -PassThru -ArgumentList "`"$(Join-Path $PSScriptRoot 'cdp.mjs')`" 9222 eval `"$js`""
+    if (-not $cdp.WaitForExit(3000)) { $cdp.Kill(); return $false }
+    if ($cdp.ExitCode -ne 0) { return $false }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    if (-not $proc.WaitForExit(5000)) {
+      Write-Host "$($clientA.name) (pid $($clientA.pid)) did not quit within 5 s: killing it"
+      return $false
+    }
+    Write-Host "$($clientA.name) (pid $($clientA.pid)) quit by itself in $($clock.ElapsedMilliseconds) ms"
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 function Stop-Recorded {
   if (-not (Test-Path $pidFile)) { Write-Host 'nothing recorded'; return }
-  foreach ($p in (Get-Content $pidFile -Raw | ConvertFrom-Json)) {
+  $recorded = @(Get-Content $pidFile -Raw | ConvertFrom-Json)
+  $clientA = $recorded | Where-Object { $_.name -eq 'clientA-tauri' } | Select-Object -First 1
+  $clientAQuit = Request-ClientAQuit $clientA
+  foreach ($p in $recorded) {
+    if ($clientAQuit -and $p.pid -eq $clientA.pid) { continue }
     # taskkill /T closes the whole tree that process started (npm -> cargo -> patio -> webview2).
     & taskkill.exe /PID $p.pid /T /F 2>&1 | Out-Null
     Write-Host "stopped $($p.name) (pid $($p.pid))"
@@ -135,8 +164,7 @@ try {
   $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $scratch 'webview2-profile'
   if ($App -eq 'tauri') {
     $p = Start-Process cmd -WindowStyle Hidden -WorkingDirectory $appDir -PassThru `
-      -ArgumentList '/c', 'npm run tauri dev' `
-      -RedirectStandardOutput (Join-Path $scratch 'tauri.out.log') -RedirectStandardError (Join-Path $scratch 'tauri.err.log')
+      -ArgumentList "/c npm run tauri dev > `"$(Join-Path $scratch 'tauri.out.log')`" 2> `"$(Join-Path $scratch 'tauri.err.log')`""
   } else {
     $p = Start-Process $ExePath -PassThru
   }
@@ -146,8 +174,7 @@ try {
   # 3. vite on 1420: tauri dev starts its own; for -App exe start it here.
   if ($App -eq 'exe') {
     $p = Start-Process cmd -WindowStyle Hidden -WorkingDirectory $appDir -PassThru `
-      -ArgumentList '/c', 'npm run dev' `
-      -RedirectStandardOutput (Join-Path $scratch 'vite.out.log') -RedirectStandardError (Join-Path $scratch 'vite.err.log')
+      -ArgumentList "/c npm run dev > `"$(Join-Path $scratch 'vite.out.log')`" 2> `"$(Join-Path $scratch 'vite.err.log')`""
     Track 'vite' $p
   }
   $deadline = (Get-Date).AddSeconds(240)
