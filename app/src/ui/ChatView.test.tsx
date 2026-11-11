@@ -7,7 +7,9 @@ import { copy } from "../copy";
 import {
   ChatView,
   edgeLoads,
+  focusAfterClose,
   initialScrollTop,
+  nextBlocked,
   isAtBottom,
   pickAnchor,
   restoredScrollTop,
@@ -22,11 +24,8 @@ const users = new Map([
   [2, ana],
 ]);
 
-const today = (h: number, m: number) => {
-  const d = new Date();
-  d.setHours(h, m, 0, 0);
-  return d.getTime() / 1000;
-};
+const NOW = new Date(2026, 10, 11, 22, 0);
+const today = (h: number, m: number) => new Date(2026, 10, 11, h, m).getTime() / 1000;
 const msg = (id: number, author: number, body: string, created: number): Message => ({
   id,
   channel_id: 5,
@@ -69,6 +68,7 @@ const render = (snapshot: ChatSnapshot, over: Partial<ChatViewProps> = {}) =>
       onSeen={() => {}}
       active
       variant="stage"
+      now={() => NOW}
       {...over}
     />,
   );
@@ -116,6 +116,13 @@ describe("ChatView", () => {
     expect(html.match(new RegExp(`aria-label="${copy.chat.edit}"`, "g"))).toHaveLength(1);
   });
 
+  it("day labels come from the given clock", () => {
+    const snapshot = snap({ list: list({ messages: [msg(1, 2, "oi", today(20, 0))] }) });
+    expect(render(snapshot)).toContain(`<span>${copy.chat.today}</span>`);
+    const nextMorning = () => new Date(2026, 10, 12, 9, 0);
+    expect(render(snapshot, { now: nextMorning })).toContain(`<span>${copy.chat.yesterday}</span>`);
+  });
+
   it("an admin can delete others' messages", () => {
     const html = render(snap({ list: list({ messages: [msg(1, 2, "oi", today(20, 0))] }) }), {
       me: { ...me, is_admin: true },
@@ -159,6 +166,63 @@ describe("scrolling", () => {
     expect(edgeLoads(m(1400), list({}), idle)).toEqual({ older: false, newer: false });
   });
 
+  it("a failed page blocks its edge until the list leaves the edge zone", () => {
+    const l = list({ hasOlder: true, hasNewer: true });
+    const none = { older: false, newer: false };
+    const at = (loadingOlder: boolean, loadingNewer = false, which = l) => ({
+      list: which,
+      loadingOlder,
+      loadingNewer,
+    });
+    const olderBlocked = { older: true, newer: false };
+    const newerBlocked = { older: false, newer: true };
+    // Older: the flag went true→false with the same list: failed, and still at the top → blocked.
+    expect(nextBlocked(none, at(true), at(false), m(100))).toEqual({ older: true, newer: false });
+    // A success changes the list: nothing is blocked.
+    expect(nextBlocked(none, at(true), at(false, false, list({ hasOlder: true })), m(100))).toEqual(none);
+    // Still loading, or no load at all: nothing changes.
+    expect(nextBlocked(none, at(false), at(true), m(100))).toEqual(none);
+    expect(nextBlocked(none, at(false), at(false), m(100))).toEqual(none);
+    // Newer, the same rule at the bottom.
+    expect(nextBlocked(none, at(false, true), at(false, false), m(1400))).toEqual({ older: false, newer: true });
+    // Blocked: kept while inside the zone, re-armed outside it.
+    expect(nextBlocked(olderBlocked, at(false), at(false), m(150))).toEqual(olderBlocked);
+    expect(nextBlocked(olderBlocked, at(false), at(false), m(600))).toEqual(none);
+    expect(nextBlocked(newerBlocked, at(false), at(false), m(1450))).toEqual(newerBlocked);
+    expect(nextBlocked(newerBlocked, at(false), at(false), m(900))).toEqual(none);
+    // A blocked edge asks for nothing.
+    const idle = { loadingOlder: false, loadingNewer: false };
+    expect(edgeLoads(m(100), l, idle, olderBlocked)).toEqual(none);
+    expect(edgeLoads(m(1400), l, idle, newerBlocked)).toEqual(none);
+  });
+
+  it("failure at the top does not re-request until the user leaves and comes back", () => {
+    const l = list({ hasOlder: true });
+    let blocked = { older: false, newer: false };
+    let prev = { list: l, loadingOlder: false, loadingNewer: false };
+    let requests = 0;
+    /** One settle: the block rule, then the loads it asks for (a request sets the loading flag). */
+    const settle = (scrollTop: number, loadingOlder = prev.loadingOlder) => {
+      const next = { list: l, loadingOlder, loadingNewer: false };
+      blocked = nextBlocked(blocked, prev, next, m(scrollTop));
+      prev = next;
+      if (edgeLoads(m(scrollTop), l, next, blocked).older) {
+        requests++;
+        prev = { ...next, loadingOlder: true };
+      }
+    };
+    settle(100); // at the top: asks
+    expect(requests).toBe(1);
+    settle(100, false); // the page failed
+    settle(100); // the row above went away, the size changed
+    settle(120); // scrolling inside the zone
+    expect(requests).toBe(1);
+    settle(700); // left the zone
+    expect(requests).toBe(1);
+    settle(150); // came back
+    expect(requests).toBe(2);
+  });
+
   it("keeps the first visible row in place", () => {
     const rows = [
       { key: "a", top: -300, bottom: -100 },
@@ -169,6 +233,17 @@ describe("scrolling", () => {
     expect(pickAnchor([])).toBeNull();
     // A page of 1200 px went in above: the row moved down by 1200, so does the scroll.
     expect(restoredScrollTop(150, -100, 1100)).toBe(1350);
+  });
+
+  it("focus goes back to the row; after a delete to the next row, else the previous, else the composer", () => {
+    const keys = ["m:1", "m:2", "m:3", "p:c-9"];
+    expect(focusAfterClose("m:2", keys, false)).toEqual({ kind: "row", key: "m:2" });
+    expect(focusAfterClose("m:2", keys, true)).toEqual({ kind: "row", key: "m:3" });
+    expect(focusAfterClose("m:3", keys, true)).toEqual({ kind: "row", key: "p:c-9" });
+    expect(focusAfterClose("p:c-9", keys, true)).toEqual({ kind: "row", key: "m:3" });
+    expect(focusAfterClose("m:1", ["m:1"], true)).toEqual({ kind: "composer" });
+    expect(focusAfterClose("m:7", keys, true)).toEqual({ kind: "composer" });
+    expect(focusAfterClose("m:7", keys, false)).toEqual({ kind: "composer" });
   });
 
   it("reports the newest loaded id only while active and at the end", () => {

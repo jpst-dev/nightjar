@@ -17,7 +17,10 @@ export type ChatDeleteDialogProps = {
   now?: Date;
 };
 
-/** "Apagar mensagem?" with the message quoted. Same modal behaviour as the other dialogs. */
+/**
+ * "Apagar mensagem?" with the message quoted. Same modal behaviour as the other dialogs, except the focus on
+ * close: the opener ("Apagar" in the row's action bar) is hidden by then, so ChatView puts the focus back.
+ */
 export function ChatDeleteDialog({ message, author, onCancel, onConfirm, now }: ChatDeleteDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +29,6 @@ export function ChatDeleteDialog({ message, author, onCancel, onConfirm, now }: 
   useEscapeLayer(onCancel);
 
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus();
     const onFocusIn = (e: FocusEvent) => {
       if (dialogRef.current && !dialogRef.current.contains(e.target as Node)) cancelRef.current?.focus();
@@ -34,7 +36,6 @@ export function ChatDeleteDialog({ message, author, onCancel, onConfirm, now }: 
     document.addEventListener("focusin", onFocusIn);
     return () => {
       document.removeEventListener("focusin", onFocusIn);
-      if (opener?.isConnected) opener.focus();
     };
   }, []);
 

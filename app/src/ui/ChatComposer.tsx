@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { copy } from "../copy";
 
 /** The server's limit, in Unicode scalar values of the trimmed text. */
@@ -43,10 +44,12 @@ export type ChatComposerProps = {
   onSend(text: string): void;
   /** Typing still works and the draft stays; Enter does nothing. */
   disabled: boolean;
+  /** The text field, for ChatView to put the focus back on it. */
+  inputRef?: Ref<HTMLTextAreaElement>;
 };
 
 /** The message field: Enter sends, Shift+Enter breaks the line; grows to five lines, then scrolls. */
-export function ChatComposer({ place, draft, onDraft, onSend, disabled }: ChatComposerProps) {
+export function ChatComposer({ place, draft, onDraft, onSend, disabled, inputRef }: ChatComposerProps) {
   const count = charCount(draft);
   const counter = counterLabel(count);
   const label = copy.chat.placeholder(place);
@@ -54,6 +57,7 @@ export function ChatComposer({ place, draft, onDraft, onSend, disabled }: ChatCo
     <div className="chat-composer-wrap">
       <div className="chat-composer">
         <textarea
+          ref={inputRef}
           className="chat-input"
           rows={1}
           value={draft}

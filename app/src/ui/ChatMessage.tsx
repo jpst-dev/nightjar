@@ -1,5 +1,5 @@
 import type { User } from "@api/index";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { splitLinks } from "../chat/links";
 import { openUrl } from "../chat/open-url";
 import { timeLabel, type Pending, type Row } from "../chat/timeline";
@@ -149,6 +149,7 @@ export type ChatMessageProps = {
 /**
  * One message row. A group's first row carries the avatar, name and time; the others keep their time in the
  * avatar's gutter, shown on hover. The row is focusable: its actions show on hover and on focus inside it.
+ * Where the focus goes when the editor closes is ChatView's (it finds the row by `data-key`).
  */
 export function ChatMessage(props: ChatMessageProps) {
   const { row, author, mine, canDelete, editing } = props;
@@ -163,19 +164,9 @@ export function ChatMessage(props: ChatMessageProps) {
   const disabled = author?.disabled === true;
   const actions = message !== null && !editing && (mine || canDelete);
 
-  // Closing the editor drops the focus with the field: give it back to the row.
-  const rowRef = useRef<HTMLDivElement>(null);
-  const wasEditing = useRef(editing);
-  useEffect(() => {
-    if (wasEditing.current && !editing && (document.activeElement === document.body || !document.activeElement)) {
-      rowRef.current?.focus();
-    }
-    wasEditing.current = editing;
-  }, [editing]);
-
   const cls = ["chat-msg", row.first && "first", pending?.state, disabled && "disabled"].filter(Boolean).join(" ");
   return (
-    <div ref={rowRef} className={cls} data-key={row.key} tabIndex={0}>
+    <div className={cls} data-key={row.key} tabIndex={0}>
       {row.first ? <Avatar id={authorId} name={name} /> : <span className="chat-gut">{time}</span>}
       <div className="chat-body">
         {row.first && (

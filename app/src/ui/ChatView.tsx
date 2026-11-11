@@ -29,16 +29,50 @@ export function initialScrollTop(v: { unreadTop: number | null; scrollHeight: nu
   return v.unreadTop === null ? end : Math.max(0, Math.min(v.unreadTop - UNREAD_MARGIN_PX, end));
 }
 
-/** The pages to ask for at this scroll position: one direction at a time, only while there is more. */
+const nearTop = (m: ScrollMetrics) => m.scrollTop <= EDGE_PX;
+const nearEnd = (m: ScrollMetrics) => m.scrollHeight - m.scrollTop - m.clientHeight <= EDGE_PX;
+
+/** Edges whose last page failed: no new request there until the list has left that edge's zone. */
+export type EdgeBlocked = { older: boolean; newer: boolean };
+export type LoadView = Pick<ChatSnapshot, "list" | "loadingOlder" | "loadingNewer">;
+const NOT_BLOCKED: EdgeBlocked = { older: false, newer: false };
+
+/**
+ * The blocked edges after a change from `prev` to `next`: a load whose flag went true to false with the list
+ * unchanged failed, and blocks its edge; a blocked edge re-arms once the position is outside its 200 px zone.
+ */
+export function nextBlocked(blocked: EdgeBlocked, prev: LoadView, next: LoadView, m: ScrollMetrics): EdgeBlocked {
+  const failed = (was: boolean, is: boolean) => was && !is && prev.list === next.list;
+  return {
+    older: (blocked.older || failed(prev.loadingOlder, next.loadingOlder)) && nearTop(m),
+    newer: (blocked.newer || failed(prev.loadingNewer, next.loadingNewer)) && nearEnd(m),
+  };
+}
+
+/** The pages to ask for at this scroll position: one at a time per edge, while there is more and not blocked. */
 export function edgeLoads(
   m: ScrollMetrics,
   list: Pick<ChatList, "hasOlder" | "hasNewer">,
   loading: Pick<ChatSnapshot, "loadingOlder" | "loadingNewer">,
+  blocked: EdgeBlocked = NOT_BLOCKED,
 ): { older: boolean; newer: boolean } {
   return {
-    older: m.scrollTop <= EDGE_PX && list.hasOlder && !loading.loadingOlder,
-    newer: m.scrollHeight - m.scrollTop - m.clientHeight <= EDGE_PX && list.hasNewer && !loading.loadingNewer,
+    older: nearTop(m) && list.hasOlder && !loading.loadingOlder && !blocked.older,
+    newer: nearEnd(m) && list.hasNewer && !loading.loadingNewer && !blocked.newer,
   };
+}
+
+export type FocusTarget = { kind: "row"; key: string } | { kind: "composer" };
+
+/**
+ * Where the focus goes when a message's editor or delete dialog closes. `keys` are the focusable rows in order
+ * (as they were when it opened). Kept: that row. Deleted: the next row, else the previous, else the composer.
+ */
+export function focusAfterClose(key: string, keys: string[], deleted: boolean): FocusTarget {
+  const i = keys.indexOf(key);
+  if (i === -1) return { kind: "composer" };
+  const target = deleted ? (keys[i + 1] ?? keys[i - 1]) : key;
+  return target === undefined ? { kind: "composer" } : { kind: "row", key: target };
 }
 
 /** The first row still visible (its bottom below the scroller's top); offsets relative to that top. */
@@ -91,6 +125,9 @@ type ViewState = {
   wantEnd: boolean;
   anchor: Anchor | null;
   seen: number | null;
+  blocked: EdgeBlocked;
+  /** The load flags and list the last settle saw, to tell a failed page. */
+  lastLoad: LoadView | null;
 };
 
 export type ChatViewProps = {
@@ -104,13 +141,17 @@ export type ChatViewProps = {
   onSeen(id: number): void;
   active: boolean;
   variant: "stage" | "panel";
+  /** The clock for the day labels; pass a stable function (the rows are memoized on it). */
+  now?: () => Date;
 };
 
 const noop = () => {};
+const systemNow = () => new Date();
 const noSave = async () => null;
 
 /** A room's chat: the message list with its scrolling, the composer and the delete dialog. */
-export function ChatView({ session, snapshot, place, users, me, onSeen, active, variant }: ChatViewProps) {
+export function ChatView(props: ChatViewProps) {
+  const { session, snapshot, place, users, me, onSeen, active, variant, now = systemNow } = props;
   const { list, status, channelId } = snapshot;
   const ready = status === "ready" && list !== null;
 
@@ -125,11 +166,28 @@ export function ChatView({ session, snapshot, place, users, me, onSeen, active, 
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const view = useRef<ViewState>({ positionedFor: null, follow: true, wantEnd: false, anchor: null, seen: null });
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const view = useRef<ViewState>({
+    positionedFor: null,
+    follow: true,
+    wantEnd: false,
+    anchor: null,
+    seen: null,
+    blocked: NOT_BLOCKED,
+    lastLoad: null,
+  });
   const latest = useRef({ snapshot, active, onSeen, session });
   latest.current = { snapshot, active, onSeen, session };
+  /** The message being deleted and the focusable rows when its dialog opened. */
+  const deleteRef = useRef<{ id: number; keys: string[] } | null>(null);
+  /** Where the focus goes after the next render (an editor or the delete dialog just closed). */
+  const focusRef = useRef<FocusTarget | null>(null);
 
-  const rowList = useMemo(() => (list ? rows(list, me.id, new Date()) : []), [list, me.id]);
+  const rowList = useMemo(() => (list ? rows(list, me.id, now()) : []), [list, me.id, now]);
+  const focusKeys = useMemo(
+    () => rowList.filter((r) => r.kind === "message" || r.kind === "pending").map((r) => r.key),
+    [rowList],
+  );
   const authorOf = (id: number): User | undefined => users.get(id) ?? (id === me.id ? me : undefined);
 
   /** After any move: whether it follows the end, the anchor, the pages at the edges and the read report. */
@@ -143,7 +201,10 @@ export function ChatView({ session, snapshot, place, users, me, onSeen, active, 
     if (!bottom || !s.list.hasNewer) v.wantEnd = false;
     v.follow = bottom && !s.list.hasNewer;
     v.anchor = captureAnchor(el);
-    const loads = edgeLoads(m, s.list, s);
+    const load: LoadView = { list: s.list, loadingOlder: s.loadingOlder, loadingNewer: s.loadingNewer };
+    v.blocked = nextBlocked(v.blocked, v.lastLoad ?? load, load, m);
+    v.lastLoad = load;
+    const loads = edgeLoads(m, s.list, s, v.blocked);
     if (loads.older) void chat.loadOlder();
     if (loads.newer) void chat.loadNewer();
     const id = seenId(s.list, isActive, bottom);
@@ -175,6 +236,8 @@ export function ChatView({ session, snapshot, place, users, me, onSeen, active, 
       v.positionedFor = list.channelId;
       v.wantEnd = false;
       v.seen = null;
+      v.blocked = NOT_BLOCKED;
+      v.lastLoad = null;
       const line = el.querySelector<HTMLElement>(".chat-new");
       const unreadTop = line
         ? line.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
@@ -184,7 +247,8 @@ export function ChatView({ session, snapshot, place, users, me, onSeen, active, 
       hold(el);
     }
     settle();
-  }, [list, status, active, hold, settle]);
+    // The load flags are deps so that a settle sees each load end (a failed one changes nothing else).
+  }, [list, status, active, snapshot.loadingOlder, snapshot.loadingNewer, hold, settle]);
 
   // The composer growing, the panel resizing, a row growing: keep the same place.
   useEffect(() => {
@@ -210,23 +274,53 @@ export function ChatView({ session, snapshot, place, users, me, onSeen, active, 
     session.send(text);
     setDraft("");
   };
-  const cancelEdit = useCallback(() => setEditingId(null), []);
-  const cancelDelete = useCallback(() => setDeletingId(null), []);
+  const endEdit = (id: number) => {
+    focusRef.current = focusAfterClose(`m:${id}`, focusKeys, false);
+    setEditingId((current) => (current === id ? null : current));
+  };
   const saveEdit = async (id: number, text: string): Promise<string | null> => {
     const error = await session.edit(id, text);
     if (error) return messageFor(error);
-    setEditingId((current) => (current === id ? null : current));
+    endEdit(id);
     return null;
   };
+  const openDelete = (id: number) => {
+    deleteRef.current = { id, keys: focusKeys };
+    setDeletingId(id);
+  };
+  const endDelete = useCallback((deleted: boolean) => {
+    const d = deleteRef.current;
+    if (!d) return;
+    deleteRef.current = null;
+    focusRef.current = focusAfterClose(`m:${d.id}`, d.keys, deleted);
+    setDeletingId(null);
+  }, []);
+  const cancelDelete = useCallback(() => endDelete(false), [endDelete]);
   const confirmDelete = async (id: number): Promise<string | null> => {
     const error = await session.remove(id);
     if (error) return messageFor(error);
-    setDeletingId((current) => (current === id ? null : current));
+    if (deleteRef.current?.id === id) endDelete(true);
     return null;
   };
 
   const deleting: Message | undefined =
     deletingId === null ? undefined : list?.messages.find((m) => m.id === deletingId);
+  // Deleted elsewhere (or gone in a reload) while its dialog was open: closed as deleted.
+  const vanished = deletingId !== null && deleting === undefined;
+  useEffect(() => {
+    if (vanished) endDelete(true);
+  }, [vanished, endDelete]);
+
+  // ChatView puts the focus back, not the part that closed: the dialog's opener ("Apagar") is hidden by then.
+  useEffect(() => {
+    const target = focusRef.current;
+    if (!target) return;
+    focusRef.current = null;
+    const scroller = scrollRef.current;
+    const row =
+      target.kind === "row" && scroller ? rowElements(scroller).find((r) => r.dataset.key === target.key) : undefined;
+    (row ?? composerRef.current)?.focus();
+  });
 
   return (
     <div className={`chat-view ${variant}`}>
@@ -262,8 +356,8 @@ export function ChatView({ session, snapshot, place, users, me, onSeen, active, 
                       editing={editingId === m.id}
                       onEdit={() => setEditingId(m.id)}
                       onEditSave={(text) => saveEdit(m.id, text)}
-                      onEditCancel={cancelEdit}
-                      onDelete={() => setDeletingId(m.id)}
+                      onEditCancel={() => endEdit(m.id)}
+                      onDelete={() => openDelete(m.id)}
                       onRetry={noop}
                       onDiscard={noop}
                     />
@@ -297,7 +391,14 @@ export function ChatView({ session, snapshot, place, users, me, onSeen, active, 
           {status === "error" ? copy.chat.loadFailed : copy.chat.loading}
         </p>
       )}
-      <ChatComposer place={place} draft={draft} onDraft={setDraft} onSend={send} disabled={!ready} />
+      <ChatComposer
+        place={place}
+        draft={draft}
+        onDraft={setDraft}
+        onSend={send}
+        disabled={!ready}
+        inputRef={composerRef}
+      />
       {deleting && (
         <ChatDeleteDialog
           message={deleting}
