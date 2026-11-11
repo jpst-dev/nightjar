@@ -494,6 +494,45 @@
   }
 }
 
+/* ---------- in a call: where the perch, the rail and the video sit ---------- */
+/* Stable tree in every state, so a player or an open volume popover never remounts. */
+.call-area {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.perch-place {
+  display: contents;
+}
+.call-area.railed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 208px;
+  gap: 12px;
+}
+/* Sticky both ways: centered beside a short perch, still in view while a tall perch scrolls. */
+.call-area.railed .share-grid {
+  grid-area: 1 / 2;
+  align-self: center;
+  position: sticky;
+  top: 0;
+  bottom: 0;
+}
+.call-area.railed .perch {
+  grid-area: 1 / 1;
+}
+.call-area.watching {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 12px;
+}
+.call-area.watching .perch-place {
+  display: block;
+  position: relative;
+  min-width: 0;
+}
+
 /* ---------- in a call: the perch ---------- */
 /* The block padding leaves room for the canto's rings above the first branch when the perch scrolls. */
 .perch {
@@ -620,6 +659,70 @@ button.perch-person:hover {
   .canto-ring + .canto-ring {
     display: none;
   }
+}
+
+/* ---------- watching: the perch as a one-line strip under the video ---------- */
+/* One line whatever the number of people, so the video keeps its height. */
+.call-area.watching .perch {
+  flex-direction: row;
+  gap: 10px;
+  margin-block: 0;
+  padding: 2px 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.call-area.watching .perch-branch {
+  display: contents;
+}
+.call-area.watching .perch-branch::before,
+.call-area.watching .canto-ring,
+.call-area.watching .perch-person .st,
+.call-area.watching .perch-person .live-mark {
+  display: none;
+}
+/* Static, so the popover is placed by .perch-place: the strip's scroll would clip it. */
+.call-area.watching .perch-slot {
+  position: static;
+  width: auto;
+}
+.call-area.watching .pop {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.call-area.watching .perch-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+}
+.call-area.watching .perch-person:focus-visible {
+  outline-offset: -2px;
+}
+.call-area.watching .perch-av {
+  display: contents;
+}
+.call-area.watching .avatar-xl {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+.call-area.watching .avatar-xl.speaking {
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+.call-area.watching .perch-person .nm {
+  margin-top: 0;
+  max-width: 140px;
+  font-size: var(--t-sm);
+  font-weight: 400;
+}
+.call-area.watching .perch-badge {
+  order: 1;
+  position: static;
+  width: auto;
+  height: auto;
+  background: none;
+  box-shadow: none;
 }
 
 /* ---------- floating surfaces: entrance ---------- */
@@ -818,7 +921,6 @@ button.perch-person:hover {
    slot is placed over the left area, the others form the rail on the right. */
 .share-grid {
   position: relative;
-  flex: 1;
   min-height: 0;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
@@ -827,14 +929,16 @@ button.perch-person:hover {
 .share-flow {
   min-height: 0;
   overflow: auto;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
+  justify-content: safe center;
   align-items: flex-end;
-  gap: 12px;
+  gap: 10px;
 }
 .share-slot {
   flex: none;
-  width: 220px;
+  width: 208px;
   display: grid;
 }
 .share-slot.later {
@@ -845,7 +949,7 @@ button.perch-person:hover {
 }
 .share-slot.main {
   position: absolute;
-  inset: 0 232px 0 0;
+  inset: 0 220px 0 0;
   width: auto;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
@@ -855,18 +959,8 @@ button.perch-person:hover {
 .share-grid.solo .share-slot.main {
   right: 0;
 }
-.share-grid.cards-only {
-  flex: none;
-}
 .share-grid.cards-only .share-flow {
   overflow: visible;
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: stretch;
-}
-.share-grid.cards-only .share-slot {
-  width: auto;
 }
 .share-card {
   display: grid;
@@ -890,16 +984,60 @@ button.perch-person:hover {
 .share-card.stopped .stopped-icon {
   color: var(--muted);
 }
-.share-card .watch {
-  margin-top: 4px;
+.share-card.teaser {
+  justify-items: stretch;
+  gap: 10px;
+  padding: 12px;
+  text-align: left;
+}
+.share-card.teaser .btn {
+  justify-content: center;
+}
+.teaser-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.teaser-row .avatar-sm {
+  width: 22px;
+  height: 22px;
+}
+.teaser-row .nm {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.teaser-row .live-mark {
+  flex: none;
+}
+.share-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #05060a;
+  border-radius: var(--radius-md);
+  overflow: hidden;
 }
 .self-preview {
-  display: block;
-  width: 160px;
-  aspect-ratio: 16 / 9;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
-  background: var(--bg);
-  border-radius: var(--radius-sm);
+}
+.share-thumb-cap {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  font-size: var(--t-xs);
 }
 .player {
   position: relative;
@@ -908,7 +1046,7 @@ button.perch-person:hover {
   display: grid;
   place-items: center;
   container-type: size;
-  background: var(--bg);
+  background: #05060a;
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -924,7 +1062,6 @@ button.perch-person:hover {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: var(--bg);
 }
 .player-hit {
   position: absolute;
@@ -937,36 +1074,52 @@ button.perch-person:hover {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .player-hit:focus-visible,
-.pill:focus-visible {
+.pill:focus-visible,
+.pbtn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }
 .player-name {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 10px;
+  left: 10px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 16px);
-  padding: 4px 10px;
+  max-width: calc(100% - 20px);
+  padding: 4px 12px 4px 4px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  font-size: var(--t-xs);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  font-size: var(--t-sm);
   pointer-events: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.player-name .avatar-sm {
+  width: 22px;
+  height: 22px;
+}
+.player-name .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.player-name .live-mark {
+  flex: none;
+}
+/* The on-video bar: floats, so a line and a shadow. Shows while the pointer or the focus is on the player. */
 .pcontrols {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 12px 30px #0006;
   opacity: 0;
   transition: opacity 0.12s;
   pointer-events: none;
@@ -977,6 +1130,50 @@ button.perch-person:hover {
 .player:hover .pcontrols,
 .player:focus-within .pcontrols {
   opacity: 1;
+}
+.pbtn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.pbtn:hover {
+  background: var(--hover);
+}
+/* The tooltip is the button's own aria-label. */
+.pbtn:hover::after,
+.pbtn:focus-visible::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 12px 30px #0006;
+  color: var(--text);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.pvol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 8px;
+}
+.pvol input {
+  width: 96px;
+  accent-color: var(--accent);
+  margin: 0;
 }
 .pill {
   display: inline-flex;
@@ -994,26 +1191,6 @@ button.perch-person:hover {
 }
 button.pill:hover {
   background: var(--hover);
-}
-.pill.vol {
-  cursor: default;
-}
-.pill.vol input {
-  width: 110px;
-  accent-color: var(--accent);
-  margin: 0;
-}
-.pill.vol output {
-  min-width: 4ch;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.player.compact .pcontrols {
-  gap: 4px;
-}
-.player.compact .pill {
-  padding: 4px 10px;
-  font-size: var(--t-xs);
 }
 .player.full {
   border-radius: 0;

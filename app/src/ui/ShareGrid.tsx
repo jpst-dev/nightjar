@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
+import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { SharePlayer } from "./SharePlayer";
 import { PIP_GRACE_MS, pipPhase, shareLayout, type ShareCard } from "./shell-model";
@@ -55,6 +56,7 @@ export function ShareGrid(p: ShareGridProps) {
     }
     return (
       <SharePlayer
+        userId={c.id}
         name={c.name}
         track={p.tracks.get(c.id) ?? null}
         compact={compact}
@@ -87,13 +89,16 @@ export function ShareGrid(p: ShareGridProps) {
 
 function ShareTeaser({ card, onWatch }: { card: ShareCard; onWatch(): void }) {
   return (
-    <div className="share-card">
-      <span className="live-mark">
-        <Icon name="screen" size={13} />
-        {copy.share.live}
-      </span>
-      <span className="nm">{card.name}</span>
-      <button type="button" className="btn watch" onClick={onWatch}>
+    <div className="share-card teaser">
+      <div className="teaser-row">
+        <Avatar id={card.id} name={card.name} size="sm" />
+        <span className="nm">{card.name}</span>
+        <span className="live-mark">
+          <Icon name="screen" size={13} />
+          {copy.share.live}
+        </span>
+      </div>
+      <button type="button" className="btn" onClick={onWatch}>
         {copy.share.watch}
       </button>
     </div>
@@ -127,13 +132,15 @@ function SelfCard({ track, hidden }: { track: MediaStreamTrack | null; hidden: b
     };
   }, [track, hidden]);
   return (
-    <div className="share-card self">
-      <span className="live-mark">
-        <Icon name="screen" size={13} />
-        {copy.share.live}
-      </span>
-      <span className="nm">{copy.share.youSharing}</span>
+    <div className="share-thumb">
       {track && <video ref={ref} className="self-preview" autoPlay playsInline muted disablePictureInPicture aria-hidden="true" />}
+      <span className="share-thumb-cap">
+        {copy.share.yourScreen}
+        <span className="live-mark">
+          <Icon name="screen" size={13} />
+          {copy.share.live}
+        </span>
+      </span>
     </div>
   );
 }

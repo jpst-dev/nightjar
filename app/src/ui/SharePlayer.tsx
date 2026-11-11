@@ -1,14 +1,16 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
-import { Icon } from "./icons";
-import { pipLeaveIsMine, pipSizeVars } from "./shell-model";
+import { Avatar } from "./Avatar";
+import { Icon, type IconName } from "./icons";
+import { pipLeaveIsMine, pipSizeVars, playerControls } from "./shell-model";
 
 export type SharePlayerProps = {
+  userId: number;
   name: string;
   /** Null while the video is not subscribed (e.g. just started, or the window is hidden). */
   track: RemoteVideoTrack | null;
-  /** Rail size: a click focuses it; the sound slider is only on the focused share. */
+  /** Rail size: a click focuses it; its bar only stops watching. */
   compact: boolean;
   /** The person publishes share audio. */
   audio: boolean;
@@ -23,7 +25,7 @@ export type SharePlayerProps = {
   /** This player's picture-in-picture closed (the user, "Trazer de volta", or unmounted). */
   onPipLeave(): void;
   /** Open the diagnostics panel for this share. */
-  onStats?(): void;
+  onStats(): void;
 };
 
 function exitPip() {
@@ -42,7 +44,6 @@ export function SharePlayer(p: SharePlayerProps) {
   const frame = useRef<HTMLDivElement>(null);
   const [pct, setPct] = useState(p.initialVolume);
   const [full, setFull] = useState(false);
-  const sliderId = useId();
   // The popover can change the same stored volume: follow the prop.
   useEffect(() => setPct(p.initialVolume), [p.initialVolume]);
   const compact = p.compact && !full;
@@ -179,57 +180,70 @@ export function SharePlayer(p: SharePlayerProps) {
               />
             )}
             <span className="player-name">
+              <Avatar id={p.userId} name={p.name} size="sm" />
+              <span className="nm">{p.name}</span>
               <span className="live-mark">
                 <Icon name="screen" size={13} />
                 {copy.share.live}
               </span>
-              {p.name}
             </span>
-            <div
-              className="pcontrols"
-              role="group"
-              aria-label={copy.share.playerOf(p.name)}
-            >
-              {p.audio && !compact && (
-                <label className="pill vol" htmlFor={sliderId}>
-                  <span>{copy.share.sound}</span>
-                  <input
-                    id={sliderId}
-                    type="range"
-                    min={0}
-                    max={200}
-                    step={1}
-                    value={pct}
-                    aria-valuetext={copy.volume.pct(pct)}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setPct(v);
-                      p.onVolume(v);
-                    }}
-                  />
-                  <output htmlFor={sliderId}>{copy.volume.pct(pct)}</output>
-                </label>
-              )}
-              {p.onDetach && (
-                <button type="button" className="pill" onClick={detach}>
-                  {copy.share.detach}
-                </button>
-              )}
-              {p.onStats && (
-                <button type="button" className="pill" onClick={p.onStats}>
-                  {copy.share.stats}
-                </button>
-              )}
-              <button type="button" className="pill" onClick={toggleFullscreen}>
-                {full ? copy.share.exitFullscreen : copy.share.fullscreen}
-              </button>
-              <button type="button" className="pill" onClick={p.onUnwatch}>
-                {copy.share.unwatch}
-              </button>
+            <div className="pcontrols" role="group" aria-label={copy.share.playerOf(p.name)}>
+              {playerControls({ compact, audio: p.audio, canDetach: p.onDetach !== undefined }).map((control) => {
+                switch (control) {
+                  case "volume":
+                    return (
+                      <span key={control} className="pvol">
+                        <Icon name="volume" />
+                        <input
+                          type="range"
+                          min={0}
+                          max={200}
+                          step={1}
+                          value={pct}
+                          aria-label={copy.share.sound}
+                          aria-valuetext={copy.volume.pct(pct)}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            setPct(v);
+                            p.onVolume(v);
+                          }}
+                        />
+                      </span>
+                    );
+                  case "detach":
+                    return <BarButton key={control} label={copy.share.detach} icon="pip" onClick={detach} />;
+                  case "stats":
+                    return <BarButton key={control} label={copy.share.stats} icon="chart" onClick={p.onStats} />;
+                  case "fullscreen":
+                    return (
+                      <BarButton
+                        key={control}
+                        label={full ? copy.share.exitFullscreen : copy.share.fullscreen}
+                        icon={full ? "collapse" : "expand"}
+                        onClick={toggleFullscreen}
+                      />
+                    );
+                  case "unwatch":
+                    return (
+                      <Fragment key={control}>
+                        {!compact && <span className="dock-sep" aria-hidden="true" />}
+                        <BarButton label={copy.share.unwatch} icon="close" onClick={p.onUnwatch} />
+                      </Fragment>
+                    );
+                }
+              })}
             </div>
           </>
         )}
       </div>
     </div>
+  );
+}
+
+function BarButton(p: { label: string; icon: IconName; onClick(): void }) {
+  return (
+    <button type="button" className="pbtn" aria-label={p.label} onClick={p.onClick}>
+      <Icon name={p.icon} />
+    </button>
   );
 }

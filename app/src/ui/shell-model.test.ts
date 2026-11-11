@@ -15,6 +15,7 @@ import {
   pipLeaveIsMine,
   pipPhase,
   pipSizeVars,
+  playerControls,
   initials,
   joinAction,
   joinErrorText,
@@ -635,6 +636,40 @@ describe("pipSizeVars", () => {
   it("is_null_for_an_empty_window", () => {
     // Not laid out yet: keep the grid size rather than a 0x0 element (lowest layer).
     expect(pipSizeVars({ width: 0, height: 360 })).toBeNull();
+  });
+});
+
+describe("playerControls", () => {
+  it("compact: only stop watching", () => {
+    expect(playerControls({ compact: true, audio: true, canDetach: true })).toEqual(["unwatch"]);
+  });
+
+  it("main with audio and picture-in-picture: everything, in order", () => {
+    expect(playerControls({ compact: false, audio: true, canDetach: true })).toEqual([
+      "volume",
+      "detach",
+      "stats",
+      "fullscreen",
+      "unwatch",
+    ]);
+  });
+
+  it("main without audio: no volume", () => {
+    expect(playerControls({ compact: false, audio: false, canDetach: true })).toEqual([
+      "detach",
+      "stats",
+      "fullscreen",
+      "unwatch",
+    ]);
+  });
+
+  it("main where picture-in-picture is unavailable: no detach", () => {
+    expect(playerControls({ compact: false, audio: true, canDetach: false })).toEqual([
+      "volume",
+      "stats",
+      "fullscreen",
+      "unwatch",
+    ]);
   });
 });
 

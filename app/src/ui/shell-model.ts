@@ -280,6 +280,17 @@ export function pipSizeVars(win: { width: number; height: number }): { "--pip-w"
   return { "--pip-w": `${w}px`, "--pip-h": `${h}px` };
 }
 
+export type PlayerControl = "volume" | "detach" | "stats" | "fullscreen" | "unwatch";
+
+/** The on-video bar, in order: in the rail only "stop watching"; the sound only for a share with audio. */
+export function playerControls(p: { compact: boolean; audio: boolean; canDetach: boolean }): PlayerControl[] {
+  if (p.compact) return ["unwatch"];
+  const controls: PlayerControl[] = [];
+  if (p.audio) controls.push("volume");
+  if (p.canDetach) controls.push("detach");
+  return [...controls, "stats", "fullscreen", "unwatch"];
+}
+
 export type DockShare = { kind: "start"; disabled: boolean; label: string } | { kind: "live" };
 
 /** The menu while live; else "Compartilhar", disabled while the picker is open or until the server's settings arrive. */

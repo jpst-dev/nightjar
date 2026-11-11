@@ -122,7 +122,7 @@ export function Stage(p: StageProps) {
         {!p.inCall ? (
           <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} />
         ) : (
-          <>
+          <div className={`call-area${watching ? " watching" : p.shareCards.length > 0 ? " railed" : ""}`}>
             <ShareGrid
               cards={p.shareCards}
               tracks={p.shareTracks}
@@ -137,15 +137,17 @@ export function Stage(p: StageProps) {
               onDetach={p.onDetach}
               onStats={p.onStats}
             />
-            <Perch
-              tiles={p.tiles}
-              getVolume={p.getVolume}
-              onVolume={p.onVolume}
-              shareCards={p.shareCards}
-              getShareVolume={p.getShareVolume}
-              onShareVolume={setShareVolume}
-            />
-          </>
+            <div className="perch-place">
+              <Perch
+                tiles={p.tiles}
+                getVolume={p.getVolume}
+                onVolume={p.onVolume}
+                shareCards={p.shareCards}
+                getShareVolume={p.getShareVolume}
+                onShareVolume={setShareVolume}
+              />
+            </div>
+          </div>
         )}
       </div>
 
