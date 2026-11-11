@@ -1,3 +1,4 @@
+mod open_url;
 mod ptt;
 mod ptt_keys;
 mod tray;
@@ -27,6 +28,7 @@ pub fn run() {
         // `Always` filters the device events out (we use none), which removes the registration.
         .device_event_filter(DeviceEventFilter::Always)
         .invoke_handler(tauri::generate_handler![
+            open_url::open_url,
             ptt::ptt_set_binding,
             ptt::ptt_capture_next,
             ptt_keys::ptt_key_name,
