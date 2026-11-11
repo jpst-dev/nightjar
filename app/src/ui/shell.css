@@ -152,16 +152,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mark {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  background: var(--accent);
-  color: var(--accent-ink);
-  display: grid;
-  place-items: center;
-  flex: none;
-}
 .side-list {
   padding: 6px 8px;
   overflow: auto;
@@ -371,11 +361,107 @@
   max-width: 34ch;
   font-size: var(--t-md);
 }
-.empty .mark {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-lg);
+
+/* ---------- out of a call ---------- */
+.home {
+  margin-block: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 40px;
+  align-items: center;
+  padding: 0 54px 0 46px;
 }
+.home h1 {
+  font-size: var(--d-md);
+  line-height: 1.12;
+  margin: 0;
+  max-width: 15ch;
+  overflow-wrap: anywhere;
+}
+.home p {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: var(--t-lg);
+  overflow-wrap: anywhere;
+}
+.home-main {
+  min-height: 44px;
+  margin-top: 24px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  font-size: var(--t-lg);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.home-rooms {
+  list-style: none;
+  margin: 36px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 430px;
+}
+.home-room {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  color: var(--muted);
+}
+.home-room .name {
+  flex: none;
+  width: 120px;
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.home-room .who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: var(--t-sm);
+}
+.home-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-person .avatar-sm {
+  width: 22px;
+  height: 22px;
+}
+.home-room .btn {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  font-size: var(--t-sm);
+}
+.home-logo {
+  width: 230px;
+  height: 230px;
+}
+.home-logo svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+@media (max-width: 1100px) {
+  .home {
+    gap: 20px;
+    padding: 0 18px;
+  }
+  .home-logo {
+    width: 180px;
+    height: 180px;
+  }
+}
+
 .tiles {
   flex: 1;
   list-style: none;

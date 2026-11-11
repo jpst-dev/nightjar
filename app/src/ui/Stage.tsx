@@ -4,6 +4,8 @@ import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
+import { Home } from "./Home";
+import type { HomeView } from "./home-model";
 import { Icon } from "./icons";
 import { ShareGrid } from "./ShareGrid";
 import { statusMarks, type DockShareButton, type ShareCard, type Tile, type Tone } from "./shell-model";
@@ -53,6 +55,10 @@ export type StageProps = {
   onDetach(userId: number | null): void;
   /** Opens the diagnostics panel: a watched share (user id) or my own (null). */
   onStats(userId: number | null): void;
+  /** What the stage shows out of a call. */
+  home: HomeView;
+  onJoin(channelId: number): void;
+  onOpenAdmin(): void;
 };
 
 export function Stage(p: StageProps) {
@@ -81,9 +87,10 @@ export function Stage(p: StageProps) {
   if (openId !== null && open === null) setOpenId(null);
 
   return (
-    <main className="stage" aria-label={p.channelName ?? copy.stage.noCall}>
+    <main className="stage" aria-label={p.channelName ?? copy.shell.outOfCall}>
+      {!p.inCall && <div className="stars" />}
       <header className="stage-head">
-        <h2>{p.channelName ?? copy.stage.noCall}</h2>
+        {p.channelName !== null && <h2>{p.channelName}</h2>}
         <span role="status" className={`net ${p.status.tone}`}>
           <i aria-hidden="true" />
           {p.status.text}
@@ -121,12 +128,7 @@ export function Stage(p: StageProps) {
           </div>
         )}
         {!p.inCall ? (
-          <div className="empty">
-            <span className="mark" aria-hidden="true">
-              <Icon name="speaker" size={22} />
-            </span>
-            <p>{copy.stage.empty}</p>
-          </div>
+          <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} />
         ) : (
           <>
             <ShareGrid

@@ -55,9 +55,15 @@ export const copy = {
     inVoice: "na chamada",
     join: (name: string) => `Entrar em ${name}`,
   },
+  home: {
+    nobody: "Ninguém em chamada agora",
+    noRooms: "Nenhuma sala ainda",
+    createRoom: "Criar sala",
+    askAdmin: "Peça a quem administra o servidor para criar uma sala.",
+    join: "Entrar",
+    empty: "ninguém",
+  },
   stage: {
-    empty: "Escolha um canal de voz na lista ao lado para entrar.",
-    noCall: "Fora de chamada",
     call: {
       connecting: "Entrando na chamada...",
       reconnecting: "Reconectando à chamada...",

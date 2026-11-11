@@ -43,6 +43,7 @@ import {
   type ChannelMemo,
   type DockShareButton,
 } from "./shell-model";
+import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { Sidebar } from "./Sidebar";
 import { Stage } from "./Stage";
@@ -260,10 +261,12 @@ export function Shell(props: ShellProps) {
     void call.leave();
   };
 
+  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }) : null;
+
   return (
     <div className="shell">
       <Sidebar
-        channels={state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }) : []}
+        channels={channels ?? []}
         me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
         location={meLocation(state, view, channelMemo.current)}
         audio={audio}
@@ -314,6 +317,9 @@ export function Shell(props: ShellProps) {
           detachedId={view.watch.detached}
           onDetach={(id) => call.detach(id)}
           onStats={(id) => setStatsFor(id ?? "me")}
+          home={homeView(homeChannels(props.status, channels), me.is_admin)}
+          onJoin={join}
+          onOpenAdmin={() => setPage("admin")}
         />
       )}
       {shareDialogOpen && shareSettings && (
