@@ -1,6 +1,6 @@
-//! WebSocket test helpers. Included only by `tests/ws.rs` and `tests/users.rs`
-//! (`#[path]`), so the other test binaries do not depend on `futures-util` /
-//! `tokio-tungstenite`.
+//! WebSocket test helpers. Included only by `tests/ws.rs`, `tests/users.rs` and
+//! `tests/ws_sessions.rs` (`#[path]`), so the other test binaries do not depend on
+//! `futures-util` / `tokio-tungstenite`.
 
 #![allow(dead_code)] // each including test binary uses a subset
 
@@ -75,8 +75,14 @@ pub async fn ws_try_next(ws: &mut WsStream, wait: Duration) -> Option<ServerMess
 /// Reads until the server's close frame and returns its code; panics if a text frame
 /// or end-of-stream (without a close frame) comes first, or after `WAIT`.
 pub async fn ws_expect_close(ws: &mut WsStream) -> u16 {
+    ws_expect_close_within(ws, WAIT).await
+}
+
+/// Like [`ws_expect_close`], but waits up to `wait` in total.
+pub async fn ws_expect_close_within(ws: &mut WsStream, wait: Duration) -> u16 {
+    let deadline = tokio::time::Instant::now() + wait;
     loop {
-        match timeout(WAIT, ws.next())
+        match tokio::time::timeout_at(deadline, ws.next())
             .await
             .expect("no close within the timeout")
         {

@@ -7,6 +7,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
+use sqlx::SqlitePool;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
@@ -23,6 +24,12 @@ use crate::state::AppState;
 
 const PING_INTERVAL: Duration = Duration::from_secs(20);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Bound on one session check's query, so a stalled read cannot stall the client loop.
+const SESSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a server-initiated close waits for the client's close reply (RFC 6455 close
+/// handshake): dropping the socket earlier makes the OS reset it, and Windows then discards
+/// the close frame the client has not read yet.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 /// Close codes of the websocket protocol.
 const CLOSE_VERSION_MISMATCH: u16 = 4000;
@@ -54,6 +61,8 @@ pub struct LoopConfig {
     pub idle_timeout: Duration,
     pub send_timeout: Duration,
     pub session_check_interval: Duration,
+    /// See [`CLOSE_GRACE`].
+    pub close_grace: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,12 +112,44 @@ async fn send_bounded<S: WsSink>(
     }
 }
 
-/// Sends close 4001 and ends the loop: the session ended or the account was disabled.
-async fn close_unauthorized<S: WsSink>(sink: &mut S, send_timeout: Duration) -> LoopExit {
-    match send_bounded(sink, close_frame(CLOSE_UNAUTHORIZED), send_timeout).await {
-        Ok(()) => LoopExit::Unauthorized,
-        Err(exit) => exit,
+/// Sends close `code`, then waits up to `close_grace` for the client's close reply (or the
+/// end of `incoming`), ignoring other frames, and returns `exit`.
+async fn close_and_wait<S: WsSink>(
+    sink: &mut S,
+    incoming: &mut mpsc::Receiver<Message>,
+    code: u16,
+    exit: LoopExit,
+    cfg: &LoopConfig,
+) -> LoopExit {
+    if let Err(failed) = send_bounded(sink, close_frame(code), cfg.send_timeout).await {
+        return failed;
     }
+    let reply = async {
+        while let Some(frame) = incoming.recv().await {
+            if matches!(frame, Message::Close(_)) {
+                break;
+            }
+        }
+    };
+    // A timeout only means the client did not answer: the connection ends anyway.
+    let _ = tokio::time::timeout(cfg.close_grace, reply).await;
+    exit
+}
+
+/// Sends close 4001 and ends the loop: the session ended or the account was disabled.
+async fn close_unauthorized<S: WsSink>(
+    sink: &mut S,
+    incoming: &mut mpsc::Receiver<Message>,
+    cfg: &LoopConfig,
+) -> LoopExit {
+    close_and_wait(
+        sink,
+        incoming,
+        CLOSE_UNAUTHORIZED,
+        LoopExit::Unauthorized,
+        cfg,
+    )
+    .await
 }
 
 /// Drives one connected client after hello: forwards hub events, pings, re-checks the
@@ -126,7 +167,7 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
     // first tick.
     match session.is_live().await {
         Ok(true) => {}
-        Ok(false) => return close_unauthorized(&mut sink, cfg.send_timeout).await,
+        Ok(false) => return close_unauthorized(&mut sink, &mut incoming, &cfg).await,
         Err(e) => warn!("ws session check failed ({})", e.code),
     }
     let mut ping = interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
@@ -142,7 +183,7 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
         tokio::select! {
             event = hub_rx.recv() => match event {
                 Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
-                    return close_unauthorized(&mut sink, cfg.send_timeout).await;
+                    return close_unauthorized(&mut sink, &mut incoming, &cfg).await;
                 }
                 Ok(msg) => {
                     if let Err(exit) =
@@ -154,10 +195,14 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                 Err(RecvError::Lagged(missed)) => {
                     // Events were dropped: tell the client to reconnect and resync.
                     info!("ws client lagged by {missed} events, asking it to resync");
-                    return match send_bounded(&mut sink, close_frame(CLOSE_RESYNC), cfg.send_timeout).await {
-                        Ok(()) => LoopExit::Resync,
-                        Err(exit) => exit,
-                    };
+                    return close_and_wait(
+                        &mut sink,
+                        &mut incoming,
+                        CLOSE_RESYNC,
+                        LoopExit::Resync,
+                        &cfg,
+                    )
+                    .await;
                 }
                 Err(RecvError::Closed) => return LoopExit::HubClosed,
             },
@@ -177,7 +222,7 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
             }
             _ = session_tick.tick() => match session.is_live().await {
                 Ok(true) => {}
-                Ok(false) => return close_unauthorized(&mut sink, cfg.send_timeout).await,
+                Ok(false) => return close_unauthorized(&mut sink, &mut incoming, &cfg).await,
                 Err(e) => warn!("ws session check failed ({})", e.code),
             },
             () = &mut idle => return LoopExit::Idle,
@@ -211,13 +256,18 @@ pub async fn ws_handler(State(state): State<AppState>, ws: WebSocketUpgrade) -> 
         .on_upgrade(move |socket| handle_socket(state, socket))
 }
 
-/// Reads the first frame and answers it. `Some((user_id, hub_rx, hello_ok))` when the client
-/// is authenticated; otherwise the reply and close frame were already sent.
+/// Reads the first frame and answers it. `Some((user_id, token_hash, hub_rx, hello_ok))` when
+/// the client is authenticated; otherwise the reply and close frame were already sent.
 async fn handshake<S: WsSink>(
     state: &AppState,
     sink: &mut S,
     stream: &mut SplitStream<WebSocket>,
-) -> Option<(i64, broadcast::Receiver<ServerMessage>, ServerMessage)> {
+) -> Option<(
+    i64,
+    Vec<u8>,
+    broadcast::Receiver<ServerMessage>,
+    ServerMessage,
+)> {
     let server = &state.config.server;
     let send_timeout = Duration::from_millis(server.ws_send_timeout_ms);
     let hello_timeout = Duration::from_millis(server.ws_hello_timeout_ms);
@@ -283,7 +333,7 @@ async fn handshake<S: WsSink>(
     }
     .await;
     match snapshot {
-        Ok(hello_ok) => Some((user.id, hub_rx, hello_ok)),
+        Ok(hello_ok) => Some((user.id, session::hash_token(&token), hub_rx, hello_ok)),
         Err(e) => {
             warn!("ws hello: building snapshot failed ({})", e.code);
             let _ = send_bounded(sink, close_frame(CLOSE_INTERNAL), send_timeout).await;
@@ -292,12 +342,20 @@ async fn handshake<S: WsSink>(
     }
 }
 
-/// Temporary until the session check is wired to the database: always live.
-struct NoCheck;
+/// Checks the connection's session row in the database.
+struct DbSessionCheck {
+    pool: SqlitePool,
+    token_hash: Vec<u8>,
+}
 
-impl SessionCheck for NoCheck {
+impl SessionCheck for DbSessionCheck {
     async fn is_live(&mut self) -> Result<bool, ApiError> {
-        Ok(true)
+        tokio::time::timeout(
+            SESSION_CHECK_TIMEOUT,
+            session::is_live(&self.pool, &self.token_hash),
+        )
+        .await
+        .map_err(|_| ApiError::internal("session check timed out"))?
     }
 }
 
@@ -308,8 +366,11 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
         idle_timeout: IDLE_TIMEOUT,
         send_timeout: Duration::from_millis(state.config.server.ws_send_timeout_ms),
         session_check_interval: PING_INTERVAL,
+        close_grace: CLOSE_GRACE,
     };
-    let Some((user_id, hub_rx, hello_ok)) = handshake(&state, &mut sink, &mut stream).await else {
+    let Some((user_id, token_hash, hub_rx, hello_ok)) =
+        handshake(&state, &mut sink, &mut stream).await
+    else {
         return;
     };
     if send_bounded(&mut sink, text_frame(&hello_ok), cfg.send_timeout)
@@ -329,7 +390,11 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
             }
         }
     });
-    let exit = client_loop(sink, hub_rx, incoming, cfg, user_id, NoCheck).await;
+    let check = DbSessionCheck {
+        pool: state.pool.clone(),
+        token_hash,
+    };
+    let exit = client_loop(sink, hub_rx, incoming, cfg, user_id, check).await;
     reader.abort();
     debug!("ws client done: {exit:?}");
 }
@@ -466,6 +531,7 @@ mod tests {
             idle_timeout: Duration::from_secs(3600),
             send_timeout,
             session_check_interval: Duration::from_secs(3600),
+            close_grace: Duration::from_millis(50),
         }
     }
 
@@ -691,6 +757,81 @@ mod tests {
             }
             incoming_tx.send(Message::Close(None)).await.unwrap();
             assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// After a server-initiated close, the loop returns as soon as the client answers the
+    /// close handshake.
+    #[tokio::test]
+    async fn close_returns_once_client_replies() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                LoopConfig {
+                    // Longer than the outer timeout: only the reply can end the wait.
+                    close_grace: Duration::from_secs(3600),
+                    ..cfg(Duration::from_secs(5))
+                },
+                7,
+                FakeCheck::new([Ok(false)]),
+            ));
+
+            while probe.sent().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            assert_close_4001(probe.sent().first());
+            // Frames before the close reply are ignored.
+            incoming_tx
+                .send(Message::Pong(Vec::new().into()))
+                .await
+                .unwrap();
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// Without a close reply, the loop waits out the grace and then returns anyway.
+    #[tokio::test]
+    async fn close_waits_grace_without_reply() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            // The sender stays alive and silent.
+            let (_incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let grace = Duration::from_millis(300);
+            let started = Instant::now();
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                LoopConfig {
+                    close_grace: grace,
+                    ..cfg(Duration::from_secs(5))
+                },
+                7,
+                FakeCheck::new([Ok(false)]),
+            ));
+
+            assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
+            assert!(
+                started.elapsed() >= grace,
+                "returned after {:?}, before the grace",
+                started.elapsed()
+            );
+            assert_close_4001(probe.sent().last());
         })
         .await
         .expect("test hung");

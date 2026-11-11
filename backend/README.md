@@ -14,12 +14,16 @@ cargo run --manifest-path backend/Cargo.toml -- --config <path to config.toml>
   in the current directory) and `--reset-password <username>`. Any other argument is
   an error.
 - `--reset-password <username>` sets a new random 16-character temporary password
-  (`[A-Za-z0-9]`), deletes that user's sessions, prints
+  (`[A-Za-z0-9]`), deletes that user's sessions (so the user's open app connections are
+  closed with code 4001, back to login, within 20 s: every connection re-checks its
+  session every 20 s), prints
   `temporary password for <username>: <pw>` and exits 0 without starting the server.
   It works for disabled users (they stay disabled). Unknown user: error and exit code 1.
   It is safe to run while the backend is running: the write uses `BEGIN IMMEDIATE`, so
   it waits for the lock instead of corrupting anything, and the running backend picks up
   the new hash on the next login. It also applies any pending migrations to the database.
+  A password change in the app closes the user's other connections the same way (4001
+  within 20 s); the connection that made the change stays open.
 - Copy `backend/config.example.toml` to a `*.local.toml` file (git-ignored) and set
   `livekit.api_secret`.
 - A relative `server.data_dir` resolves against the config file's folder, not the
