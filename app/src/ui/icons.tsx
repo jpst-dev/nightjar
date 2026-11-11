@@ -1,3 +1,4 @@
+// The set includes drawings derived from Feather (MIT): see design/README.md, "Third-party drawings".
 import { useId, type ReactNode } from "react";
 
 export type IconName =
@@ -10,7 +11,20 @@ export type IconName =
   | "gear"
   | "speaker"
   | "mark"
-  | "plus";
+  | "plus"
+  | "shield"
+  | "pip"
+  | "chart"
+  | "expand"
+  | "collapse"
+  | "close"
+  | "volume"
+  | "swap"
+  | "stop"
+  | "chev"
+  | "user"
+  | "info"
+  | "alert";
 
 /** Icons that need per-instance ids (SVG masks) are functions of a unique id. */
 const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
@@ -46,6 +60,34 @@ const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
   speaker: <path d="M11 5 6 9H3v6h3l5 4z" />,
   mark: <path d="M3 12h2l2-5 3 10 3-14 3 12 2-3h3" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  shield: <path d="M12 3l7 3v5c0 4.6-3 8.2-7 10-4-1.8-7-5.4-7-10V6zM9 12l2 2 4-4.5" />,
+  pip: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <rect x="12" y="11" width="6.5" height="5.5" rx="1" />
+    </>
+  ),
+  chart: <path d="M5 20V11M12 20V4M19 20v-6" />,
+  expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  collapse: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  volume: <path d="M4 9v6h3l5 4V5L7 9zM16 9a4 4 0 0 1 0 6" />,
+  swap: <path d="M4 8h13l-3-3M20 16H7l3 3" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+  chev: <path d="M6 9l6 6 6-6" />,
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 20a8 8 0 0 1 16 0" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11.5v4.5M12 8v.01" />
+    </>
+  ),
+  alert: <path d="M12 4 3 20h18zM12 10.5v4M12 17v.01" />,
 };
 
 function headOff(maskId: string): ReactNode {

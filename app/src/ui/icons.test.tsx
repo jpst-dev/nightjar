@@ -1,8 +1,29 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
+
+const redesignIcons: IconName[] = [
+  "shield",
+  "pip",
+  "chart",
+  "expand",
+  "collapse",
+  "close",
+  "volume",
+  "swap",
+  "stop",
+  "chev",
+  "user",
+  "info",
+  "alert",
+];
 
 describe("Icon", () => {
+  it.each(redesignIcons)("%s_renders_an_svg_with_at_least_one_child", (name) => {
+    expect(renderToStaticMarkup(<Icon name={name} />)).toMatch(/^<svg[^>]*><[a-z]/);
+  });
+
+
   it("headOff_mask_id_is_unique_per_instance_and_valid_in_url", () => {
     const html = renderToStaticMarkup(
       <>

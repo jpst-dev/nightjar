@@ -1,33 +1,5 @@
-import type { CSSProperties, ReactNode } from "react";
-
-const base: CSSProperties = {
-  display: "flex",
-  alignItems: "flex-start",
-  gap: 8,
-  padding: "10px 12px",
-  borderRadius: "var(--radius-sm)",
-  color: "var(--text)",
-  lineHeight: 1.4,
-};
-
-const tones = {
-  danger: {
-    color: "var(--danger)",
-    style: {
-      ...base,
-      border: "1px solid var(--danger)",
-      background: "color-mix(in srgb, var(--danger) 16%, var(--panel))",
-    },
-  },
-  info: {
-    color: "var(--accent)",
-    style: {
-      ...base,
-      border: "1px solid var(--line)",
-      background: "var(--raised)",
-    },
-  },
-} satisfies Record<string, { color: string; style: CSSProperties }>;
+import type { ReactNode } from "react";
+import { Icon } from "./icons";
 
 /** Message with an icon plus text, never color alone. Danger is an alert, info a status. */
 export function Banner({
@@ -40,12 +12,10 @@ export function Banner({
   /** A button after the text (e.g. "Reiniciar compartilhamento"). */
   action?: ReactNode;
 }) {
-  const t = tones[tone];
+  const danger = tone === "danger";
   return (
-    <div role={tone === "danger" ? "alert" : "status"} style={t.style}>
-      <span aria-hidden="true" style={{ color: t.color, fontWeight: 700 }}>
-        {tone === "danger" ? "!" : "i"}
-      </span>
+    <div role={danger ? "alert" : "status"} className={danger ? "banner" : "banner info"}>
+      <Icon name={danger ? "alert" : "info"} />
       <span>{text}</span>
       {action && <span className="banner-action">{action}</span>}
     </div>

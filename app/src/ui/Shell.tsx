@@ -46,7 +46,6 @@ import {
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { Sidebar } from "./Sidebar";
 import { Stage } from "./Stage";
-import "./shell.css";
 
 const storage = window.localStorage;
 

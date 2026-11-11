@@ -476,6 +476,26 @@ button.ptile:hover {
 .ptile .st.sharing .icon {
   color: var(--live);
 }
+/* ---------- banners ---------- */
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 16%, var(--panel));
+  color: var(--text);
+  line-height: 1.4;
+}
+.banner .icon {
+  color: var(--danger);
+}
+.banner.info {
+  background: var(--raised);
+}
+.banner.info .icon {
+  color: var(--muted);
+}
 .banner-action {
   margin-left: auto;
   align-self: center;
