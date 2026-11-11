@@ -1,25 +1,42 @@
 :root {
-  --bg: #0f0e13;
-  --panel: #16151c;
-  --raised: #1f1d27;
-  --hover: #282532;
-  --line: #312d3c;
-  --text: #ece9f3;
-  --muted: #a9a4b8;
-  --faint: #89849c;
-  --accent: #a184ff;
-  --accent-ink: #140b30;
+  color-scheme: dark;
+
+  --bg: #0b0d18;
+  --panel: #121526;
+  --raised: #1a1e33;
+  --hover: #242944;
+  --line: #2e3454;
+  --text: #f1ecdf;
+  --muted: #adb0c6;
+  --faint: #8a8eab;
+  --accent: #f2d58a;
+  --accent-ink: #2a1f04;
   --speak: #4fe08a;
   --ok: var(--speak);
   --live: #ff8a3d;
   --danger: #f0495c;
   --danger-ink: #2a050b;
+  --sky: radial-gradient(110% 50% at 50% 116%, #3d2c5399 0%, transparent 70%), linear-gradient(180deg, #080a13 0%, #0b0d18 46%, #13142c 100%);
+  --star: #f1ecdf99;
+  --branch: #353c64;
 
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
   --radius-pill: 999px;
 
+  --t-xs: 12px;
+  --t-sm: 13px;
+  --t-md: 14px;
+  --t-lg: 16px;
+  --t-xl: 20px;
+  --t-2xl: 28px;
+
+  --d-sm: 24px;
+  --d-md: 36px;
+  --d-lg: 40px;
+
   --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-title: "Bricolage Grotesque", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
 }

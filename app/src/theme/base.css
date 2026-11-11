@@ -18,7 +18,12 @@ body {
 }
 
 h1,
-h2,
+h2 {
+  font-family: var(--font-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
 h3 {
   font-family: var(--font-display);
   font-weight: 650;

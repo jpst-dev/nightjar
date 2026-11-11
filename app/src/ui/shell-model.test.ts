@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Channel, User } from "@api/index";
 import { copy } from "../copy";
+import { contrast, oklch } from "../theme/color-math";
 import tokensCss from "../theme/tokens.css?raw";
 import type { PresenceInfo, ServerState } from "../state/reducer";
 import type { ShareState } from "../share/session";
@@ -363,36 +364,19 @@ describe("avatar", () => {
     if (!m) throw new Error(`token ${name} not found in tokens.css`);
     return m[1]!;
   };
-  const lum = (hex: string) => {
-    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-    const [r, g, b] = c.map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as [
-      number,
-      number,
-      number,
-    ];
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const hue = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [
-      number,
-      number,
-      number,
-    ];
-    const max = Math.max(r, g, b);
-    const d = max - Math.min(r, g, b);
-    if (d === 0) return null;
-    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return (h * 60 + 360) % 360;
-  };
   const dist = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
 
   it.each(AVATAR_COLORS)("%s keeps white initials readable and off the accent/speak hues", (c) => {
-    expect(1.05 / (lum(c) + 0.05)).toBeGreaterThanOrEqual(4.5);
-    const h = hue(c);
-    if (h !== null) {
-      expect(dist(h, hue(token("--accent"))!)).toBeGreaterThanOrEqual(40);
-      expect(dist(h, hue(token("--speak"))!)).toBeGreaterThanOrEqual(40);
+    expect(contrast("#ffffff", c)).toBeGreaterThanOrEqual(4.5);
+    const { c: chroma, h } = oklch(c);
+    if (chroma >= 0.03) {
+      expect(dist(h, oklch(token("--accent")).h)).toBeGreaterThanOrEqual(40);
+      expect(dist(h, oklch(token("--speak")).h)).toBeGreaterThanOrEqual(40);
     }
+  });
+
+  it("is the planned set: teal, rust, rose, violet, blue, warm gray", () => {
+    expect(AVATAR_COLORS).toEqual(["#2a6f7c", "#a8492e", "#a63d6a", "#6a4fb0", "#2a6a9e", "#66605a"]);
   });
 });
 

@@ -36,7 +36,7 @@ export const AVATAR_COLORS: readonly string[] = [
   "#2a6f7c", // teal
   "#a8492e", // rust
   "#a63d6a", // rose
-  "#86651a", // ochre
+  "#6a4fb0", // violet
   "#2a6a9e", // blue
   "#66605a", // warm gray
 ];
