@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import type { AuthResponse } from "@api/AuthResponse";
 import type { SetupStatus } from "@api/SetupStatus";
 import { validateAuthForm, type AuthMode } from "../boot";
@@ -8,36 +8,8 @@ import { messageFor, type AppError } from "../lib/errors";
 import { normalizeServerUrl } from "../lib/server-url";
 import type { Session } from "../settings/settings";
 import { Banner } from "./Banner";
-import { createSetupCheck } from "./login-model";
-
-const card: CSSProperties = {
-  width: 360,
-  maxWidth: "100%",
-  display: "flex",
-  flexDirection: "column",
-  gap: 12,
-  padding: 24,
-  background: "var(--panel)",
-  border: "1px solid var(--line)",
-  borderRadius: "var(--radius-lg)",
-};
-const field: CSSProperties = { display: "flex", flexDirection: "column", gap: 4, color: "var(--muted)" };
-const input: CSSProperties = {
-  padding: "9px 10px",
-  background: "var(--raised)",
-  color: "var(--text)",
-  border: "1px solid var(--line)",
-  borderRadius: "var(--radius-sm)",
-  font: "inherit",
-};
-const tabBase: CSSProperties = {
-  flex: 1,
-  padding: "8px 0",
-  border: "1px solid var(--line)",
-  borderRadius: "var(--radius-pill)",
-  font: "inherit",
-  cursor: "pointer",
-};
+import { Gate } from "./Gate";
+import { createSetupCheck, serverLabel } from "./login-model";
 
 function isAppError(e: unknown): e is AppError {
   return typeof e === "object" && e !== null && "kind" in e;
@@ -52,6 +24,7 @@ export type LoginScreenProps = {
 
 export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl }: LoginScreenProps) {
   const [server, setServer] = useState(initialServerUrl ?? "");
+  const [serverSaved, setServerSaved] = useState(Boolean(initialServerUrl));
   const [mode, setMode] = useState<AuthMode>("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -155,11 +128,6 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
           setMode(m);
           setError(null);
         }}
-        style={{
-          ...tabBase,
-          background: on ? "var(--accent)" : "var(--raised)",
-          color: on ? "var(--accent-ink)" : "var(--text)",
-        }}
       >
         {label}
       </button>
@@ -167,44 +135,50 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
   }
 
   return (
-    <main style={{ minHeight: "100%", display: "grid", placeItems: "center", padding: 16 }}>
-      <form onSubmit={submit} style={card}>
-        <h1 style={{ margin: 0 }}>{copy.appName}</h1>
-        <div role="tablist" style={{ display: "flex", gap: 8 }}>
+    <Gate>
+      <form onSubmit={submit}>
+        <div role="tablist" className="seg">
           {tab("login", copy.login.tabLogin)}
           {tab("register", copy.login.tabRegister)}
         </div>
-        {firstAccount && <div style={{ color: "var(--accent)" }}>{copy.login.firstAccount}</div>}
+        {firstAccount && <div className="gate-notice">{copy.login.firstAccount}</div>}
         {error && <Banner text={error} />}
-        <label style={field}>
-          {copy.login.server}
+        {serverSaved ? (
+          <div className="gate-server">
+            {copy.login.serverShort}
+            <b>{serverLabel(server)}</b>
+            <button type="button" onClick={() => setServerSaved(false)}>
+              {copy.login.changeServer}
+            </button>
+          </div>
+        ) : (
+          <label className="field">
+            <span>{copy.login.server}</span>
+            <input
+              value={server}
+              placeholder={copy.login.serverPlaceholder}
+              onChange={(e) => {
+                typed.current = e.target.value;
+                edited(setServer)(e.target.value);
+              }}
+              onBlur={() => void onBlur()}
+              autoComplete="url"
+              spellCheck={false}
+            />
+          </label>
+        )}
+        <label className="field">
+          <span>{copy.login.username}</span>
           <input
-            style={input}
-            value={server}
-            placeholder={copy.login.serverPlaceholder}
-            onChange={(e) => {
-              typed.current = e.target.value;
-              edited(setServer)(e.target.value);
-            }}
-            onBlur={() => void onBlur()}
-            autoComplete="url"
-            spellCheck={false}
-          />
-        </label>
-        <label style={field}>
-          {copy.login.username}
-          <input
-            style={input}
             value={username}
             onChange={(e) => edited(setUsername)(e.target.value)}
             autoComplete="username"
             spellCheck={false}
           />
         </label>
-        <label style={field}>
-          {copy.login.password}
+        <label className="field">
+          <span>{copy.login.password}</span>
           <input
-            style={input}
             type="password"
             value={password}
             onChange={(e) => edited(setPassword)(e.target.value)}
@@ -212,10 +186,9 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
           />
         </label>
         {mode === "register" && !needsFirstUser && (
-          <label style={field}>
-            {copy.login.invite}
+          <label className="field">
+            <span>{copy.login.invite}</span>
             <input
-              style={input}
               value={invite}
               onChange={(e) => edited(setInvite)(e.target.value)}
               autoComplete="off"
@@ -223,21 +196,10 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
             />
           </label>
         )}
-        <button
-          type="submit"
-          disabled={busy}
-          style={{
-            ...tabBase,
-            borderRadius: "var(--radius-sm)",
-            background: "var(--accent)",
-            color: "var(--accent-ink)",
-            fontWeight: 650,
-            opacity: busy ? 0.6 : 1,
-          }}
-        >
+        <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? copy.login.working : mode === "login" ? copy.login.submitLogin : copy.login.submitRegister}
         </button>
       </form>
-    </main>
+    </Gate>
   );
 }

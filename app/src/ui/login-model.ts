@@ -8,6 +8,15 @@ export type SetupCheck = {
   forget(): void;
 };
 
+/** The host (and port) of a saved address; anything without a host comes back as it is. */
+export function serverLabel(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
 /**
  * Setup checks for the login form. Blur and submit both check the address and can
  * overlap: they share the request (and so its result), and a success is cached per address.

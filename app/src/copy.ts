@@ -13,9 +13,12 @@ export const copy = {
   },
   login: {
     title: "Entrar",
+    tagline: "Voz e tela para o seu grupo.",
     tabLogin: "Entrar",
     tabRegister: "Criar conta",
     server: "Endereço do servidor",
+    serverShort: "Servidor",
+    changeServer: "Trocar",
     serverPlaceholder: "meu-pc.tailnet.ts.net",
     username: "Usuário",
     password: "Senha",

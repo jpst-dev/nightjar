@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SetupStatus } from "@api/SetupStatus";
-import { createSetupCheck } from "./login-model";
+import { createSetupCheck, serverLabel } from "./login-model";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -61,5 +61,20 @@ describe("createSetupCheck", () => {
     await Promise.all([first, second]);
     await c.check("https://a");
     expect(get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("serverLabel", () => {
+  it("shows the host of a saved address", () => {
+    expect(serverLabel("https://meu-pc.tailnet.ts.net")).toBe("meu-pc.tailnet.ts.net");
+  });
+
+  it("keeps the port", () => {
+    expect(serverLabel("http://127.0.0.1:3100")).toBe("127.0.0.1:3100");
+  });
+
+  it("returns anything unparsable as it is", () => {
+    expect(serverLabel("meu pc")).toBe("meu pc");
+    expect(serverLabel("meu-pc:3100")).toBe("meu-pc:3100");
   });
 });

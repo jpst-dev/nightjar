@@ -14,6 +14,7 @@ import {
 } from "./settings/settings";
 import { createStore } from "./state/store";
 import { reduce, type ServerState } from "./state/reducer";
+import { Gate } from "./ui/Gate";
 import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
 
@@ -78,10 +79,9 @@ export function App() {
 
   if (screen.name === "update-required") {
     return (
-      <main style={{ padding: 24 }}>
-        <h1>{copy.appName}</h1>
-        <p>{screen.text}</p>
-        <div style={{ display: "flex", gap: 8 }}>
+      <Gate>
+        <p className="gate-text">{screen.text}</p>
+        <div className="gate-actions">
           <button
             type="button"
             className="btn btn-primary"
@@ -97,7 +97,7 @@ export function App() {
             {copy.update.logout}
           </button>
         </div>
-      </main>
+      </Gate>
     );
   }
 
