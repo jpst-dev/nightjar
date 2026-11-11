@@ -246,11 +246,12 @@ empty).
 | `app/src-tauri`: `cargo test` | `test result: ok. 79 passed; 0 failed` |
 | `backend`: `cargo test` | 157 passed, 0 failed (lib 58 + 6 + 15 + 9 + 4 + 9 + 3 + 7 + 21 + 6 + 11 + 8) |
 
-Installer (`npm run tauri build -- --bundles nsis`, rebuilt after the Task 7 fix, from `e401b55`; vitest 473/473,
+Installer (`npm run tauri build -- --bundles nsis`, rebuilt after the speaking ring, from `509dcae`; vitest 504/504,
 `npm run build` ok just before):
 
-- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,902,082 bytes (1.81 MiB)**, 2026-11-10 06:38
-- SHA-256: `6C340E5082725DE8E7AA24978C76CACC8335BCB651C3B86F93D363079D716728` (the `3ae17dc` build was 1,901,476 bytes,
+- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,903,104 bytes (1.81 MiB)**, 2026-11-10 21:00
+- SHA-256: `CFD109F1E9FF388E8197C509875029980C0E217CA51C803CBAC09B6B42F27160` (the `e401b55` build was 1,902,082 bytes,
+  `6C340E50…6728`; the `3ae17dc` build was 1,901,476 bytes,
   `AE4A633A…9A53`; the `6d512a3` build was 1,901,764 bytes, `86F5EEBC…BA7F`; the first Task 8 build from `5f7da88` was 1,900,685 bytes, `68CE9378…DA15`, and is replaced)
 - `patio.exe`: 4,955,648 bytes (`Finished release profile in 1m 58s`). No window was started.
 - This replaces the 3b Nightjar installer at the same path (built 2026-11-09 21:11 from `bcd7f2c`, 1,581,727 bytes,
@@ -297,6 +298,65 @@ From the whole-branch review (ruling in the ledger; I2, when the PTT hooks are i
 - Checks: `cargo fmt --check` ok, clippy clean, `cargo test` 81/81, `npm run check` 465/465, build ok. Hook callback
   bodies unchanged (diff vs `65681cf` empty).
 - The installer was rebuilt from `3ae17dc` after these fixes; size and SHA-256 are updated in Task 8.
+
+## Speaking ring computed in the app (addendum, 2026-11-10; commits `7f9ef07`, `509dcae`)
+
+Plan: `docs/plans/2026-11-10-plan-3c-speaking-ring.md`. **Root cause** (investigation without changes, report
+`.superpowers/sdd/2026-11-09-plan-3c-extras/speaking-border-report.md`): the ring came only from livekit-server
+1.13.11's speaker updates, which use its defaults (no `audio:` block). Those add two stages:
+- a 400 ms level window that needs 160 ms ≥ −35 dBov;
+- a 400 ms update loop.
+
+Result: the ring lit 505–534 ms after the speech started (median; p90 764–887 ms, up to 1.1 s), while the audio
+arrived in 82–131 ms. A simulation of `update_interval` 150 predicted ~300 ms with more flicker. The user chose the
+app-side option, with a 500 ms hangover and **no LiveKit config change**.
+
+**What changed:**
+- **My ring:** follows the gate's open/close events (new change message from the gate worklet; no input counts as
+  closed). Mute still hides it, and push-to-talk still uses the talk state.
+- **The others' rings:** a worklet detector reads each received **microphone** track: on at ≥ −45 dBFS on 10 ms
+  blocks, off after 500 ms.
+  - It sees the audio before volume and deafen, and share audio never counts.
+  - One shared AudioContext with `sinkId: {type: "none"}` (no output stream) closes 5 s after the last detector goes.
+  - A context that stops running logs, turns the rings off and is resumed once.
+- **Server signal removed:** the server's `isSpeaking` and the `ActiveSpeakersChanged` listener are gone.
+- **Sidebar:** it never showed speaking in rooms I am not in (it reads only the room I'm in); a test pins it.
+
+**Tests:** vitest 504/504, `npm run build` ok. Task review: spec ✅, approved. Fix round 1 handled I1 (the gate
+froze without input) and M1–M4; its re-review approved it. Parked (controller ruling, small and short-lived): **N1**.
+After an input gap that started while I was talking (a same-device mic swap), `GateWindow.idle()` keeps the gate's
+hold, gain and 30 ms delay line, so when input returns my ring comes back for ~330 ms even on silence. The 30 ms
+replay already happened before this change. Possible fix: close the gate on the first idle quantum, keep its floor,
+and clear the delay line.
+
+**Live check** (2026-11-10, 20:36–20:54, release exe from `509dcae`, test stack, `-MicFileA`/`-MicFileB`, no input
+injection). 35 phrases each way; ms, median / p90:
+
+| | A→B new | A→B server | B→A new | B→A server |
+|---|---|---|---|---|
+| own ring on − t0 | 41 / 58 | 505 / 885 | 23 / 40 | 534 / 764 |
+| remote ring on − t0 | 134 / 146 | 506 / 887 | 129 / 139 | 533 / 763 |
+| remote ring − audio arrival | 3 / 8 | 380 / 756 | 9 / 18 | 446 / 676 |
+| own off − speech end | 302 / 320 | 539 / 1153 | 283 / 304 | 543 / 990 |
+| remote off − speech end | 627 / 637 | 539 / 1153 | 615 / 624 | 543 / 990 |
+| flicker per phrase (own / remote) | 0.23 / 0.17 | 0.97 | 0.20 / 0.17 | 0.91 |
+
+**User cases:**
+- **Deafened on B:** A's ring lit 5/5 (138 ms after t0, 16 ms after arrival).
+- **A at 0 % on B:** lit 5/5 (137 / 10 ms).
+- **Share audio:** never lit the ring, with B sharing a continuous −20 dBFS tone and the release exe receiving (direction
+  reversed and synthetic audio, because A's share needs the picker driven by UI Automation).
+
+**Other checks:**
+- **Under the real CSP** (no CDP bypass): no violations, and the rings toggle.
+- **Gate and detector events:** ring changes follow them 1:1 within 0–2 ms (88/88, 86/86, 84/84).
+- **Input meter:** still moves.
+- **Receiver CPU** (clean run): 0.0 / 0.6 / 1.6 % against the baseline's 0.3 / 0.9 / 1.9 and 0.0 / 0.6 / 3.3. RAM
+  249.7 MB median.
+
+**Not checked live:** the no-input gate close and a context that stops running (unit tests only). With a manual gate
+set below the room noise, my own ring stays on while the others' detector shows me off; this follows the decision.
+Raw tables: `rows3.md`, `res3.json` in the session scratchpad (`sb`).
 
 ## Rulings and user decisions (plan 3c)
 
@@ -497,6 +557,14 @@ Nightjar (Sair) e roda o instalador novo **por cima** (passo 4), depois o passo 
    ~27 ms antigos). Anote se ouvir.
 5. Se aparecer `Não foi possível ligar a supressão forte. Usando a padrão.`, anote e mande uma foto.
 6. Opcional: você faz o mesmo e cri compara.
+7. **Borda verde:** enquanto cada um fala, repare na borda verde de quem fala, na sua tela e na do outro. Ela deve
+   acender **junto com a voz**: antes demorava cerca de meio segundo. Depois da fala, ela apaga cerca de meio segundo
+   depois. Teste também:
+   - **Você ensurdecido** (dock → Áudio): a borda do cri continua acendendo quando ele fala.
+   - **Volume do cri em 0 %:** a borda dele continua acendendo.
+   - **cri compartilhando uma janela com som** (um vídeo, sem ele falar): o som do compartilhamento não acende a borda
+     dele.
+   Anote se a borda pisca demais nas pausas entre palavras ou se fica acesa sem ninguém falar.
 
 ### Teste 2 — Apertar para falar (cada um no seu PC)
 
