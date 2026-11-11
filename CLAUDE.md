@@ -99,6 +99,10 @@ group on Windows. Success = voice calls and screen share that work well.
   `docs/plans/2026-11-08-plan-3a-results.md`, "Carry into 3b".
 - 3b (screen share) is merged (2026-11-09). Results, M1/M2 and items for 3c:
   `docs/plans/2026-11-09-plan-3b-results.md`.
+- 3c (extras) is merged (2026-11-10). Results and M1: `docs/plans/2026-11-09-plan-3c-results.md`.
+- Speaking ring (user, 2026-11-10): mine follows my mic gate; the others' comes from a detector on each received
+  mic track (−45 dBFS, off after 500 ms; before volume and deafen; share audio never counts). The server's
+  `isSpeaking` is not used, and the LiveKit config keeps its audio defaults (`docs/plans/2026-11-10-plan-3c-speaking-ring.md`).
 - Noise gate "P3" is the decided gate (floor = min over 8 s, +12 dB, threshold clamp
   [−55, −20], opens after 30 ms, 30 ms lookahead). Known issue: typing while talking
   still leaks (cri; per-person gate adjustment helps); the fix is RNNoise in 3c, not
