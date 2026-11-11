@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import type { ReadRequest, ServerMessage } from "@api/index";
+import { createChatReader, type ChatReader } from "../chat/chat-reader";
+import { countsAsRead, createReadPoster, readPosition } from "../chat/read-state";
+import { ChatSession, type ChatSnapshot } from "../chat/session";
 import { Api } from "../lib/api";
 import { nativePttDeps } from "../lib/ptt-native";
 import { setCloseToTray, setTrayHandlers, setTrayState } from "../lib/tray";
 import { watchWindowHidden } from "../lib/window-visibility";
-import type { ConnectionStatus } from "../lib/ws";
+import type { ConnectionStatus, TimerLike } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
 import { serverStorage } from "../settings/server-storage";
@@ -24,6 +28,17 @@ import { withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { Call } from "../voice/room";
+import { ChatBand } from "./ChatBand";
+import {
+  chatLayout,
+  escAction,
+  joinedPlace,
+  NO_CHAT,
+  openChat,
+  withoutDeletedChat,
+  type ChatPlace,
+} from "./chat-place";
+import { ChatView } from "./ChatView";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdminPage } from "./AdminPage";
 import { SettingsDialog } from "./SettingsDialog";
@@ -45,6 +60,7 @@ import {
 } from "./shell-model";
 import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
+import { useEscapeLayer } from "./layers";
 import { Sidebar } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
 
@@ -54,19 +70,33 @@ const NO_PTT_VIEW: PttView = { enabled: false, keyName: null, talk: null, failed
 const noPttSubscribe = () => () => {};
 const noPttView = () => NO_PTT_VIEW;
 
+const REAL_TIMERS: TimerLike = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
+const noop = () => {};
+
+/** The open chat's Esc, as a layer only while it is mounted: dialogs, menus and the edit field take Esc first. */
+function ChatEscape({ onEscape }: { onEscape: () => void }) {
+  useEscapeLayer(onEscape);
+  return null;
+}
+
 export type ShellProps = {
   session: Session;
   /** Known from login before hello_ok arrives. */
   username: string | null;
   status: ConnectionStatus;
   serverStore: Store<ServerState | null>;
+  /** Every server message, after `serverStore` has it; returns the unsubscribe. */
+  onServerMessage(fn: (m: ServerMessage) => void): () => void;
   onUnauthorized(): void;
   onLogout(): void;
 };
 
 /** Main screen. Mount it keyed by the session: it owns that session's Call. */
 export function Shell(props: ShellProps) {
-  const { session, onUnauthorized } = props;
+  const { session, onUnauthorized, serverStore, onServerMessage } = props;
   const state = useStore(props.serverStore);
   const [notice, setNotice] = useState<string | null>(null);
   const { api, call, settings, perServer } = useMemo(() => {
@@ -108,6 +138,46 @@ export function Shell(props: ShellProps) {
     () => call.current,
   );
   useEffect(() => () => void call.leave(), [call]);
+
+  // One chat and one read poster per login (this Shell); the open chat is the only one with messages.
+  const chat = useMemo(
+    () =>
+      new ChatSession({
+        transport: api,
+        myId: session.userId,
+        timers: REAL_TIMERS,
+        newClientId: () => crypto.randomUUID(),
+      }),
+    [api, session.userId],
+  );
+  useEffect(() => () => chat.close(), [chat]);
+  const chatSnap = useStore(chat.store);
+  // Declared before the chat's open effect: on unmount the poster goes first, so the closing chat posts nothing.
+  const readerRef = useRef<ChatReader | null>(null);
+  useEffect(() => {
+    const reader = createChatReader({
+      makePoster: () =>
+        createReadPoster({
+          post: (channelId, id) =>
+            api.post<void>(`/api/channels/${channelId}/read`, { message_id: id } satisfies ReadRequest),
+        }),
+    });
+    readerRef.current = reader;
+    return () => {
+      reader.dispose();
+      if (readerRef.current === reader) readerRef.current = null;
+    };
+  }, [api]);
+  useEffect(
+    () =>
+      onServerMessage((m) => {
+        chat.onServerMessage(m);
+        if (m.type !== "hello_ok") return;
+        const s = serverStore.get();
+        if (s) readerRef.current?.reconnected(s);
+      }),
+    [chat, onServerMessage, serverStore],
+  );
   // A new noise mode makes the call Mic's fallback notice stale; "Forte" reports it again.
   useEffect(() => onNoiseModeChange(settings, () => setNotice(dropNoiseFallback)), [settings]);
   // Minimized/hidden: watched share video is unsubscribed (WebView2 stays "visible").
@@ -180,6 +250,7 @@ export function Shell(props: ShellProps) {
     [call],
   );
   const [page, setPage] = useState<"stage" | "admin">("stage");
+  const [chatPlace, setChatPlace] = useState<ChatPlace>(NO_CHAT);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   // The share dialog belongs to the call it was opened in (a switch or leave closes it).
@@ -210,9 +281,57 @@ export function Shell(props: ShellProps) {
   const channelMemo = useRef<ChannelMemo | null>(null);
   channelMemo.current = rememberChannel(channelMemo.current, state, view);
 
+  // A deleted room takes its open chat with it (the session closes on the same event).
+  const place = withoutDeletedChat(chatPlace, (id) => state === null || state.channels.has(id));
+  if (place !== chatPlace) setChatPlace(place);
+  const myRoomId = inCall ? view.channelId : null;
+  const cards = state ? shareCards(state, view, me.id) : [];
+  const placeView = { inCall, myRoomId, openChatId: place.open, inCallOpen: place.inCallOpen };
+  const layout = chatLayout({ ...placeView, watching: cards.some((c) => c.watched) });
+  const showAdmin = page === "admin" && me.is_admin;
+  // Out of a call the open chat is the stage. (In a call it has no place on screen yet.)
+  const stageChatId = !showAdmin && layout === "stage" ? place.open : null;
+  const stageChat = stageChatId !== null ? (state?.channels.get(stageChatId) ?? null) : null;
+
+  useEffect(() => {
+    if (stageChatId === null) return;
+    const s = serverStore.get();
+    void chat.open(stageChatId, s ? readPosition(s, stageChatId) : 0, s?.latest.get(stageChatId) ?? 0);
+    return () => {
+      readerRef.current?.flush();
+      chat.close();
+    };
+  }, [chat, stageChatId, serverStore]);
+
+  // Until the open effect runs, the session still holds the previous chat: show this one as loading.
+  const stageSnap: ChatSnapshot =
+    chatSnap.channelId === stageChatId
+      ? chatSnap
+      : { channelId: stageChatId, status: "loading", list: null, loadingOlder: false, loadingNewer: false };
+  const windowHidden = view.windowHidden;
+  const onChatSeen = (id: number) => {
+    if (stageChatId === null || !countsAsRead({ chatVisible: true, windowHidden, atEnd: true })) return;
+    // Already my position (e.g. a chat opened with nothing new): nothing to post.
+    const s = serverStore.get();
+    if (s && id <= readPosition(s, stageChatId)) return;
+    readerRef.current?.seen(stageChatId, id);
+  };
+  const closeChat = useCallback(() => setChatPlace((p) => ({ ...p, open: null })), []);
+  const minimizeChat = useCallback(() => setChatPlace((p) => ({ ...p, inCallOpen: false })), []);
+  const esc = escAction(placeView);
+  // A stable layer callback: a new one would move the chat's layer above an open dialog or editor.
+  const escRef = useRef<() => void>(noop);
+  escRef.current = esc === "close" ? closeChat : esc === "minimize" ? minimizeChat : noop;
+  const onChatEscape = useCallback(() => escRef.current(), []);
+  const onOpenChat = (channelId: number) => {
+    setPage("stage");
+    setChatPlace((p) => openChat(p, channelId, { inCall, myRoomId }));
+  };
+
   const join = (channelId: number) => {
     setPage("stage");
     if (joinAction(view, channelId) === "ignore") return;
+    setChatPlace((p) => joinedPlace(p, channelId));
     setError(null);
     setNotice(null);
     call.join(channelId).catch((e: unknown) => setError(joinErrorText(e)));
@@ -273,13 +392,15 @@ export function Shell(props: ShellProps) {
         me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
         location={meLocation(state, view, channelMemo.current)}
         audio={audio}
+        openChatId={stageChatId}
         onJoin={join}
+        onOpenChat={onOpenChat}
         onToggleMute={() => applyAudio(toggleMute(audio))}
         onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
       />
-      {page === "admin" && me.is_admin ? (
+      {showAdmin ? (
         <AdminPage
           api={api}
           channels={state ? voiceChannels(state) : []}
@@ -307,7 +428,7 @@ export function Shell(props: ShellProps) {
           onShareAction={onShareAction}
           shareAudioMissing={shareAudioMissing && view.share.status === "live"}
           onRestartShare={restartShare}
-          shareCards={state ? shareCards(state, view, me.id) : []}
+          shareCards={cards}
           windowHidden={view.windowHidden}
           previewTrack={call.shareSession.previewTrack()}
           getShareVolume={(id) => getShareVolume(perServer, id)}
@@ -322,8 +443,38 @@ export function Shell(props: ShellProps) {
           home={homeView(homeChannels(props.status, channels), me.is_admin)}
           onJoin={join}
           onOpenAdmin={() => setPage("admin")}
+          chat={
+            stageChatId !== null && stageChat !== null && state !== null
+              ? {
+                  label: stageChat.name,
+                  band: (
+                    <ChatBand
+                      name={stageChat.name}
+                      people={channels?.find((c) => c.id === stageChatId)?.people ?? []}
+                      status={stageStatus(props.status, view.status)}
+                      onJoin={() => join(stageChatId)}
+                      onClose={closeChat}
+                    />
+                  ),
+                  view: (
+                    <ChatView
+                      key={stageChatId}
+                      session={chat}
+                      snapshot={stageSnap}
+                      place={stageChat.name}
+                      users={state.users}
+                      me={me}
+                      onSeen={onChatSeen}
+                      active={!windowHidden}
+                      variant="stage"
+                    />
+                  ),
+                }
+              : null
+          }
         />
       )}
+      {stageChatId !== null && esc !== null && <ChatEscape onEscape={onChatEscape} />}
       {shareDialogOpen && shareSettings && (
         <ShareDialog
           share={shareSettings}

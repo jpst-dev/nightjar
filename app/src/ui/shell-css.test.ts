@@ -171,6 +171,7 @@ describe("shell.css", () => {
     const files = Object.keys(chatSources);
     const components = files.filter((f) => /\/Chat\w+\.tsx$/.test(f) && !f.endsWith(".test.tsx"));
     expect(components.sort()).toEqual([
+      "./ChatBand.tsx",
       "./ChatComposer.tsx",
       "./ChatDeleteDialog.tsx",
       "./ChatMessage.tsx",

@@ -197,6 +197,43 @@
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
+/* A room's row: the room button, then its chat button over the row's right end. The chat button shows on
+   hover and on focus inside the row (opacity, not visibility, so Tab still reaches it from either side);
+   while its chat is open the row is marked, not the button. */
+.chan-row {
+  position: relative;
+}
+/* The row keeps its hover while the pointer is on the chat button. */
+.chan-row:hover .chan:not(.here) {
+  background: var(--hover);
+  color: var(--text);
+}
+.chan-row.open .chan:not(.here) {
+  background: var(--raised);
+  color: var(--text);
+}
+.chan-row:hover .chan,
+.chan-row:focus-within .chan {
+  padding-right: 42px;
+}
+.chan-chat {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  translate: 0 -50%;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  opacity: 0;
+}
+.chan-row:hover .chan-chat,
+.chan-row:focus-within .chan-chat {
+  opacity: 1;
+}
+.chan-chat:hover {
+  background: var(--line);
+}
 .people {
   list-style: none;
   margin: 2px 0 8px 18px;
@@ -2291,6 +2328,132 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-hint {
   font-size: var(--t-xs);
   color: var(--muted);
+}
+
+/* ---------- chat on the stage, out of a call ---------- */
+/* The room on a band above its chat (sketch chat-mensagens.html, frame 3): flat items, like the dock's.
+   A container, so "Entrar na chamada" gives way to "Entrar" when the stage is narrow. */
+.chat-band {
+  container: chat-band / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 8px 8px 8px 16px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent);
+}
+.band-where {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.band-where h2 {
+  margin: 0;
+  font-size: var(--t-lg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.band-where span {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* The people on a branch; past the band's width the row is cut, the count above still says how many. */
+.band-roost {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 14px 8px;
+  list-style: none;
+  overflow: hidden;
+}
+.band-roost::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--branch);
+}
+.band-bird {
+  position: relative;
+  flex: none;
+}
+.band-bird .avatar {
+  width: 34px;
+  height: 34px;
+}
+.band-bird .avatar.speaking {
+  outline: 2px solid var(--speak);
+  outline-offset: 2px;
+}
+.band-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  color: var(--danger);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.chat-band .net {
+  flex: none;
+  margin-left: auto;
+}
+.band-ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.band-join {
+  height: 40px;
+  padding: 0 18px;
+  gap: 8px;
+  border-radius: var(--radius-pill);
+}
+.band-short {
+  display: none;
+}
+@container chat-band (max-width: 760px) {
+  .band-long {
+    display: none;
+  }
+  .band-short {
+    display: inline;
+  }
+}
+.band-sep {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin: 0 8px;
+  background: var(--line);
+}
+.band-x {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+}
+.stage-body.with-chat {
+  padding: 0;
+  gap: 8px;
 }
 
 /* ---------- chat composer ---------- */

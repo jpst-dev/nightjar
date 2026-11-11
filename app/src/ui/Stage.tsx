@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
@@ -61,6 +61,8 @@ export type StageProps = {
   onStats(userId: number | null): void;
   /** What the stage shows out of a call. */
   home: HomeView;
+  /** A room's chat out of a call: its band in place of the head, its view in place of the home. */
+  chat: { label: string; band: ReactNode; view: ReactNode } | null;
   onJoin(channelId: number): void;
   onOpenAdmin(): void;
 };
@@ -79,19 +81,23 @@ export function Stage(p: StageProps) {
   const meta = stageMeta(p.tiles.length, liveShares, watchingLive);
 
   return (
-    <main className="stage" aria-label={p.channelName ?? copy.shell.outOfCall}>
-      {(!p.inCall || !watching) && <div className="stars" />}
-      <header className={`stage-head${p.inCall ? " in-call" : ""}`}>
-        {p.channelName !== null && <h2>{p.channelName}</h2>}
-        {p.inCall && meta !== null && <span className="stage-meta">{meta}</span>}
-        <span role="status" className={`net ${p.status.tone}`}>
-          <i aria-hidden="true" />
-          {p.status.text}
-        </span>
-        <span className="grow" />
-      </header>
+    <main className="stage" aria-label={p.chat?.label ?? p.channelName ?? copy.shell.outOfCall}>
+      {p.chat === null && (!p.inCall || !watching) && <div className="stars" />}
+      {p.chat !== null ? (
+        p.chat.band
+      ) : (
+        <header className={`stage-head${p.inCall ? " in-call" : ""}`}>
+          {p.channelName !== null && <h2>{p.channelName}</h2>}
+          {p.inCall && meta !== null && <span className="stage-meta">{meta}</span>}
+          <span role="status" className={`net ${p.status.tone}`}>
+            <i aria-hidden="true" />
+            {p.status.text}
+          </span>
+          <span className="grow" />
+        </header>
+      )}
 
-      <div className="stage-body">
+      <div className={`stage-body${p.chat !== null ? " with-chat" : ""}`}>
         {p.error && (
           <div className="stage-banner">
             <Banner text={p.error} />
@@ -120,7 +126,9 @@ export function Stage(p: StageProps) {
             />
           </div>
         )}
-        {!p.inCall ? (
+        {p.chat !== null ? (
+          p.chat.view
+        ) : !p.inCall ? (
           <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} />
         ) : (
           <div className={`call-area${watching ? " watching" : p.shareCards.length > 0 ? " railed" : ""}`}>

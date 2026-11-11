@@ -10,7 +10,10 @@ export type SidebarProps = {
   me: { id: number; name: string; isAdmin: boolean };
   location: { text: string; inCall: boolean };
   audio: Audio;
+  /** The room whose chat is on screen: its row is marked (its chat button is not kept lit). */
+  openChatId: number | null;
   onJoin(channelId: number): void;
+  onOpenChat(channelId: number): void;
   onToggleMute(): void;
   onToggleDeafen(): void;
   onOpenSettings(): void;
@@ -40,21 +43,33 @@ export function Sidebar(p: SidebarProps) {
         <h3 className="side-label">{copy.shell.voiceChannels}</h3>
         {p.channels.map((ch) => (
           <div key={ch.id}>
-            <button
-              type="button"
-              className={`chan${ch.here ? " here" : ""}`}
-              aria-current={ch.here ? "true" : undefined}
-              title={ch.here ? undefined : copy.shell.join(ch.name)}
-              onClick={() => p.onJoin(ch.id)}
-            >
-              <Icon name="speaker" />
-              <span className="name">{ch.name}</span>
-              {ch.people.length > 0 && (
-                <span className="count" aria-label={`${ch.people.length} ${copy.shell.inVoice}`}>
-                  {ch.people.length}
-                </span>
-              )}
-            </button>
+            {/* The room button joins the call; the chat button after it shows on hover and on focus in the row. */}
+            <div className={`chan-row${p.openChatId === ch.id ? " open" : ""}`}>
+              <button
+                type="button"
+                className={`chan${ch.here ? " here" : ""}`}
+                aria-current={ch.here ? "true" : undefined}
+                title={ch.here ? undefined : copy.shell.join(ch.name)}
+                onClick={() => p.onJoin(ch.id)}
+              >
+                <Icon name="speaker" />
+                <span className="name">{ch.name}</span>
+                {ch.people.length > 0 && (
+                  <span className="count" aria-label={`${ch.people.length} ${copy.shell.inVoice}`}>
+                    {ch.people.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="btn icon-btn chan-chat"
+                title={copy.chat.open(ch.name)}
+                aria-label={copy.chat.open(ch.name)}
+                onClick={() => p.onOpenChat(ch.id)}
+              >
+                <Icon name="chat" size={16} />
+              </button>
+            </div>
             {ch.people.length > 0 && (
               <ul className="people">
                 {ch.people.map((person) => (

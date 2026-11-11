@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ServerMessage } from "@api/index";
 import { APP_API_VERSION, decideStartup, versionScreenText } from "./boot";
 import { copy } from "./copy";
 import { Api } from "./lib/api";
@@ -23,6 +24,14 @@ const storage = window.localStorage;
 // Before initialScreen() first reads the storage; runs on every start (it finishes over two).
 migrateToServerStorage(storage);
 const serverStore = createStore<ServerState | null>(null);
+// Every server message, after the store has it (the Shell's chat follows them).
+const serverListeners = new Set<(m: ServerMessage) => void>();
+function onServerMessage(fn: (m: ServerMessage) => void): () => void {
+  serverListeners.add(fn);
+  return () => {
+    serverListeners.delete(fn);
+  };
+}
 
 type Screen =
   | { name: "login"; notice: string | null }
@@ -64,7 +73,10 @@ export function App() {
     const ws = connectEvents({
       wsBase: session.serverUrl.replace(/^http/, "ws"),
       token: session.token,
-      onMessage: (m) => serverStore.set(reduce(serverStore.get(), m)),
+      onMessage: (m) => {
+        serverStore.set(reduce(serverStore.get(), m));
+        for (const fn of [...serverListeners]) fn(m);
+      },
       onUnauthorized,
       onVersionMismatch: (min, max) => {
         serverStore.set(null);
@@ -126,6 +138,7 @@ export function App() {
       username={screen.username}
       status={status}
       serverStore={serverStore}
+      onServerMessage={onServerMessage}
       onUnauthorized={onUnauthorized}
       onLogout={() => {
         const api = new Api(screen.session.serverUrl, screen.session.token, () => {});
