@@ -10,7 +10,6 @@ export type IconName =
   | "leave"
   | "gear"
   | "speaker"
-  | "mark"
   | "plus"
   | "shield"
   | "pip"
@@ -58,7 +57,6 @@ const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
     </>
   ),
   speaker: <path d="M11 5 6 9H3v6h3l5 4z" />,
-  mark: <path d="M3 12h2l2-5 3 10 3-14 3 12 2-3h3" />,
   plus: <path d="M12 5v14M5 12h14" />,
   shield: <path d="M12 3l7 3v5c0 4.6-3 8.2-7 10-4-1.8-7-5.4-7-10V6zM9 12l2 2 4-4.5" />,
   pip: (

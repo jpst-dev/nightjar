@@ -2,6 +2,7 @@ import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
+import { Logo } from "./Logo";
 import { statusMarks, type SidebarChannel } from "./shell-model";
 
 export type SidebarProps = {
@@ -20,9 +21,7 @@ export function Sidebar(p: SidebarProps) {
   return (
     <aside className="side" aria-label={copy.shell.voiceChannels}>
       <div className="side-head">
-        <span className="mark" aria-hidden="true">
-          <Icon name="mark" size={16} />
-        </span>
+        <Logo variant="tile" size={30} />
         <h2>{copy.appName}</h2>
         {p.me.isAdmin && (
           <button
@@ -32,7 +31,7 @@ export function Sidebar(p: SidebarProps) {
             aria-label={copy.shell.admin}
             onClick={p.onOpenAdmin}
           >
-            <Icon name="gear" />
+            <Icon name="shield" />
           </button>
         )}
       </div>

@@ -18,6 +18,26 @@
   line-height: 1.45;
 }
 
+/* ---------- sky ---------- */
+/* First child of a positioned element; below its content without the content having to be positioned. */
+.stars {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1.3px 1.3px at 9% 14%, var(--star) 60%, transparent 62%),
+    radial-gradient(1px 1px at 21% 31%, var(--star) 60%, transparent 62%),
+    radial-gradient(1.4px 1.4px at 34% 9%, var(--star) 60%, transparent 62%),
+    radial-gradient(1px 1px at 47% 22%, var(--star) 60%, transparent 62%),
+    radial-gradient(1.2px 1.2px at 58% 12%, var(--star) 60%, transparent 62%),
+    radial-gradient(1px 1px at 69% 35%, var(--star) 60%, transparent 62%),
+    radial-gradient(1.5px 1.5px at 81% 17%, var(--star) 60%, transparent 62%),
+    radial-gradient(1px 1px at 92% 28%, var(--star) 60%, transparent 62%),
+    radial-gradient(1px 1px at 14% 47%, var(--star) 60%, transparent 62%),
+    radial-gradient(1.2px 1.2px at 88% 52%, var(--star) 60%, transparent 62%);
+}
+
 /* ---------- buttons ---------- */
 .btn {
   font: inherit;
@@ -102,8 +122,8 @@
 /* ---------- sidebar ---------- */
 .side {
   background: var(--panel);
-  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -113,11 +133,17 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 10px 12px 14px;
-  border-bottom: 1px solid var(--line);
+  padding: 14px 10px 8px 14px;
+}
+.side-head .icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  flex: none;
 }
 .side-head h2 {
-  font-size: 17px;
+  font-size: var(--t-xl);
   margin: 0;
   flex: 1;
   min-width: 0;
@@ -136,14 +162,14 @@
   flex: none;
 }
 .side-list {
-  padding: 12px 8px;
+  padding: 6px 8px;
   overflow: auto;
   flex: 1;
 }
 .side-label {
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   color: var(--faint);
-  padding: 4px 8px 6px;
+  padding: 6px 10px;
   margin: 0;
   font-weight: 400;
   font-family: var(--font-text);
@@ -158,7 +184,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 8px;
+  padding: 8px 10px;
   border-radius: var(--radius-sm);
   color: var(--muted);
   cursor: pointer;
@@ -171,6 +197,9 @@
   color: var(--text);
   background: var(--raised);
 }
+.chan.here .icon {
+  stroke: var(--accent);
+}
 .chan .name {
   flex: 1;
   font-weight: 500;
@@ -180,23 +209,33 @@
   white-space: nowrap;
 }
 .chan .count {
-  font-size: 12.5px;
-  color: var(--muted);
+  font-size: var(--t-xs);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
 }
 .people {
   list-style: none;
-  margin: 2px 0 8px 22px;
+  margin: 2px 0 8px 18px;
   padding: 0;
   display: grid;
-  gap: 1px;
+  grid-template-columns: minmax(0, 1fr);
 }
 .person {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 4px 10px;
   border-radius: var(--radius-sm);
-  font-size: 13.5px;
+  font-size: var(--t-sm);
+}
+.person .avatar-sm {
+  width: 22px;
+  height: 22px;
+}
+.person .avatar.speaking {
+  box-shadow: none;
+  outline: 2px solid var(--speak);
+  outline-offset: 1.5px;
 }
 .person .nm {
   flex: 1;
@@ -220,9 +259,10 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 10px 6px 10px 10px;
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  margin: 6px;
+  padding: 8px 4px 8px 8px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg) 62%, var(--panel));
 }
 .me-bar .who {
   flex: 1;
@@ -231,7 +271,11 @@
   margin: 0 2px 0 8px;
 }
 .me-bar .icon-btn {
-  padding: 5px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  flex: none;
 }
 .me-bar .who b {
   display: block;
@@ -241,7 +285,7 @@
   white-space: nowrap;
 }
 .me-bar .who span {
-  font-size: 12px;
+  font-size: var(--t-xs);
   color: var(--muted);
   display: block;
   white-space: nowrap;
@@ -254,6 +298,7 @@
 
 /* ---------- stage ---------- */
 .stage {
+  position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
