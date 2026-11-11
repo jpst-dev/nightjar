@@ -36,22 +36,6 @@ export type Row =
 /** Rows by the same author at most this many seconds apart share a group. */
 const GROUP_WINDOW_S = 300;
 
-/** pt-BR month names, built here so labels do not depend on Intl locale data. */
-const MONTHS = [
-  "janeiro",
-  "fevereiro",
-  "março",
-  "abril",
-  "maio",
-  "junho",
-  "julho",
-  "agosto",
-  "setembro",
-  "outubro",
-  "novembro",
-  "dezembro",
-];
-
 export function emptyList(channelId: number): ChatList {
   return { channelId, messages: [], pending: [], hasOlder: false, hasNewer: false, unreadFrom: null };
 }
@@ -64,20 +48,32 @@ function merge(a: Message[], b: Message[]): Message[] {
   return [...byId.values()].sort((x, y) => x.id - y.id);
 }
 
+/**
+ * Pending sends whose message is in the page are confirmed: they are dropped. Client ids are random,
+ * so a matching `client_id` alone is enough (no author check).
+ */
+function pendingAfter(pending: Pending[], page: MessagePage): Pending[] {
+  if (pending.length === 0) return pending;
+  const sent = new Set(page.messages.map((m) => m.client_id));
+  return pending.some((p) => sent.has(p.clientId)) ? pending.filter((p) => !sent.has(p.clientId)) : pending;
+}
+
 export function withPage(list: ChatList, page: MessagePage, dir: "initial" | "older" | "newer"): ChatList {
+  const pending = pendingAfter(list.pending, page);
   switch (dir) {
     case "initial":
-      return { ...list, messages: merge([], page.messages), hasOlder: page.has_more, hasNewer: false };
+      return { ...list, messages: merge([], page.messages), pending, hasOlder: page.has_more, hasNewer: false };
     case "older":
-      return { ...list, messages: merge(page.messages, list.messages), hasOlder: page.has_more };
+      return { ...list, messages: merge(page.messages, list.messages), pending, hasOlder: page.has_more };
     case "newer":
-      return { ...list, messages: merge(list.messages, page.messages), hasNewer: page.has_more };
+      return { ...list, messages: merge(list.messages, page.messages), pending, hasNewer: page.has_more };
   }
 }
 
-/** Reload: the confirmed messages are replaced; pending sends and `unreadFrom` stay. */
+/** Reload: the confirmed messages are replaced; `unreadFrom` and the unconfirmed pending sends stay. */
 export function replaceWith(list: ChatList, page: MessagePage, hasNewer: boolean): ChatList {
-  return { ...list, messages: merge([], page.messages), hasOlder: page.has_more, hasNewer };
+  const pending = pendingAfter(list.pending, page);
+  return { ...list, messages: merge([], page.messages), pending, hasOlder: page.has_more, hasNewer };
 }
 
 function isLoaded(list: ChatList, id: number): boolean {
@@ -198,8 +194,8 @@ export function dayLabel(at: Date, now: Date): string {
   if (day === localDayKey(now)) return copy.chat.today;
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   if (day === localDayKey(yesterday)) return copy.chat.yesterday;
-  const date = `${at.getDate()} de ${MONTHS[at.getMonth()]}`;
-  return at.getFullYear() === now.getFullYear() ? date : `${date} de ${at.getFullYear()}`;
+  const year = at.getFullYear() === now.getFullYear() ? undefined : at.getFullYear();
+  return copy.chat.date(at.getDate(), at.getMonth(), year);
 }
 
 /** "21:05": local time, 24 h, zero-padded. */

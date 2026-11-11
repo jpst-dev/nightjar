@@ -39,6 +39,27 @@ describe("copy", () => {
     expect(copy.chat.confirmDelete.body).toBe("Ela some para todos na sala, e não dá para desfazer.");
   });
 
+  it("formats_chat_day_labels_with_pt_br_months", () => {
+    expect(copy.chat.date(12, 10)).toBe("12 de novembro");
+    expect(copy.chat.date(1, 0)).toBe("1 de janeiro");
+    expect(copy.chat.date(31, 11, 2025)).toBe("31 de dezembro de 2025");
+    const months = Array.from({ length: 12 }, (_, m) => copy.chat.date(1, m).slice("1 de ".length));
+    expect(months).toEqual([
+      "janeiro",
+      "fevereiro",
+      "março",
+      "abril",
+      "maio",
+      "junho",
+      "julho",
+      "agosto",
+      "setembro",
+      "outubro",
+      "novembro",
+      "dezembro",
+    ]);
+  });
+
   it("names the chat buttons by room", () => {
     expect(copy.chat.open("Sala principal")).toBe("Abrir chat de Sala principal");
   });

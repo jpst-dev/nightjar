@@ -181,6 +181,25 @@ describe("timeline", () => {
     expect(replaceWith(list, page([msg(5)]), true).hasNewer).toBe(true);
   });
 
+  it("a_page_with_my_client_id_drops_the_pending", () => {
+    const base = addPending(addPending(loaded([msg(1)]), pending("abc")), pending("def"));
+    const mine = msg(5, { author_id: ME, client_id: "abc" });
+    for (const dir of ["initial", "older", "newer"] as const) {
+      const list = withPage(base, page([mine]), dir);
+      expect(clientIds(list)).toEqual(["def"]);
+      expect(list.messages.map((m) => m.id)).toContain(5);
+    }
+    // A page without my client ids leaves the pending as it is.
+    expect(withPage(base, page([msg(2)]), "newer").pending).toBe(base.pending);
+  });
+
+  it("a_reload_with_my_client_id_drops_the_pending", () => {
+    const base = addPending(addPending(loaded([msg(1)]), pending("abc")), pending("def"));
+    const list = replaceWith(base, page([msg(4), msg(5, { author_id: ME, client_id: "def" })]), false);
+    expect(ids(list)).toEqual([4, 5]);
+    expect(clientIds(list)).toEqual(["abc"]);
+  });
+
   it("older_page_prepends_and_newer_page_appends", () => {
     let list = withPage(emptyList(CHANNEL), page([msg(5), msg(6)], true), "initial");
     expect(list).toEqual({
@@ -248,6 +267,28 @@ describe("timeline", () => {
     expect(shape(rows({ ...list, unreadFrom: null }, ME, NOW))).toEqual(["day:Hoje", "*m1", "m2", "m3", "m4"]);
     const r = rows(list, ME, NOW);
     expect(new Set(r.map((row) => row.key)).size).toBe(r.length);
+  });
+
+  it("the_unread_line_comes_before_the_day_row_it_shares", () => {
+    const list = loaded(
+      [
+        msg(1, { created_at: at(2026, 11, 10, 23, 59) }),
+        msg(2, { created_at: at(2026, 11, 11, 0, 1) }),
+        msg(3, { created_at: at(2026, 11, 11, 0, 2) }),
+      ],
+      { unreadFrom: 2 },
+    );
+    expect(shape(rows(list, ME, NOW))).toEqual(["day:Ontem", "*m1", "unread", "day:Hoje", "*m2", "m3"]);
+  });
+
+  it("the_unread_line_falls_back_to_the_next_message_when_unreadFrom_was_deleted", () => {
+    let list = loaded(
+      [msg(1, { created_at: T0 }), msg(2, { created_at: T0 + 10 }), msg(3, { created_at: T0 + 20 })],
+      { unreadFrom: 2 },
+    );
+    list = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 2 }, ME);
+    expect(list.unreadFrom).toBe(2);
+    expect(shape(rows(list, ME, NOW))).toEqual(["day:Hoje", "*m1", "unread", "*m3"]);
   });
 
   it("day_labels_today_yesterday_date_and_other_year", () => {

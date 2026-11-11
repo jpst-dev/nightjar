@@ -308,6 +308,25 @@ export const copy = {
     newMessages: "Novas mensagens",
     today: "Hoje",
     yesterday: "Ontem",
+    /** A day label older than yesterday: `month` is 0–11; `year` only when it is not the current one. */
+    date: (day: number, month: number, year?: number) => {
+      const months = [
+        "janeiro",
+        "fevereiro",
+        "março",
+        "abril",
+        "maio",
+        "junho",
+        "julho",
+        "agosto",
+        "setembro",
+        "outubro",
+        "novembro",
+        "dezembro",
+      ];
+      const date = `${day} de ${months[month]}`;
+      return year === undefined ? date : `${date} de ${year}`;
+    },
     at: (day: string, time: string) => `${day} às ${time}`,
     disabledAccount: "conta desativada",
     edited: "(editado)",
