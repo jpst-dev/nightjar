@@ -6,12 +6,39 @@ import { SKINS, SKY, CONTRAST_CHECKS, DISTANCE_CHECKS, contrast, distance } from
 const SKY_TEXT_MIN = 4.5;
 const DISTANCE_MIN = 14.8;
 // Pairs of the app's own tokens, which palettes.mjs does not have: checked with --css only.
-const APP_CONTRAST_CHECKS = [{ fg: "danger", bg: "danger-hover", min: 4.5, what: "Texto de perigo sob o ponteiro" }];
+// `over`: the surface under a translucent `bg` (a color-mix with transparent), composited before measuring.
+const APP_CONTRAST_CHECKS = [
+  { fg: "danger", bg: "danger-hover", min: 4.5, what: "Texto de perigo sob o ponteiro" },
+  { fg: "chat-link", bg: "bg", min: 4.5, what: "Link do chat no fundo" },
+  { fg: "chat-link", bg: "panel", min: 4.5, what: "Link do chat no painel" },
+  { fg: "chat-link", bg: "raised", min: 4.5, what: "Link do chat na superfície elevada" },
+  { fg: "text", bg: "chat-row-hover", over: "bg", min: 4.5, what: "Mensagem sob o ponteiro" },
+  { fg: "faint", bg: "chat-row-hover", over: "bg", min: 4.5, what: "Hora da mensagem sob o ponteiro" },
+  { fg: "danger", bg: "bg", min: 4.5, what: "Não foi enviada" },
+];
 
 const tokensFrom = (path) =>
   Object.fromEntries(
     [...readFileSync(path, "utf8").matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim().replace(/\s+/g, " ")]),
   );
+
+/** A token as an opaque hex: follows `var(--x)` and composites `color-mix(in srgb, var(--x) N%, transparent)`
+ *  over the token `over` (sRGB, as the browser blends). Anything else must already be `#rrggbb`. */
+function solid(t, name, over) {
+  const value = t[name];
+  const ref = value?.match(/^var\(--([\w-]+)\)$/);
+  if (ref) return solid(t, ref[1], over);
+  const mix = value?.match(/^color-mix\(in srgb, var\(--([\w-]+)\) (\d+(?:\.\d+)?)%, transparent\)$/);
+  if (mix) {
+    if (!over) throw new Error(`--${name} is translucent: its row needs \`over\``);
+    const [fg, bg, alpha] = [solid(t, mix[1]), solid(t, over), Number(mix[2]) / 100];
+    const at = (hex, k) => parseInt(hex.slice(k, k + 2), 16);
+    const channels = [1, 3, 5].map((k) => Math.round(alpha * at(fg, k) + (1 - alpha) * at(bg, k)));
+    return "#" + channels.map((v) => v.toString(16).padStart(2, "0")).join("");
+  }
+  if (!/^#[0-9a-f]{6}$/i.test(value ?? "")) throw new Error(`cannot read --${name}: ${value}`);
+  return value;
+}
 
 /** The sky's lightest visible point: the bottom edge, below the center of the radial glow. */
 function skyLightest(sky) {
@@ -44,8 +71,9 @@ const row = (value, digits, min, what) => {
 console.log(`== ${css ?? SKINS.b.label} ==`);
 for (const c of CONTRAST_CHECKS) row(contrast(t[c.fg], t[c.bg]), 2, c.min, `${c.fg} on ${c.bg}`);
 for (const c of APP_CONTRAST_CHECKS) {
-  if (css) row(contrast(t[c.fg], t[c.bg]), 2, c.min, `${c.fg} on ${c.bg}`);
-  else console.log(`      (--css only)  ${c.fg} on ${c.bg}`);
+  const pair = `${c.fg} on ${c.bg}${c.over ? ` over ${c.over}` : ""}`;
+  if (css) row(contrast(solid(t, c.fg), solid(t, c.bg, c.over)), 2, c.min, pair);
+  else console.log(`      (--css only)  ${pair}`);
 }
 for (const fg of ["text", "muted", "faint"]) row(contrast(t[fg], skyPoint), 2, SKY_TEXT_MIN, `${fg} on the sky's lightest point (${skyPoint})`);
 for (const d of DISTANCE_CHECKS) {

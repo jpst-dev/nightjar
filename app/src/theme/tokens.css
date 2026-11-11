@@ -22,6 +22,15 @@
   --branch: #353c64;
   --screen: #05060a;
 
+  /* Chat (plan 4, the approved sketch chat-mensagens.html). A link is always underlined: its color
+     sits below the 14.8 separation floor from --muted (exception accepted by the user, 2026-11-11). */
+  --chat-link: #7eb0ff;
+  --chat-row-hover: color-mix(in srgb, var(--hover) 60%, transparent);
+  --chat-mention-row: color-mix(in srgb, var(--accent) 8%, transparent);
+  --chat-mention-me: color-mix(in srgb, var(--accent) 24%, transparent);
+  --chat-mention: color-mix(in srgb, var(--chat-link) 20%, transparent);
+  --chat-viewer-scrim: color-mix(in srgb, var(--screen) 94%, transparent);
+
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;

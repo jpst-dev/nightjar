@@ -83,7 +83,15 @@ The app's stroke icons (`app/src/ui/icons.tsx`) include drawings derived from Fe
   copy of Feather's drawings to compare them with);
 - `mic` (`mic`), `head` and `headOff` (`headphones`) and `user` (`user`), derived by
   construction, not compared byte for byte (the repo holds no copy of Feather's drawings to
-  compare them with).
+  compare them with);
+- `chat` (`message-square`): from the approved chat structure sketches (2026-11-10), with square
+  corners; the same construction as Feather's (the tail is the bottom-left corner pulled down, and
+  the left edge runs straight from its tip), so it is credited here;
+- `edit` (`edit-3`) and `trash` (`trash-2`): drawn for the chat messages sketch (2026-11-11),
+  which calls them new, but built the way Feather builds them: the pencil's rounded cap is
+  Feather's arc (radius about 2.1, ending 3 right and 3 down), with a band line added; the can
+  has Feather's lid line, handle and two slats, tapered and with square corners. Credited here,
+  derived by construction, not compared byte for byte.
 
 Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full text is in
 `licenses/Feather-LICENSE.txt`.

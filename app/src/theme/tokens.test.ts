@@ -36,6 +36,16 @@ const SPEC_COLORS: [string, string][] = [
   ["--branch", "#353c64"],
 ];
 
+// Spec "Plan 4 (chat)", "Look of the messages": the approved sketch's chat colors.
+const CHAT_COLORS: [string, string][] = [
+  ["--chat-link", "#7eb0ff"],
+  ["--chat-row-hover", "color-mix(in srgb, var(--hover) 60%, transparent)"],
+  ["--chat-mention-row", "color-mix(in srgb, var(--accent) 8%, transparent)"],
+  ["--chat-mention-me", "color-mix(in srgb, var(--accent) 24%, transparent)"],
+  ["--chat-mention", "color-mix(in srgb, var(--chat-link) 20%, transparent)"],
+  ["--chat-viewer-scrim", "color-mix(in srgb, var(--screen) 94%, transparent)"],
+];
+
 const TYPE_SCALE: [string, string][] = [
   ["--t-xs", "12px"],
   ["--t-sm", "13px"],
@@ -51,6 +61,10 @@ const TYPE_SCALE: [string, string][] = [
 
 describe("tokens.css", () => {
   it.each(SPEC_COLORS)("%s matches the spec's table", (name, value) => {
+    expect(tokens.get(name)).toBe(value);
+  });
+
+  it.each(CHAT_COLORS)("%s is the chat sketch's value", (name, value) => {
     expect(tokens.get(name)).toBe(value);
   });
 

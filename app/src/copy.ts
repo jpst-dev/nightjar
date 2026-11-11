@@ -259,7 +259,8 @@ export const copy = {
       save: "Salvar nome",
       nameOf: (name: string) => `Novo nome para ${name}`,
       delete: "Apagar",
-      confirmDelete: (name: string) => `Apagar ${name}? Quem estiver nele sai da chamada.`,
+      confirmDelete: (name: string) =>
+        `Apagar ${name}? Quem estiver nele sai da chamada. O histórico do chat será apagado junto.`,
       newLabel: "Novo canal de voz",
       placeholder: "Nome do canal",
       create: "Criar canal",
@@ -300,6 +301,43 @@ export const copy = {
       hintEnd: "no PC do servidor.",
     },
   },
+  // The voice room's chat (plan 4a; the approved sketch chat-mensagens.html). Marked "provisional":
+  // not in the sketch, reviewed by the user at M1.
+  chat: {
+    placeholder: (room: string) => `Mensagem em ${room}`,
+    newMessages: "Novas mensagens",
+    today: "Hoje",
+    yesterday: "Ontem",
+    at: (day: string, time: string) => `${day} às ${time}`,
+    disabledAccount: "conta desativada",
+    edited: "(editado)",
+    edit: "Editar",
+    delete: "Apagar",
+    sending: "enviando…",
+    failed: "Não foi enviada",
+    retry: "Tentar de novo",
+    discard: "Descartar",
+    // "Enter salva · Esc cancela": "salva" and "cancela" are the two clickable actions.
+    editHint: { saveKey: "Enter", save: "salva", cancelKey: "Esc", cancel: "cancela" },
+    confirmDelete: {
+      title: "Apagar mensagem?",
+      body: "Ela some para todos na sala, e não dá para desfazer.",
+      confirm: "Apagar",
+      cancel: "Cancelar",
+    },
+    roomChat: "Chat da sala",
+    joinCall: "Entrar na chamada",
+    join: "Entrar",
+    leave: "Sair",
+    inCall: (n: number) => `${n} na chamada`,
+    online: "Conectado",
+    empty: "Nenhuma mensagem ainda.", // provisional
+    loading: "Carregando mensagens…", // provisional
+    loadFailed: "Não deu para carregar as mensagens.", // provisional
+    open: (room: string) => `Abrir chat de ${room}`, // provisional
+    minimize: "Minimizar chat", // provisional
+    close: "Fechar chat", // provisional
+  },
   errors: {
     unauthorized: "Sua sessão terminou. Entre de novo.",
     byCode: {
@@ -318,6 +356,10 @@ export const copy = {
       invalid_invite_params: "Usos de 1 a 50 e validade de 1 a 720 horas.",
       not_found: "Não encontrado. Talvez já tenha sido apagado.",
       forbidden: "Só quem administra o servidor pode fazer isso.",
+      empty_message: "A mensagem está vazia.",
+      message_too_long: "A mensagem passa de 4.000 caracteres.",
+      invalid_client_id: "Algo deu errado ao enviar.",
+      invalid_query: "Algo deu errado ao enviar.",
     } as Readonly<Record<string, string>>,
     unknown: (code: string) => `Algo deu errado (código: ${code}).`,
   },

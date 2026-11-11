@@ -16,6 +16,9 @@ const redesignIcons: IconName[] = [
   "user",
   "info",
   "alert",
+  "chat",
+  "edit",
+  "trash",
 ];
 
 describe("Icon", () => {
