@@ -175,6 +175,23 @@ describe("migrateToServerStorage", () => {
     expect(s.getItem(LAYOUT_KEY)).toBe("2");
   });
 
+  it("later_start_without_a_saved_server_recopies_a_lost_copy_and_keeps_old_keys", () => {
+    const s = legacy();
+    migrateToServerStorage(s);
+    s.removeItem(`srv:${A}:volumes.v1`); // a lost write
+    s.removeItem("session.v1"); // logged out, and no settings.v1 either
+    migrateToServerStorage(s);
+    expect(s.getItem(`srv:${A}:volumes.v1`)).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem("volumes.v1")).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem("share-volumes.v1")).not.toBeNull();
+    expect(s.getItem("share-prefs.v1")).not.toBeNull();
+    expect(s.getItem(LAYOUT_KEY)).toBe(`copied:${A}`);
+    migrateToServerStorage(s);
+    expect(s.getItem("volumes.v1")).toBeNull();
+    expect(s.getItem(`srv:${A}:volumes.v1`)).toBe(JSON.stringify({ "5": 30 }));
+    expect(s.getItem(LAYOUT_KEY)).toBe("2");
+  });
+
   it("a_bare_copied_marker_starts_over", () => {
     const s = legacy();
     s.setItem(LAYOUT_KEY, "copied");

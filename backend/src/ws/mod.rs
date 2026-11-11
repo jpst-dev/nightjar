@@ -794,6 +794,8 @@ mod tests {
                 .send(Message::Pong(Vec::new().into()))
                 .await
                 .unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(!task.is_finished(), "the loop returned on the pong");
             incoming_tx.send(Message::Close(None)).await.unwrap();
             assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
         })
