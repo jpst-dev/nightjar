@@ -93,6 +93,8 @@ Asked by the user because the 30 s runs could not decide. Release exe at `0060f3
 
 **Probable cause (read from the code and the machine, not fixed, not proven by a profile).** The canto animates only `transform` and `opacity` (`shell.css`, `@keyframes canto`, two `.canto-ring` per speaking person, 2.6 s, infinite), so it does not repaint the page on the main thread. But while any animation runs, WebView2 has to produce a new frame on every vsync, and this machine's main monitor runs at 240 Hz (3840×2160, RX 9070 XT): the GPU process composites and presents up to 240 frames a second. With the canto off nothing on the page changes, so no frame is produced at all. The cost is the frame production at the display's refresh rate, not the drawing of the rings; it would be lower on a 60 Hz monitor. In real use it lasts only while someone speaks (the harness had two people speaking all the time), and it stops while the window is minimized or in the tray (final review fix). Not measured: the share of the GPU process alone, and the cost in DWM (outside the app's process tree).
 
+**Accepted for now (user, 2026-11-11).** Two measurements stay for the quality plan: the canto with the window covered by another full-screen window, without minimizing (WebView2 may keep producing frames), and the canto on a 60 Hz monitor.
+
 ### Every screen with `-ReducedMotion` (headless)
 
 `ui-shots.ps1 -Start -Clients 2 -Size 1280x800 -ReducedMotion`, test stack (`stack.ps1 -Action Check` exit 0 before the logins), e2e-admin and e2e-member. Page scripts only; nothing reached the OS. For each screen, every element and its `::before` / `::after` were read after the state settled. All 16 PNGs are 1280x800, and `matchMedia("(prefers-reduced-motion: reduce)")` was true on every screen.
@@ -341,8 +343,14 @@ The process check ran before each one; every verdict was clear: no game and no a
 ## Pending steps
 
 1. **M1** (below), including Task 3 Step 6 and Task 15 Step 5.
-2. Roadmap row 3d: stays open until the user judges the CPU numbers (canto on 1.6 %, off 0.3 %).
-3. Merge and push wait for the user.
+2. Merge and push: after M1 (user, 2026-11-11).
+3. For the quality plan: the canto's CPU with the window covered by a full-screen window (not minimized), and on a 60 Hz monitor.
+
+Roadmap row 3d closed on 2026-11-11 with the CPU number (user).
+
+## Known and accepted behaviour
+
+- **Swapping to the test stack signs out friends whose app is open** (read from the code; accepted by the user, 2026-11-11). Both stacks serve on `127.0.0.1:3100` behind the same `tailscale serve` address. When the definitive backend stops, a friend's app shows "sem conexão" and reconnects by itself (1, 2, 4… up to 30 s). The reconnect reaches the test backend, whose database has no session for that token: the WebSocket hello gets `unauthorized` (close 4001), the app clears the saved session and shows the login with "Sua sessão terminou. Entre de novo.". When the definitive stack is back, the friend logs in again with their password. The rule of never swapping while someone is in a room stays.
 
 ## Final review
 
@@ -365,7 +373,7 @@ Whole branch `d835ec3..219734b`, Fable at xhigh effort. **"Ready to merge: with 
 
 | # | Item | Decision | Applied in |
 |---|---|---|---|
-| 1 | Listener CPU | New measurement: five alternating pairs, canto on and off, 60 s each | done: on 1.6 %, off 0.3 %; **verdict pending** |
+| 1 | Listener CPU | New measurement: five alternating pairs, canto on and off, 60 s each | done: on 1.6 %, off 0.3 %; **accepted for now**, two measurements for the quality plan |
 | 2 | Login at 960×600 | Tighten the spacing so the primary button shows | `b2061a4` |
 | 3 | Lines on `.tag`, `.diag-text`, `.warn-text` | Keep | — |
 | 4 | `.set-nav h2` | Keep | — |
