@@ -37,6 +37,23 @@ SemiBold; version 1.001, PostScript name `BricolageGrotesque36pt-SemiBold`). Ups
 outline; the app does not load this file. Licence: SIL Open Font License 1.1, in
 `fonts/OFL.txt` (from `https://github.com/google/fonts/tree/main/ofl/bricolagegrotesque`).
 
+`app/public/fonts/BricolageGrotesque-600-latin.woff2` is the font of the app's titles (weight
+600 only, `opsz` axis kept), with the same licence next to it (`app/public/fonts/OFL.txt`). The
+source stays outside the repo:
+
+- File: `BricolageGrotesque[opsz,wdth,wght].ttf`, from
+  `https://github.com/google/fonts/tree/main/ofl/bricolagegrotesque` (version 1.001)
+- Upstream commit of that file: `b9f6c712059d72742282ebdf06eadfc264c827f3`
+- SHA-256: `413E7357809DDD12FD80A96A8A396DE0E401638D4ACD3CB3E37532F0472AC682`
+- Tools: Python 3.13.17, fonttools 4.68.0, brotli 1.2.1
+
+The two commands, from a folder that is not the download folder:
+
+```
+python -I -m fontTools.varLib.instancer "BricolageGrotesque[opsz,wdth,wght].ttf" wght=600 wdth=100 -o BricolageGrotesque-opsz-600.ttf
+python -I -m fontTools.subset BricolageGrotesque-opsz-600.ttf --flavor=woff2 --name-IDs=0,1,2,3,4,5,6,13,14 "--unicodes=U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD" --output-file=app/public/fonts/BricolageGrotesque-600-latin.woff2
+```
+
 ## What stays outside the repo
 
 The review page, the prototypes, the round-1 logos and the Noite outputs stay in
@@ -58,4 +75,4 @@ Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full t
 `licenses/Feather-LICENSE.txt`.
 
 Bricolage Grotesque — Copyright 2022 The Bricolage Grotesque Project Authors — SIL Open Font
-License 1.1 (`fonts/OFL.txt`).
+License 1.1 (`fonts/OFL.txt`; the installed copy is `app/public/fonts/OFL.txt`).

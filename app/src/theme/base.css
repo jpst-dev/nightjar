@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/BricolageGrotesque-600-latin.woff2");
+}
+
 * {
   box-sizing: border-box;
 }
