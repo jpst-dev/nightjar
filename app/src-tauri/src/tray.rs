@@ -5,12 +5,15 @@
 //! which ends through `app.exit(0)` → `RunEvent::Exit` (where push-to-talk removes its hooks).
 
 use std::io::Write;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, Wry};
+
+use crate::tray_icon::{TrayState, tray_image, tray_size, tray_state};
 
 const TOOLTIP: &str = "Nightjar";
 const TOOLTIP_IN_CALL: &str = "Nightjar — em chamada";
@@ -69,6 +72,8 @@ fn tooltip(in_call: bool) -> &'static str {
 struct TrayUi {
     icon: tauri::tray::TrayIcon<Wry>,
     mute: MenuItem<Wry>,
+    /// What the icon shows, to draw it again when the display scale changes.
+    state: Mutex<TrayState>,
 }
 
 /// Managed state. Without a tray icon (it failed to start) the X always quits: a hidden window
@@ -110,7 +115,8 @@ fn build_ui(app: &AppHandle) -> tauri::Result<TrayUi> {
     let quit = MenuItem::with_id(app, "quit", QUIT_TEXT, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &mute, &separator, &quit])?;
-    let mut builder = TrayIconBuilder::with_id("main")
+    let icon = TrayIconBuilder::with_id("main")
+        .icon(icon_for(app, TrayState::Idle))
         .tooltip(TOOLTIP)
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -128,12 +134,40 @@ fn build_ui(app: &AppHandle) -> tauri::Result<TrayUi> {
             {
                 run_action(tray.app_handle(), TrayAction::Open);
             }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+        })
+        .build(app)?;
+    Ok(TrayUi {
+        icon,
+        mute,
+        state: Mutex::new(TrayState::Idle),
+    })
+}
+
+fn primary_scale(app: &AppHandle) -> f64 {
+    match app.primary_monitor() {
+        Ok(Some(monitor)) => monitor.scale_factor(),
+        _ => 1.0,
     }
-    let icon = builder.build(app)?;
-    Ok(TrayUi { icon, mute })
+}
+
+fn icon_for(app: &AppHandle, state: TrayState) -> tauri::image::Image<'static> {
+    tray_image(state, tray_size(primary_scale(app)))
+}
+
+/// The display scale changed: the same state, drawn at the size for the new scale.
+fn redraw_icon(app: &AppHandle) {
+    let Some(tray) = app.try_state::<Tray>() else {
+        return;
+    };
+    let Some(ui) = &tray.ui else {
+        return;
+    };
+    let Ok(state) = ui.state.lock().map(|state| *state) else {
+        return;
+    };
+    if let Err(e) = ui.icon.set_icon(Some(icon_for(app, state))) {
+        log(format_args!("tray icon not redrawn: {e}"));
+    }
 }
 
 fn run_action(app: &AppHandle, action: TrayAction) {
@@ -192,6 +226,10 @@ fn request_quit(app: &AppHandle) {
 /// The main window's X: hides to the tray, or quits through the page. Never closes the window
 /// directly (that would kill the page without leaving the call).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::ScaleFactorChanged { .. }) && window.label() == "main" {
+        redraw_icon(window.app_handle());
+        return;
+    }
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
     };
@@ -212,7 +250,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
-/// The call state the tray shows: the tooltip and the mute entry's text and whether it is enabled.
+/// The call state the tray shows: the icon, the tooltip and the mute entry's text and whether it
+/// is enabled.
 #[tauri::command]
 pub fn tray_set_state(tray: State<'_, Tray>, in_call: bool, muted: bool) -> Result<(), String> {
     let Some(ui) = &tray.ui else {
@@ -223,6 +262,13 @@ pub fn tray_set_state(tray: State<'_, Tray>, in_call: bool, muted: bool) -> Resu
         .map_err(|e| e.to_string())?;
     // Outside a call (login screen) there is nothing to mute.
     ui.mute.set_enabled(in_call).map_err(|e| e.to_string())?;
+    let state = tray_state(in_call, muted);
+    if let Ok(mut last) = ui.state.lock() {
+        *last = state;
+    }
+    ui.icon
+        .set_icon(Some(icon_for(ui.icon.app_handle(), state)))
+        .map_err(|e| e.to_string())?;
     ui.icon
         .set_tooltip(Some(tooltip(in_call)))
         .map_err(|e| e.to_string())

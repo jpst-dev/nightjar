@@ -1,6 +1,7 @@
 mod ptt;
 mod ptt_keys;
 mod tray;
+mod tray_icon;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{DeviceEventFilter, Emitter, Manager, RunEvent, Url, WebviewWindowBuilder};
