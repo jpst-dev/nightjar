@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import shellCss from "./shell.css?raw";
 import { CallChatButton, ChatBand, ChatTitle, type CallBandControls, type ChatBandProps } from "./ChatBand";
 import type { SidebarChannel, SidebarPerson } from "./shell-model";
 import { Sidebar, type SidebarProps } from "./Sidebar";
@@ -337,5 +338,53 @@ describe("Sidebar focus targets", () => {
     const html = sidebar();
     expect(html).toMatch(/<button type="button" class="chan"[^>]*data-room="1"/);
     expect(html).toMatch(/<button type="button" class="btn icon-btn chan-chat"[^>]*data-room-chat="2"/);
+  });
+});
+
+// ---- the panel layout's CSS (no layout engine here: the rules themselves are pinned) ----
+
+/** The declarations of the rule whose selector list is exactly `selector`, as prop -> value. */
+function cssRule(selector: string): Map<string, string> | null {
+  const text = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const [, sel, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (sel!.trim() !== selector) continue;
+    return new Map(
+      body!
+        .split(";")
+        .map((d) => d.split(":").map((x) => x.trim()))
+        .filter((d) => d.length >= 2 && d[0] !== "")
+        .map(([p, ...v]) => [p!, v.join(":")]),
+    );
+  }
+  return null;
+}
+
+const PANEL_GRID = ".call-split.with-panel .share-grid.split";
+
+describe("the rail under the video while the panel is open", () => {
+  it("the_main_video_fills_its_row_across_the_whole_grid", () => {
+    const main = cssRule(`${PANEL_GRID} .share-slot.main`);
+    expect(main).not.toBeNull();
+    // Placed by row only: with an auto column the containing block spans the grid's padding edges, not the
+    // auto-fill tracks (which leave up to a track of blank space on the right).
+    expect(main!.get("grid-row")).toBe("1");
+    expect(main!.get("grid-column")).toBe("auto");
+    expect(main!.get("inset")).toBe("0");
+    expect([...main!.values()].some((v) => /\/\s*-1/.test(v))).toBe(false);
+    expect(main!.has("grid-area")).toBe(false);
+  });
+
+  it("rail_slots_wrap_into_rows_under_the_video", () => {
+    // No fixed row for the rail: a fixed row would put extra slots in implicit columns past the area.
+    const slot = cssRule(`${PANEL_GRID} .share-slot`);
+    expect(slot === null || !slot.has("grid-row")).toBe(true);
+    // The first row is taken by a spacer over every column, so the rail's slots auto-place from row 2 and wrap.
+    const spacer = cssRule(`${PANEL_GRID}::before`);
+    expect(spacer?.get("grid-row")).toBe("1");
+    expect(spacer?.get("grid-column")).toBe("1 / -1");
+    const grid = cssRule(PANEL_GRID);
+    expect(grid?.get("grid-template-columns")).toBe("repeat(auto-fill, 208px)");
+    expect(grid?.get("grid-template-rows")).toBe("minmax(0, 1fr)");
+    expect(grid?.get("grid-auto-flow") ?? "row").toBe("row");
   });
 });

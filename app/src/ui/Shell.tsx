@@ -31,9 +31,12 @@ import { Call } from "../voice/room";
 import { CallChatButton, ChatBand, ChatTitle, type CallBandControls } from "./ChatBand";
 import {
   callEndedPlace,
+  chatActive,
+  chatEscYields,
   chatLayout,
   chatStep,
   escAction,
+  joinSucceeded,
   joinedPlace,
   myChatShown,
   NO_CHAT,
@@ -83,8 +86,16 @@ const noop = () => {};
 
 /** The open chat's Esc, as a layer only while it is mounted: dialogs, menus and the edit field take Esc first. */
 function ChatEscape({ onEscape }: { onEscape: () => void }) {
-  useEscapeLayer(onEscape);
+  useEscapeLayer(onEscape, chatEscapeYields);
   return null;
+}
+
+/** Read at the key press: an open dialog (even one under the chat's layer) or full screen takes Esc. */
+function chatEscapeYields(): boolean {
+  return chatEscYields({
+    fullscreen: document.fullscreenElement !== null,
+    modalOpen: document.querySelector('[aria-modal="true"]') !== null,
+  });
 }
 
 /**
@@ -344,8 +355,17 @@ export function Shell(props: ShellProps) {
       ? chatSnap
       : { channelId: shownId, status: "loading", list: null, loadingOlder: false, loadingNewer: false };
   const windowHidden = view.windowHidden;
+  // A full-screen share covers the panel: its chat does not count as read meanwhile.
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const update = () => setFullscreen(document.fullscreenElement !== null);
+    update();
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+  const chatIsActive = chatActive({ windowHidden, fullscreen });
   const onChatSeen = (id: number) => {
-    if (shownId === null || !countsAsRead({ chatVisible: true, windowHidden, atEnd: true })) return;
+    if (shownId === null || !countsAsRead({ chatVisible: !fullscreen, windowHidden, atEnd: true })) return;
     // Already my position (e.g. a chat opened with nothing new): nothing to post.
     const s = serverStore.get();
     if (s && id <= readPosition(s, shownId)) return;
@@ -373,11 +393,7 @@ export function Shell(props: ShellProps) {
   // A stable layer callback: a new one would move the chat's layer above an open dialog or editor.
   const escRef = useRef<() => void>(noop);
   escRef.current = dismissChat;
-  const onChatEscape = useCallback(() => {
-    // A full-screen share takes Esc first: the chat behind it stays as it is.
-    if (document.fullscreenElement) return;
-    escRef.current();
-  }, []);
+  const onChatEscape = useCallback(() => escRef.current(), []);
   const onOpenChat = (channelId: number) => {
     setPage("stage");
     stepChat({ kind: "row", channelId });
@@ -393,8 +409,7 @@ export function Shell(props: ShellProps) {
       .then(() => {
         // Only a join that succeeded moves the chat (a superseded join resolves too): any other chat closes and
         // my room's chat opens or stays minimized by the last choice.
-        const now = call.current;
-        if (now.status === "idle" || now.channelId !== channelId) return;
+        if (!joinSucceeded(call.current, channelId)) return;
         setChatPlace((p) => joinedPlace(p, channelId, settings.get().chatOpenInCall));
       })
       .catch((e: unknown) => setError(joinErrorText(e)));
@@ -461,7 +476,7 @@ export function Shell(props: ShellProps) {
         users={state.users}
         me={me}
         onSeen={onChatSeen}
-        active={!windowHidden}
+        active={chatIsActive}
         variant={layout === "panel" ? "panel" : "stage"}
       />
     ) : null;

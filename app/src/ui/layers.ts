@@ -4,17 +4,20 @@ import { useEffect } from "react";
 export type KeyLike = { key: string; preventDefault(): void; stopPropagation(): void };
 
 export type LayerStack = {
-  /** Adds a layer on top; returns its removal (idempotent). */
-  push(onEscape: () => void): () => void;
-  /** Escape goes to the top layer only. True when it was handled. */
+  /**
+   * Adds a layer on top; returns its removal (idempotent). A layer whose `yields()` is true at the key press is
+   * skipped, and the Escape goes to the next one down.
+   */
+  push(onEscape: () => void, yields?: () => boolean): () => void;
+  /** Escape goes to the top layer that does not yield. True when it was handled. */
   handleKey(e: KeyLike): boolean;
 };
 
 export function createLayerStack(): LayerStack {
-  const layers: { onEscape: () => void }[] = [];
+  const layers: { onEscape: () => void; yields?: () => boolean }[] = [];
   return {
-    push(onEscape) {
-      const layer = { onEscape };
+    push(onEscape, yields) {
+      const layer = { onEscape, yields };
       layers.push(layer);
       return () => {
         const i = layers.indexOf(layer);
@@ -22,8 +25,10 @@ export function createLayerStack(): LayerStack {
       };
     },
     handleKey(e) {
-      const top = layers[layers.length - 1];
-      if (e.key !== "Escape" || !top) return false;
+      if (e.key !== "Escape") return false;
+      let top: (typeof layers)[number] | undefined;
+      for (let i = layers.length - 1; i >= 0 && !top; i--) if (!layers[i]!.yields?.()) top = layers[i];
+      if (!top) return false;
       e.preventDefault();
       e.stopPropagation();
       top.onEscape();
@@ -54,15 +59,15 @@ export function menuMove(count: number, index: number, key: "ArrowDown" | "Arrow
 const stack = createLayerStack();
 let installed = false;
 
-/** Registers a layer while mounted. Pass a stable callback (it re-registers on change). */
-export function useEscapeLayer(onEscape: () => void): void {
+/** Registers a layer while mounted. Pass stable callbacks (it re-registers on change). */
+export function useEscapeLayer(onEscape: () => void, yields?: () => boolean): void {
   useEffect(() => {
     if (!installed) {
       installed = true;
       window.addEventListener("keydown", (e) => stack.handleKey(e), true);
     }
-    return stack.push(onEscape);
-  }, [onEscape]);
+    return stack.push(onEscape, yields);
+  }, [onEscape, yields]);
 }
 
 const FOCUSABLE =

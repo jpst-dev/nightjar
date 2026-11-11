@@ -2648,20 +2648,27 @@ input[type="range"]::-webkit-slider-thumb {
       0 16px 40px #0008;
   }
 }
-/* With the panel open the rail moves under the video: the flow's slots join the grid, the main slot (absolute)
-   takes the first row's area and the others line up in the second row. CSS only: no player remounts. */
+/* With the panel open the rail moves under the video: the flow's slots join the grid. A spacer over every
+   column holds the first row, so the rail's slots auto-place from the second row and wrap into more rows. The main
+   slot (absolute) is placed by row only: with an auto column its containing block spans the grid's padding edges,
+   so the video keeps the whole width, not just the auto-fill tracks. CSS only: no player remounts. */
 .call-split.with-panel .share-grid.split {
-  grid-template: minmax(0, 1fr) auto / repeat(auto-fill, 208px);
+  grid-template-columns: repeat(auto-fill, 208px);
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-rows: auto;
   gap: 10px;
+}
+.call-split.with-panel .share-grid.split::before {
+  content: "";
+  grid-row: 1;
+  grid-column: 1 / -1;
 }
 .call-split.with-panel .share-grid.split .share-flow {
   display: contents;
 }
-.call-split.with-panel .share-grid.split .share-slot {
-  grid-row: 2;
-}
 .call-split.with-panel .share-grid.split .share-slot.main {
-  grid-area: 1 / 1 / 2 / -1;
+  grid-row: 1;
+  grid-column: auto;
   inset: 0;
 }
 

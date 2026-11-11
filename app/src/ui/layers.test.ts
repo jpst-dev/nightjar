@@ -79,6 +79,34 @@ describe("createLayerStack", () => {
   });
 });
 
+describe("yielding layers", () => {
+  it("a_yielding_top_layer_passes_escape_to_the_one_below", () => {
+    const stack = createLayerStack();
+    const dialog = vi.fn();
+    const chat = vi.fn();
+    let modalOpen = true;
+    stack.push(dialog);
+    // The chat's layer mounted after the dialog (a join resolving while Settings is open) yields to it.
+    stack.push(chat, () => modalOpen);
+    expect(stack.handleKey(key("Escape"))).toBe(true);
+    expect(dialog).toHaveBeenCalledTimes(1);
+    expect(chat).not.toHaveBeenCalled();
+    modalOpen = false;
+    stack.handleKey(key("Escape"));
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it("every_layer_yielding_leaves_escape_to_the_browser", () => {
+    const stack = createLayerStack();
+    const chat = vi.fn();
+    stack.push(chat, () => true);
+    const e = key("Escape");
+    expect(stack.handleKey(e)).toBe(false);
+    expect(chat).not.toHaveBeenCalled();
+    expect(e.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
 describe("trapIndex", () => {
   it("wraps Tab from the last to the first and Shift+Tab from the first to the last", () => {
     expect(trapIndex(3, 2, false)).toBe(0);

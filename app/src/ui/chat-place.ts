@@ -120,3 +120,24 @@ export function chatStep(place: ChatPlace, input: ChatInput, c: { inCall: boolea
   if (esc === "minimize") return { place: { ...place, inCallOpen: false }, save: false, focus: { kind: "corner" } };
   return { place, save: null, focus: null };
 }
+
+/**
+ * The chat's Esc gives way to an open dialog (`aria-modal`), even one under its layer (a join that resolves while
+ * Settings is open mounts the chat's layer last), and to full screen, where Esc is the browser's.
+ */
+export function chatEscYields(v: { fullscreen: boolean; modalOpen: boolean }): boolean {
+  return v.fullscreen || v.modalOpen;
+}
+
+/** The shown chat can count as read: the window is visible and no full-screen share covers it. */
+export function chatActive(v: { windowHidden: boolean; fullscreen: boolean }): boolean {
+  return !v.windowHidden && !v.fullscreen;
+}
+
+/**
+ * A join's promise resolved: the place moves only when the call is connected to that room. A superseded join
+ * resolves too, also while a later join of the same room is still connecting (A, then B, then A).
+ */
+export function joinSucceeded(now: { status: string; channelId: number | null }, channelId: number): boolean {
+  return now.status === "connected" && now.channelId === channelId;
+}

@@ -6,9 +6,12 @@ import { defaultSettings } from "../settings/settings";
 import {
   NO_CHAT,
   callEndedPlace,
+  chatActive,
+  chatEscYields,
   chatLayout,
   chatStep,
   escAction,
+  joinSucceeded,
   joinedPlace,
   myChatShown,
   openChat,
@@ -262,6 +265,33 @@ describe("the saved choice and the focus (rulings 2 and 3)", () => {
     // With nothing to dismiss, Esc changes nothing.
     const none = chatStep(min, { kind: "dismiss" }, ctx(ROOM));
     expect(none).toEqual({ place: min, save: null, focus: null });
+  });
+});
+
+describe("fix round 1", () => {
+  it("chat_esc_yields_to_dialogs_and_full_screen", () => {
+    expect(chatEscYields({ fullscreen: false, modalOpen: false })).toBe(false);
+    // An open dialog (aria-modal) takes Esc first, even when the chat's layer mounted after it.
+    expect(chatEscYields({ fullscreen: false, modalOpen: true })).toBe(true);
+    // Full screen: Esc is the browser's.
+    expect(chatEscYields({ fullscreen: true, modalOpen: false })).toBe(true);
+  });
+
+  it("a_full_screen_share_does_not_count_the_chat_as_read", () => {
+    expect(chatActive({ windowHidden: false, fullscreen: false })).toBe(true);
+    expect(chatActive({ windowHidden: false, fullscreen: true })).toBe(false);
+    expect(chatActive({ windowHidden: true, fullscreen: false })).toBe(false);
+  });
+
+  it("a_join_moves_the_place_only_once_connected_to_that_room", () => {
+    // A, then B, then A again: the first A's join returns early while the second A is still connecting.
+    expect(joinSucceeded({ status: "connecting", channelId: ROOM }, ROOM)).toBe(false);
+    // The second A's join resolves once connected.
+    expect(joinSucceeded({ status: "connected", channelId: ROOM }, ROOM)).toBe(true);
+    // A superseded join for another room, a reconnecting call, or no call at all: no move.
+    expect(joinSucceeded({ status: "connected", channelId: OTHER_ROOM }, ROOM)).toBe(false);
+    expect(joinSucceeded({ status: "reconnecting", channelId: ROOM }, ROOM)).toBe(false);
+    expect(joinSucceeded({ status: "idle", channelId: null }, ROOM)).toBe(false);
   });
 });
 
