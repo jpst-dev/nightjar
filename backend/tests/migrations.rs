@@ -88,3 +88,86 @@ async fn migration_0002_leaves_existing_users_enabled() {
             .unwrap();
     assert_eq!(disabled_at, None);
 }
+
+#[tokio::test]
+async fn migration_0003_creates_messages_and_reads() {
+    let app = common::TestApp::spawn().await;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table'
+         AND name IN ('messages', 'channel_reads') ORDER BY name",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(tables, ["channel_reads", "messages"]);
+
+    // Columns of every UNIQUE index on messages, in index order.
+    let uniques: Vec<String> = sqlx::query_scalar(
+        "SELECT group_concat(ii.name, ',') FROM pragma_index_list('messages') il,
+         pragma_index_info(il.name) ii WHERE il.\"unique\" = 1 GROUP BY il.name",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert!(
+        uniques.iter().any(|cols| cols == "author_id,client_id"),
+        "no UNIQUE (author_id, client_id) on messages: {uniques:?}"
+    );
+
+    let without_rowid: i64 =
+        sqlx::query_scalar("SELECT wr FROM pragma_table_list WHERE name = 'channel_reads'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(without_rowid, 1, "channel_reads must be WITHOUT ROWID");
+}
+
+#[tokio::test]
+async fn migration_0003_keeps_existing_channels() {
+    use sqlx::sqlite::SqliteConnectOptions;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = sqlx::SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(dir.path().join("app.db"))
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+
+    // Apply only 0001-0002, insert a user and a channel, then apply the rest (0003).
+    let mut before = sqlx::migrate!();
+    before.migrations = before
+        .migrations
+        .iter()
+        .filter(|m| m.version <= 2)
+        .cloned()
+        .collect();
+    assert_eq!(before.migrations.len(), 2);
+    before.run(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('old', 'x', 0, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO channels (kind, name, position, created_at) VALUES ('voice', 'Geral', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::migrate!().run(&pool).await.unwrap();
+
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM channels")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(names, ["Geral"]);
+    let reads: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channel_reads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(reads, 0);
+}

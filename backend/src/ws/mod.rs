@@ -329,6 +329,8 @@ async fn handshake<S: WsSink>(
             channels: channels::list(&state.pool).await?,
             voice: state.read_presence(|p| p.snapshot()),
             share: share_settings(&state.config.screen_share),
+            reads: channels::read_positions(&state.pool, user.id).await?,
+            latest: channels::latest_messages(&state.pool).await?,
         })
     }
     .await;

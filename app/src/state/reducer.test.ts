@@ -34,6 +34,8 @@ function hello(channels: Channel[], voice: Hello["voice"] = []): ServerMessage {
     channels,
     voice,
     share,
+    reads: [],
+    latest: [],
   } as ServerMessage;
 }
 

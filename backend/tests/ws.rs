@@ -73,6 +73,8 @@ async fn hello_ok_contains_snapshot() {
         channels,
         voice: presence,
         share,
+        reads,
+        latest,
     } = reply
     else {
         panic!("expected hello_ok, got {reply:?}");
@@ -96,6 +98,102 @@ async fn hello_ok_contains_snapshot() {
     assert_eq!((share.default_fps, share.max_fps), (60, 60));
     assert_eq!(share.max_height, 1080);
     assert_eq!((share.bitrate_kbps_30, share.bitrate_kbps_60), (5000, 8000));
+    let read_pairs: Vec<(i64, i64)> = reads
+        .iter()
+        .map(|r| (r.channel_id, r.last_read_message_id))
+        .collect();
+    assert_eq!(read_pairs, vec![(voice, 0), (text, 0)]);
+    assert!(latest.is_empty(), "no messages yet: {latest:?}");
+}
+
+/// Inserts a message straight into the database; returns its id.
+async fn insert_message(app: &TestApp, channel_id: i64, author_id: i64, client_id: &str) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO messages (channel_id, author_id, client_id, body, created_at)
+         VALUES (?, ?, ?, 'oi', 1) RETURNING id",
+    )
+    .bind(channel_id)
+    .bind(author_id)
+    .bind(client_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn hello_ok_saves_missing_read_positions_at_the_newest_message() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let a = create_channel(&app, &admin, "voice", "A").await;
+    let b = create_channel(&app, &admin, "voice", "B").await;
+    let c = create_channel(&app, &admin, "voice", "C").await;
+    let mut a_ids = Vec::new();
+    for n in 1..=3 {
+        a_ids.push(insert_message(&app, a, admin_id, &format!("a{n}")).await);
+    }
+    assert_eq!(a_ids, [1, 2, 3]);
+    insert_message(&app, c, admin_id, "c1").await;
+    insert_message(&app, c, admin_id, "c2").await;
+    // A and B have no read row (as for channels from before 0003); C's row is at 1.
+    sqlx::query("DELETE FROM channel_reads WHERE channel_id IN (?, ?)")
+        .bind(a)
+        .bind(b)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT OR REPLACE INTO channel_reads (user_id, channel_id, last_read_message_id)
+         VALUES (?, ?, 1)",
+    )
+    .bind(admin_id)
+    .bind(c)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let (_ws, reply) = ws_hello(&app, &admin, 1).await;
+    let ServerMessage::HelloOk { reads, .. } = reply else {
+        panic!("expected hello_ok, got {reply:?}");
+    };
+    let pairs: Vec<(i64, i64)> = reads
+        .iter()
+        .map(|r| (r.channel_id, r.last_read_message_id))
+        .collect();
+    assert_eq!(pairs, vec![(a, 3), (b, 0), (c, 1)]);
+
+    let saved: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT channel_id, last_read_message_id FROM channel_reads WHERE user_id = ?
+         ORDER BY channel_id",
+    )
+    .bind(admin_id)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        saved, pairs,
+        "the missing positions are saved, not just sent"
+    );
+}
+
+#[tokio::test]
+async fn hello_ok_lists_the_newest_message_per_channel() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let a = create_channel(&app, &admin, "voice", "A").await;
+    let _b = create_channel(&app, &admin, "voice", "B").await;
+    for n in 1..=3 {
+        insert_message(&app, a, admin_id, &format!("a{n}")).await;
+    }
+
+    let (_ws, reply) = ws_hello(&app, &admin, 1).await;
+    let ServerMessage::HelloOk { latest, .. } = reply else {
+        panic!("expected hello_ok, got {reply:?}");
+    };
+    let pairs: Vec<(i64, i64)> = latest
+        .iter()
+        .map(|l| (l.channel_id, l.message_id))
+        .collect();
+    assert_eq!(pairs, vec![(a, 3)], "only channels that have messages");
 }
 
 #[tokio::test]

@@ -279,3 +279,85 @@ async fn non_numeric_id_patch_is_404() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body, json!({ "code": "not_found" }));
 }
+
+async fn user_id(app: &TestApp, username: &str) -> i64 {
+    sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn creating_a_channel_saves_read_position_zero_for_active_users() {
+    let app = TestApp::spawn().await;
+    let admin = register_admin(&app).await;
+    register_member(&app, &admin).await;
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at, disabled_at)
+         VALUES ('caio', 'x', 0, 1, 1)",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (admin_id, bia_id) = (user_id(&app, "admin1").await, user_id(&app, "bia").await);
+
+    let res = create(&app, &admin, "voice", "Geral").await;
+    assert_eq!(res.status(), 201);
+    let id = res.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
+
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT user_id, last_read_message_id FROM channel_reads WHERE channel_id = ? ORDER BY user_id",
+    )
+    .bind(id)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [(admin_id, 0), (bia_id, 0)]);
+}
+
+#[tokio::test]
+async fn deleting_a_channel_deletes_its_messages_and_reads() {
+    let app = TestApp::spawn().await;
+    let admin = register_admin(&app).await;
+    let admin_id = user_id(&app, "admin1").await;
+    let id = create(&app, &admin, "text", "Papo")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO messages (channel_id, author_id, client_id, body, created_at)
+         VALUES (?, ?, 'c1', 'oi', 1)",
+    )
+    .bind(id)
+    .bind(admin_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_read_message_id)
+         VALUES (?, ?, 1)",
+    )
+    .bind(admin_id)
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(delete(&app, &admin, id).await.status(), 204);
+
+    let messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE channel_id = ?")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let reads: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channel_reads WHERE channel_id = ?")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!((messages, reads), (0, 0));
+}

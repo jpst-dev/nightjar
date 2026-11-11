@@ -172,6 +172,42 @@ pub struct ShareSettings {
     pub bitrate_kbps_60: u32,
 }
 
+/// A chat message of a voice room.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct Message {
+    #[ts(type = "number")]
+    pub id: i64,
+    #[ts(type = "number")]
+    pub channel_id: i64,
+    #[ts(type = "number")]
+    pub author_id: i64,
+    pub client_id: String,
+    pub body: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[serde(default)]
+    #[ts(as = "Option<i32>", optional = nullable)]
+    pub edited_at: Option<i64>,
+}
+
+/// The user's read position in a channel (0 = nothing read).
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct ChannelRead {
+    #[ts(type = "number")]
+    pub channel_id: i64,
+    #[ts(type = "number")]
+    pub last_read_message_id: i64,
+}
+
+/// The newest message of a channel that has messages.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct ChannelLatest {
+    #[ts(type = "number")]
+    pub channel_id: i64,
+    #[ts(type = "number")]
+    pub message_id: i64,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
@@ -188,6 +224,10 @@ pub enum ServerMessage {
         channels: Vec<Channel>,
         voice: Vec<VoiceChannelPresence>,
         share: ShareSettings,
+        // The user's read position in every channel.
+        reads: Vec<ChannelRead>,
+        // The newest message id, only for channels that have messages.
+        latest: Vec<ChannelLatest>,
     },
     VersionMismatch {
         server_min: u32,
@@ -266,6 +306,9 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     VoiceChannelPresence::export_all(&cfg).map_err(to_io)?;
     ShareCodec::export_all(&cfg).map_err(to_io)?;
     ShareSettings::export_all(&cfg).map_err(to_io)?;
+    Message::export_all(&cfg).map_err(to_io)?;
+    ChannelRead::export_all(&cfg).map_err(to_io)?;
+    ChannelLatest::export_all(&cfg).map_err(to_io)?;
     ClientMessage::export_all(&cfg).map_err(to_io)?;
     ServerMessage::export_all(&cfg).map_err(to_io)?;
     ErrorBody::export_all(&cfg).map_err(to_io)?;

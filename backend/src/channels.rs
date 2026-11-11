@@ -5,7 +5,8 @@ use sqlx::SqlitePool;
 use tracing::warn;
 
 use crate::api::{
-    Channel, ChannelKind, CreateChannelRequest, ServerMessage, UpdateChannelRequest, VoiceToken,
+    Channel, ChannelKind, ChannelLatest, ChannelRead, CreateChannelRequest, ServerMessage,
+    UpdateChannelRequest, VoiceToken,
 };
 use crate::auth::session::{AdminUser, AuthUser};
 use crate::error::ApiError;
@@ -77,6 +78,54 @@ pub async fn get(pool: &SqlitePool, id: i64) -> Result<Option<Channel>, ApiError
     row.map(channel_from_row).transpose()
 }
 
+/// Saves the user's missing read positions at each channel's newest message (0 when it has
+/// none), so what was sent before the user had a position counts as read, and returns all
+/// of the user's positions.
+pub async fn read_positions(pool: &SqlitePool, user_id: i64) -> Result<Vec<ChannelRead>, ApiError> {
+    // One statement, so reading the newest ids and inserting are atomic.
+    sqlx::query(
+        "INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_read_message_id)
+         SELECT ?, c.id, COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0)
+         FROM channels c",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .map_err(ApiError::internal)?;
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT channel_id, last_read_message_id FROM channel_reads WHERE user_id = ?
+         ORDER BY channel_id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|(channel_id, last_read_message_id)| ChannelRead {
+            channel_id,
+            last_read_message_id,
+        })
+        .collect())
+}
+
+/// The newest message id of every channel that has messages.
+pub async fn latest_messages(pool: &SqlitePool) -> Result<Vec<ChannelLatest>, ApiError> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT channel_id, MAX(id) FROM messages GROUP BY channel_id ORDER BY channel_id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|(channel_id, message_id)| ChannelLatest {
+            channel_id,
+            message_id,
+        })
+        .collect())
+}
+
 pub async fn list_handler(
     State(state): State<AppState>,
     _user: AuthUser,
@@ -90,6 +139,11 @@ pub async fn create(
     ApiJson(req): ApiJson<CreateChannelRequest>,
 ) -> Result<(StatusCode, Json<Channel>), ApiError> {
     let name = validate_name(&req.name)?;
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
     // One statement, so reading the max position and inserting are atomic.
     let row: ChannelRow = sqlx::query_as(
         "INSERT INTO channels (kind, name, position, created_at)
@@ -99,10 +153,20 @@ pub async fn create(
     .bind(kind_str(req.kind))
     .bind(name)
     .bind(now())
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
     let channel = channel_from_row(row)?;
+    // A new channel starts read (position 0) for every active user.
+    sqlx::query(
+        "INSERT INTO channel_reads (user_id, channel_id, last_read_message_id)
+         SELECT id, ?, 0 FROM users WHERE disabled_at IS NULL",
+    )
+    .bind(channel.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
+    tx.commit().await.map_err(ApiError::internal)?;
     state.hub.send(ServerMessage::ChannelCreated {
         channel: channel.clone(),
     });
