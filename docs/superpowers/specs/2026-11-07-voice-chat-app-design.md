@@ -405,16 +405,37 @@ milestone (a), not a follow-up.
 - **Share-audio volume per participant — milestone (b):** separate from the voice
   volume, on the `ScreenShareAudio` track, same 0–200 % range; in the participant's
   volume popover and on the focused share.
-- **Better noise suppression (RNNoise, WASM in an AudioWorklet) — milestone (c),
-  evaluated:** a setting "Supressão de ruído: padrão / forte"; CPU measured. It is a
-  **new dependency and needs the user's approval** before it is added. Until then
-  the setting shows "forte" as coming in a later version.
+- **Noise suppression "Desligada" / "Padrão" / "Forte" — milestone (c), in use.** The
+  setting "Supressão de ruído" has three options. "Padrão" is the browser's own
+  suppression on the capture. **"Forte" is RNNoise** (WASM in an AudioWorklet, package
+  `@sapphi-red/web-noise-suppressor` 0.4.1; dependency approved by the user,
+  2026-11-09): it runs in the app between the mic gain and the gate, and the browser's
+  suppression is off while it is on (user, 2026-11-09). Switching never changes the
+  published track.
+  - Measured in milestone (c): noise 15.1–17.8 dB below "Padrão" with the automatic
+    gate; speech level within 1.3 dB (mean); CPU difference below what the measurement
+    resolves; idle RAM with "Forte" 104.9 MB.
+  - If RNNoise does not load (an error, or 3 s without an answer), the microphone runs
+    on "Padrão" and the app says "Não foi possível ligar a supressão forte. Usando a
+    padrão."; the selection stays on "Forte".
 - **Push-to-talk — milestone (c):** opt-in in settings, with a user-chosen key. Needs
   press *and* release events, so it uses Windows low-level keyboard/mouse hooks on the
   Rust side; keyboard keys and mouse side buttons both bindable.
 - **Speaking indicator** (ring in `--speak` on the avatar; on the perch also the "canto",
   see Visual identity), **self mute/deafen**. Claude's call: deafen also mutes the mic;
   undeafen restores the previous mic state.
+  - **The ring is computed in the app** (user, 2026-11-10; milestone (c)). Mine follows
+    my microphone gate: on while the gate is open and I am not muted; with push-to-talk
+    on, it follows the key instead. The others' comes from a level detector on each
+    received microphone track: on at −45 dBFS or more (10 ms blocks), off 500 ms after
+    the last such block. The detector reads the audio before the per-person volume and
+    deafen, so a deafened listener, or one who set that person to 0 %, still sees who
+    speaks. Share audio never counts.
+  - The server's `isSpeaking` is not used, and the LiveKit config keeps its audio
+    defaults. Measured: the server's signal lit the ring about 0.5 s after the speech
+    started, while the voice arrived in about 0.1 s.
+  - The sidebar shows who is speaking only in the room I am in (no audio arrives from
+    the other rooms).
 - **Input/output device selection.**
 - **"Testar microfone" — milestone (d)** (user, 2026-11-10): in Configurações → Voz e
   áudio, a button records about 5 s of the selected microphone after the same treatment
@@ -745,7 +766,7 @@ when the previous one closes.
 |---|---|
 | **(a) App + voice** | Tauri 2 + React app shell with the visual identity; login, register with invite, server address; readable connection errors; WebSocket client with the event rules above; voice channel list with presence; join/leave; open mic + DTX; **noise gate (automatic + manual with meter)**; mic gain; per-participant volume 0–200 %; mute/deafen; device selection; user management (backend + admin page: channels, invites, users, disabled) and own password change |
 | **(b) Screen share** | Share dialog (fps with default/ceiling/remembered choice, content hint, codec setting, audio hint and full-screen warning); one share per person with "trocar"; AV1/H.264 software encoding with backup codec; encoder watchdog; raw share audio with `windowAudio`; watching grid with focus, fullscreen and video PiP "destacar"; unsubscribe on minimize/hide; share-audio volume; diagnostics panel with "copiar estatísticas" |
-| **(c) Extras** | RNNoise "forte" (new dependency, user approval first), push-to-talk hooks, system tray |
+| **(c) Extras** | RNNoise "Forte" (dependency approved by the user, 2026-11-09), push-to-talk hooks, system tray; speaking ring computed in the app (user, 2026-11-10) |
 | **(d) Redesign** (user decisions 2026-11-10) | The identity in Visual identity applied to the app: palette "Crepúsculo", sky, bundled title font, text scale, logo "Poleiro" in the app, app and tray icons with the three tray states, `design/` folder; sidebar, out-of-call screen, perch with the canto, dock with the "Compartilhando" menu, share rail and on-video icon bar, login, settings, notices; lines, motion and `color-scheme: dark`. "Testar microfone" in Voz e áudio (see Voice). No chat UI: the stage's top right corner stays free for plan 4's chat button |
 
 **Plan 4 scope after the redesign (user, 2026-11-10):** plan 4 builds the chat in the new
