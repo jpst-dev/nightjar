@@ -416,11 +416,46 @@ async fn delete_own_message_broadcasts_message_deleted() {
         ServerMessage::MessageDeleted {
             channel_id,
             message_id,
+            ..
         } => assert_eq!((channel_id, message_id), (room, id)),
         other => panic!("expected message_deleted, got {other:?}"),
     }
     let (_, page) = get_page(&app, &bob, room, "").await;
     assert_eq!(ids(&page), Vec::<i64>::new());
+}
+
+#[tokio::test]
+async fn message_deleted_carries_the_channels_new_latest_id() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let room = create_voice(&app, &admin).await;
+    let other = create_voice(&app, &admin).await;
+    let (_, m1) = post_msg(&app, &admin, room, "c1", "um").await;
+    let (_, m2) = post_msg(&app, &admin, room, "c2", "dois").await;
+    let (_, m3) = post_msg(&app, &admin, room, "c3", "três").await;
+    // A newer message in another channel never counts as this channel's latest.
+    post_msg(&app, &admin, other, "c4", "outra sala").await;
+    let [m1, m2, m3] = [m1, m2, m3].map(|m| m["id"].as_i64().unwrap());
+    let mut ws = connected(&app, &admin).await;
+
+    // An older message: the newest stays.
+    let mut expect_deleted = async |id: i64, latest: i64| {
+        let (status, _) = delete_msg(&app, &admin, id).await;
+        assert_eq!(status, 204);
+        match ws_next(&mut ws).await {
+            ServerMessage::MessageDeleted {
+                channel_id,
+                message_id,
+                latest_message_id,
+            } => assert_eq!((channel_id, message_id, latest_message_id), (room, id, latest)),
+            other => panic!("expected message_deleted, got {other:?}"),
+        }
+    };
+    expect_deleted(m1, m3).await;
+    // The newest: the previous one becomes the latest.
+    expect_deleted(m3, m2).await;
+    // The only one left: 0.
+    expect_deleted(m2, 0).await;
 }
 
 #[tokio::test]

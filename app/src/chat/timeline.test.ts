@@ -141,9 +141,9 @@ describe("timeline", () => {
     expect(updated.messages[1]).toEqual(edited);
     const unloadedUpdate = applyEvent(list, { type: "message_updated", message: msg(9) }, ME);
     expect(unloadedUpdate).toEqual(list);
-    const deleted = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 1 }, ME);
+    const deleted = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 1, latest_message_id: 2 }, ME);
     expect(ids(deleted)).toEqual([2]);
-    const unloadedDelete = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 9 }, ME);
+    const unloadedDelete = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 9, latest_message_id: 2 }, ME);
     expect(unloadedDelete).toEqual(list);
   });
 
@@ -153,7 +153,7 @@ describe("timeline", () => {
       { type: "message_created", message: msg(3, { channel_id: 99 }) },
       { type: "message_created", message: msg(4, { channel_id: 99, author_id: ME, client_id: "abc" }) },
       { type: "message_updated", message: msg(1, { channel_id: 99, body: "x" }) },
-      { type: "message_deleted", channel_id: 99, message_id: 2 },
+      { type: "message_deleted", channel_id: 99, message_id: 2, latest_message_id: 4 },
       { type: "voice_joined", channel_id: CHANNEL, user_id: OTHER },
     ];
     for (const e of events) expect(applyEvent(list, e, ME)).toEqual(list);
@@ -297,7 +297,7 @@ describe("timeline", () => {
       [msg(1, { created_at: T0 }), msg(2, { created_at: T0 + 10 }), msg(3, { created_at: T0 + 20 })],
       { unreadFrom: 2 },
     );
-    list = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 2 }, ME);
+    list = applyEvent(list, { type: "message_deleted", channel_id: CHANNEL, message_id: 2, latest_message_id: 3 }, ME);
     expect(list.unreadFrom).toBe(2);
     expect(shape(rows(list, ME, NOW))).toEqual(["day:Hoje", "*m1", "unread", "*m3"]);
   });

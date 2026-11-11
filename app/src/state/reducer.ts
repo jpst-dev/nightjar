@@ -174,9 +174,18 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     }
     case "read_updated":
       return raise(state, "reads", msg.channel_id, msg.last_read_message_id);
+    case "message_deleted": {
+      // The server's newest id after the delete (0: none left); reads are untouched.
+      const { channel_id, latest_message_id } = msg;
+      if (!state.channels.has(channel_id)) return state;
+      if ((state.latest.get(channel_id) ?? 0) === latest_message_id) return state;
+      const latest = new Map(state.latest);
+      if (latest_message_id === 0) latest.delete(channel_id);
+      else latest.set(channel_id, latest_message_id);
+      return { ...state, latest };
+    }
     // The message list lives in the open chat (chat/timeline.ts); read state does not change.
     case "message_updated":
-    case "message_deleted":
     case "version_mismatch":
     case "unauthorized":
       return state;

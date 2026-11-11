@@ -102,6 +102,27 @@ describe("in-call dot", () => {
     expect(callChatDot(s, ROOM, false)).toBe(true);
   });
 
+  it("no_dot_after_the_newest_unread_message_is_deleted", () => {
+    let s = reduce(null, {
+      type: "hello_ok",
+      api_version: 1,
+      user: user(1, "ana"),
+      users: [user(1, "ana"), user(2, "bia")],
+      channels: [channel(ROOM)],
+      voice: [],
+      share: {} as ShareSettings,
+      reads: [{ channel_id: ROOM, last_read_message_id: 9 }],
+      latest: [{ channel_id: ROOM, message_id: 9 }],
+    } as ServerMessage)!;
+    s = reduce(s, {
+      type: "message_created",
+      message: { id: 10, channel_id: ROOM, author_id: 2, client_id: "c10", body: "ops", created_at: 0 },
+    } as ServerMessage)!;
+    expect(callChatDot(s, ROOM, false)).toBe(true);
+    s = reduce(s, { type: "message_deleted", channel_id: ROOM, message_id: 10, latest_message_id: 9 })!;
+    expect(callChatDot(s, ROOM, false)).toBe(false);
+  });
+
   it("no_dot_out_of_a_call", () => {
     const s = reads({ [ROOM]: 0, [OTHER_ROOM]: 0 }, { [ROOM]: 8, [OTHER_ROOM]: 3 });
     expect(callChatDot(s, null, false)).toBe(false);

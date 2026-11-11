@@ -315,6 +315,9 @@ pub enum ServerMessage {
         channel_id: i64,
         #[ts(type = "number")]
         message_id: i64,
+        /// The channel's newest message id after the delete; 0 when none is left.
+        #[ts(type = "number")]
+        latest_message_id: i64,
     },
     /// Sent only to the connections of `user_id`, which is not on the wire: the
     /// connection loop drops it for everyone else.

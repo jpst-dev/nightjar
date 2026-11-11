@@ -320,10 +320,17 @@ pub async fn remove(
         .execute(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
+    let latest_message_id: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ?")
+            .bind(channel_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
     tx.commit().await.map_err(ApiError::internal)?;
     state.hub.send(ServerMessage::MessageDeleted {
         channel_id,
         message_id: id,
+        latest_message_id,
     });
     Ok(StatusCode::NO_CONTENT)
 }

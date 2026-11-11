@@ -355,7 +355,7 @@ describe("deleting the open room", () => {
     // Later events for that id and the pending send's late answer change nothing and throw nothing.
     session.onServerMessage({ type: "message_created", message: msg(4) });
     session.onServerMessage({ type: "message_updated", message: msg(3, { body: "x" }) });
-    session.onServerMessage({ type: "message_deleted", channel_id: ROOM, message_id: 2 });
+    session.onServerMessage({ type: "message_deleted", channel_id: ROOM, message_id: 2, latest_message_id: 4 });
     post.resolve(msg(5, { author_id: 1, client_id: "c-mine" }));
     await flush();
     expect(session.store.get().list).toBeNull();

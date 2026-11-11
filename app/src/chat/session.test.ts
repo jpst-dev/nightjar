@@ -521,7 +521,7 @@ describe("ChatSession: reconnect", () => {
     const reload = s.calls.at(-1)!;
     // Arrives after the server read the page but before the page reaches the app.
     s.session.onServerMessage({ type: "message_created", message: msg(5) });
-    s.session.onServerMessage({ type: "message_deleted", channel_id: ROOM, message_id: 2 });
+    s.session.onServerMessage({ type: "message_deleted", channel_id: ROOM, message_id: 2, latest_message_id: 5 });
     reload.resolve(page([1, 2, 3, 4]));
     await flush();
     expect(s.ids()).toEqual([1, 3, 4, 5]);
@@ -662,7 +662,7 @@ describe("ChatSession: drafts and edits", () => {
     // The list changes only through the server's events.
     expect(s.list()).toBe(listBefore);
     s.session.onServerMessage({ type: "message_updated", message: msg(2, { body: "novo", edited_at: T0 + 100 }) });
-    s.session.onServerMessage({ type: "message_deleted", channel_id: ROOM, message_id: 3 });
+    s.session.onServerMessage({ type: "message_deleted", channel_id: ROOM, message_id: 3, latest_message_id: 3 });
     expect(s.list().messages.map((m) => [m.id, m.body])).toEqual([
       [1, "m1"],
       [2, "novo"],

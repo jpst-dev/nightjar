@@ -280,8 +280,24 @@ describe("reduce: read state", () => {
     s = reduce(s, msg(1, 3, 2))!;
     expect(s.latest.get(3)).toBe(1);
     expect(s.reads.get(3)).toBe(0);
-    const deleted = reduce(s, { type: "message_deleted", channel_id: 1, message_id: 9 } as ServerMessage)!;
-    expect(deleted).toBe(s);
+  });
+
+  it("message_deleted_sets_latest_to_the_servers_newest", () => {
+    const deleted = (channelId: number, id: number, latest: number) =>
+      ({ type: "message_deleted", channel_id: channelId, message_id: id, latest_message_id: latest }) as ServerMessage;
+    let s = reduce(startRead(), msg(9, 1, 2))!;
+    // The newest goes: latest drops to the previous one; reads untouched.
+    s = reduce(s, deleted(1, 9, 8))!;
+    expect(s.latest.get(1)).toBe(8);
+    expect(s.reads.get(1)).toBe(5);
+    // An older one goes: latest unchanged, same state.
+    expect(reduce(s, deleted(1, 6, 8))).toBe(s);
+    // The last one goes: the entry is removed.
+    s = reduce(s, deleted(2, 4, 0))!;
+    expect(s.latest.has(2)).toBe(false);
+    expect(s.reads.get(2)).toBe(4);
+    // A channel without an entry and nothing left: same state.
+    expect(reduce(s, deleted(3, 1, 0))).toBe(s);
   });
 
   it("read_updated_only_moves_forward", () => {
@@ -316,7 +332,9 @@ describe("reduce: read state", () => {
     expect(reduce(s, msg(30, 99, 2))).toBe(s);
     expect(reduce(s, msg(30, 99, ME))).toBe(s);
     expect(reduce(s, readUpdated(99, 30))).toBe(s);
-    expect(reduce(s, { type: "message_deleted", channel_id: 99, message_id: 30 } as ServerMessage)).toBe(s);
+    expect(
+      reduce(s, { type: "message_deleted", channel_id: 99, message_id: 30, latest_message_id: 2 } as ServerMessage),
+    ).toBe(s);
   });
 });
 
