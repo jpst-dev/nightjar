@@ -6,8 +6,8 @@ and plan on `main`) to `b358f9a`, plus the commit of this file. Run by subagents
 review report). Executed in away mode (reviewer: Auxiliar) from 2026-11-11.
 
 **State at this writing.** Tasks 1–3 are done and reviewed; the final whole-branch review (Opus 5.5, effort high)
-says ready to merge, with two test tightenings applied before merge. **Steps 2, 3 and 4 of Task 4 wait for the user**
-(see "Pending, for the user").
+says ready to merge, with two test tightenings applied before merge. **The live check (Step 2) passed; the volume check on the
+installed build (Step 3) waits for the user** (see "Pending, for the user").
 
 ## Feito
 
@@ -120,10 +120,37 @@ Left as known items (no change):
 Not verified by the review (needs the live check): `4001` delivery to WebView2, and the separate-process
 `--reset-password`.
 
+## Live check on the test stack (Task 4, Step 2)
+
+Run 2026-11-11 at 14:01–14:03, after the user confirmed nobody was in a call and approved doing Step 2, the merge and
+Step 4 in one window (user, 2026-11-11). The branch backend (`73e14fd`) was built in a separate `CARGO_TARGET_DIR`,
+never into `backend\target\debug`, so the definitive stack could only come back with `main`'s binary. LiveKit kept
+running; only the definitive backend (started 06:45) was stopped, and the branch backend ran with
+`backend\config.e2e.local.toml` and no window.
+
+- `backend\scripts\e2e.ps1`: exit 0 (`channel: 1 (E2E voice), room: voice-1`, two voice tokens and the admin token).
+- Two connections of `e2e-member`, then a password change with the first token, then the admin creates a channel
+  (script in the session scratchpad, `live-check.mjs`; no token or password printed):
+
+```
+A: password changed with token 1
+A: ws2 closed code=4001 after 20.01 s
+A: ws1 still open=true, received channel_created=true
+A: password restored
+B: reset-password ran (temporary password received) after 0.34 s
+B: ws3 closed code=4001 after 20.00 s
+B: ws4 closed code=4001 after 20.00 s
+B: password restored
+```
+
+Phase B is `backend.exe --config backend\config.e2e.local.toml --reset-password e2e-member`, a separate process.
+The ~20 s is the periodic check (the connections were opened just before the change). Both test passwords were
+restored. The only warning in the backend log is the expected one for deleting the check's channel, which never had
+a LiveKit room (`livekit delete_room: ... not_found`).
+
 ## Pending, for the user
 
-1. **Task 4 Step 2 — live check on the test stack.** Stopping the definitive stack drops every call: runs only after
-   the user confirms nobody is in a call. Result: pending.
+1. **Task 4 Step 2 — live check on the test stack.** Done (above).
 2. **Task 4 Step 3 — the user's volumes survive.** After merge: installer build, install, check volumes, quit from
    the tray, open again, check once more. Result: pending.
 3. **Task 4 Step 4 — deploy the backend fix.** After merge and the user's confirmation that nobody is in a call:

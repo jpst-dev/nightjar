@@ -177,4 +177,4 @@ group on Windows. Success = voice calls and screen share that work well.
   `settings.v1` and `session.v1` stay global. The migration takes two app starts (marker `storage-layout`:
   `copied:<origin>`, then `2`) and never deletes an old key whose copy is not there.
 - Chat links (user exception, 2026-11-11): `--chat-link` sits 9.8 from `--muted`, below the 14.8 floor; accepted only
-  with links always underlined. Links open in the system browser through the Rust command (http/https only).
+  with links always underlined. From 4a, links open in the system browser through a Rust command (http/https only).
