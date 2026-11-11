@@ -8,7 +8,9 @@ amended for plan 3d (user decisions 2026-11-10: redesign — palette "Crepúscul
 font, logo "Poleiro" and icons, tray icon states, screen structure — "Testar microfone",
 and the structure of the chat, including a chat in every voice room); amended
 2026-11-11 (user decisions during plan 3d: flat dock items, the `--screen` and `--danger-hover` tokens, the
-connection mark on the left of the call header)
+connection mark on the left of the call header); amended 2026-11-11 for plan 4 (user decisions: the chat's
+history, schema, API, unread state, permissions, images, mentions and link previews, the stages 4.0–4e, the
+WebSocket session check and per-server storage; see "Plan 4 (chat)")
 
 ## Intent and why
 
@@ -248,6 +250,9 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
   - Colors that must not be confused stay at least 14.8 apart (OKLab × 100; the
     live × danger pair, already accepted, is the floor). Measured: speak × accent 17.4,
     speak × danger 38.3, live × danger 14.8, accent × live 17.0.
+    **Exception decided by the user (2026-11-11):** the chat's link color `--chat-link` (`#7eb0ff`) is 9.8 from
+    `--muted`, below this floor; it is accepted on the condition that a link is **always underlined**, so the
+    underline, not the hue, tells it apart from gray text.
   - Text contrast at least WCAG AA (4.5:1) on `--bg`, `--panel` and `--raised`.
     Measured for Crepúsculo: text 16.4 / 15.3 / 13.9, muted 9.0 / 8.4 / 7.7, faint 6.0 /
     5.6 / 5.1; accent-ink on accent 11.3; danger text on raised 4.55; danger-ink on
@@ -347,6 +352,15 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
   its API version; the server replies with its supported range. On mismatch the
   client shows "update required" (or "server is outdated") instead of failing in
   odd ways. Needed because clients auto-update independently of the server.
+- **WebSocket session check (plan 4.0; user, 2026-11-11):** every connection keeps the hash of the
+  session token it said hello with and checks that the session still exists (not expired, user not
+  disabled) right after subscribing to the hub and then on every ping (20 s). When it is gone, the
+  connection is closed with `4001`. This closes the user's other connections after a password change in the
+  app (which keeps the current session) and after `--reset-password` (a separate process that cannot reach
+  the server's memory), and also after logout and session expiry, within 20 s. It also closes the gap where
+  a disable committed between the hello's session lookup and the hub subscription left a connection open.
+  Rejected: closing at once through an in-process event (does not reach the CLI) and an endpoint the CLI
+  calls with a shared secret (new route and auth path).
 - Issues short-lived LiveKit access tokens; one LiveKit room per voice channel.
 - Server-side link-preview fetching (so clients don't leak IPs to arbitrary sites).
 
@@ -578,6 +592,9 @@ milestone (a), not a follow-up.
   how the plan 1 "observe in real use" items get checked.
 
 ### Chat
+The rules below are the v1 goals; history storage, schema, API, unread state, permissions and the stages
+are detailed in "Plan 4 (chat)" further down (user decisions 2026-11-11). Where the two differ, "Plan 4
+(chat)" wins.
 - Plain text messages with link auto-detection and previews.
 - Image paste/drag-and-drop upload with inline display.
 - Persistent history with scroll-back.
@@ -627,6 +644,14 @@ permissions are designed in plan 4.
     lit; the same click minimizes. Mic and audio also stay in the own-user bar.
   - On joining a call the chat is minimized the first time; after that the last choice
     holds, stored on this PC, one value for all rooms.
+  - **Amendment (user, 2026-11-11): a dot for my room's chat during a call, from stage 4a.** Mentions only
+    arrive in stage 4d, so without this a link sent to the room's chat while it is minimized would light
+    nothing in 4a–4c. During a call, the chat button of **my** room (the stage's corner button while the
+    chat is minimized, and the band's chat button while another chat is open) shows a **dot without a
+    number** when my room's chat has a message by someone else that I have not seen (newer than my read
+    position, see "Plan 4 (chat)", Read state). From 4d a mention count, when there is one, replaces the dot.
+    Out of a call nothing changes: the room row's chat button still shows only the mention count, and an
+    ordinary message in a room still lights nothing in the list.
 - **Other chats during a call:** clicking a text channel, or another room's chat button,
   shows that chat on the stage under my call's band, with its own title row and X; the
   call does not change (switching calls is still the click on the room). The band's chat
@@ -639,7 +664,7 @@ permissions are designed in plan 4.
   or fullscreen is open (those take Esc first).
 - The window minimum stays 960 × 600; the channel list never becomes a drawer.
 - **Left for plan 4:** what happens to a deleted room's history; message drafts; the
-  storage and API side of everything above.
+  storage and API side of everything above. **Settled 2026-11-11** in "Plan 4 (chat)".
 
 ### Client behavior (plan 3)
 - **Readable connection errors (pt-BR).** A failed request shows up as the browser's
@@ -661,6 +686,15 @@ permissions are designed in plan 4.
     `user_disabled` removes the user from visible lists and presence.
 - Voice tokens are short-lived (`token_ttl_secs`); the app fetches a fresh token for
   every (re)connect to LiveKit.
+- **Per-server storage (plan 4.0; user, 2026-11-11).** Data that belongs to people on a server is kept under
+  the server's origin (`normalizeServerUrl(...).http`, e.g. `https://host.tailnet.ts.net`): the per-person
+  voice volumes, the per-person share-audio volumes and my share choices. A one-time migration moves today's
+  values under the origin of the saved session (or the last server address) over two app starts (user,
+  2026-11-11, because WebView2 lost writes in plan 3d): one start copies, a later start deletes the old keys
+  only if every copy is there. Device, gate, noise, gain, push-to-talk, close-to-tray, the codec choice
+  and (from plan 4) the chat-minimized choice stay global: they belong to the PC. The app still remembers
+  one server and one login; a list of saved servers with a login each is left for when "open Nightjar to
+  other groups" is decided (roadmap).
 
 ### Security
 - **Passwords** hashed with Argon2id.
@@ -668,6 +702,11 @@ permissions are designed in plan 4.
 - **Uploads:** max size limit (config, e.g. 25 MB), content-type validated by
   sniffing the file bytes (not trusting the extension/MIME header), only an
   allow-list of image types inline-rendered; files stored under random names.
+  Plan 4 details (user, 2026-11-11): images only (PNG, JPEG, GIF, WebP); the name is at least 128 random bits;
+  files are served **without login** at that name, with the type detected from the bytes and
+  `X-Content-Type-Options: nosniff`; there is no listing of any kind. **On a VPS these addresses are reachable
+  from the internet by anyone who has the link; this decision is reviewed when the move to a VPS happens**
+  (at home only the tailnet reaches them).
 - **Link previews protected against SSRF:** resolve the hostname first and refuse
   private, loopback, link-local and the Tailscale CGNAT range `100.64.0.0/10`
   (IPv4 and IPv6 equivalents), re-check after every redirect, cap response size
@@ -809,6 +848,314 @@ second branch, even split, more than six people); the tray icon state and size c
 the avatar colors against the new accent; the microphone test's states (record, play,
 stop, closing the settings; in a call the microphone closes only while the recording
 plays and goes back to how it was).
+
+## Plan 4 (chat) — detailed design (user decisions 2026-11-11)
+Decided by the user in the plan 4 brainstorming (answers 1–31, 2026-11-11). Items marked "Claude's call" are
+proposals inside those decisions, open to the user's veto at spec review. **Approving this section approves
+the schema changes below in this form** (as was done for `users.disabled_at`); a difference found while
+planning a stage goes back to the user.
+
+### Stages
+One spec for the whole chat; each stage has its own plan, written when the previous one closes, its own
+merge and its own test by the group (as 3a–3d).
+
+| Stage | Delivers |
+|---|---|
+| **4.0** Before the chat | The WebSocket session check (Backend) and per-server storage (Client behavior). Own merge. The session check is a security fix and reaches the friends by restarting the server, with no new installer; the storage part ships with the next installer. |
+| **4a** Voice-room chat | Messages: schema, API, events. Every room's chat in all the approved places (Chat structure): in a call the corner button, open/minimize and the band; out of a call the room row's button, the band with "Entrar na chamada" and the X; while watching a share the side panel; Esc. Plain text with links that open in the system browser, history with scroll-back, edit and delete, the sending states, reload after a reconnection, the read position and the in-call dot (Chat structure amendment), drafts. A deleted room takes its history with it. |
+| **4b** Images | Paste and drag-and-drop, upload, inline display, the in-app viewer. |
+| **4c** Text channels | Text channels in the list and in the admin page, the title row with the X, the unread dot. |
+| **4d** Mentions | `@username` and `@todos`, mention counts, mute, desktop notifications. |
+| **4e** Link previews | SSRF-safe server-side previews with an image. |
+
+The server is always updated before the app. The 3d app ignores the new events (`reducer.ts` keeps the state
+for unknown types) and the text channels (it lists only voice), so the API version stays 1.
+
+### Schema
+All timestamps are unix seconds, as in the existing tables; ids are `AUTOINCREMENT` (never reused).
+
+4a (`0003`):
+```sql
+CREATE TABLE messages (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  author_id  INTEGER NOT NULL REFERENCES users(id),   -- users are never deleted
+  client_id  TEXT    NOT NULL,                        -- generated by the sending app
+  body       TEXT    NOT NULL,
+  created_at INTEGER NOT NULL,
+  edited_at  INTEGER NULL,
+  UNIQUE (author_id, client_id)
+);
+CREATE INDEX messages_by_channel ON messages (channel_id, id);
+CREATE TABLE channel_reads (
+  user_id              INTEGER NOT NULL REFERENCES users(id),
+  channel_id           INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  last_read_message_id INTEGER NOT NULL,
+  PRIMARY KEY (user_id, channel_id)
+) WITHOUT ROWID;
+```
+4b (`0004`):
+```sql
+CREATE TABLE uploads (
+  name         TEXT PRIMARY KEY,                -- 32 lowercase hex chars = 128 random bits (OS RNG)
+  uploader_id  INTEGER NOT NULL REFERENCES users(id),
+  message_id   INTEGER NULL REFERENCES messages(id) ON DELETE CASCADE,  -- NULL until sent
+  purpose      TEXT NOT NULL CHECK (purpose IN ('attachment', 'preview')),
+  content_type TEXT NOT NULL CHECK (content_type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+  size         INTEGER NOT NULL,
+  width        INTEGER NOT NULL,
+  height       INTEGER NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX one_attachment_per_message ON uploads (message_id) WHERE purpose = 'attachment';
+```
+4d (`0005`):
+```sql
+ALTER TABLE messages ADD COLUMN mentions_everyone INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE message_mentions (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  PRIMARY KEY (message_id, user_id)
+) WITHOUT ROWID;
+CREATE TABLE channel_mutes (
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, channel_id)
+) WITHOUT ROWID;
+```
+4e (`0006`):
+```sql
+CREATE TABLE link_previews (
+  message_id  INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  url         TEXT NOT NULL,
+  site        TEXT NULL,
+  title       TEXT NULL,
+  description TEXT NULL,
+  image_name  TEXT NULL REFERENCES uploads(name) ON DELETE SET NULL,  -- purpose = 'preview'
+  fetched_at  INTEGER NOT NULL
+);
+```
+Files on disk have no foreign key: a cascade removes the `uploads` row, the handler that deleted it removes the
+file after the commit, and a sweep (at startup and hourly) removes files without a row and uploads never
+attached to a message within 1 h.
+
+### History
+- Kept forever, ordered by `id`. Both text channels and voice rooms keep their messages in `messages`.
+- A page is 50 messages. Opening a chat with nothing unread (or with no saved read position, see Read state)
+  shows the newest 50. With unread messages it opens
+  at the first unread one, under a **"Novas mensagens"** line, with up to 25 older messages above and up to
+  50 after it. Scrolling up loads older pages; scrolling down loads newer ones until the newest is reached.
+  Claude's call: the line stays where it was drawn until the chat is closed or another chat is shown.
+- **A deleted channel or room takes its history with it**: messages, read positions, uploads and their files,
+  mentions and previews. The admin page's delete dialog says so for both kinds ("O histórico do chat será
+  apagado junto.").
+- **Drafts** are kept in memory per chat while the app runs: switching chats keeps the text; quitting,
+  logging out or restarting loses it.
+- Claude's call: the app holds only the open chat's messages; showing another chat drops the previous list
+  (the draft stays). This keeps idle memory flat.
+
+### Messages
+- Plain text, line breaks kept, no markdown, never HTML (rendered as text nodes). Claude's call: leading and
+  trailing whitespace is trimmed on the server before storing and counting.
+- **At most 4000 characters**, counted as Unicode scalar values on both sides (Rust `chars().count()`,
+  TypeScript `[...text].length`). Empty or whitespace-only text is refused unless the message has an image
+  (4b). The composer shows a counter only near the limit; above 4000 the counter turns to the danger color
+  and Enter does not send (user, 2026-11-11, from the sketch).
+- **Links:** `http://` and `https://` URLs are detected (Claude's call: `www.` followed by a host is also a
+  link, opened as `https://`). A click opens the system browser through a Rust command; `on_new_window` keeps
+  denying every URL. **Mechanism (user, 2026-11-11):** a Tauri command in our Rust code that calls
+  `ShellExecuteW`, with the `Win32_UI_Shell` feature of `windows-sys` turned on (no new crate). The command
+  accepts only `http` and `https` URLs, refuses spaces, quotes and control characters, has a length limit
+  (Claude's call: 2048 characters), and its validation is test-driven.
+- **Edit:** only one's own messages, no time limit, marked "(editado)". Claude's call: an edit cannot leave
+  the text empty (the save is disabled; deleting is the way).
+- **Delete:** one's own messages; **an admin can delete anyone's** (never edit). Hard delete of the text and
+  its image, no placeholder (spec, Chat). Claude's call: a confirmation dialog shows the message.
+- **Disabled authors:** their messages stay, with the name dimmed and "conta desativada" written next to it
+  (user, 2026-11-11, from the sketch).
+- **No send rate limit** in v1.
+- Claude's call: consecutive messages by the same author within 5 minutes are grouped (name, avatar and time
+  on the first only); a day separator ("Hoje", "Ontem", a date) starts each day.
+
+### Look of the messages
+The messages and the composer are drawn in `Documents\www\nightjar-design\chat-mensagens.html` (2026-11-11,
+a new file; the review page and prototypes of 2026-11-10 stay frozen), **approved by the user on 2026-11-11**. It is
+a reference like the review page, never code to reuse. It proposes new tokens, which the 4a plan adds to
+`theme/tokens.css` and to the contrast gate: `--chat-link` `#7eb0ff` (link text, always underlined, 7.40:1 on
+the sky's lightest point; below the 14.8 separation floor from `--muted`, an exception the user accepted on
+2026-11-11, see Visual identity), `--chat-row-hover`, `--chat-mention-row`, `--chat-mention-me`, `--chat-mention` and
+`--chat-viewer-scrim` (values and contrasts in the sketch's table). Icons drawn for the sketch (edit, delete,
+muted, `@`) get their origin checked like the Feather set before they enter the app.
+
+### API (4a)
+REST, every JSON body through `ApiJson`, errors `{"code"}`:
+
+| Method | Path | Who | Result |
+|---|---|---|---|
+| GET | `/api/channels/{id}/messages?before=&after=&limit=` | user | `{messages, has_more}` in ascending `id` order. `before` and `after` are message ids; giving both is `400 invalid_query`; `limit` 1–100, default 50. Unknown channel `404 not_found`. |
+| POST | `/api/channels/{id}/messages` | user | Body `{client_id, body}` (4b adds `image`). `201` with the `Message`. The same `client_id` from the same author again returns `200` with the stored message and no new event. Errors: `400 empty_message`, `message_too_long`, `invalid_client_id` (1–64 chars of `[A-Za-z0-9-]`), `404 not_found`. Sending also moves the author's read position to the new message. |
+| PATCH | `/api/messages/{id}` | author | Body `{body}` → `200` `Message` with `edited_at`; others `403 forbidden`; unknown `404 not_found`. |
+| DELETE | `/api/messages/{id}` | author or admin | `204`; others `403 forbidden`; unknown `404 not_found`. |
+| POST | `/api/channels/{id}/read` | user | Body `{message_id}` → `204`. Only moves forward; a value past the channel's newest message is clamped to it. |
+
+`Message` = `{id, channel_id, author_id, client_id, body, created_at, edited_at}`; 4b adds `image`
+(`{url, width, height, content_type}` or null), 4d adds `mentions` (user ids) and `mentions_everyone`, 4e adds
+`preview` (or null). Types are generated with `ts-rs` like the rest.
+
+WebSocket (server → client):
+- `message_created {message}`, `message_updated {message}`, `message_deleted {channel_id, message_id}`: sent
+  to everyone connected.
+- `read_updated {channel_id, last_read_message_id}`: **only to the user's own connections**, filtered in the
+  connection loop the way `user_disabled` is (user, 2026-11-11). It moves the read position on the user's
+  other PCs.
+- `hello_ok` gains `reads: [{channel_id, last_read_message_id}]` and `latest: [{channel_id, message_id}]` (the
+  newest message per channel); 4d adds `mentions: [{channel_id, count}]` and `muted: [channel_id]`.
+- Client rules, like the existing ones: message events for an unknown channel are ignored; `message_updated`
+  and `message_deleted` for a message the app has not loaded are ignored (no upsert).
+
+### Sending, retry and reconnection (user conditions, 2026-11-11)
+- **Every send carries a `client_id` generated by the app** (`crypto.randomUUID()`, made when the user presses
+  Enter). It matches the server's confirmation to the message shown as "enviando…" and keeps "tentar de novo"
+  from duplicating: the server keeps `(author_id, client_id)` unique and answers a repeat with the stored
+  message.
+- The message appears at once, dimmed, as **"enviando…"**, below the confirmed ones. It becomes the server's
+  message on whichever comes first, the POST response or the `message_created` with my `client_id`; the
+  other is then a no-op (duplicates dropped by `id` and `client_id`).
+- On a network error, a timeout (Claude's call: 15 s) or a 5xx it shows **"Não foi enviada · Tentar de novo ·
+  Descartar"**. "Tentar de novo" resends with the **same** `client_id`. A 4xx shows its pt-BR reason and no
+  retry. Claude's call: unsent messages live in memory only.
+- **After a resync (`4003`) or any reconnection, the open chat reloads its history** (the same page rule as
+  opening it) and **drops duplicates by `id`**. Claude's call: the reloaded page replaces the loaded list;
+  messages still "enviando…" or unsent stay.
+
+### Read state and indicators
+- The server keeps, per user and channel (text channel or room), the id of the last message read. It only
+  moves forward; sending moves it to the sent message, so one's own messages never count as unread.
+- **No saved read position (user, 2026-11-11):** the first time in a channel or room, or a new channel. The
+  chat then **opens at the end, without the "Novas mensagens" line**, and that history **does not count as
+  unread**; the in-call dot is not lit by it either. Only messages that arrive after it count.
+  Claude's call on how: when the server builds `hello_ok`, it saves a read position at the channel's newest
+  message (0 when it has none) for every channel where the user has none, in one `INSERT OR IGNORE … SELECT`;
+  creating a channel saves position 0 for every active user in the same transaction, so a channel created
+  while someone is connected starts empty and read. The app also treats a channel missing from `reads` as
+  read up to its newest message, for the same result.
+- **The in-call dot follows the read position (user, 2026-11-11):** messages in my room's chat that I have not
+  read, from before I joined too, light it as soon as I join, until I open my room's chat once.
+- **A chat counts as read** when it is visible on the stage or in the side panel, the window is visible (not
+  minimized and not in the tray, using the same signal as the watched-share unsubscription, since WebView2
+  keeps `visibilityState = visible`) and the list is scrolled to the end. The app then posts the newest
+  loaded id. Claude's call: at most one post every 2 s, plus one when the chat closes.
+- **Text channel (4c):** a dot when its newest message is newer than my read position. From 4d: a count for
+  unread mentions; a muted channel is dimmed and shows no count.
+- **Voice room:** in the list, only the mention count on the row's chat button (4d). In a call, my room's chat
+  button shows the **dot** of the Chat structure amendment from 4a; from 4d a mention count replaces it.
+
+### Permissions
+- Every active member reads and writes every text channel and every room's chat, also outside the call. There
+  are no per-channel permissions.
+- Only an admin creates, renames and deletes text channels and rooms (as today); an admin can delete any
+  message.
+- Members edit and delete only their own messages.
+- A disabled user can do nothing (their sessions are gone); they are left out of the `@` list, and a mention of
+  them does nothing.
+
+### Images (4b)
+- **Images only: PNG, JPEG, GIF, WebP**, detected from the first bytes; anything else is
+  `415 unsupported_media_type`. **At most 25 MB** (config `uploads.max_bytes`); more is
+  `413 upload_too_large`, and the app checks the size before sending. **One image per message**, with
+  optional text; pasting or dropping several sends one message each, in order (Claude's call).
+- Upload: `POST /api/uploads?width=&height=` with the raw bytes as the body (no multipart, so no new
+  dependency). The app measures width and height by decoding the image first; the server clamps them to
+  1–16384 and uses them only for layout. The reply is `{name, url, content_type, size, width, height}`;
+  the message is then sent with `image: name`.
+- Serving: `GET /files/{name}`, without login. A name that is not exactly 32 lowercase hex characters is
+  `404`; there is no listing or index of any kind. Headers: the stored (sniffed) `Content-Type`,
+  `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`; Claude's call: `Cache-Control: public,
+  max-age=31536000, immutable` and `Content-Security-Policy: default-src 'none'`. VPS note: see Security,
+  Uploads.
+- Storage: a new config section `[uploads]` with `dir` and `max_bytes` (a config change the user approves with
+  the 4b plan).
+- Display: inline, fitted into 400 × 300 keeping the aspect ratio, with the space reserved from width and
+  height; GIFs animate; upload progress in the pending message ("Enviando… 62 %"). A click opens the
+  **in-app viewer** (dark overlay, the image fitted, X); Esc closes it first.
+
+### Text channels (4c)
+- In the list above the rooms ("Canais de texto", hidden when there is none), opened on the stage out of a
+  call, under the call's band in a call, or in the side panel while watching (Chat structure). Title row with
+  "# name" and the X.
+- The admin page creates text channels (it creates only voice rooms today), renames and deletes them with the
+  history warning. No reordering (creation order, as today).
+
+### Mentions, mute and notifications (4d)
+- `@username` (the username's characters `[A-Za-z0-9_.-]`, matched without case against active users) and
+  `@todos` (already a reserved username). The server finds the mentions on send and on edit and stores them.
+  Claude's call: an edit that adds a mention counts it but does not notify.
+- Typing `@` opens a list of active members plus "todos", filtered as one types; Enter or Tab picks; Esc closes
+  the list first. The list leaves out me and disabled accounts and marks who is "na chamada" (user,
+  2026-11-11, from the sketch).
+- A message that mentions me (directly or with `@todos`) gets a tinted background and the accent as a mark on
+  its left edge; the mention itself is styled, never in gold text.
+- Counts: mentions of me in messages by others newer than my read position, per channel. They show on the
+  text channel row, on the room row's chat button (always visible while above zero) and on my room's chat
+  button in a call. Claude's call: the app updates counts from the events; `hello_ok` is the truth after a
+  reconnection.
+- **Mute** per user and channel (text or room), stored on the server so it holds on every PC, from a menu on
+  the row ("Silenciar" / "Reativar"). A muted channel never notifies, also for `@todos` and direct mentions;
+  its unread state is dimmed, without a count.
+- **Desktop notification** for a mention of me in a channel that is not muted, when the window has no focus or
+  that chat is not visible, with Windows' default sound. A click brings the window up and opens the chat. No
+  count on the tray icon. The mechanism is probably `tauri-plugin-notification` (a new dependency, asked in
+  the 4d plan).
+
+### Link previews (4e)
+- Title, site, description and image, fetched by the server, never by the app. Claude's call: one preview per
+  message, for its first link; the message goes out at once and the preview follows as `message_updated`; an
+  edit that changes the first link fetches again; a URL's result is reused for 24 h.
+- The SSRF rules of Security apply, plus (Claude's call) ports 80 and 443 only, at most 3 redirects (each one
+  checked again), 5 s per request, 1 MB of HTML, 5 MB of image. The image must sniff as an allowed type; it
+  is stored as an upload with purpose `preview` and served like the others.
+- Shown as a card under the message (on a surface tint, no border): site, title (up to 200 characters),
+  description (up to 300), the image as a thumbnail. A click opens the link in the system browser.
+- New dependencies (an HTTP client with TLS on the server, probably HTML meta parsing) are asked in the 4e plan.
+
+### Out of v1
+Reactions, replies or quotes, "fulano está digitando", pinned messages, search, markdown (plus the existing
+non-goals: threads, DMs).
+
+### Mandatory checks
+- **4.0:** with two connections of the same test user, a password change in one closes the other with `4001`
+  within 20 s; `--reset-password` closes both within 20 s. The volumes saved on the user's PC are still there
+  after the migration (checked by the user on the installed app).
+- **4a:** idle RAM on a release build (< 150 MB) as in 3a, and again after opening a room's chat with 200
+  messages.
+- **4b:** RAM with a chat showing 20 images; the viewer with a 25 MB PNG.
+- **4e:** every SSRF refusal case as a test, plus one real fetch from the home server.
+
+### Test-driven (at least)
+- Backend:
+  - the session check: `4001` for the other sessions after a password change, the current one kept; after a
+    reset; after logout; the disable race;
+  - the message rules: length, empty, an idempotent `client_id`, edit only one's own, admin delete, `403` and
+    `404`;
+  - the history cursors;
+  - the read position: forward only, moved on send; `read_updated` only to one's own connections;
+  - no saved position: `hello_ok` saves the missing ones at the newest message and keeps the existing ones; a
+    new channel gets position 0 for every active user;
+  - the link-opening command's validation (only `http`/`https`; spaces, quotes and control characters
+    refused; the length limit);
+  - a channel delete taking messages, reads, uploads and files with it;
+  - the upload sniffing, name format, `nosniff`, no listing, size cap;
+  - mention parsing; mute; the SSRF checks.
+- App:
+  - per-server storage and its migration;
+  - the message list: duplicates dropped by `id` and `client_id`, "enviando…" turned into the confirmed
+    message, a retry with the same `client_id`, the reload after a reconnection;
+  - grouping and day separators;
+  - opening at the first unread with the line; with no saved position, opening at the end without the line,
+    no unread and no dot from that history;
+  - when a chat counts as read;
+  - the in-call dot;
+  - link detection; drafts per chat; mention counts; the `@` list filter.
 
 ## Known risks (validate early)
 1. **The full media path on the real stack** — first milestone is a throwaway
