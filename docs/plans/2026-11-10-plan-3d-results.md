@@ -343,8 +343,8 @@ The process check ran before each one; every verdict was clear: no game and no a
 
 ## Pending steps
 
-1. **M1** (below), including Task 3 Step 6 and Task 15 Step 5.
-2. Merge and push: after M1 (user, 2026-11-11).
+1. **M1 Test 5** (watched, detached and full-screen share with the cri sharing): at the next call with the cri. M1 is otherwise done (see "Resultados do M1"); Test 8 needs three people.
+2. Merge and push: done after M1, with the user's ok (2026-11-11).
 3. For the quality plan: the canto's CPU with the window covered by a full-screen window (not minimized), and on a 60 Hz monitor.
 
 Roadmap row 3d closed on 2026-11-11 with the CPU number (user).
@@ -568,5 +568,17 @@ Com apertar para falar ligado, em chamada, sem apertar a tecla:
 - **Causa:** o instalador instala por cima, no mesmo caminho, e nunca avisava o Windows; o Explorer mantinha o ícone antigo do `patio.exe` na memória.
 - **Correção:** `app/src-tauri/windows/hooks.nsh` (`NSIS_HOOK_POSTINSTALL` manda o mesmo aviso), ligado em `bundle.windows.nsis.installerHooks`. Com o seu ok. A prova é o Teste 0 do cri.
 
-_O resto, a preencher._
+**Resultado (você + cri, 2026-11-11), com o instalador `5BE2DDF9…E6A3CE`:**
+
+| Teste | Resultado |
+|---|---|
+| 0, 1, 2, 3, 4 | OK (o Teste 0 inclui o ícone no atalho e na barra de tarefas, ver o Bug 1) |
+| 5 | **Pendente**, para a próxima chamada com o cri. Até lá vale a checagem do Passo 4 da Tarefa 12 (Destacar, Tela cheia e minimizar num WebView2 real, ver "Task 12") |
+| 6, 7 | OK |
+| 8 | Não dá com dois (precisa de três pessoas) |
+| 9, 10 | OK |
+| 11 | A tela pisca nas quedas curtas. **Aceito por você** por ser caso raro; se aparecer problema real, você reporta |
+| 12, 13 | OK |
+
+Com isso, o merge e o push da `main` foram liberados por você (2026-11-11).
 
