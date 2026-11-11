@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import type { Channel, ServerMessage, ShareSettings, User } from "@api/index";
+import type { TimerLike } from "../lib/ws";
+import { reduce } from "../state/reducer";
+import { callChatDot, countsAsRead, createReadPoster, hasUnread, readPosition, type ReadState } from "./read-state";
+
+const ROOM = 10;
+const OTHER_ROOM = 11;
+
+function reads(r: Record<number, number>, latest: Record<number, number>): ReadState {
+  const toMap = (o: Record<number, number>) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v] as const));
+  return { reads: toMap(r), latest: toMap(latest) };
+}
+
+const user = (id: number, username: string): User => ({ id, username, is_admin: false, disabled: false });
+const channel = (id: number): Channel => ({ id, kind: "voice", name: `c${id}`, position: id });
+
+function fakeTimers() {
+  let nextId = 1;
+  const pending = new Map<number, { fn: () => void; ms: number }>();
+  const timers: TimerLike = {
+    setTimeout: (fn, ms) => {
+      const id = nextId++;
+      pending.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      pending.delete(id as number);
+    },
+  };
+  return {
+    timers,
+    pending,
+    delays: () => [...pending.values()].map((p) => p.ms),
+    fire() {
+      const [id, t] = [...pending.entries()][0]!;
+      pending.delete(id);
+      t.fn();
+    },
+  };
+}
+
+function poster(result: (channelId: number, id: number) => Promise<void> = () => Promise.resolve()) {
+  const t = fakeTimers();
+  const posts: [number, number][] = [];
+  const p = createReadPoster({
+    post: (channelId, id) => {
+      posts.push([channelId, id]);
+      return result(channelId, id);
+    },
+    timers: t.timers,
+  });
+  return { t, posts, p };
+}
+
+describe("read position and unread", () => {
+  it("missing_read_position_means_read", () => {
+    const s = reads({}, { [ROOM]: 8 });
+    expect(readPosition(s, ROOM)).toBe(8);
+    expect(hasUnread(s, ROOM)).toBe(false);
+    expect(readPosition(s, OTHER_ROOM)).toBe(0);
+    expect(hasUnread(s, OTHER_ROOM)).toBe(false);
+    const saved = reads({ [ROOM]: 5 }, { [ROOM]: 8 });
+    expect(readPosition(saved, ROOM)).toBe(5);
+    expect(hasUnread(saved, ROOM)).toBe(true);
+  });
+
+  it("no_dot_from_history_before_any_saved_position", () => {
+    const s = reduce(null, {
+      type: "hello_ok",
+      api_version: 1,
+      user: user(1, "ana"),
+      users: [user(1, "ana"), user(2, "bia")],
+      channels: [channel(ROOM)],
+      voice: [],
+      share: {} as ShareSettings,
+      reads: [],
+      latest: [{ channel_id: ROOM, message_id: 8 }],
+    } as ServerMessage)!;
+    expect(callChatDot(s, ROOM, false)).toBe(false);
+    // Only what arrives after it counts.
+    const next = reduce(s, {
+      type: "message_created",
+      message: { id: 9, channel_id: ROOM, author_id: 2, client_id: "c9", body: "oi", created_at: 0 },
+    } as ServerMessage)!;
+    expect(callChatDot(next, ROOM, false)).toBe(true);
+  });
+});
+
+describe("in-call dot", () => {
+  it("dot_lights_for_unread_in_my_room_when_its_chat_is_not_visible", () => {
+    const s = reads({ [ROOM]: 5, [OTHER_ROOM]: 1 }, { [ROOM]: 8, [OTHER_ROOM]: 3 });
+    expect(callChatDot(s, ROOM, false)).toBe(true);
+    expect(callChatDot(s, ROOM, true)).toBe(false);
+    const myRoomRead = reads({ [ROOM]: 8, [OTHER_ROOM]: 1 }, { [ROOM]: 8, [OTHER_ROOM]: 3 });
+    expect(callChatDot(myRoomRead, ROOM, false)).toBe(false);
+  });
+
+  it("dot_lights_on_join_for_messages_from_before_joining", () => {
+    const s = reads({ [ROOM]: 5 }, { [ROOM]: 8 });
+    expect(callChatDot(s, null, false)).toBe(false);
+    expect(callChatDot(s, ROOM, false)).toBe(true);
+  });
+
+  it("no_dot_out_of_a_call", () => {
+    const s = reads({ [ROOM]: 0, [OTHER_ROOM]: 0 }, { [ROOM]: 8, [OTHER_ROOM]: 3 });
+    expect(callChatDot(s, null, false)).toBe(false);
+    expect(callChatDot(s, null, true)).toBe(false);
+  });
+});
+
+describe("read poster", () => {
+  it("poster_posts_at_most_every_two_seconds", () => {
+    const { t, posts, p } = poster();
+    p.seen(ROOM, 1);
+    expect(posts).toEqual([[ROOM, 1]]);
+    expect(t.delays()).toEqual([2000]);
+    p.seen(ROOM, 2);
+    p.seen(ROOM, 3);
+    expect(posts).toEqual([[ROOM, 1]]);
+    // Another channel has its own window.
+    p.seen(OTHER_ROOM, 7);
+    expect(posts).toEqual([
+      [ROOM, 1],
+      [OTHER_ROOM, 7],
+    ]);
+    t.fire();
+    expect(posts.slice(2)).toEqual([[ROOM, 3]]);
+    // The trailing post opens a new window.
+    p.seen(ROOM, 4);
+    expect(posts.length).toBe(3);
+    t.fire(); // OTHER_ROOM: nothing pending
+    expect(posts.length).toBe(3);
+    t.fire();
+    expect(posts.slice(3)).toEqual([[ROOM, 4]]);
+    t.fire(); // nothing pending: the window closes
+    expect(t.pending.size).toBe(0);
+    p.seen(ROOM, 5);
+    expect(posts.slice(4)).toEqual([[ROOM, 5]]);
+  });
+
+  it("poster_never_goes_backwards", async () => {
+    const { t, posts, p } = poster((_ch, id) => (id === 6 ? Promise.reject(new Error("offline")) : Promise.resolve()));
+    p.seen(ROOM, 5);
+    p.seen(ROOM, 3);
+    p.seen(ROOM, 5);
+    t.fire();
+    expect(posts).toEqual([[ROOM, 5]]);
+    p.seen(ROOM, 4);
+    p.seen(ROOM, 5);
+    expect(posts).toEqual([[ROOM, 5]]);
+    p.seen(ROOM, 6); // rejected: swallowed, not retried
+    t.fire();
+    p.seen(ROOM, 6);
+    expect(posts).toEqual([
+      [ROOM, 5],
+      [ROOM, 6],
+    ]);
+    await Promise.resolve();
+    expect(t.pending.size).toBe(0);
+    p.seen(ROOM, 7);
+    expect(posts).toEqual([
+      [ROOM, 5],
+      [ROOM, 6],
+      [ROOM, 7],
+    ]);
+  });
+
+  it("flush_posts_the_pending_id_now", () => {
+    const { t, posts, p } = poster();
+    p.seen(ROOM, 1);
+    p.seen(ROOM, 3);
+    p.flush();
+    expect(posts).toEqual([
+      [ROOM, 1],
+      [ROOM, 3],
+    ]);
+    expect(t.pending.size).toBe(0);
+    p.flush();
+    expect(posts.length).toBe(2);
+
+    const d = poster();
+    d.p.seen(ROOM, 1);
+    d.p.seen(ROOM, 2);
+    d.p.dispose();
+    expect(d.t.pending.size).toBe(0);
+    expect(d.posts).toEqual([[ROOM, 1]]);
+  });
+});
+
+describe("countsAsRead", () => {
+  it("counts_as_read_needs_visible_unhidden_and_at_end", () => {
+    expect(countsAsRead({ chatVisible: true, windowHidden: false, atEnd: true })).toBe(true);
+    expect(countsAsRead({ chatVisible: false, windowHidden: false, atEnd: true })).toBe(false);
+    expect(countsAsRead({ chatVisible: true, windowHidden: true, atEnd: true })).toBe(false);
+    expect(countsAsRead({ chatVisible: true, windowHidden: false, atEnd: false })).toBe(false);
+  });
+});

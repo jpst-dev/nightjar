@@ -67,6 +67,8 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
     ),
     held: new Map(),
     share: {} as ServerState["share"],
+    reads: new Map(),
+    latest: new Map(),
   };
 }
 

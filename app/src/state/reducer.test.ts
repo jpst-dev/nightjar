@@ -225,6 +225,101 @@ describe("reduce: presence of unknown or disabled users", () => {
   });
 });
 
+describe("reduce: read state", () => {
+  const ME = 1;
+  const msg = (id: number, channelId: number, authorId: number): ServerMessage =>
+    ({
+      type: "message_created",
+      message: { id, channel_id: channelId, author_id: authorId, client_id: `c${id}`, body: "oi", created_at: 0 },
+    }) as ServerMessage;
+  const readUpdated = (channelId: number, id: number) =>
+    ({ type: "read_updated", channel_id: channelId, last_read_message_id: id }) as ServerMessage;
+
+  function startRead() {
+    return reduce(null, {
+      ...(hello([channel(1, "a"), channel(2, "b"), channel(3, "c")]) as Hello),
+      reads: [
+        { channel_id: 1, last_read_message_id: 5 },
+        { channel_id: 99, last_read_message_id: 3 },
+      ],
+      latest: [
+        { channel_id: 1, message_id: 8 },
+        { channel_id: 2, message_id: 4 },
+        { channel_id: 99, message_id: 9 },
+      ],
+    } as ServerMessage)!;
+  }
+  const entries = (m: Map<number, number>) => [...m.entries()].sort((a, b) => a[0] - b[0]);
+
+  it("hello_ok_fills_reads_and_latest", () => {
+    const s = startRead();
+    // A known channel missing from `reads` is read up to its newest message (0 when it has none).
+    expect(entries(s.reads)).toEqual([
+      [1, 5],
+      [2, 4],
+      [3, 0],
+    ]);
+    expect(entries(s.latest)).toEqual([
+      [1, 8],
+      [2, 4],
+    ]);
+  });
+
+  it("own_message_from_another_pc_moves_my_read_position", () => {
+    const s = reduce(startRead(), msg(9, 1, ME))!;
+    expect(s.latest.get(1)).toBe(9);
+    expect(s.reads.get(1)).toBe(9);
+  });
+
+  it("others_message_raises_latest_only", () => {
+    let s = reduce(startRead(), msg(9, 1, 2))!;
+    expect(s.latest.get(1)).toBe(9);
+    expect(s.reads.get(1)).toBe(5);
+    s = reduce(s, msg(7, 1, 2))!;
+    expect(s.latest.get(1)).toBe(9);
+    s = reduce(s, msg(1, 3, 2))!;
+    expect(s.latest.get(3)).toBe(1);
+    expect(s.reads.get(3)).toBe(0);
+    const deleted = reduce(s, { type: "message_deleted", channel_id: 1, message_id: 9 } as ServerMessage)!;
+    expect(deleted).toBe(s);
+  });
+
+  it("read_updated_only_moves_forward", () => {
+    let s = reduce(startRead(), readUpdated(1, 7))!;
+    expect(s.reads.get(1)).toBe(7);
+    const same = reduce(s, readUpdated(1, 6))!;
+    expect(same).toBe(s);
+    s = reduce(s, readUpdated(1, 8))!;
+    expect(s.reads.get(1)).toBe(8);
+  });
+
+  it("channel_created_starts_read", () => {
+    let s = reduce(startRead(), { type: "channel_created", channel: channel(5, "e") } as ServerMessage)!;
+    expect(s.reads.get(5)).toBe(0);
+    expect(s.latest.has(5)).toBe(false);
+    s = reduce(s, msg(20, 5, 2))!;
+    expect(s.reads.get(5)).toBe(0);
+    expect(s.latest.get(5)).toBe(20);
+  });
+
+  it("channel_deleted_drops_read_state", () => {
+    const s = reduce(startRead(), { type: "channel_deleted", channel_id: 1 } as ServerMessage)!;
+    expect(s.reads.has(1)).toBe(false);
+    expect(s.latest.has(1)).toBe(false);
+    expect(s.reads.get(2)).toBe(4);
+  });
+
+  it("read_events_for_unknown_channels_are_ignored", () => {
+    const s = startRead();
+    expect(s.reads.has(99)).toBe(false);
+    expect(s.latest.has(99)).toBe(false);
+    expect(reduce(s, msg(30, 99, 2))).toBe(s);
+    expect(reduce(s, msg(30, 99, ME))).toBe(s);
+    expect(reduce(s, readUpdated(99, 30))).toBe(s);
+    expect(reduce(s, { type: "message_deleted", channel_id: 99, message_id: 30 } as ServerMessage)).toBe(s);
+  });
+});
+
 describe("selectors", () => {
   it("voiceChannels sorts by position then id and filters kind", () => {
     const s = start([channel(3, "c", 1), channel(1, "a", 2), channel(2, "b", 1)]);

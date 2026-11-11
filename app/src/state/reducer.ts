@@ -17,6 +17,10 @@ export type ServerState = {
    */
   held: PresenceMap;
   share: ShareSettings;
+  /** channel id -> my last read message id (forward only); known channels only */
+  reads: Map<number, number>;
+  /** channel id -> newest message id; absent = no messages; known channels only */
+  latest: Map<number, number>;
 };
 
 function isVisibleUser(s: { users: Map<number, User> }, userId: number): boolean {
@@ -37,6 +41,14 @@ function editChannel(
   edit(inner);
   outer.set(channelId, inner);
   return { ...s, [which]: outer };
+}
+
+/** Copy-on-write raise of one channel's entry (never lowers it); unknown channels are ignored. */
+function raise(s: ServerState, which: "reads" | "latest", channelId: number, id: number): ServerState {
+  if (!s.channels.has(channelId) || id <= (s[which].get(channelId) ?? 0)) return s;
+  const m = new Map(s[which]);
+  m.set(channelId, id);
+  return { ...s, [which]: m };
 }
 
 /** Moves every entry of `userId` from `from` to `to` (channels unchanged). */
@@ -81,7 +93,13 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       presence.set(v.channel_id, shown);
       if (hidden.size > 0) held.set(v.channel_id, hidden);
     }
-    return { me: msg.user, users, channels, presence, held, share: msg.share };
+    const latest = new Map<number, number>();
+    for (const l of msg.latest) if (channels.has(l.channel_id)) latest.set(l.channel_id, l.message_id);
+    const reads = new Map<number, number>();
+    for (const r of msg.reads) if (channels.has(r.channel_id)) reads.set(r.channel_id, r.last_read_message_id);
+    // No saved position (the server read channels and reads apart): read up to the newest message.
+    for (const id of channels.keys()) if (!reads.has(id)) reads.set(id, latest.get(id) ?? 0);
+    return { me: msg.user, users, channels, presence, held, share: msg.share, reads, latest };
   }
   if (!state) return null;
 
@@ -112,7 +130,10 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     case "channel_created": {
       const channels = new Map(state.channels);
       channels.set(msg.channel.id, msg.channel);
-      return { ...state, channels };
+      if (state.reads.has(msg.channel.id)) return { ...state, channels };
+      const reads = new Map(state.reads);
+      reads.set(msg.channel.id, 0);
+      return { ...state, channels, reads };
     }
     case "channel_updated": {
       if (!state.channels.has(msg.channel.id)) return state;
@@ -127,7 +148,11 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       presence.delete(msg.channel_id);
       const held = new Map(state.held);
       held.delete(msg.channel_id);
-      return { ...state, channels, presence, held };
+      const reads = new Map(state.reads);
+      reads.delete(msg.channel_id);
+      const latest = new Map(state.latest);
+      latest.delete(msg.channel_id);
+      return { ...state, channels, presence, held, reads, latest };
     }
     case "user_joined": {
       const users = new Map(state.users);
@@ -141,13 +166,19 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       if (existing) users.set(existing.id, { ...existing, disabled: true });
       return moveUser({ ...state, users }, msg.user_id, "presence");
     }
-    case "version_mismatch":
-    case "unauthorized":
-    // Chat events: ignored until the chat UI (plan 4a, Task 7).
-    case "message_created":
+    case "message_created": {
+      const { channel_id, id, author_id } = msg.message;
+      const s = raise(state, "latest", channel_id, id);
+      // Sending moves the author's read position: my own message from another PC is read.
+      return author_id === state.me.id ? raise(s, "reads", channel_id, id) : s;
+    }
+    case "read_updated":
+      return raise(state, "reads", msg.channel_id, msg.last_read_message_id);
+    // The message list lives in the open chat (chat/timeline.ts); read state does not change.
     case "message_updated":
     case "message_deleted":
-    case "read_updated":
+    case "version_mismatch":
+    case "unauthorized":
       return state;
     default: {
       const unhandled: never = msg;
