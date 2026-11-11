@@ -367,7 +367,9 @@ describe("the rail under the video while the panel is open", () => {
     expect(main).not.toBeNull();
     // Placed by row only: with an auto column the containing block spans the grid's padding edges, not the
     // auto-fill tracks (which leave up to a track of blank space on the right).
-    expect(main!.get("grid-row")).toBe("1");
+    // Both row lines: "1" alone is "1 / auto" for an absolute child, and auto is the bottom padding edge,
+    // so the video would run down over the rail rows.
+    expect(main!.get("grid-row")).toBe("1 / 2");
     expect(main!.get("grid-column")).toBe("auto");
     expect(main!.get("inset")).toBe("0");
     expect([...main!.values()].some((v) => /\/\s*-1/.test(v))).toBe(false);
@@ -384,7 +386,10 @@ describe("the rail under the video while the panel is open", () => {
     expect(spacer?.get("grid-column")).toBe("1 / -1");
     const grid = cssRule(PANEL_GRID);
     expect(grid?.get("grid-template-columns")).toBe("repeat(auto-fill, 208px)");
-    expect(grid?.get("grid-template-rows")).toBe("minmax(0, 1fr)");
+    // The video row never drops below 315 px (16:9 of the spec's 560 px minimum width); past that the rail
+    // rows scroll inside the area instead of squashing the video or spilling out of it.
+    expect(grid?.get("grid-template-rows")).toBe("minmax(315px, 1fr)");
+    expect(grid?.get("overflow-y")).toBe("auto");
     expect(grid?.get("grid-auto-flow") ?? "row").toBe("row");
   });
 });
