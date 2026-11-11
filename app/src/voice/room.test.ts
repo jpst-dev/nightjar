@@ -125,6 +125,8 @@ function fakeMic(): Mic {
     setGain: () => {},
     setGateMode: () => {},
     setTalk: () => {},
+    setHold: () => {},
+    monitor: {} as MediaStream,
     setNoiseMode: async () => {},
     onNoiseFallback: () => () => {},
     onMeter: () => () => {},
@@ -755,6 +757,105 @@ describe("speaking ring", () => {
     expect(withMySpeaking(call.current, 1, false).participants.get(1)?.speaking).toBe(false);
     setGate(false);
     expect(withMySpeaking(call.current, 1, true).participants.get(1)?.speaking).toBe(true);
+  });
+
+  describe("setMicHold", () => {
+    function holdCall() {
+      const holds: boolean[] = [];
+      const mic = { ...fakeMic(), setHold: (on: boolean) => void holds.push(on) };
+      const api = { post: vi.fn(async () => ({ url: "wss://lk", token: "t" })) };
+      const call = new Call({ api: api as never, startMic: async () => mic, storage: memoryStorage() });
+      return { call, holds, mic };
+    }
+
+    it("reaches_the_mic_and_the_view", async () => {
+      const { call, holds } = holdCall();
+      await joined(call);
+      await tick();
+      expect(call.current.micHeld).toBe(false);
+      call.setMicHold(true);
+      expect(holds).toEqual([true]);
+      expect(call.current.micHeld).toBe(true);
+      call.setMicHold(false);
+      expect(holds).toEqual([true, false]);
+      expect(call.current.micHeld).toBe(false);
+    });
+
+    it("is_not_a_mute_and_keeps_the_published_track", async () => {
+      const { call, mic } = holdCall();
+      const room = await joined(call);
+      await tick();
+      call.setMicHold(true);
+      expect(room.pub.track!.isMuted).toBe(false);
+      expect(mic.track.enabled).toBe(true);
+      expect(call.mic?.track).toBe(mic.track);
+      expect(call.current.participants.get(1)?.micMuted).toBe(false);
+    });
+
+    it("without_a_mic_is_nothing", () => {
+      const { call, holds } = holdCall();
+      call.setMicHold(true);
+      expect(holds).toEqual([]);
+      expect(call.current.micHeld).toBe(false);
+    });
+
+    it("the_same_state_twice_emits_nothing_new", async () => {
+      const { call, holds } = holdCall();
+      await joined(call);
+      await tick();
+      call.setMicHold(true);
+      const views: CallView[] = [];
+      call.onChange((v) => views.push(v));
+      call.setMicHold(true);
+      expect(views).toEqual([]);
+      expect(holds).toEqual([true]);
+    });
+
+    it("leaving_clears_it", async () => {
+      const { call } = holdCall();
+      await joined(call);
+      await tick();
+      call.setMicHold(true);
+      await call.leave();
+      expect(call.current.micHeld).toBe(false);
+    });
+
+    it("a_dropped_call_clears_it", async () => {
+      const { call } = holdCall();
+      const room = await joined(call);
+      await tick();
+      call.setMicHold(true);
+      room.state = "disconnected";
+      room.emit("Disconnected", "SERVER_SHUTDOWN");
+      expect(call.current.status).toBe("idle");
+      expect(call.current.micHeld).toBe(false);
+    });
+
+    it("a_failed_switch_that_releases_the_mic_clears_it", async () => {
+      const { call } = holdCall();
+      await joined(call);
+      await tick();
+      call.setMicHold(true);
+      const next = call.join(2).catch(() => "failed");
+      await tick();
+      fake.rooms.at(-1)!.pending!.reject(new Error("no route"));
+      expect(await next).toBe("failed");
+      expect(call.mic).toBeNull();
+      expect(call.current.micHeld).toBe(false);
+    });
+
+    it("a_late_release_after_leaving_reaches_nothing_and_the_next_mic_starts_unheld", async () => {
+      const { call, holds } = holdCall();
+      await joined(call);
+      await tick();
+      call.setMicHold(true);
+      await call.leave();
+      call.setMicHold(false); // the test stops only after the React effect runs
+      expect(holds).toEqual([true]);
+      await joined(call);
+      await tick();
+      expect(call.current.micHeld).toBe(false);
+    });
   });
 
   it("the_detector_drives_the_remote_ring_not_the_server_isSpeaking", async () => {

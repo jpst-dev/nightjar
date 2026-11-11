@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
 import { watchWindowHidden } from "../lib/window-visibility";
 import { setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
+import { createMicTest, MIC_TEST_MS, type MicTestPhase } from "../voice/mic-test";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
@@ -57,6 +58,30 @@ export function VoiceSettings({
   const idle = view.status === "idle";
   const mic = idle ? (preview?.state === "on" ? preview.mic : null) : call.mic;
   const target = useRef(createMicTarget<Mic>()).current;
+  const [micTestFailed, setMicTestFailed] = useState(false);
+  const micTest = useMemo(
+    () =>
+      createMicTest({
+        record: (ms) => {
+          const m = target.current();
+          if (!m) throw new Error("no microphone to record");
+          return recordClip(m.monitor, ms);
+        },
+        play: (clip) => playClip(clip, settings.get().outputDeviceId),
+        // Out of a call the Call has no Mic and this does nothing (the preview is never heard).
+        hold: (on) => call.setMicHold(on),
+        onError: (e) => {
+          console.warn("mic test: failed", e);
+          setMicTestFailed(true);
+        },
+      }),
+    [call, settings, target],
+  );
+  const micTestPhase = useSyncExternalStore(micTest.subscribe, () => micTest.phase);
+
+  // Closing the dialog, or the Mic under the test changing (joining, leaving or switching a call).
+  useEffect(() => () => micTest.stop(), [micTest, mic, view.channelId]);
+  useEffect(() => mic?.onInputLost(() => micTest.stop()), [micTest, mic]);
 
   const onFallback = useCallback(
     (fb: Settings) => {
@@ -336,6 +361,24 @@ export function VoiceSettings({
         </div>
       </section>
 
+      <section>
+        <h3>{copy.voiceSettings.micTest.title}</h3>
+        <p className="hint">{copy.voiceSettings.micTest.hint}</p>
+        {micTestFailed && <Banner text={copy.voiceSettings.micTest.failed} />}
+        <button
+          type="button"
+          className="btn"
+          disabled={!mic}
+          onClick={() => {
+            setMicTestFailed(false);
+            micTest.toggle();
+          }}
+        >
+          {MIC_TEST_LABEL[micTestPhase]}
+        </button>
+        {micTestPhase === "playing" && !idle && <p className="hint">{copy.voiceSettings.micTest.held}</p>}
+      </section>
+
       {isTauri() && (
         <section>
           <h3>{copy.voiceSettings.groups.window}</h3>
@@ -527,6 +570,80 @@ function CaptureKeyGuard({ waiting, onDone }: { waiting: boolean; onDone(): void
     if (!waiting) guard.current?.settle();
   }, [waiting]);
   return null;
+}
+
+const MIC_TEST_LABEL: Record<MicTestPhase, string> = {
+  idle: copy.voiceSettings.micTest.start,
+  recording: copy.voiceSettings.micTest.recording,
+  playing: copy.voiceSettings.micTest.playing,
+};
+
+/** Records `ms` of the stream as Opus (the codec the call uses). Nothing is saved. */
+function recordClip(stream: MediaStream, ms: number): { done: Promise<Blob>; cancel(): void } {
+  const recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
+  const chunks: Blob[] = [];
+  let timer = 0;
+  const done = new Promise<Blob>((resolve, reject) => {
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = () => {
+      clearTimeout(timer);
+      resolve(new Blob(chunks, { type: recorder.mimeType }));
+    };
+    recorder.onerror = (e) => {
+      clearTimeout(timer);
+      reject(e);
+    };
+  });
+  const finish = () => {
+    if (recorder.state !== "inactive") recorder.stop();
+  };
+  recorder.start();
+  timer = window.setTimeout(finish, ms);
+  return {
+    done,
+    cancel() {
+      clearTimeout(timer);
+      finish();
+    },
+  };
+}
+
+const PLAYBACK_MARGIN_MS = 3000;
+
+/** Plays the clip once on the chosen output; the object URL lives only as long as the playback. */
+function playClip(clip: Blob, outputDeviceId: string | null): { done: Promise<void>; cancel(): void } {
+  const url = URL.createObjectURL(clip);
+  const audio = new Audio(url);
+  let over = false;
+  let limit = 0;
+  const release = () => {
+    if (over) return;
+    over = true;
+    clearTimeout(limit);
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    URL.revokeObjectURL(url);
+  };
+  const done = new Promise<void>((resolve, reject) => {
+    const failed = (e: unknown) => {
+      release();
+      reject(e);
+    };
+    audio.onended = () => {
+      release();
+      resolve();
+    };
+    audio.onerror = () => {
+      if (!over) failed(audio.error);
+    };
+    // The hold on the call's mic must not depend on the media stack answering.
+    limit = window.setTimeout(() => failed(new Error("playback timed out")), MIC_TEST_MS + PLAYBACK_MARGIN_MS);
+    (outputDeviceId === null ? Promise.resolve() : audio.setSinkId(outputDeviceId))
+      .then(() => (over ? undefined : audio.play()))
+      .catch(failed);
+  });
+  return { done, cancel: release };
 }
 
 const NOISE_MODES = ["off", "standard", "strong"] as const satisfies readonly NoiseMode[];

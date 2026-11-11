@@ -18,6 +18,8 @@ export type MeterValue = { levelDb: number; floorDb: number; thresholdDb: number
 export type Mic = {
   /** Same object for the life of the Mic (the LiveKit publication keeps it). */
   track: MediaStreamTrack;
+  /** The treated audio as the gate lets it through, ignoring push-to-talk and the hold. Never published. */
+  readonly monitor: MediaStream;
   setInput(s: Settings): Promise<void>;
   setGain(pct: number): void;
   setGateMode(m: GateMode): void;
@@ -26,6 +28,8 @@ export type Mic = {
    * the worklet; the track is never muted for it), true = pressed (the gate decides).
    */
   setTalk(open: boolean | null): void;
+  /** Held: silence on the published track (in the worklet, never a mute), and `gateOpen` is false. */
+  setHold(on: boolean): void;
   /**
    * Switches the noise suppression: RNNoise goes in or out between the gain and the gate,
    * and the capture's own suppression follows (through the capture swapper). The published
@@ -133,17 +137,20 @@ export async function startMic(s: Settings): Promise<Mic> {
     gain.gain.value = s.micGainPct / 100;
     const gate = new AudioWorkletNode(ctx, "noise-gate", {
       numberOfInputs: 1,
-      numberOfOutputs: 1,
-      outputChannelCount: [1],
+      numberOfOutputs: 2,
+      outputChannelCount: [1, 1],
     });
     const dest = ctx.createMediaStreamDestination();
     dest.channelCount = 1;
+    const monitorDest = ctx.createMediaStreamDestination();
+    monitorDest.channelCount = 1;
     gate.port.postMessage({ type: "mode", mode: gateModeOf(s) });
 
     const source = ctx.createMediaStreamSource(stream);
     source.connect(gain);
     gain.connect(gate);
-    gate.connect(dest);
+    gate.connect(dest, 0);
+    gate.connect(monitorDest, 1);
 
     const listeners = new Set<(m: MeterValue) => void>();
     const gateListeners = new Set<(open: boolean) => void>();
@@ -215,6 +222,7 @@ export async function startMic(s: Settings): Promise<Mic> {
 
     const mic: Mic = {
       track: dest.stream.getAudioTracks()[0],
+      monitor: monitorDest.stream,
       async setInput(next) {
         const before = wanted;
         const mine = baseOf(next);
@@ -234,6 +242,9 @@ export async function startMic(s: Settings): Promise<Mic> {
       },
       setTalk(open) {
         gate.port.postMessage({ type: "talk", open });
+      },
+      setHold(on) {
+        gate.port.postMessage({ type: "hold", on });
       },
       setNoiseMode: (m) => noise.set(m),
       onNoiseFallback: (fn) => fallback.subscribe(fn),
@@ -269,6 +280,7 @@ export async function startMic(s: Settings): Promise<Mic> {
         gate.port.onmessage = null;
         if (current) close(current);
         dest.stream.getTracks().forEach((t) => t.stop());
+        monitorDest.stream.getTracks().forEach((t) => t.stop());
         gain.disconnect();
         denoiser?.disconnect();
         gate.disconnect();

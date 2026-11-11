@@ -19,6 +19,7 @@ export class GateWindow {
   private delta = 0;
   private level = -100;
   private noInput = false;
+  private held = false;
 
   constructor(
     private readonly gate: NoiseGate,
@@ -38,9 +39,22 @@ export class GateWindow {
   get thresholdDb(): number {
     return this.gate.thresholdDb;
   }
-  /** The gate is open; never while there is no input (see `idle`). */
+  /** The gate is open; never while there is no input (see `idle`) or while held. */
   get open(): boolean {
-    return !this.noInput && this.gate.isOpen;
+    return !this.noInput && !this.held && this.gate.isOpen;
+  }
+
+  /**
+   * Held: the output falls to silence now, over one window, whatever the gate decides. The gate
+   * keeps stepping, so its floor has no gap and it decides again as soon as the hold ends.
+   */
+  setHold(on: boolean): void {
+    if (on === this.held) return;
+    this.held = on;
+    if (on) {
+      this.target = 0;
+      this.delta = -this.gain / (this.size - 1); // -1: rounding cannot leave a crumb past the window
+    }
   }
 
   /**
@@ -72,9 +86,12 @@ export class GateWindow {
       if (this.fill === this.size) {
         this.fill = 0;
         this.level = rmsDb(this.buf);
-        this.target = this.gate.step(this.level, WINDOW_MS);
-        const span = this.target > this.gain ? RISE_SAMPLES : this.size;
-        this.delta = (this.target - this.gain) / span;
+        const decided = this.gate.step(this.level, WINDOW_MS);
+        if (!this.held) {
+          this.target = decided;
+          const span = this.target > this.gain ? RISE_SAMPLES : this.size;
+          this.delta = (this.target - this.gain) / span;
+        }
       }
     }
   }

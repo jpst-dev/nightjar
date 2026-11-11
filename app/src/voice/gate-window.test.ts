@@ -109,6 +109,87 @@ describe("GateWindow", () => {
     expect(w.open).toBe(true);
   });
 
+  describe("setHold", () => {
+    const open = () => {
+      const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
+      run(w, loud, 480 * 10);
+      expect(w.open).toBe(true);
+      return w;
+    };
+
+    it("silences a loud input within one window and counts as closed", () => {
+      const w = open();
+      w.setHold(true);
+      expect(w.open).toBe(false);
+      const fall = run(w, loud, 480);
+      expect(Math.max(...fall.map(Math.abs))).toBeGreaterThan(0);
+      const held = run(w, loud, SR);
+      for (let i = 0; i < held.length; i++) expect(Math.abs(held[i]!)).toBe(0);
+      expect(w.open).toBe(false);
+    });
+
+    it("falls within one window from any point of a window, on the gate's own ramp", () => {
+      const amp = 0.5;
+      const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
+      run(w, () => amp, 480 * 10 + 200); // 200 samples into a window
+      w.setHold(true);
+      const fall = run(w, () => amp, 480);
+      expect(fall[0]).toBeCloseTo(amp, 2);
+      for (let i = 1; i < fall.length; i++) {
+        expect(fall[i]).toBeLessThanOrEqual(fall[i - 1]!);
+        expect(fall[i - 1]! - fall[i]!).toBeLessThanOrEqual(amp / 479 + 1e-6);
+      }
+      const held = run(w, () => amp, 480 * 3);
+      for (let i = 0; i < held.length; i++) expect(Math.abs(held[i]!)).toBe(0);
+    });
+
+    it("the output returns when released", () => {
+      const w = open();
+      w.setHold(true);
+      run(w, loud, SR);
+      w.setHold(false);
+      expect(w.open).toBe(true);
+      const out = run(w, loud, 480 * 10);
+      for (let i = 480 + 48; i < out.length; i++) expect(out[i]).toBeCloseTo(Math.fround(loud(i + SR - 1440)), 5);
+    });
+
+    it("released while the gate is closed stays silent", () => {
+      const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
+      w.setHold(true);
+      run(w, () => 0.0001, 4800);
+      w.setHold(false);
+      const out = run(w, () => 0.0001, 4800);
+      expect(Math.max(...out.map(Math.abs))).toBe(0);
+      expect(w.open).toBe(false);
+    });
+
+    it("the noise floor has no gap across a hold", () => {
+      // Only the quiet stretch inside the hold can pull the floor down.
+      const signal = (i: number) => (i < SR || i >= 2 * SR ? 0.3 : 0.001);
+      const plain = new GateWindow(new NoiseGate({ kind: "auto" }), SR);
+      run(plain, signal, 3 * SR);
+      const held = new GateWindow(new NoiseGate({ kind: "auto" }), SR);
+      run(held, signal, SR);
+      held.setHold(true);
+      run(held, (i) => signal(i + SR), SR);
+      held.setHold(false);
+      run(held, (i) => signal(i + 2 * SR), SR);
+      expect(plain.floorDb).toBeLessThan(-50);
+      expect(held.floorDb).toBe(plain.floorDb);
+      expect(held.thresholdDb).toBe(plain.thresholdDb);
+    });
+
+    it("a repeated hold does not stretch the fall", () => {
+      const w = open();
+      w.setHold(true);
+      run(w, loud, 240);
+      w.setHold(true);
+      run(w, loud, 240);
+      const held = run(w, loud, 480);
+      for (let i = 0; i < held.length; i++) expect(Math.abs(held[i]!)).toBe(0);
+    });
+  });
+
   it("starts closed on silence", () => {
     const w = new GateWindow(new NoiseGate({ kind: "manual", thresholdDb: -40 }), SR);
     const out = run(w, () => 0, 4800);

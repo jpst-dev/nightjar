@@ -71,7 +71,7 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
 }
 
 const idleShare: ShareState = { status: "idle", codec: null, audio: false };
-const viewExtras = { watch: NO_WATCH, shareTracks: new Map(), windowHidden: false, lastDrop: null };
+const viewExtras = { watch: NO_WATCH, shareTracks: new Map(), windowHidden: false, lastDrop: null, micHeld: false };
 const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare, ...viewExtras };
 function inCall(
   channelId: number,
@@ -291,6 +291,32 @@ describe("withMySpeaking", () => {
     const call = inCall(10, { 2: { speaking: true, micMuted: false } });
     expect(withMySpeaking(call, 1, null)).toBe(call);
     expect(withMySpeaking(call, 1, true)).toBe(call);
+  });
+
+  describe("while the mic is held", () => {
+    const held = (speaking: boolean) => ({
+      ...inCall(10, { 1: { speaking, micMuted: false }, 2: { speaking: true, micMuted: false } }),
+      micHeld: true,
+    });
+
+    it("my ring is off with push-to-talk off", () => {
+      expect(withMySpeaking(held(true), 1, null).participants.get(1)?.speaking).toBe(false);
+    });
+
+    it("my ring is off with push-to-talk on, key down or up", () => {
+      expect(withMySpeaking(held(true), 1, true).participants.get(1)?.speaking).toBe(false);
+      expect(withMySpeaking(held(false), 1, true).participants.get(1)?.speaking).toBe(false);
+      expect(withMySpeaking(held(true), 1, false).participants.get(1)?.speaking).toBe(false);
+    });
+
+    it("the others' rings stay", () => {
+      expect(withMySpeaking(held(true), 1, null).participants.get(2)?.speaking).toBe(true);
+    });
+
+    it("me not in the call leaves the view as it is", () => {
+      const call = { ...inCall(10, { 2: { speaking: true, micMuted: false } }), micHeld: true };
+      expect(withMySpeaking(call, 1, null)).toBe(call);
+    });
   });
 });
 

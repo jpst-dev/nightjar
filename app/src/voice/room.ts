@@ -59,6 +59,8 @@ export type CallView = {
   windowHidden: boolean;
   /** Why the call dropped without being asked to; reset by the next join. */
   lastDrop: DropReason | null;
+  /** The others hear silence from me while "Testar microfone" plays; false whenever the Mic stops. */
+  micHeld: boolean;
 };
 
 /**
@@ -109,6 +111,7 @@ export class Call {
   private micMuted = false;
   /** Push-to-talk state for the Mic's gate (see `Mic.setTalk`); null = push-to-talk off. */
   private talk: boolean | null = null;
+  private micHeld = false;
   private deafened = false;
   private outputDeviceId: string | null = null;
   private audioHost: HTMLElement | null = null;
@@ -266,6 +269,7 @@ export class Call {
     const micPromise = this.micPromise;
     this.micPromise = null;
     this.micValue = null;
+    this.micHeld = false;
     await this.teardownRoom();
     this.emit();
     if (micPromise) {
@@ -320,6 +324,16 @@ export class Call {
   setTalk(open: boolean | null): void {
     this.talk = open;
     this.micValue?.setTalk(open);
+  }
+
+  /** Silence on the published mic while on (no mute: nobody sees a muted icon). Needs a running Mic. */
+  setMicHold(on: boolean): void {
+    const mic = this.micValue;
+    const next = on && mic !== null;
+    if (next === this.micHeld) return;
+    this.micHeld = next;
+    mic?.setHold(next);
+    this.emit();
   }
 
   setDeafened(b: boolean): void {
@@ -381,6 +395,7 @@ export class Call {
     const promise = this.micPromise;
     this.micPromise = null;
     this.micValue = null;
+    this.micHeld = false;
     void promise?.then(
       (m) => m.stop(),
       () => {},
@@ -730,6 +745,7 @@ export class Call {
       shareTracks,
       windowHidden: this.windowHidden,
       lastDrop: this.lastDrop,
+      micHeld: this.micHeld,
     };
   }
 

@@ -221,6 +221,15 @@ export const copy = {
     pttFailed: "O apertar para falar parou de funcionar e o microfone está fechado. Tente de novo.",
     pttRetry: "Tentar de novo",
     closeToTray: "Fechar a janela deixa o Nightjar na bandeja",
+    micTest: {
+      title: "Testar microfone",
+      hint: "Grava 5 segundos do seu microfone, com os ajustes desta tela, e toca de volta.",
+      start: "Testar microfone",
+      recording: "Gravando…",
+      playing: "Reproduzindo…",
+      held: "Os outros não ouvem você enquanto a gravação toca.",
+      failed: "Não foi possível gravar o teste. Tente de novo.",
+    },
   },
   account: {
     changePassword: "Alterar senha",
