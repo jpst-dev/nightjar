@@ -1,4 +1,4 @@
-// The set includes drawings derived from Feather (MIT): see design/README.md, "Third-party drawings".
+// The set includes drawings derived from Feather (MIT) and Lucide (ISC): see design/README.md, "Third-party drawings".
 import { useId, type ReactNode } from "react";
 
 export type IconName =

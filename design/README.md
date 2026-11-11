@@ -91,10 +91,15 @@ The app's stroke icons (`app/src/ui/icons.tsx`) include drawings derived from Fe
   which calls them new, but built the way Feather builds them: the pencil's rounded cap is
   Feather's arc (radius about 2.1, ending 3 right and 3 down), with a band line added; the can
   has Feather's lid line, handle and two slats, tapered and with square corners. Credited here,
-  derived by construction, not compared byte for byte.
+  derived by construction, not compared byte for byte. The pencil's band line (the line across
+  the pencil) follows Lucide's `pencil` (`https://github.com/lucide-icons/lucide`), so Lucide is
+  credited too.
 
 Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full text is in
 `licenses/Feather-LICENSE.txt`.
+
+Lucide icons — Copyright (c) 2026 Lucide Icons and Contributors — ISC License. The full text is in
+`licenses/Lucide-LICENSE.txt`.
 
 Bricolage Grotesque — Copyright 2022 The Bricolage Grotesque Project Authors — SIL Open Font
 License 1.1 (`fonts/OFL.txt`; the installed copy is `app/public/fonts/OFL.txt`).
