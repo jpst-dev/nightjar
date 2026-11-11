@@ -1991,3 +1991,408 @@ input[type="range"]::-webkit-slider-thumb {
     padding-block: 6px;
   }
 }
+
+/* ---------- chat ---------- */
+/* A room's chat (sketch chat-mensagens.html, frames 1 to 6): the list scrolls, the composer stays below. */
+.chat-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* History scrolls up under whatever sits above: fade the cut instead of slicing a line in half.
+   Anchoring is done by ChatView (the first visible row stays put), so the browser's is off. */
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 28px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 28px);
+}
+/* A short history sits at the bottom, next to the composer. */
+.chat-list {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 20px 0 12px;
+}
+.chat-state {
+  flex: 1;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+.chat-list > .chat-state {
+  flex: none;
+}
+.chat-more {
+  flex: none;
+  align-self: center;
+  margin: 0 0 4px;
+  font-size: var(--t-xs);
+  color: var(--faint);
+}
+.chat-day {
+  flex: none;
+  align-self: center;
+  margin: 16px 0 2px;
+  padding: 1px 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--raised) 80%, transparent);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.chat-view.panel .chat-day {
+  background: var(--raised);
+}
+/* "Novas mensagens": the accent as a mark (line) and a fill (label), never as text. */
+.chat-new {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 16px 0;
+}
+.chat-new::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--accent);
+}
+.chat-new span {
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  line-height: 18px;
+}
+
+/* One line of a message group. The first carries avatar, name and time; the others keep their time
+   in the avatar's gutter, shown on hover and on focus. */
+.chat-msg {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 12px;
+  margin: 0 8px;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+}
+.chat-view.panel .chat-msg {
+  margin-inline: 4px;
+}
+.chat-msg.first {
+  margin-top: 12px;
+  padding-top: 4px;
+  padding-bottom: 2px;
+}
+.chat-msg.first > .avatar {
+  margin-top: 2px;
+}
+.chat-msg:focus-visible {
+  outline-offset: -2px;
+}
+.chat-msg:not(.failed):hover,
+.chat-msg:not(.failed):focus-within {
+  background: var(--chat-row-hover);
+}
+.chat-body {
+  min-width: 0;
+}
+.chat-gut {
+  font-size: var(--t-xs);
+  line-height: 20px;
+  color: var(--faint);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  visibility: hidden;
+}
+.chat-msg:hover .chat-gut,
+.chat-msg:focus-within .chat-gut {
+  visibility: visible;
+}
+.chat-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 20px;
+  min-width: 0;
+}
+.chat-who {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-meta time {
+  font-size: var(--t-xs);
+  color: var(--faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.chat-text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.chat-edited,
+.chat-sending {
+  font-size: var(--t-xs);
+  color: var(--faint);
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.chat-link {
+  color: var(--chat-link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+/* Mine, on its way or failed: the text in --muted (not opacity, so it stays above 4.5:1). */
+.chat-msg.sending .chat-text,
+.chat-msg.failed .chat-text {
+  color: var(--muted);
+}
+.chat-fail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 2px 0;
+  font-size: var(--t-xs);
+  color: var(--faint);
+}
+.chat-err {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--danger);
+  font-weight: 600;
+}
+/* The underlined words of the failed line and the edit hint: buttons drawn as text. */
+.chat-textbtn {
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+/* A disabled account: name in --faint, avatar desaturated, and the reason in words. */
+.chat-msg.disabled .chat-who {
+  color: var(--faint);
+  font-weight: 500;
+}
+.chat-msg.disabled .avatar {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+.chat-gone {
+  font-size: var(--t-xs);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+/* The message's actions: a small floating bar (line + shadow), on hover and on focus inside the row. */
+.chat-acts {
+  position: absolute;
+  top: -18px;
+  right: 14px;
+  z-index: 2;
+  display: none;
+  gap: 2px;
+  padding: 3px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 30px #0006;
+}
+.chat-msg:hover .chat-acts,
+.chat-msg:focus-within .chat-acts {
+  display: flex;
+}
+.chat-act {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-act:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.chat-act.danger {
+  color: var(--danger);
+}
+.chat-act:focus-visible {
+  outline-offset: -2px;
+}
+/* The tooltip is the button's own aria-label. */
+.chat-act:hover::after,
+.chat-act:focus-visible::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 12px 30px #0006;
+  color: var(--text);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Editing in place: the text becomes a field. */
+.chat-editbox {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 4px;
+}
+.chat-editfield {
+  font: inherit;
+  line-height: 20px;
+  color: var(--text);
+  background: var(--bg);
+  border: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  padding: 8px 11px;
+  resize: none;
+  field-sizing: content;
+  min-height: 36px;
+  max-height: 116px;
+  overflow-y: auto;
+}
+.chat-editfield:focus-visible {
+  outline: none;
+}
+.chat-hint {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+/* ---------- chat composer ---------- */
+.chat-composer-wrap {
+  position: relative;
+  flex: none;
+  margin: 0 16px 6px;
+}
+.chat-view.panel .chat-composer-wrap {
+  margin: 0 10px 10px;
+}
+/* Grows to five lines, then scrolls; the counter shows only near the limit. */
+.chat-composer {
+  min-height: 46px;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.chat-view.panel .chat-composer {
+  background: var(--bg);
+}
+.chat-composer:focus-within {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  line-height: 20px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  resize: none;
+  field-sizing: content;
+  min-height: 20px;
+  max-height: 100px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.chat-input::placeholder {
+  color: var(--faint);
+}
+.chat-input:focus-visible {
+  outline: none;
+}
+.chat-counter {
+  font-size: var(--t-xs);
+  line-height: 20px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chat-counter.over {
+  color: var(--danger);
+}
+
+/* ---------- chat delete dialog ---------- */
+.dialog.chat-delete-dialog {
+  width: min(460px, 100%);
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-delete-dialog header {
+  padding: 20px 24px 6px;
+}
+.chat-delete-dialog header h2 {
+  font-size: var(--d-sm);
+  line-height: 1.2;
+  margin: 0;
+}
+.chat-delete-dialog section {
+  padding: 6px 24px 4px;
+  display: grid;
+  gap: 14px;
+}
+.chat-delete-dialog section > p {
+  margin: 0;
+  color: var(--muted);
+}
+.chat-quote {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+/* A long message: the quote shows its start. */
+.chat-quote .chat-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  line-clamp: 8;
+  overflow: hidden;
+}
+.chat-delete-dialog section > .chat-dialog-error {
+  color: var(--danger);
+  font-size: var(--t-sm);
+}

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import shellCss from "./shell.css?raw";
 
+// The chat's sources: message text is drawn only as React text nodes.
+const chatSources = import.meta.glob(["../chat/*.ts", "./Chat*.tsx"], {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
 type Declaration = { prop: string; value: string };
 type Rule = { selectors: string[]; declarations: Declaration[] };
 
@@ -33,8 +40,9 @@ const sizeOffenders = (css: string) =>
       !rule.selectors.every((s) => /\.avatar\b/.test(lastCompound(s))),
   );
 
-const accentTextOffenders = (css: string) =>
-  offenders(css, (_, d) => d.prop === "color" && d.value.includes("var(--accent)"));
+// The accent, and the chat's tints of it (background-only tokens), are never a text color.
+const ACCENT_TEXT = /var\(--(?:accent|chat-mention-me|chat-mention-row)\)/;
+const accentTextOffenders = (css: string) => offenders(css, (_, d) => d.prop === "color" && ACCENT_TEXT.test(d.value));
 
 const MAX_MOTION_MS = 200;
 // The canto's @keyframes name: the one animation allowed to run longer.
@@ -93,6 +101,14 @@ describe("the checkers", () => {
     expect(accentTextOffenders(".a { color: var(--accent); }")).toHaveLength(1);
   });
 
+  it("accent: the chat's mention tints count as the accent", () => {
+    const tints = ".a { background: var(--chat-mention-me); background: var(--chat-mention-row); }";
+    expect(accentTextOffenders(tints)).toEqual([]);
+    expect(accentTextOffenders(".a { color: var(--chat-mention); }")).toEqual([]);
+    expect(accentTextOffenders(".a { color: var(--chat-mention-me); }")).toHaveLength(1);
+    expect(accentTextOffenders(".a { color: var(--chat-mention-row); }")).toHaveLength(1);
+  });
+
   it("motion: the canto is exempt by name, and only the canto", () => {
     expect(motionOffenders(".a { animation: canto 2.6s ease-out infinite; }")).toEqual([]);
     expect(motionOffenders(".a { animation-name: canto; animation-duration: 2.6s; }")).toEqual([]);
@@ -126,6 +142,27 @@ describe("shell.css", () => {
 
   it("only what floats has a border", () => {
     expect(flowBorderOffenders(shellCss)).toEqual([]);
+  });
+
+  it("message_text_wraps_anywhere", () => {
+    const text = parse(shellCss).filter((rule) => rule.selectors.includes(".chat-text"));
+    const decls = text.flatMap((rule) => rule.declarations);
+    expect(decls).toContainEqual({ prop: "overflow-wrap", value: "anywhere" });
+    expect(decls).toContainEqual({ prop: "white-space", value: "pre-line" });
+  });
+
+  it("no_dangerously_set_inner_html_in_chat_files", () => {
+    const files = Object.keys(chatSources);
+    const components = files.filter((f) => /\/Chat\w+\.tsx$/.test(f) && !f.endsWith(".test.tsx"));
+    expect(components.sort()).toEqual([
+      "./ChatComposer.tsx",
+      "./ChatDeleteDialog.tsx",
+      "./ChatMessage.tsx",
+      "./ChatView.tsx",
+    ]);
+    expect(files.filter((f) => f.startsWith("../chat/")).length).toBeGreaterThanOrEqual(5);
+    const forbidden = ["dangerously", "SetInnerHTML"].join("");
+    expect(files.filter((f) => String(chatSources[f]).includes(forbidden))).toEqual([]);
   });
 
   it("the canto animates only transform and opacity", () => {

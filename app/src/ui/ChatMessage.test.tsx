@@ -1,0 +1,186 @@
+import type { Message, User } from "@api/index";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { Pending, Row } from "../chat/timeline";
+import { copy } from "../copy";
+import { ChatMessage, editDecision, failActions, type ChatMessageProps } from "./ChatMessage";
+import shellCss from "./shell.css?raw";
+
+const at = (h: number, m: number) => new Date(2026, 10, 11, h, m).getTime() / 1000;
+
+const msg = (over: Partial<Message> = {}): Message => ({
+  id: 10,
+  channel_id: 1,
+  author_id: 2,
+  client_id: "c-10",
+  body: "oi",
+  created_at: at(21, 5),
+  edited_at: null,
+  ...over,
+});
+
+const ana: User = { id: 2, username: "ana", is_admin: false, disabled: false };
+const me: User = { id: 1, username: "jp", is_admin: false, disabled: false };
+
+type MessageRow = Extract<Row, { kind: "message" }>;
+type PendingRow = Extract<Row, { kind: "pending" }>;
+
+const messageRow = (m: Message, first = true): MessageRow => ({ kind: "message", message: m, first, key: `m:${m.id}` });
+const pendingRow = (p: Partial<Pending>, first = true): PendingRow => ({
+  kind: "pending",
+  pending: { clientId: "c-1", body: "comprei a DLC", state: "sending", createdAt: at(21, 13), ...p },
+  first,
+  key: "p:c-1",
+});
+
+const noop = () => {};
+const render = (over: Partial<ChatMessageProps> & Pick<ChatMessageProps, "row">) =>
+  renderToStaticMarkup(
+    <ChatMessage
+      author={ana}
+      mine={false}
+      canDelete={false}
+      editing={false}
+      onEdit={noop}
+      onEditSave={async () => null}
+      onEditCancel={noop}
+      onDelete={noop}
+      onRetry={noop}
+      onDiscard={noop}
+      {...over}
+    />,
+  );
+
+/** The declarations of every rule whose selector list includes `selector` (comments dropped). */
+function rulesFor(css: string, selector: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, sel]) => sel!.split(",").some((s) => s.trim() === selector))
+    .map(([, , body]) => body!);
+}
+
+describe("ChatMessage", () => {
+  it("message_text_is_rendered_as_text", () => {
+    const html = render({ row: messageRow(msg({ body: "<b>x</b>" })) });
+    expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(html).not.toContain("<b>x</b>");
+  });
+
+  it("links_render_as_underlined_anchors", () => {
+    const html = render({ row: messageRow(msg({ body: "olha www.example.com/a." })) });
+    expect(html).toContain('<a class="chat-link" href="https://www.example.com/a"');
+    expect(html).toContain(">www.example.com/a</a>.");
+    const link = rulesFor(shellCss, ".chat-link").join(";");
+    expect(link).toMatch(/color:\s*var\(--chat-link\)/);
+    expect(link).toMatch(/text-decoration:\s*underline/);
+  });
+
+  it("grouped_rows_hide_name_and_avatar", () => {
+    const first = render({ row: messageRow(msg(), true) });
+    expect(first).toContain("avatar");
+    expect(first).toContain(">ana<");
+    expect(first).toContain(">21:05</time>");
+    expect(first).toContain("chat-msg first");
+
+    const later = render({ row: messageRow(msg(), false) });
+    expect(later).not.toContain("avatar");
+    expect(later).not.toContain(">ana<");
+    expect(later).toContain('class="chat-gut"');
+    expect(later).toContain(">21:05</time>");
+  });
+
+  it("edited_marker_and_disabled_author", () => {
+    const edited = render({ row: messageRow(msg({ edited_at: at(21, 9) })) });
+    expect(edited).toContain(`<span class="chat-edited">${copy.chat.edited}</span>`);
+    expect(render({ row: messageRow(msg()) })).not.toContain(copy.chat.edited);
+
+    const gone = render({ row: messageRow(msg()), author: { ...ana, disabled: true } });
+    expect(gone).toContain("chat-msg first disabled");
+    expect(gone).toContain(copy.chat.disabledAccount);
+    expect(render({ row: messageRow(msg()) })).not.toContain(copy.chat.disabledAccount);
+
+    const unknown = render({ row: messageRow(msg({ author_id: 7 })), author: undefined });
+    expect(unknown).toContain(">#7<");
+  });
+
+  it("actions_mine_edit_and_delete_admin_delete_only", () => {
+    const mine = render({ row: messageRow(msg({ author_id: 1 })), author: me, mine: true, canDelete: true });
+    expect(mine).toContain(`aria-label="${copy.chat.edit}"`);
+    expect(mine).toContain(`aria-label="${copy.chat.delete}"`);
+
+    const admin = render({ row: messageRow(msg()), canDelete: true });
+    expect(admin).not.toContain(`aria-label="${copy.chat.edit}"`);
+    expect(admin).toContain(`aria-label="${copy.chat.delete}"`);
+
+    const member = render({ row: messageRow(msg()) });
+    expect(member).not.toContain("chat-acts");
+
+    const editing = render({
+      row: messageRow(msg({ author_id: 1 })),
+      author: me,
+      mine: true,
+      canDelete: true,
+      editing: true,
+    });
+    expect(editing).not.toContain("chat-acts");
+  });
+
+  it("actions_show_on_keyboard_focus", () => {
+    expect(render({ row: messageRow(msg()), canDelete: true })).toMatch(/<div class="chat-msg[^"]*"[^>]*tabindex="0"/);
+    const hover = rulesFor(shellCss, ".chat-msg:hover .chat-acts");
+    const focus = rulesFor(shellCss, ".chat-msg:focus-within .chat-acts");
+    expect(focus.length).toBeGreaterThan(0);
+    expect(focus).toEqual(hover);
+    expect(focus.join(";")).toMatch(/display:\s*flex/);
+  });
+
+  it("pending_and_failed_rows", () => {
+    const sending = render({ row: pendingRow({}), author: me, mine: true });
+    expect(sending).toContain("chat-msg first sending");
+    expect(sending).toContain(copy.chat.sending);
+    expect(sending).not.toContain("chat-acts");
+
+    const failed = render({ row: pendingRow({ state: "failed" }), author: me, mine: true });
+    expect(failed).toContain("chat-msg first failed");
+    expect(failed).toContain(copy.chat.failed);
+    expect(failed).toContain(`>${copy.chat.retry}</button>`);
+    expect(failed).toContain(`>${copy.chat.discard}</button>`);
+    expect(failed).toContain('<span class="chat-err"><svg');
+    expect(failed).not.toContain(copy.chat.sending);
+    expect(failActions({ clientId: "c", body: "x", state: "failed", createdAt: 0 })).toEqual({
+      reason: copy.chat.failed,
+      retry: true,
+    });
+  });
+
+  it("four_xx_failure_shows_reason_without_retry", () => {
+    const reason = copy.errors.byCode.message_too_long!;
+    const html = render({ row: pendingRow({ state: "failed", error: reason }), author: me, mine: true });
+    expect(html).toContain(reason);
+    expect(html).toContain(`>${copy.chat.discard}</button>`);
+    expect(html).not.toContain(copy.chat.retry);
+    expect(html).not.toContain(copy.chat.failed);
+    expect(failActions({ clientId: "c", body: "x", state: "failed", createdAt: 0, error: reason })).toEqual({
+      reason,
+      retry: false,
+    });
+  });
+
+  it("editing_shows_the_field_and_the_hint", () => {
+    const row = messageRow(msg({ author_id: 1, body: "plano" }));
+    const html = render({ row, author: me, mine: true, editing: true });
+    expect(html).toContain('<textarea class="chat-editfield"');
+    expect(html).toContain(">plano</textarea>");
+    expect(html).toContain(`>${copy.chat.editHint.save}</button>`);
+    expect(html).toContain(`>${copy.chat.editHint.cancel}</button>`);
+    expect(html).not.toContain('class="chat-text"');
+  });
+
+  it("edit_saves_changed_text_cancels_unchanged_and_ignores_empty", () => {
+    expect(editDecision("  novo  ", "velho")).toBe("save");
+    expect(editDecision("velho ", "velho")).toBe("cancel");
+    expect(editDecision("   ", "velho")).toBe("none");
+    expect(editDecision("x".repeat(4001), "velho")).toBe("none");
+    expect(editDecision("x".repeat(4000), "velho")).toBe("save");
+  });
+});

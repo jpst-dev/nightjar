@@ -1,0 +1,232 @@
+import type { User } from "@api/index";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { splitLinks } from "../chat/links";
+import { openUrl } from "../chat/open-url";
+import { timeLabel, type Pending, type Row } from "../chat/timeline";
+import { copy } from "../copy";
+import { Avatar } from "./Avatar";
+import { charCount, composerKey, MAX_CHARS } from "./ChatComposer";
+import { Icon } from "./icons";
+import { useEscapeLayer } from "./layers";
+
+export type MessageRow = Extract<Row, { kind: "message" }>;
+export type PendingRow = Extract<Row, { kind: "pending" }>;
+
+/** The author's name, or "#{id}" for an author this client does not know. */
+export function authorName(author: User | undefined, id: number): string {
+  return author?.username ?? `#${id}`;
+}
+
+/** A failed send: no reason → "Não foi enviada" with a retry; a 4xx reason → the reason, discard only. */
+export function failActions(p: Pending): { reason: string; retry: boolean } {
+  return p.error === undefined ? { reason: copy.chat.failed, retry: true } : { reason: p.error, retry: false };
+}
+
+/** What saving an edit does: nothing when blank or too long, cancel when unchanged, else save. */
+export function editDecision(text: string, original: string): "save" | "cancel" | "none" {
+  const count = charCount(text);
+  if (count === 0 || count > MAX_CHARS) return "none";
+  return text.trim() === original.trim() ? "cancel" : "save";
+}
+
+/** Message text as React text nodes, with links that open in the system browser (never navigation). */
+export function MessageText({ text }: { text: string }) {
+  return (
+    <>
+      {splitLinks(text).map((piece, i) =>
+        piece.kind === "text" ? (
+          piece.text
+        ) : (
+          <a
+            key={i}
+            className="chat-link"
+            href={piece.href}
+            rel="noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              void openUrl(piece.href);
+            }}
+            onAuxClick={(e) => e.preventDefault()}
+          >
+            {piece.text}
+          </a>
+        ),
+      )}
+    </>
+  );
+}
+
+function EditBox({
+  original,
+  onSave,
+  onCancel,
+}: {
+  original: string;
+  /** Resolves to an error text, or null once saved. */
+  onSave(text: string): Promise<string | null>;
+  onCancel(): void;
+}) {
+  const [text, setText] = useState(original);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cancel = useRef(onCancel);
+  cancel.current = onCancel;
+  const escape = useCallback(() => cancel.current(), []);
+  useEscapeLayer(escape);
+
+  const save = async () => {
+    if (busy) return;
+    const decision = editDecision(text, original);
+    if (decision === "cancel") onCancel();
+    if (decision !== "save") return;
+    setBusy(true);
+    const failed = await onSave(text.trim());
+    setBusy(false);
+    setError(failed);
+  };
+
+  const hint = copy.chat.editHint;
+  return (
+    <div className="chat-editbox">
+      <textarea
+        className="chat-editfield"
+        rows={1}
+        value={text}
+        aria-label={copy.chat.edit}
+        autoFocus
+        onFocus={(e) => {
+          const end = e.currentTarget.value.length;
+          e.currentTarget.setSelectionRange(end, end);
+        }}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          const action = composerKey(
+            { key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing },
+            text,
+            busy,
+          );
+          if (action === "default") return;
+          e.preventDefault();
+          if (action === "send") void save();
+        }}
+      />
+      <div className="chat-hint">
+        {hint.saveKey}{" "}
+        <button type="button" className="chat-textbtn" onClick={() => void save()}>
+          {hint.save}
+        </button>{" "}
+        · {hint.cancelKey}{" "}
+        <button type="button" className="chat-textbtn" onClick={onCancel}>
+          {hint.cancel}
+        </button>
+      </div>
+      {error && (
+        <div className="chat-hint chat-err" role="alert">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export type ChatMessageProps = {
+  row: MessageRow | PendingRow;
+  /** For a pending row: me. Undefined: an author this client does not know. */
+  author: User | undefined;
+  mine: boolean;
+  /** Mine, or I am an admin. */
+  canDelete: boolean;
+  editing: boolean;
+  onEdit(): void;
+  /** Resolves to an error text, or null once saved. */
+  onEditSave(text: string): Promise<string | null>;
+  onEditCancel(): void;
+  onDelete(): void;
+  onRetry(): void;
+  onDiscard(): void;
+};
+
+/**
+ * One message row. A group's first row carries the avatar, name and time; the others keep their time in the
+ * avatar's gutter, shown on hover. The row is focusable: its actions show on hover and on focus inside it.
+ */
+export function ChatMessage(props: ChatMessageProps) {
+  const { row, author, mine, canDelete, editing } = props;
+  const message = row.kind === "message" ? row.message : null;
+  const pending = row.kind === "pending" ? row.pending : null;
+  const authorId = message ? message.author_id : (author?.id ?? 0);
+  const name = authorName(author, authorId);
+  const at = new Date((message ? message.created_at : pending!.createdAt) * 1000);
+  const time = <time dateTime={at.toISOString()}>{timeLabel(at)}</time>;
+  const body = message ? message.body : pending!.body;
+  const fail = pending?.state === "failed" ? failActions(pending) : null;
+  const disabled = author?.disabled === true;
+  const actions = message !== null && !editing && (mine || canDelete);
+
+  // Closing the editor drops the focus with the field: give it back to the row.
+  const rowRef = useRef<HTMLDivElement>(null);
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    if (wasEditing.current && !editing && (document.activeElement === document.body || !document.activeElement)) {
+      rowRef.current?.focus();
+    }
+    wasEditing.current = editing;
+  }, [editing]);
+
+  const cls = ["chat-msg", row.first && "first", pending?.state, disabled && "disabled"].filter(Boolean).join(" ");
+  return (
+    <div ref={rowRef} className={cls} data-key={row.key} tabIndex={0}>
+      {row.first ? <Avatar id={authorId} name={name} /> : <span className="chat-gut">{time}</span>}
+      <div className="chat-body">
+        {row.first && (
+          <div className="chat-meta">
+            <span className="chat-who">{name}</span>
+            {disabled && <span className="chat-gone">{copy.chat.disabledAccount}</span>}
+            {time}
+          </div>
+        )}
+        {editing && message ? (
+          <EditBox original={message.body} onSave={props.onEditSave} onCancel={props.onEditCancel} />
+        ) : (
+          <div className="chat-text">
+            <MessageText text={body} />
+            {message?.edited_at != null && <span className="chat-edited">{copy.chat.edited}</span>}
+            {pending?.state === "sending" && <span className="chat-sending">{copy.chat.sending}</span>}
+          </div>
+        )}
+        {fail && (
+          <div className="chat-fail">
+            <span className="chat-err">
+              <Icon name="alert" size={14} />
+              {fail.reason}
+            </span>
+            {fail.retry && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" className="chat-textbtn" onClick={props.onRetry}>
+                  {copy.chat.retry}
+                </button>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <button type="button" className="chat-textbtn" onClick={props.onDiscard}>
+              {copy.chat.discard}
+            </button>
+          </div>
+        )}
+      </div>
+      {actions && (
+        <div className="chat-acts">
+          {mine && (
+            <button type="button" className="chat-act" aria-label={copy.chat.edit} onClick={props.onEdit}>
+              <Icon name="edit" size={16} />
+            </button>
+          )}
+          <button type="button" className="chat-act danger" aria-label={copy.chat.delete} onClick={props.onDelete}>
+            <Icon name="trash" size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

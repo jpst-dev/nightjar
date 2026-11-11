@@ -1,0 +1,101 @@
+import type { Message, User } from "@api/index";
+import { useEffect, useRef, useState } from "react";
+import { dayLabel, timeLabel } from "../chat/timeline";
+import { copy } from "../copy";
+import { Avatar } from "./Avatar";
+import { authorName } from "./ChatMessage";
+import { trapTab, useEscapeLayer } from "./layers";
+
+export type ChatDeleteDialogProps = {
+  message: Message;
+  author: User | undefined;
+  /** Must be stable (it is the dialog's Escape layer). */
+  onCancel(): void;
+  /** Resolves to an error text, or null once deleted. */
+  onConfirm(): Promise<string | null>;
+  /** For the "Hoje às 21:05" label; defaults to the current time. */
+  now?: Date;
+};
+
+/** "Apagar mensagem?" with the message quoted. Same modal behaviour as the other dialogs. */
+export function ChatDeleteDialog({ message, author, onCancel, onConfirm, now }: ChatDeleteDialogProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEscapeLayer(onCancel);
+
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancelRef.current?.focus();
+    const onFocusIn = (e: FocusEvent) => {
+      if (dialogRef.current && !dialogRef.current.contains(e.target as Node)) cancelRef.current?.focus();
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
+
+  const confirm = async () => {
+    if (busy) return;
+    setBusy(true);
+    const failed = await onConfirm();
+    setBusy(false);
+    setError(failed);
+  };
+
+  const t = copy.chat.confirmDelete;
+  const name = authorName(author, message.author_id);
+  const at = new Date(message.created_at * 1000);
+  return (
+    <div
+      className="scrim"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        className="dialog chat-delete-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="chat-delete-title"
+        onKeyDown={(e) => {
+          if (dialogRef.current) trapTab(dialogRef.current, e);
+        }}
+      >
+        <header>
+          <h2 id="chat-delete-title">{t.title}</h2>
+        </header>
+        <section>
+          <p>{t.body}</p>
+          <div className="chat-quote">
+            <Avatar id={message.author_id} name={name} />
+            <div className="chat-body">
+              <div className="chat-meta">
+                <span className="chat-who">{name}</span>
+                <time dateTime={at.toISOString()}>{copy.chat.at(dayLabel(at, now ?? new Date()), timeLabel(at))}</time>
+              </div>
+              <div className="chat-text">{message.body}</div>
+            </div>
+          </div>
+          {error && (
+            <p className="chat-dialog-error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+        <div className="dialog-actions">
+          <button ref={cancelRef} type="button" className="btn" onClick={onCancel}>
+            {t.cancel}
+          </button>
+          <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={() => void confirm()}>
+            {t.confirm}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
