@@ -6,7 +6,9 @@ amended 2026-11-08 for plan 3 (user-approved: spike results, voice/volume additi
 user management, watching/detach, visual identity, plan 3 milestones);
 amended for plan 3d (user decisions 2026-11-10: redesign — palette "Crepúsculo", title
 font, logo "Poleiro" and icons, tray icon states, screen structure — "Testar microfone",
-and the structure of the chat, including a chat in every voice room)
+and the structure of the chat, including a chat in every voice room); amended
+2026-11-11 (user decisions during plan 3d: flat dock items, the `--screen` and `--danger-hover` tokens, the
+connection mark on the left of the call header)
 
 ## Intent and why
 
@@ -198,7 +200,9 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
   dialogs); dock buttons, chips and on-video controls are pills (999 px); avatars are
   circles with initials.
 - **Lines:** controls (buttons, inputs, segmented controls) keep a 1 px inset line.
-  Floating surfaces (dialogs, popovers, menus, the dock, the on-video bar, the login
+  Exception (user, 2026-11-11): the dock's items are flat, as in the review page, with
+  no background or line of their own; the bar carries the line, and the hover
+  background and the focus ring stay clearly visible. Floating surfaces (dialogs, popovers, menus, the dock, the on-video bar, the login
   card) carry a line and a shadow. The sidebar keeps a faint hairline. Everything in the
   flow (stage, cards, rows, video frame, strips) has no border and separates by tone.
 - **Motion:** short transitions (at most 200 ms) when dialogs, popovers and menus open,
@@ -228,6 +232,8 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
   | `--sky` | `radial-gradient(110% 50% at 50% 116%, #3d2c5399 0%, transparent 70%), linear-gradient(180deg, #080a13 0%, #0b0d18 46%, #13142c 100%)` | window background |
   | `--star` | `#f1ecdf99` | star dots on the sky |
   | `--branch` | `#353c64` | the perch line |
+  | `--screen` | `#05060a` | behind shared video and share thumbnails (user, 2026-11-11) |
+  | `--danger-hover` | `#1d121d` | hover background of danger items, so danger text keeps 4.5:1 (user, 2026-11-11) |
 
   `color-scheme: dark` is declared on the root, so scrollbars and native controls draw
   dark.
@@ -301,7 +307,8 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
       speaking.
   - **Stage header in a call:** room name, "N na chamada" (or "N telas ao vivo"), and
     the connection mark: small and faint while the connection is good, body size in the
-    state's color in any other state.
+    state's color in any other state. The mark sits on the left of the header (user,
+    2026-11-11): the stage's top right corner is reserved for the chat button (plan 4).
   - **Dock:** one pill bar — Microfone, Áudio, Compartilhar, a separator, Sair. While
     sharing, Compartilhar becomes **"Compartilhando"** with a menu: "Trocar o que
     compartilho", "Estatísticas", "Parar de compartilhar".

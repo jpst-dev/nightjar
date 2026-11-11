@@ -64,14 +64,19 @@ group on Windows. Success = voice calls and screen share that work well.
   never while a game or anti-cheat runs (user, 2026-11-10, after one injected key reached
   Battlefield 6 with EA anti-cheat active). Before each run, check the processes and tell the user
   what is open. `ptt-input.ps1` refuses by default; pass `-UserConfirmedNoGame` only after that ok.
+- Every Edge started by a script or an agent uses a temporary profile with sync and implicit
+  sign-in off (`--disable-sync`, `--disable-features=msImplicitSignin`). If a profile shows up
+  signed in to the user's account, stop and tell the user (user, 2026-11-10).
+- No agent reads the content of other Claude sessions, not even read-only to check a relayed ok;
+  if there is doubt about an ok of the user's, stop and ask the user (user, 2026-11-11).
 
 ## Plan 3 (app)
 - Milestones: 3a app + voice (noise gate, user management), 3b screen share,
   3c RNNoise/PTT/tray; each plan is written when the previous one closes.
 - Mandatory checks: idle RAM on a release build at the end of 3a (< 150 MB);
   in 3b, viewer CPU/RAM + `decoderImplementation` with two AV1 1080p shares.
-- Visual identity: palette "Noite" and the color rules in the spec ("Visual
-  identity") are the source; `spikes/ui-prototype/` is reference only, never reused.
+- Visual identity: palette "Crepúsculo" (replaced "Noite" in plan 3d) and the color rules in
+  the spec ("Visual identity") are the source; `spikes/ui-prototype/` is reference only, never reused.
   The app is named **Nightjar** (user, 2026-11-09; "Pátio" was provisional). Identifier stays
   `dev.jpst.voiceapp` (keeps login/preferences); binary and crate keep the internal name `patio`.
 - Remove user = disable (`users.disabled_at`); an admin is never disabled; `User`
@@ -124,7 +129,7 @@ group on Windows. Success = voice calls and screen share that work well.
 - Before plan 4 (chat over WebSocket): a password change and `--reset-password` must
   also close the user's other WebSocket sessions (today only disabling does).
 
-## Redesign (approved 2026-11-10, not applied yet)
+## Redesign (approved 2026-11-10, applied in plan 3d)
 - The design review, prototypes, chat sketches, logo and icons live outside the repo, in
   `Documents\www\nightjar-design` (source `tools/page.src.html`; rebuild with `node tools\build.mjs`).
 - Approved:
@@ -137,5 +142,22 @@ group on Windows. Success = voice calls and screen share that work well.
     - every voice room has its own chat, which people outside the call can also read and write;
     - the room's chat button shows on hover and always shows the mention count;
     - a chat opened outside a call has a close button.
-- The spec was amended on 2026-11-10 ("Visual identity", "Chat structure", plan 3 milestone (d)). None of it is in
-  the app yet: the icons and the redesign go in together in plan 3d; the chat is built in plan 4.
+- The spec was amended on 2026-11-10 ("Visual identity", "Chat structure", plan 3 milestone (d)) and on
+  2026-11-11 (flat dock items, `--screen`, connection mark on the left). The redesign and the icons are
+  applied in plan 3d (results: `docs/plans/2026-11-10-plan-3d-results.md`); the chat is built in plan 4.
+- The accent (gold) is never text; `ui/shell-css.test.ts` guards it, with font sizes only from the
+  `--t-*` / `--d-*` tokens, motion at most 200 ms (the canto exempt) and no border on in-flow elements.
+- `design/` holds the logo sources, icons, generators and `design/tools/contrast.mjs`, the contrast gate
+  (`node design/tools/contrast.mjs --css app/src/theme/tokens.css`, exit 1 on a failed row). The review page,
+  prototypes and round-1 logos stay in `Documents\www\nightjar-design`, frozen on 2026-11-10.
+- Title font: Bricolage Grotesque 600, one Latin `woff2` in `app/public/fonts/` with `OFL.txt`, under the
+  spec's four conditions (weight 600 only, Latin subset, one `woff2`, installer growth measured; above
+  200 KB it goes to the user). Feather's MIT notice ships in `app/public/licenses/`.
+- Tray icon: three states (out of a call; in a call; muted or deafened), a bitmap per display scale
+  (`app/src-tauri/src/tray_icon.rs`).
+- The canto is not rendered while the window is minimized or in the tray (WebView2 keeps
+  `visibilityState = visible`), like the watched share video.
+- Headless checks: `app/scripts/ui-shots.ps1 -Start [-Clients 2] [-Size WxH] [-ReducedMotion]` (headless
+  Edge on vite, CDP 9231/9232, temporary profiles). Windowed checks stay on `share-clients.ps1`.
+- "Testar microfone" records 5 s from the Mic's monitor (the processed signal, no second capture) and plays
+  it back; during playback the published track is held silent, never muted.
