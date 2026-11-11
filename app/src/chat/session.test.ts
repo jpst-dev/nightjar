@@ -158,6 +158,38 @@ describe("ChatSession: opening", () => {
     expect(s.snap().status).toBe("ready");
   });
 
+  it("retry_open_runs_a_failed_open_again", async () => {
+    const s = setup();
+    // No chat: nothing to retry.
+    await s.session.retryOpen();
+    expect(s.calls).toHaveLength(0);
+    const done = s.session.open(ROOM, 5, 9);
+    // Still loading: not an error, nothing to retry.
+    void s.session.retryOpen();
+    expect(s.calls).toHaveLength(2);
+    s.calls[0]!.resolve(page([5]));
+    s.calls[1]!.reject(unreachable);
+    await done;
+    expect(s.snap().status).toBe("error");
+
+    const again = s.session.retryOpen();
+    expect(s.snap()).toMatchObject({ channelId: ROOM, status: "loading", list: null });
+    expect(s.calls.slice(2).map((c) => c.path)).toEqual([
+      `/api/channels/${ROOM}/messages?before=6&limit=25`,
+      `/api/channels/${ROOM}/messages?after=5&limit=50`,
+    ]);
+    s.calls[2]!.resolve(page([4, 5]));
+    s.calls[3]!.resolve(page([6, 7]));
+    await again;
+    expect(s.snap().status).toBe("ready");
+    expect(s.ids()).toEqual([4, 5, 6, 7]);
+    expect(s.list().unreadFrom).toBe(6);
+
+    // Ready: nothing to retry.
+    void s.session.retryOpen();
+    expect(s.calls).toHaveLength(4);
+  });
+
   it("late_response_for_a_closed_chat_is_dropped", async () => {
     const s = setup();
     const first = s.session.open(ROOM, 8, 8);
@@ -374,18 +406,139 @@ describe("ChatSession: sending", () => {
     expect(s.calls).toHaveLength(before);
   });
 
-  it("close_during_a_send_clears_its_timer_and_ignores_the_late_answer", async () => {
+  it("close_during_a_send_keeps_it_running_and_the_snapshot_idle", async () => {
     const s = setup();
     await openReady(s);
     s.session.send("oi");
     s.session.send("de novo");
     const [first, second] = s.calls.slice(-2);
     s.session.close();
-    expect(s.timers.delays()).toEqual([]);
+    // The sends go on while the chat is closed.
+    expect(s.timers.delays()).toEqual([15000, 15000]);
     first!.resolve(msg(4, { author_id: ME, client_id: "c1", body: "oi" }));
     second!.reject(unreachable);
     await flush();
+    expect(s.timers.delays()).toEqual([]);
     expect(s.snap()).toEqual({ channelId: null, status: "idle", list: null, loadingOlder: false, loadingNewer: false });
+  });
+
+  it("dispose_drops_the_kept_sends", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    const post = s.calls.at(-1)!;
+    s.session.close();
+    s.session.dispose();
+    expect(s.timers.delays()).toEqual([]);
+    expect(s.snap()).toEqual({ channelId: null, status: "idle", list: null, loadingOlder: false, loadingNewer: false });
+    post.reject(unreachable);
+    await flush();
+    const reopened = s.session.open(ROOM, 3, 3);
+    s.calls.at(-1)!.resolve(page([1, 2, 3]));
+    await reopened;
+    expect(s.list().pending).toEqual([]);
+  });
+
+  it("a_send_failing_after_close_shows_failed_with_retry_on_reopen", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    const post = s.calls.at(-1)!;
+    s.session.close();
+    post.reject(unreachable);
+    await flush();
+
+    const reopened = s.session.open(ROOM, 3, 3);
+    s.calls.at(-1)!.resolve(page([1, 2, 3]));
+    await reopened;
+    expect(s.ids()).toEqual([1, 2, 3]);
+    expect(s.list().pending).toEqual([{ clientId: "c1", body: "oi", state: "failed", createdAt: T0 + 500 }]);
+
+    s.session.retry("c1");
+    const resend = s.calls.at(-1)!;
+    expect([resend.method, resend.path, resend.body]).toEqual([
+      "post",
+      `/api/channels/${ROOM}/messages`,
+      { client_id: "c1", body: "oi" },
+    ]);
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "sending" }]);
+    resend.resolve(msg(4, { author_id: ME, client_id: "c1", body: "oi" }));
+    await flush();
+    expect(s.ids()).toEqual([1, 2, 3, 4]);
+    expect(s.list().pending).toEqual([]);
+  });
+
+  it("a_send_confirmed_after_close_shows_once_on_reopen", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    const sent = msg(4, { author_id: ME, client_id: "c1", body: "oi" });
+    s.session.close();
+    s.calls.at(-1)!.resolve(sent);
+    await flush();
+    expect(s.timers.delays()).toEqual([]);
+
+    const reopened = s.session.open(ROOM, 3, 3);
+    s.calls.at(-1)!.resolve({ messages: [msg(1), msg(2), msg(3), sent], has_more: false });
+    await reopened;
+    expect(s.ids()).toEqual([1, 2, 3, 4]);
+    expect(s.list().pending).toEqual([]);
+
+    // The answer arrives while the chat opens again; the page already holds the message.
+    s.session.send("de novo");
+    const second = s.calls.at(-1)!;
+    const sent2 = msg(5, { author_id: ME, client_id: "c2", body: "de novo" });
+    s.session.close();
+    const again = s.session.open(ROOM, 3, 3);
+    second.resolve(sent2);
+    await flush();
+    s.calls.at(-1)!.resolve({ messages: [msg(1), msg(2), msg(3), sent, sent2], has_more: false });
+    await again;
+    expect(s.ids()).toEqual([1, 2, 3, 4, 5]);
+    expect(s.list().pending).toEqual([]);
+    expect(s.timers.delays()).toEqual([]);
+  });
+
+  it("a_send_timing_out_after_close_shows_failed_on_reopen", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    const post = s.calls.at(-1)!;
+    s.session.close();
+    s.timers.fireAll();
+
+    const reopened = s.session.open(ROOM, 3, 3);
+    s.calls.at(-1)!.resolve(page([1, 2, 3]));
+    await reopened;
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed" }]);
+    expect(s.list().pending[0]!.error).toBeUndefined();
+
+    // A late success still confirms it.
+    post.resolve(msg(4, { author_id: ME, client_id: "c1", body: "oi" }));
+    await flush();
+    expect(s.ids()).toEqual([1, 2, 3, 4]);
+    expect(s.list().pending).toEqual([]);
+  });
+
+  it("a_kept_send_the_page_confirms_is_dropped_on_reopen", async () => {
+    const s = setup();
+    await openReady(s);
+    s.session.send("oi");
+    const post = s.calls.at(-1)!;
+    s.session.close();
+    // My message reached the server; its answer is lost on the way.
+    const reopened = s.session.open(ROOM, 3, 3);
+    s.calls.at(-1)!.resolve({
+      messages: [msg(1), msg(2), msg(3), msg(4, { author_id: ME, client_id: "c1", body: "oi" })],
+      has_more: false,
+    });
+    await reopened;
+    expect(s.ids()).toEqual([1, 2, 3, 4]);
+    expect(s.list().pending).toEqual([]);
+    expect(s.timers.delays()).toEqual([]);
+    post.reject(unreachable);
+    await flush();
+    expect(s.list().pending).toEqual([]);
   });
 
   it("a_send_answered_after_switching_chats_leaves_the_new_list_alone", async () => {
@@ -403,6 +556,16 @@ describe("ChatSession: sending", () => {
     await flush();
     expect(s.list()).toBe(otherList);
     expect(s.timers.delays()).toEqual([]);
+
+    // Back to the first chat: the confirmed send is a message, the failed one waits for a retry.
+    const back = s.session.open(ROOM, 3, 3);
+    s.calls.at(-1)!.resolve({
+      messages: [msg(1), msg(2), msg(3), msg(4, { author_id: ME, client_id: "c1", body: "oi" })],
+      has_more: false,
+    });
+    await back;
+    expect(s.ids()).toEqual([1, 2, 3, 4]);
+    expect(s.list().pending).toMatchObject([{ clientId: "c2", body: "de novo", state: "failed" }]);
   });
 
   it("send_while_newer_pages_are_missing_leaves_no_gap", async () => {
@@ -489,9 +652,10 @@ describe("ChatSession: reconnect", () => {
     s.session.onServerMessage(hello);
     const opened = s.session.open(ROOM, 5, 9);
     s.calls[0]!.resolve(page([4, 5]));
-    s.calls[1]!.resolve(page([6, 7, 8, 9]));
+    // Not at its end: the reload asks again around the read position.
+    s.calls[1]!.resolve(page([6, 7, 8, 9], true));
     await opened;
-    expect(s.list().unreadFrom).toBe(6);
+    expect(s.list()).toMatchObject({ unreadFrom: 6, hasNewer: true });
 
     s.session.send("oi");
     s.calls.at(-1)!.reject(unreachable);
@@ -511,6 +675,27 @@ describe("ChatSession: reconnect", () => {
     expect(s.ids()).toEqual([4, 5, 7, 8, 9, 10]);
     expect(s.list()).toMatchObject({ unreadFrom: 6, hasOlder: true, hasNewer: false });
     expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed" }]);
+  });
+
+  it("reconnect_at_the_end_reloads_the_latest_page_and_keeps_the_line", async () => {
+    const s = setup();
+    const opened = s.session.open(ROOM, 5, 9);
+    s.calls[0]!.resolve(page([4, 5]));
+    s.calls[1]!.resolve(page([6, 7, 8, 9]));
+    await opened;
+    expect(s.list()).toMatchObject({ unreadFrom: 6, hasNewer: false });
+    // More than a page arrives while the chat stays open at its end.
+    for (let id = 10; id <= 70; id++) s.session.onServerMessage({ type: "message_created", message: msg(id) });
+
+    s.session.onServerMessage(hello);
+    expect(s.calls).toHaveLength(3);
+    const reload = s.calls.at(-1)!;
+    expect(reload.path).toBe(`/api/channels/${ROOM}/messages?limit=50`);
+    const latest = Array.from({ length: 50 }, (_, i) => 22 + i);
+    reload.resolve(page(latest, true));
+    await flush();
+    expect(s.ids()).toEqual(latest);
+    expect(s.list()).toMatchObject({ unreadFrom: 6, hasOlder: true, hasNewer: false });
   });
 
   it("events_during_a_reload_are_kept", async () => {
@@ -609,11 +794,14 @@ describe("ChatSession: reconnect", () => {
     const s = setup();
     await openReady(s);
     s.session.setDraft(ROOM, "rascunho");
+    s.session.send("oi");
     s.session.onServerMessage({ type: "channel_deleted", channel_id: OTHER_ROOM });
     expect(s.snap().channelId).toBe(ROOM);
     s.session.onServerMessage({ type: "channel_deleted", channel_id: ROOM });
     expect(s.snap()).toEqual({ channelId: null, status: "idle", list: null, loadingOlder: false, loadingNewer: false });
     expect(s.session.draft(ROOM)).toBe("rascunho");
+    // A send kept for a deleted channel goes with it.
+    expect(s.timers.delays()).toEqual([]);
   });
 });
 

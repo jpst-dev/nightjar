@@ -1,6 +1,7 @@
 // The open chat's controller: loads a room's history around my read position, pages older and newer
-// messages, sends with "sending"/"failed" states, reloads after a reconnect and keeps the drafts. No React:
-// the view reads `store` and calls the methods. The list itself is shaped only by `timeline.ts`.
+// messages, sends with "sending"/"failed" states, reloads after a reconnect and keeps the drafts and the
+// unsent messages of closed chats. No React: the view reads `store` and calls the methods. The list itself
+// is shaped only by `timeline.ts`.
 
 import type { Message, MessagePage, ServerMessage } from "@api/index";
 import type { Api } from "../lib/api";
@@ -18,6 +19,7 @@ import {
   retryPending,
   withPage,
   type ChatList,
+  type Pending,
 } from "./timeline";
 
 export type ChatTransport = Pick<Api, "get" | "post" | "patch" | "del">;
@@ -51,7 +53,7 @@ type Opened = { channelId: number; readPosition: number; latest: number };
 type Around = { before: MessagePage; after: MessagePage | null };
 type Fetched<T> = { value: T; events: ServerMessage[] } | { error: AppError };
 /** One POST of a pending send; only the latest attempt per client id may fail it. */
-type Attempt = { timer: unknown };
+type Attempt = { channelId: number; timer: unknown };
 
 const IDLE: ChatSnapshot = { channelId: null, status: "idle", list: null, loadingOlder: false, loadingNewer: false };
 
@@ -88,6 +90,11 @@ export class ChatSession {
   /** Bumped by open, close and reload: a load answer from an older epoch is dropped. */
   private epoch = 0;
   private readonly drafts = new Map<number, string>();
+  /**
+   * The pending sends of every chat whose list is not shown (closed, or still loading), by channel. Their
+   * POSTs and timeouts keep updating them; the next open of that chat starts its list from them.
+   */
+  private readonly kept = new Map<number, Pending[]>();
   private readonly attempts = new Map<string, Attempt>();
   /** Chat events seen while a load is in flight, replayed onto its page (the page may predate them). */
   private log: { seq: number; msg: ServerMessage }[] = [];
@@ -118,15 +125,33 @@ export class ChatSession {
       return;
     }
     const { before, after } = r.value;
-    let list = withPage(emptyList(channelId), before, "initial");
+    // The sends kept while the chat was closed; the page drops the ones it already holds.
+    const pending = this.kept.get(channelId) ?? [];
+    this.kept.delete(channelId);
+    let list = withPage({ ...emptyList(channelId), pending }, before, "initial");
     if (after) list = { ...withPage(list, after, "newer"), unreadFrom: after.messages[0]?.id ?? null };
     this.update({ status: "ready", list: this.replay(list, r.events) });
   }
 
-  /** Drops the list and every send in flight; the drafts stay. */
+  /** Runs `open` again with the same values after it failed ("Tentar de novo"); otherwise does nothing. */
+  async retryOpen(): Promise<void> {
+    const o = this.opened;
+    if (!o || this.store.get().status !== "error") return;
+    await this.open(o.channelId, o.readPosition, o.latest);
+  }
+
+  /** Drops the list; its sends in flight go on and are kept for the next open, and the drafts stay. */
   close(): void {
     this.reset();
     this.store.set(IDLE);
+  }
+
+  /** Closes and drops every kept send with its timer (the login ends). The session stays usable. */
+  dispose(): void {
+    this.close();
+    this.kept.clear();
+    for (const attempt of this.attempts.values()) this.timers.clearTimeout(attempt.timer);
+    this.attempts.clear();
   }
 
   async loadOlder(): Promise<void> {
@@ -191,14 +216,19 @@ export class ChatSession {
       // A chat opens only after the main screen is up, so any hello_ok while one is open is a reconnect.
       const o = this.opened;
       if (!o) return;
-      if (this.store.get().list) void this.reload(() => this.requestAround(o));
-      else void this.open(o.channelId, o.readPosition, o.latest);
+      const list = this.store.get().list;
+      if (!list) void this.open(o.channelId, o.readPosition, o.latest);
+      // At its end: the latest page, like the end of the chat it shows (the line stays where it was drawn).
+      else if (!list.hasNewer) void this.reload(() => this.requestLatest(o.channelId));
+      else void this.reload(() => this.requestAround(o));
       return;
     }
     if (m.type === "channel_deleted") {
       if (this.opened?.channelId === m.channel_id) this.close();
+      this.setKept(m.channel_id, []);
       return;
     }
+    if (m.type === "message_created" && m.message.author_id === this.myId) this.confirmKept(m.message);
     if (!isChatEvent(m) || eventChannel(m) !== this.opened?.channelId) return;
     if (this.loads > 0) this.log.push({ seq: ++this.seq, msg: m });
     const list = this.store.get().list;
@@ -302,18 +332,21 @@ export class ChatSession {
   private post(channelId: number, clientId: string, body: string): void {
     const previous = this.attempts.get(clientId);
     if (previous) this.timers.clearTimeout(previous.timer);
-    const attempt: Attempt = { timer: null };
+    const attempt: Attempt = { channelId, timer: null };
     attempt.timer = this.timers.setTimeout(() => {
       attempt.timer = null;
-      if (this.attempts.get(clientId) === attempt) this.fail(clientId);
+      if (this.attempts.get(clientId) === attempt) this.fail(channelId, clientId);
     }, this.sendTimeoutMs);
     this.attempts.set(clientId, attempt);
 
     this.transport.post<Message>(`/api/channels/${channelId}/messages`, { client_id: clientId, body }).then(
       // Confirms even after the timeout marked it failed, or after a retry: the message is on the server.
       (message) => {
-        const list = this.store.get().list;
-        if (!list) return;
+        const list = this.shownList(channelId);
+        if (!list) {
+          this.confirmKept(message);
+          return;
+        }
         const away = this.confirmsAwayFromEnd(list, message);
         this.update({ list: confirm(list, message) });
         if (away) this.reloadEnd();
@@ -322,36 +355,66 @@ export class ChatSession {
         if (this.attempts.get(clientId) !== attempt) return;
         this.timers.clearTimeout(attempt.timer);
         const error = asAppError(e);
-        this.fail(clientId, retryable(error) ? undefined : messageFor(error));
+        this.fail(channelId, clientId, retryable(error) ? undefined : messageFor(error));
       },
     );
   }
 
-  private fail(clientId: string, error?: string): void {
+  /** The shown list when it is `channelId`'s; otherwise that chat's sends live in `kept`. */
+  private shownList(channelId: number): ChatList | null {
     const list = this.store.get().list;
-    if (list) this.update({ list: failPending(list, clientId, error) });
+    return list?.channelId === channelId ? list : null;
   }
 
-  /** Sets snapshot fields; a new list also forgets the attempts of sends no longer pending in it. */
+  private fail(channelId: number, clientId: string, error?: string): void {
+    const list = this.shownList(channelId);
+    if (list) {
+      this.update({ list: failPending(list, clientId, error) });
+      return;
+    }
+    const kept = this.kept.get(channelId);
+    if (kept) this.setKept(channelId, failPending({ ...emptyList(channelId), pending: kept }, clientId, error).pending);
+  }
+
+  /** My message reached the server: its kept send, if any, is done. */
+  private confirmKept(message: Message): void {
+    const kept = this.kept.get(message.channel_id);
+    if (kept?.some((p) => p.clientId === message.client_id)) {
+      this.setKept(message.channel_id, kept.filter((p) => p.clientId !== message.client_id));
+    }
+  }
+
+  /** Stores a closed chat's sends; the attempts of that chat's sends no longer in them are forgotten. */
+  private setKept(channelId: number, pending: Pending[]): void {
+    if (pending.length === 0) this.kept.delete(channelId);
+    else this.kept.set(channelId, pending);
+    this.forgetAttempts(channelId, pending);
+  }
+
+  /** Cancels and drops the attempts of `channelId`'s sends that are not in `pending`. */
+  private forgetAttempts(channelId: number, pending: Pending[]): void {
+    for (const [clientId, attempt] of this.attempts) {
+      if (attempt.channelId !== channelId || pending.some((p) => p.clientId === clientId)) continue;
+      this.timers.clearTimeout(attempt.timer);
+      this.attempts.delete(clientId);
+    }
+  }
+
+  /** Sets snapshot fields; a new list also forgets the attempts of its sends no longer pending in it. */
   private update(patch: Partial<ChatSnapshot>): void {
     const list = patch.list;
-    if (list) {
-      for (const [clientId, attempt] of this.attempts) {
-        if (list.pending.some((p) => p.clientId === clientId)) continue;
-        this.timers.clearTimeout(attempt.timer);
-        this.attempts.delete(clientId);
-      }
-    }
+    if (list) this.forgetAttempts(list.channelId, list.pending);
     const snap = this.store.get();
     const keys = Object.keys(patch) as (keyof ChatSnapshot)[];
     if (keys.every((k) => Object.is(snap[k], patch[k]))) return;
     this.store.set({ ...snap, ...patch });
   }
 
+  /** Moves the shown list's sends to `kept` (their POSTs go on) and drops every load in flight. */
   private reset(): void {
     this.epoch++;
     this.opened = null;
-    for (const attempt of this.attempts.values()) this.timers.clearTimeout(attempt.timer);
-    this.attempts.clear();
+    const list = this.store.get().list;
+    if (list && list.pending.length > 0) this.kept.set(list.channelId, list.pending);
   }
 }

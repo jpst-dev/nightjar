@@ -188,7 +188,8 @@ export function Shell(props: ShellProps) {
       }),
     [api, session.userId],
   );
-  useEffect(() => () => chat.close(), [chat]);
+  // The login ends: the sends kept for closed chats go with it.
+  useEffect(() => () => chat.dispose(), [chat]);
   const chatSnap = useStore(chat.store);
   // Declared before the chat's open effect: on unmount the poster goes first, so the closing chat posts nothing.
   const readerRef = useRef<ChatReader | null>(null);
