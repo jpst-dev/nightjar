@@ -1,12 +1,12 @@
 # Plan 3d — Redesign: results
 
-Plan: `docs/plans/2026-11-10-plan-3d-redesign.md`. Branch `plan-3d/redesign`, from `7a61e22` to `43ffa27` (the final review's fixes), plus the commit of this file. Run by subagents from the ledger in `.superpowers/sdd/2026-11-10-plan-3d-redesign/` (`progress.md`, `rounds.md`, one report per task).
+Plan: `docs/plans/2026-11-10-plan-3d-redesign.md`. Branch `plan-3d/redesign`, from `7a61e22` to `0060f3d` (the pre-M1 round), plus the commits of this file. Run by subagents from the ledger in `.superpowers/sdd/2026-11-10-plan-3d-redesign/` (`progress.md`, `rounds.md`, one report per task).
 
 **State of Task 17 at this writing.** The checks, the two measurements on the release exe and the final review (Fable xhigh) are done. **The listener CPU is above the plan's 0.9 % threshold in two of three runs: that number is the user's to judge**, and the roadmap row for 3d stays open until then (see "Decisions left for the user", item 1).
 
 ## Mandatory checks (Task 17, Step 2)
 
-Run 2026-11-11 at `219734b`. After the final review's fixes (`43ffa27`): `npm run check` `Test Files 43 passed (43)`, `Tests 671 passed (671)`; `npm run build` `✓ built in 202ms`; `cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `cargo test` `85 passed; 0 failed`; `contrast.mjs` all rows ok, exit 0.
+Run 2026-11-11 at `219734b`. After the final review's fixes (`43ffa27`): `npm run check` `Test Files 43 passed (43)`, `Tests 671 passed (671)`; `npm run build` `✓ built in 202ms`; `cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `cargo test` `85 passed; 0 failed`; `contrast.mjs` all rows ok, exit 0. After the pre-M1 round (`0060f3d`): `npm run check` `Test Files 43 passed (43)`, `Tests 676 passed (676)`; `npm run build` `✓ built in 202ms`; `contrast.mjs` all rows ok (new row: danger on danger-hover 5.03), exit 0. No Rust change after `43ffa27`.
 
 | Check | Result |
 |---|---|
@@ -77,6 +77,22 @@ The plan sends a median above 0.9 % to the user. Runs 1 and 3 are above it; the 
 
 The measured state is the visible window. The final review found that the canto kept animating while the window was minimized or in the tray (WebView2 reports `visible`); the rings are no longer rendered in that state (see "Final review").
 
+### CPU of who listens, canto on and off (2026-11-11, the user's measurement)
+
+Asked by the user because the 30 s runs could not decide. Release exe at `0060f3d` (the M1 installer's exe), test accounts in one room, perch visible, client B speaking from `speech.wav`. Five alternating pairs, 60 s each, `measure-call-load.ps1 -Seconds 60 -AttachPid` (app plus its WebView2 tree, % of the whole CPU, 16 cores). "Off" = a page style in client A that hides the canto rings (`display: none`), nothing else changes. Before each run, the page was sampled: "on" saw 4 rings and 4 running `canto` animations every time (client A's own fake microphone also counts as speaking in the harness, so both people were speaking), "off" saw 0 and 0.
+
+| Pair | On: min / median / max (%) | Off: min / median / max (%) |
+|---|---|---|
+| 1 | 0 / 1.3 / 3.8 | 0 / 0.6 / 2.3 |
+| 2 | 0 / 1.6 / 3.1 | 0 / 0.3 / 1.9 |
+| 3 | 0 / 1.7 / 3.4 | 0 / 0.3 / 2.3 |
+| 4 | 0 / 1.7 / 3.4 | 0 / 0.3 / 1.6 |
+| 5 | 0 / 1.3 / 5.0 | 0 / 0.3 / 1.3 |
+
+**Canto on: median of the run medians 1.6 % (mean 1.52 %). Canto off: 0.3 % (mean 0.36 %). Difference 1.3 points**, above the 0.5 the user set, and consistent in all five pairs. The plan's threshold is a median of 0.9 %.
+
+**Probable cause (read from the code and the machine, not fixed, not proven by a profile).** The canto animates only `transform` and `opacity` (`shell.css`, `@keyframes canto`, two `.canto-ring` per speaking person, 2.6 s, infinite), so it does not repaint the page on the main thread. But while any animation runs, WebView2 has to produce a new frame on every vsync, and this machine's main monitor runs at 240 Hz (3840×2160, RX 9070 XT): the GPU process composites and presents up to 240 frames a second. With the canto off nothing on the page changes, so no frame is produced at all. The cost is the frame production at the display's refresh rate, not the drawing of the rings; it would be lower on a 60 Hz monitor. In real use it lasts only while someone speaks (the harness had two people speaking all the time), and it stops while the window is minimized or in the tray (final review fix). Not measured: the share of the GPU process alone, and the cost in DWM (outside the app's process tree).
+
 ### Every screen with `-ReducedMotion` (headless)
 
 `ui-shots.ps1 -Start -Clients 2 -Size 1280x800 -ReducedMotion`, test stack (`stack.ps1 -Action Check` exit 0 before the logins), e2e-admin and e2e-member. Page scripts only; nothing reached the OS. For each screen, every element and its `::before` / `::after` were read after the state settled. All 16 PNGs are 1280x800, and `matchMedia("(prefers-reduced-motion: reduce)")` was true on every screen.
@@ -106,13 +122,13 @@ Headless Edge, not WebView2: the Windows option itself is in the M1 guide.
 
 ### Final installer
 
-`npm run tauri build -- --bundles nsis` at `43ffa27`, exit 0.
+`npm run tauri build -- --bundles nsis` at `0060f3d`, exit 0. **This is the installer for M1.**
 
-- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,952,659 bytes** (1.86 MiB), 2026-11-11 04:47
-- **SHA-256: `F787033AF9B15329D649A842116162DE1CD4F2BEF71763DB386EE34906C01647`**
+- `app/src-tauri/target/release/bundle/nsis/Nightjar_0.1.0_x64-setup.exe`, **1,952,947 bytes** (1.86 MiB), 2026-11-11 06:33
+- **SHA-256: `90C2E66E7EEA8E4792810FB6894017B708831820C30E6FA055C1FE04D679DF9D`**
 - `patio.exe`: 5,029,888 bytes
 
-The first build at `219734b` (1,952,587 bytes, `6CDDF9EB…59868`) is superseded. The exe of this build ran once, as client A of the harness (see "Final review"); the installer was not run.
+Superseded: `219734b` (1,952,587 bytes, `6CDDF9EB…59868`) and `43ffa27` (1,952,659 bytes, `F787033A…01647`). The exe of the final build ran only as client A of the harness, for the CPU pairs; the installer was not run.
 
 ## Decisions of the run
 
@@ -200,7 +216,7 @@ See "Incident".
 
 - `.call-area` states (`railed`, `watching`), strip over the same `Perch`, rail 208 px, bar drawn from `playerControls`, CSS tooltip, chip. `shareLayout` and the flat slot list unchanged.
 - Task 12: 618 tests.
-- **Step 4 [needs ok]: done 2026-11-11** with the user's ok for that run. Process check before: no game, no anti-cheat, Steam with no game. Real WebView2 (`tauri dev`), A = e2e-admin, B = e2e-member sharing. No `SendInput`, nothing on the OS keyboard or mouse: DOM `click()` through CDP, minimize through the Tauri window API. `pick-source.ps1` was not needed (B shares by auto-select).
+- **Step 4 [needs ok]: done 2026-11-11** with the user's ok for that run. Process check before: no game, no anti-cheat. Real WebView2 (`tauri dev`), A = e2e-admin, B = e2e-member sharing. No `SendInput`, nothing on the OS keyboard or mouse: DOM `click()` through CDP, minimize through the Tauri window API. `pick-source.ps1` was not needed (B shares by auto-select).
   - **Destacar:** real picture-in-picture window, `document.pictureInPictureElement` set, "Destacado", frames 521 → 671 still going, "Trazer de volta" OK, `disablePictureInPicture` back to true.
   - **Tela cheia:** `fullscreenElement` = the player, inner size 2560×1440 = the screen, labels Destacar / Estatísticas / Sair da tela cheia / Parar de assistir, exit through the bar OK. The video slows while the fullscreen covers the captured window (occlusion of the target, known from 3b) and resumes after.
   - **Minimize:** `srcObject` null, `videoWidth` 0, frames 0, `visibilityState` visible (WebView2). Restore: `srcObject` back, 1482 wide, frames 61 → 186.
@@ -276,28 +292,29 @@ Headless test clients, `Input.dispatchKeyEvent`, which reaches only the page. Al
 
 ## Rounds that opened windows (from `rounds.md`)
 
-The process check ran before each one; every verdict was clear. No input was ever injected. "Usual set" = ApplicationFrameHost, brave, claude, explorer, IdleDeck, Notepad, SystemSettings, TextInputHost.
+The process check ran before each one; every verdict was clear: no game and no anti-cheat. No input was ever injected.
 
-| When (2026-11-11) | What ran | Open at the time | Result |
+| When (2026-11-11) | What ran | Process check | Result |
 |---|---|---|---|
-| earlier | T12 Step 4, `share-clients.ps1 -Start` (`tauri dev`), user's ok for that run | Usual set + Discord, zapfast; Steam running, no game | Destacar, Tela cheia, minimizing all OK |
-| 03:36:09 | Guard dry run (nothing opened) | Usual set | clear |
-| 03:42:30 | T16 `-Start -App exe`, pre-1 (File) | Usual set | clear; see the Task 16 table |
-| 03:47:32 | T16 `-Start -App exe`, pre-2 (Inherit) | Usual set | clear; see the Task 16 table |
-| 03:48:37 | T16 `-Start -App exe`, diag-vite (Inherit) | Usual set | clear; see the Task 16 table |
-| 03:49:35 | T16 `-Start -App exe`, fix-1 (File) | Usual set | clear; see the Task 16 table |
-| 03:49:40 | T16 `-Start -App exe`, fix-2 (File) | Usual set | clear; see the Task 16 table |
-| 03:49:45 | T16 `-Start -App exe`, fix-3 (File) | Usual set | clear; see the Task 16 table |
-| 03:49:51 | T16 `-Start -App exe`, fix-4 (Inherit) | Usual set | clear; see the Task 16 table |
-| 03:49:56 | T16 `-Start -App exe`, fix-5 (Inherit) | Usual set | clear; see the Task 16 table |
-| 03:50:01 | T16 `-Start -App exe`, fix-6 (Inherit) | Usual set | clear; see the Task 16 table |
-| 03:55:18 | T16 interactive console, round 1 | Usual set | returned to the shell, exit 0, whole `-Start` 2.1 s |
-| 03:55:25 | T16 interactive console, round 2 | Usual set | returned to the shell, exit 0, whole `-Start` 2.1 s |
-| 03:55:31 | T16 interactive console, round 3 | Usual set | returned to the shell, exit 0, whole `-Start` 2.1 s |
-| 04:06:43 | T17 idle RAM: `-Start -App exe`, login e2e-admin, `measure-idle-ram -AttachPid` | Usual set | 108.2 MB median, pass; profiles without account; client A quit by itself in 9 ms |
-| 04:08:40 | T17 listener CPU: `-Start -App exe -MicFileB speech.wav`, three runs and a control | Usual set | see "CPU of who listens"; profiles without account |
-| 04:12:13 | T17 `-Start` (`-App tauri`), `-Stop` in a call | Usual set | `-Stop` with A in a call: participants 1 → 0, A quit by itself in 46 ms; `-App tauri`: A quit by itself in 837 ms, port 1420 free, no `node` left |
-| 04:54:35 | Final review: canto while minimized, `-Start -App exe -MicFileB speech.wav`, both in a call | Usual set | rings 0 and no running animation while minimized, back on restore; CPU minimized 0.0 / 0.3 / 2.2 %; A quit by itself in 45 ms |
+| earlier | T12 Step 4, `share-clients.ps1 -Start` (`tauri dev`), user's ok for that run | no game, no anti-cheat | Destacar, Tela cheia, minimizing all OK |
+| 03:36:09 | Guard dry run (nothing opened) | no game, no anti-cheat | clear |
+| 03:42:30 | T16 `-Start -App exe`, pre-1 (File) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:47:32 | T16 `-Start -App exe`, pre-2 (Inherit) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:48:37 | T16 `-Start -App exe`, diag-vite (Inherit) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:49:35 | T16 `-Start -App exe`, fix-1 (File) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:49:40 | T16 `-Start -App exe`, fix-2 (File) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:49:45 | T16 `-Start -App exe`, fix-3 (File) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:49:51 | T16 `-Start -App exe`, fix-4 (Inherit) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:49:56 | T16 `-Start -App exe`, fix-5 (Inherit) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:50:01 | T16 `-Start -App exe`, fix-6 (Inherit) | no game, no anti-cheat | clear; see the Task 16 table |
+| 03:55:18 | T16 interactive console, round 1 | no game, no anti-cheat | returned to the shell, exit 0, whole `-Start` 2.1 s |
+| 03:55:25 | T16 interactive console, round 2 | no game, no anti-cheat | returned to the shell, exit 0, whole `-Start` 2.1 s |
+| 03:55:31 | T16 interactive console, round 3 | no game, no anti-cheat | returned to the shell, exit 0, whole `-Start` 2.1 s |
+| 04:06:43 | T17 idle RAM: `-Start -App exe`, login e2e-admin, `measure-idle-ram -AttachPid` | no game, no anti-cheat | 108.2 MB median, pass; profiles without account; client A quit by itself in 9 ms |
+| 04:08:40 | T17 listener CPU: `-Start -App exe -MicFileB speech.wav`, three runs and a control | no game, no anti-cheat | see "CPU of who listens"; profiles without account |
+| 04:12:13 | T17 `-Start` (`-App tauri`), `-Stop` in a call | no game, no anti-cheat | `-Stop` with A in a call: participants 1 → 0, A quit by itself in 46 ms; `-App tauri`: A quit by itself in 837 ms, port 1420 free, no `node` left |
+| 04:54:35 | Final review: canto while minimized, `-Start -App exe -MicFileB speech.wav`, both in a call | no game, no anti-cheat | rings 0 and no running animation while minimized, back on restore; CPU minimized 0.0 / 0.3 / 2.2 %; A quit by itself in 45 ms |
+| 06:33:08 | Pre-M1: CPU pairs, `-Start -App exe -MicFileB speech.wav`, five pairs canto on/off × 60 s (user's ok) | no game, no anti-cheat | canto on 1.6 %, off 0.3 % (medians of medians); A quit by itself in 59 ms |
 
 **How the release exe reached the test stack.** The exe's CSP allows only its saved https address, so the login against `127.0.0.1:3100` failed. Client A logged in with a test account through the saved https address, which is served by the same backend, with the backend confirmed on `config.e2e.local.toml` by the stack gate before each login. `tailscale serve` was not touched.
 
@@ -324,9 +341,8 @@ The process check ran before each one; every verdict was clear. No input was eve
 ## Pending steps
 
 1. **M1** (below), including Task 3 Step 6 and Task 15 Step 5.
-2. `CLAUDE.md` notes and the spec amendment (below): only with the user's ok.
-3. Roadmap row 3d: stays open until the user judges the CPU number.
-4. Merge and push wait for the user.
+2. Roadmap row 3d: stays open until the user judges the CPU numbers (canto on 1.6 %, off 0.3 %).
+3. Merge and push wait for the user.
 
 ## Final review
 
@@ -345,50 +361,46 @@ Whole branch `d835ec3..219734b`, Fable at xhigh effort. **"Ready to merge: with 
 - Task 14's new patterns, for the user to know: an unscoped `input[type=range]` rule, a `border-image` thumb fill, a two-gradient select chevron, a global `::placeholder`.
 - During Task 16 the implementer read the draft of the overnight message in the session "Auxiliar" (read-only) to check the consent it had been relayed.
 
-## Decisions left for the user
+## The user's decisions (2026-11-11, after the final summary)
 
-None of these blocks the plan. Nothing here was decided.
+| # | Item | Decision | Applied in |
+|---|---|---|---|
+| 1 | Listener CPU | New measurement: five alternating pairs, canto on and off, 60 s each | done: on 1.6 %, off 0.3 %; **verdict pending** |
+| 2 | Login at 960×600 | Tighten the spacing so the primary button shows | `b2061a4` |
+| 3 | Lines on `.tag`, `.diag-text`, `.warn-text` | Keep | — |
+| 4 | `.set-nav h2` | Keep | — |
+| 5 | "copiar estatísticas" | Capitalised: "Copiar estatísticas" | `b2061a4` |
+| 6 | Testar microfone | Own text when playback fails; default output when the saved one is gone, as the call does; the rest stays | `b2061a4` |
+| 7 | Held notice below the fold | Scroll to it | `b2061a4` |
+| 8 | Estatísticas in full screen | Inside the full screen if small; otherwise hide the button in full screen | `b2061a4`: **hidden** (see "Pre-M1 round") |
+| 9 | Sidebar scrollbar | Thin and dark | `b2061a4`, `0060f3d` |
+| 10 | Volume popover at 960×600 | Keep | — |
+| 11 | Edge sync | The user checks the account's device list | the user |
+| 12 | Danger text on hover | Only the hover background of danger items, up to 4.5:1, palette untouched, pair in `contrast.mjs` | `b2061a4` |
+| 13 | More Feather-like icons | Credit them | `b2061a4` |
+| 14 | Licence texts as app files | Enough | — |
+| 15 | Applications in the rounds table | Replaced by "no game, no anti-cheat" | this file |
 
-1. **Listener CPU.** Medians 1.0, 0.3 and 2.0 % against the plan's 0.9 %, control with the canto off 0.3 %, 3c 0.6 %. Accept, or take the canto further? See "CPU of who listens".
-2. **Login at 960×600.** With invite + error (737 px) the primary button is below the fold. Tighten the spacing, or accept?
-3. **Lines still in place.** `.tag` and `.diag-text` keep their line, `.warn-text` its 3 px status mark. Keep?
-4. **`.set-nav h2` "Configurações"** stays a small Segoe label, as the review page, though it is an `h2` and the spec gives `h1`/`h2` the title font. Keep?
-5. **"copiar estatísticas"** is lowercase next to "Fechar". Change?
-6. **Testar microfone.** It runs while muted or deafened. A saved output device that is gone shows failed with no fallback to the default. The failed text says "gravar" also when playback failed. The 3 s margin is the controller's value. The test also stops on a room switch, and the button is disabled with no Mic. Keep each?
-7. **The held notice of Testar microfone** can sit below the fold of the dialog. Scroll it in?
-8. **Estatísticas in full screen** opens outside the fullscreen element and cannot be seen (as before 3d). Fix?
-9. **Sidebar scrollbar.** The list shows the default wide scrollbar with arrows at small sizes (from before this plan). Raised for the Task 12 stop; the ledger has no answer. Change?
-10. **Volume popover at 960×600.** It still makes the stage scroll, 19 px cut at the bottom until you scroll. Kept by the user's item 4; recorded in case M1 changes the view.
-11. **Edge sync.** Check the device list of the account, in case a test profile was added (see "Incident").
+## Pre-M1 round (`b2061a4`, `0060f3d`)
 
-12. **Danger text on hover.** "Parar de compartilhar" and the danger button under the pointer read 3.94:1 on `--hover` (the spec's floors name only bg, panel, raised). Change the tokens?
-13. **More Feather-like icons.** By the review's standard, `mic`, `head` / `headOff` and `user` are also built like Feather's `mic`, `headphones` and `user`; the plan ruled them own drawings. Credit them too? (The MIT text ships either way.)
-14. **Licence texts in the app.** They ship as files next to the app (decision 13), with no screen or installer page showing them. Enough for you?
-15. **This file's rounds table** names the applications that were open on your PC at each round. Keep it in a committed file, or keep only "no game, no anti-cheat" before any push?
+Implemented by a subagent, reviewed (Approved); headless checks on the test stack with test accounts.
 
-The minor findings deferred during the task reviews were ruled one by one by the final review: see "Final review".
+- **Estatísticas in full screen: hidden** (the decision's fallback). Showing the dialog inside the full screen was not a small change: the app has no `createPortal` (a new pattern), in element full screen WebView2 takes Esc to leave the full screen, and the dialog would remount when the full screen ends. In full screen the on-video bar shows Destacar, Sair da tela cheia and Parar de assistir; Estatísticas is back outside the full screen.
+- **Login at 960×600:** under `max-height: 760px` the gaps shrink **and the login inputs go from 40 to 34 px** (the gaps alone were not enough: about 620 px in the tallest state). Worst state (Criar conta, invite, a three-line error): primary button bottom 717.9 → 595.9 px; every state of 11 now ends inside 600, with 4 px to spare in the worst one. 1280×800 is unchanged.
+- **Testar microfone:** "Não foi possível tocar a gravação. Tente de novo." when playback fails. A saved output device that is gone (`NotFoundError`) falls back to the default output, as the call does (`room.ts`: `switchActiveDevice` errors are ignored, so the call stays on the default); any other output error still fails. The held notice scrolls into view when it appears.
+- **Danger hover:** new token `--danger-hover` `#1d121d` (8 % of `--danger` over `--bg`); no existing token value changed. Danger text on it: 5.03:1, checked by `contrast.mjs`. The hover of danger items (Parar de compartilhar, Apagar, Revogar, Desativar) now goes **darker and slightly red** instead of lighter (step from rest 1.105:1; a normal hover 1.155:1). The dock's Sair is light text on a red fill, so it is not affected.
+- **Scrollbars:** the sidebar list and the login frame are thin, with a `--line` thumb on a transparent track. Chromium still draws two small arrows, now dark; removing them would take `::-webkit-scrollbar` rules, a pattern the app does not use.
+- **Credits:** `mic`, `head` / `headOff` and `user` added to `design/README.md` as derived from Feather by construction.
+- The three one-line minors of the final re-review: done.
+- Left open (minor): the step-to-text map of Testar microfone has no test of its own (its type makes it complete); LiveKit's un-awaited `setSinkId` may log an unhandled rejection in the console when the saved device is gone (the call is unaffected).
 
-## Proposed notes for `CLAUDE.md` (applied only with the user's ok)
+## `CLAUDE.md` notes and the spec amendment: applied (`937332a`)
 
-Nothing below is applied. Each line is a proposal for the project's `CLAUDE.md`.
-
-- Visual identity: palette "Crepúsculo" (direction B) replaces "Noite". The accent (gold) is never text: `shell-css.test.ts` guards it, with the font-size, motion and border rules.
-- `design/` holds the logo sources, the icons, the generators and `contrast.mjs` (the gate: `node design/tools/contrast.mjs --css app/src/theme/tokens.css`). The review page, the prototypes and the round-1 logos stay in `Documentswww
-ightjar-design`, frozen.
-- Title font: Bricolage Grotesque 600, bundled at `app/public/fonts/` with `OFL.txt`, under the spec's four conditions (weight 600 only, Latin subset, one woff2, installer growth measured; above 200 KB it goes to the user).
-- Tray icon: three states (out of a call, in a call, muted or deafened), drawn per display scale in `tray_icon.rs`.
-- Headless checks: `app/scripts/ui-shots.ps1` (headless Edge, CDP 9231/9232, temporary profiles). Windowed checks keep `share-clients.ps1`.
-- "Testar microfone" records from the Mic's monitor (the processed signal), not a second capture; during playback the published track is held silent, never muted.
-- Every Edge started by a script or an agent uses a temporary profile with sync and implicit sign-in off (`--disable-sync`, `--disable-features=msImplicitSignin`). If a profile shows up signed in to the user's account, stop and tell the user.
-- The canto is not rendered while the window is minimized or in the tray (WebView2 keeps `visible`), like the share video.
-
-**Spec amendment, proposed (the final review's N10).** Three user decisions are recorded only here, and contradict the spec's text: the dock items are flat (spec "Lines": controls keep a 1 px inset line); the token `--screen` `#05060a` is missing from the token table; the connection mark stays on the left of the call header. Amend the spec, with the user's ok.
-
-**Roadmap row 3d:** stays open until the user judges the CPU number; then "done" with the date.
+With the user's ok (2026-11-11). `CLAUDE.md`: palette "Crepúsculo"; the redesign applied in plan 3d; the accent never text and the stylesheet guards; `design/`, the contrast gate and what stays in `Documents\www\nightjar-design`; the title font and its four conditions; the tray states; the canto while hidden; `ui-shots.ps1`; "Testar microfone"; the Edge rule; and the user's rule of 2026-11-11 that no agent reads other sessions' content. The spec: flat dock items as an exception to "Lines", the tokens `--screen` and `--danger-hover` in the table, the connection mark on the left of the call header.
 
 ## M1 (você + cri)
 
-Instalador: `Nightjar_0.1.0_x64-setup.exe`. **Confira o SHA-256 no bloco "Final installer" acima (`F787033A…01647`).** Servidor definitivo. Um teste de cada vez; depois de cada um, anote ✅ ou ❌ e o que viu. Se algo falhar, pare nesse teste e avise.
+Instalador: `Nightjar_0.1.0_x64-setup.exe`. **Confira o SHA-256 no bloco "Final installer" acima (`90C2E66E…79DF9D`).** Servidor definitivo. Um teste de cada vez; depois de cada um, anote ✅ ou ❌ e o que viu. Se algo falhar, pare nesse teste e avise.
 
 A página de comparação é `Documents\www\nightjar-design\revisao.html`, direção B "Crepúsculo".
 
@@ -468,7 +480,7 @@ Abra `revisao.html` ao lado. Compare o desenho geral, sem medir nada.
 3. **Veja se "ao vivo" fica fácil de notar sem a borda laranja.** Anote.
 4. Passe o mouse no vídeo: aparece a barra com volume, Destacar, Estatísticas, Tela cheia, Parar de assistir, cada uma com a dica ao parar em cima. Tire o mouse: some.
 5. **Destacar:** o vídeo sai numa janelinha, e no palco aparece "Destacado". **Veja se "Destacado" fica fácil de notar sem a borda laranja.** Anote. Trazer de volta.
-6. **Tela cheia:** cobre o monitor e a barra funciona. Saia pela barra.
+6. **Tela cheia:** cobre o monitor e a barra funciona, sem o botão Estatísticas (por decisão sua, ele some em tela cheia). Saia pela barra: Estatísticas volta.
 7. Minimize o Nightjar e volte: o vídeo volta a tocar.
 
 ### Teste 6 — Tab na barra do vídeo (com tecla de verdade)
@@ -517,6 +529,8 @@ Com apertar para falar ligado, em chamada, sem apertar a tecla:
 2. Mexa nos controles deslizantes e nos seletores: o preenchimento acompanha o polegar.
 3. Com Tab, confira o anel de foco nos controles.
 4. Janela de compartilhar: os seletores de fps e tipo de conteúdo.
+5. Com a janela baixa (perto do tamanho mínimo) e muitas salas, a barra de rolagem da lista lateral é fina e escura. Na tela de login com a janela baixa, o botão principal aparece sem rolar.
+6. Passe o mouse em **Parar de compartilhar** (menu do Compartilhando): o fundo escurece e fica levemente avermelhado, e o texto continua legível.
 
 ### Teste 11 — Quedas curtas de conexão
 
