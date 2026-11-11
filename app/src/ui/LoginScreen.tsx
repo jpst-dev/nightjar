@@ -35,7 +35,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
   const setup = useRef(
     createSetupCheck((http) => new Api(http, null, () => {}).get<SetupStatus>("/api/setup")),
   ).current;
-  /** The address as typed now: a blur check for an older one must not show its error. */
+  /** The address as typed now: a mount or blur check for an older one must not show its error. */
   const typed = useRef(server);
 
   const firstAccount = mode === "register" && needsFirstUser;

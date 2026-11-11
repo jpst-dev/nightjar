@@ -188,7 +188,7 @@ export function SharePlayer(p: SharePlayerProps) {
               </span>
             </span>
             <div className="pcontrols" role="group" aria-label={copy.share.playerOf(p.name)}>
-              {playerControls({ compact, audio: p.audio, canDetach: p.onDetach !== undefined }).map((control) => {
+              {playerControls({ compact, audio: p.audio, canDetach: p.onDetach !== undefined, full }).map((control) => {
                 switch (control) {
                   case "volume":
                     return (

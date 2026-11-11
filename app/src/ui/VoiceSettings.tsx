@@ -5,7 +5,7 @@ import { watchWindowHidden } from "../lib/window-visibility";
 import { setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
-import { createMicTest, MIC_TEST_MS, type MicTestPhase } from "../voice/mic-test";
+import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
@@ -58,7 +58,7 @@ export function VoiceSettings({
   const idle = view.status === "idle";
   const mic = idle ? (preview?.state === "on" ? preview.mic : null) : call.mic;
   const target = useRef(createMicTarget<Mic>()).current;
-  const [micTestFailed, setMicTestFailed] = useState(false);
+  const [micTestFailed, setMicTestFailed] = useState<MicTestStep | null>(null);
   const micTest = useMemo(
     () =>
       createMicTest({
@@ -70,9 +70,9 @@ export function VoiceSettings({
         play: (clip) => playClip(clip, settings.get().outputDeviceId),
         // Out of a call the Call has no Mic and this does nothing (the preview is never heard).
         hold: (on) => call.setMicHold(on),
-        onError: (e) => {
-          console.warn("mic test: failed", e);
-          setMicTestFailed(true);
+        onError: (e, step) => {
+          console.warn(`mic test: ${step} failed`, e);
+          setMicTestFailed(step);
         },
       }),
     [call, settings, target],
@@ -364,20 +364,24 @@ export function VoiceSettings({
       <section>
         <h3>{copy.voiceSettings.micTest.title}</h3>
         <p className="hint">{copy.voiceSettings.micTest.hint}</p>
-        {micTestFailed && <Banner text={copy.voiceSettings.micTest.failed} />}
+        {micTestFailed && <Banner text={MIC_TEST_FAILED[micTestFailed]} />}
         <button
           type="button"
           className="btn"
           disabled={!mic}
           onClick={() => {
-            setMicTestFailed(false);
+            setMicTestFailed(null);
             micTest.toggle();
           }}
         >
           {MIC_TEST_LABEL[micTestPhase]}
         </button>
         {!mic && meterNote && <p className="hint">{meterNote}</p>}
-        {micTestPhase === "playing" && !idle && <p className="hint">{copy.voiceSettings.micTest.held}</p>}
+        {micTestPhase === "playing" && !idle && (
+          <p ref={scrollToHeld} className="hint">
+            {copy.voiceSettings.micTest.held}
+          </p>
+        )}
       </section>
 
       {isTauri() && (
@@ -579,6 +583,16 @@ const MIC_TEST_LABEL: Record<MicTestPhase, string> = {
   playing: copy.voiceSettings.micTest.playing,
 };
 
+const MIC_TEST_FAILED: Record<MicTestStep, string> = {
+  record: copy.voiceSettings.micTest.failed,
+  play: copy.voiceSettings.micTest.playFailed,
+};
+
+/** The held notice comes in below the button, maybe under the dialog's fold: bring it into view. */
+function scrollToHeld(el: HTMLElement | null) {
+  el?.scrollIntoView({ block: "nearest" });
+}
+
 /** Records `ms` of the stream as Opus (the codec the call uses). Nothing is saved. */
 function recordClip(stream: MediaStream, ms: number): { done: Promise<Blob>; cancel(): void } {
   const recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
@@ -640,7 +654,7 @@ function playClip(clip: Blob, outputDeviceId: string | null): { done: Promise<vo
     };
     // The hold on the call's mic must not depend on the media stack answering.
     limit = window.setTimeout(() => failed(new Error("playback timed out")), MIC_TEST_MS + PLAYBACK_MARGIN_MS);
-    (outputDeviceId === null ? Promise.resolve() : audio.setSinkId(outputDeviceId))
+    routeToOutput(audio, outputDeviceId)
       .then(() => (over ? undefined : audio.play()))
       .catch(failed);
   });

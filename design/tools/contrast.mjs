@@ -5,6 +5,8 @@ import { SKINS, SKY, CONTRAST_CHECKS, DISTANCE_CHECKS, contrast, distance } from
 
 const SKY_TEXT_MIN = 4.5;
 const DISTANCE_MIN = 14.8;
+// Pairs of the app's own tokens, which palettes.mjs does not have: checked with --css only.
+const APP_CONTRAST_CHECKS = [{ fg: "danger", bg: "danger-hover", min: 4.5, what: "Texto de perigo sob o ponteiro" }];
 
 const tokensFrom = (path) =>
   Object.fromEntries(
@@ -41,6 +43,10 @@ const row = (value, digits, min, what) => {
 
 console.log(`== ${css ?? SKINS.b.label} ==`);
 for (const c of CONTRAST_CHECKS) row(contrast(t[c.fg], t[c.bg]), 2, c.min, `${c.fg} on ${c.bg}`);
+for (const c of APP_CONTRAST_CHECKS) {
+  if (css) row(contrast(t[c.fg], t[c.bg]), 2, c.min, `${c.fg} on ${c.bg}`);
+  else console.log(`      (--css only)  ${c.fg} on ${c.bg}`);
+}
 for (const fg of ["text", "muted", "faint"]) row(contrast(t[fg], skyPoint), 2, SKY_TEXT_MIN, `${fg} on the sky's lightest point (${skyPoint})`);
 for (const d of DISTANCE_CHECKS) {
   const what = `dist ${d.a} x ${d.b}`;

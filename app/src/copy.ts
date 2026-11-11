@@ -156,7 +156,7 @@ export const copy = {
   },
   diagnostics: {
     title: "Estatísticas do compartilhamento",
-    copy: "copiar estatísticas",
+    copy: "Copiar estatísticas",
     copied: "Copiado",
     copyFailed: "Não foi possível copiar. Selecione o texto e use Ctrl+C.",
   },
@@ -229,6 +229,7 @@ export const copy = {
       playing: "Reproduzindo…",
       held: "Os outros não ouvem você enquanto a gravação toca.",
       failed: "Não foi possível gravar o teste. Tente de novo.",
+      playFailed: "Não foi possível tocar a gravação. Tente de novo.",
     },
   },
   account: {

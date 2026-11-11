@@ -667,11 +667,11 @@ describe("pipSizeVars", () => {
 
 describe("playerControls", () => {
   it("compact: only stop watching", () => {
-    expect(playerControls({ compact: true, audio: true, canDetach: true })).toEqual(["unwatch"]);
+    expect(playerControls({ compact: true, audio: true, canDetach: true, full: false })).toEqual(["unwatch"]);
   });
 
   it("main with audio and picture-in-picture: everything, in order", () => {
-    expect(playerControls({ compact: false, audio: true, canDetach: true })).toEqual([
+    expect(playerControls({ compact: false, audio: true, canDetach: true, full: false })).toEqual([
       "volume",
       "detach",
       "stats",
@@ -681,7 +681,7 @@ describe("playerControls", () => {
   });
 
   it("main without audio: no volume", () => {
-    expect(playerControls({ compact: false, audio: false, canDetach: true })).toEqual([
+    expect(playerControls({ compact: false, audio: false, canDetach: true, full: false })).toEqual([
       "detach",
       "stats",
       "fullscreen",
@@ -690,9 +690,18 @@ describe("playerControls", () => {
   });
 
   it("main where picture-in-picture is unavailable: no detach", () => {
-    expect(playerControls({ compact: false, audio: true, canDetach: false })).toEqual([
+    expect(playerControls({ compact: false, audio: true, canDetach: false, full: false })).toEqual([
       "volume",
       "stats",
+      "fullscreen",
+      "unwatch",
+    ]);
+  });
+
+  it("full screen: no stats (its dialog would open outside the full screen, unseen)", () => {
+    expect(playerControls({ compact: false, audio: true, canDetach: true, full: true })).toEqual([
+      "volume",
+      "detach",
       "fullscreen",
       "unwatch",
     ]);

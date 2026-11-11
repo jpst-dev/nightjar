@@ -5,12 +5,15 @@ export const MIC_TEST_MS = 5000;
 
 export type MicTestPhase = "idle" | "recording" | "playing";
 
+/** The step that failed: the text tells the recording from the playback. */
+export type MicTestStep = "record" | "play";
+
 export type MicTestDeps = {
   record(ms: number): { done: Promise<Blob>; cancel(): void };
   play(clip: Blob): { done: Promise<void>; cancel(): void };
   /** While the clip plays the others must not hear it through this microphone. */
   hold(on: boolean): void;
-  onError?(e: unknown): void;
+  onError?(e: unknown, step: MicTestStep): void;
 };
 
 export type MicTest = {
@@ -40,9 +43,9 @@ export function createMicTest(deps: MicTestDeps): MicTest {
     go("idle");
   };
 
-  const fail = (e: unknown): void => {
+  const fail = (e: unknown, step: MicTestStep): void => {
     end(true);
-    deps.onError?.(e);
+    deps.onError?.(e, step);
   };
 
   /** Cancels the running step; whatever that does, the test still ends. */
@@ -66,11 +69,11 @@ export function createMicTest(deps: MicTestDeps): MicTest {
           if (mine === run) end(true);
         },
         (e: unknown) => {
-          if (mine === run) fail(e);
+          if (mine === run) fail(e, "play");
         },
       );
     } catch (e) {
-      fail(e);
+      fail(e, "play");
     }
   };
 
@@ -85,11 +88,11 @@ export function createMicTest(deps: MicTestDeps): MicTest {
           if (mine === run) playBack(clip, mine);
         },
         (e: unknown) => {
-          if (mine === run) fail(e);
+          if (mine === run) fail(e, "record");
         },
       );
     } catch (e) {
-      fail(e);
+      fail(e, "record");
     }
   };
 
@@ -111,4 +114,21 @@ export function createMicTest(deps: MicTestDeps): MicTest {
       if (phase !== "idle") abort(true);
     },
   };
+}
+
+/**
+ * Sends the playback to the saved output (null = the system default). A saved device that is
+ * gone (`NotFoundError`) leaves it on the default, as the call does: LiveKit's switch of the
+ * output fails there and the call keeps playing on the default. Any other failure is the playback's.
+ */
+export async function routeToOutput(
+  media: { setSinkId(deviceId: string): Promise<void> },
+  deviceId: string | null,
+): Promise<void> {
+  if (deviceId === null) return;
+  try {
+    await media.setSinkId(deviceId);
+  } catch (e) {
+    if (!(e instanceof DOMException && e.name === "NotFoundError")) throw e;
+  }
 }

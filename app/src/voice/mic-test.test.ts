@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createMicTest, MIC_TEST_MS, type MicTest, type MicTestDeps } from "./mic-test";
+import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTest, type MicTestDeps } from "./mic-test";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -172,18 +172,18 @@ describe("createMicTest", () => {
   });
 
   describe("failures", () => {
-    it("a rejected record goes idle, released, and reports", async () => {
+    it("a rejected record goes idle, released, and reports the recording", async () => {
       const s = setup();
       const failure = new Error("no recorder");
       s.test.toggle();
       s.recording.reject(failure);
       await flush();
       expectReleased(s.test, s.log);
-      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure, "record");
       expect(s.log).not.toContain("play clip");
     });
 
-    it("a record that throws at once stays idle, released, and reports", () => {
+    it("a record that throws at once stays idle, released, and reports the recording", () => {
       const failure = new Error("unsupported");
       const s = setup({
         record() {
@@ -192,20 +192,20 @@ describe("createMicTest", () => {
       });
       s.test.toggle();
       expectReleased(s.test, s.log);
-      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure, "record");
     });
 
-    it("a rejected play goes idle, released, and reports", async () => {
+    it("a rejected play goes idle, released, and reports the playback", async () => {
       const s = setup();
       const failure = new Error("no output");
       await toPlaying(s);
       s.playing.reject(failure);
       await flush();
       expectReleased(s.test, s.log);
-      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure, "play");
     });
 
-    it("a play that throws at once goes idle, released, and reports", async () => {
+    it("a play that throws at once goes idle, released, and reports the playback", async () => {
       const failure = new Error("bad clip");
       const s = setup({
         play() {
@@ -217,7 +217,7 @@ describe("createMicTest", () => {
       await flush();
       expect(holds(s.log)).toEqual(["hold true", "hold false"]);
       expectReleased(s.test, s.log);
-      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(s.onError).toHaveBeenCalledExactlyOnceWith(failure, "play");
     });
 
     it("a failure after a stop is not reported", async () => {
@@ -266,5 +266,42 @@ describe("createMicTest", () => {
       s.test.stop();
       expect(fn).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("routeToOutput", () => {
+  const media = (result: () => Promise<void>) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      setSinkId(id: string) {
+        calls.push(id);
+        return result();
+      },
+    };
+  };
+
+  it("leaves the system default alone when no output is saved", async () => {
+    const m = media(() => Promise.resolve());
+    await routeToOutput(m, null);
+    expect(m.calls).toEqual([]);
+  });
+
+  it("sends the playback to the saved output", async () => {
+    const m = media(() => Promise.resolve());
+    await routeToOutput(m, "spk-1");
+    expect(m.calls).toEqual(["spk-1"]);
+  });
+
+  it("plays on the system default when the saved output is gone, as the call does", async () => {
+    const m = media(() => Promise.reject(new DOMException("Requested device not found", "NotFoundError")));
+    await expect(routeToOutput(m, "spk-gone")).resolves.toBeUndefined();
+    expect(m.calls).toEqual(["spk-gone"]);
+  });
+
+  it("any other failure is the playback's", async () => {
+    const denied = new DOMException("No permission to use requested device", "NotAllowedError");
+    const m = media(() => Promise.reject(denied));
+    await expect(routeToOutput(m, "spk-1")).rejects.toBe(denied);
   });
 });

@@ -80,7 +80,10 @@ The app's stroke icons (`app/src/ui/icons.tsx`) include drawings derived from Fe
   built the same way;
 - `volume` (`volume-1`), `alert` (`alert-triangle`), `info` (`info`), `expand` (`maximize`) and
   `collapse` (`minimize`), derived by construction, not compared byte for byte (the repo holds no
-  copy of Feather's drawings to compare them with).
+  copy of Feather's drawings to compare them with);
+- `mic` (`mic`), `head` and `headOff` (`headphones`) and `user` (`user`), derived by
+  construction, not compared byte for byte (the repo holds no copy of Feather's drawings to
+  compare them with).
 
 Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full text is in
 `licenses/Feather-LICENSE.txt`.

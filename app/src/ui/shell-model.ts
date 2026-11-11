@@ -283,13 +283,22 @@ export function pipSizeVars(win: { width: number; height: number }): { "--pip-w"
 
 export type PlayerControl = "volume" | "detach" | "stats" | "fullscreen" | "unwatch";
 
-/** The on-video bar, in order: in the rail only "stop watching"; the sound only for a share with audio. */
-export function playerControls(p: { compact: boolean; audio: boolean; canDetach: boolean }): PlayerControl[] {
+/**
+ * The on-video bar, in order: in the rail only "stop watching"; the sound only for a share with
+ * audio. No stats in full screen: their dialog opens outside the full-screen element, unseen.
+ */
+export function playerControls(p: {
+  compact: boolean;
+  audio: boolean;
+  canDetach: boolean;
+  full: boolean;
+}): PlayerControl[] {
   if (p.compact) return ["unwatch"];
   const controls: PlayerControl[] = [];
   if (p.audio) controls.push("volume");
   if (p.canDetach) controls.push("detach");
-  return [...controls, "stats", "fullscreen", "unwatch"];
+  if (!p.full) controls.push("stats");
+  return [...controls, "fullscreen", "unwatch"];
 }
 
 export type DockShare = { kind: "start"; disabled: boolean; label: string } | { kind: "live" };

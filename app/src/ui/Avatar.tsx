@@ -2,7 +2,10 @@ import { avatarColor, initials } from "./shell-model";
 
 export type AvatarSize = "sm" | "md" | "xl";
 
-/** Circle with initials; `speaking` draws the --speak halo (a shape, not only a color). */
+/**
+ * Circle with initials. `speaking` only adds the class: the --speak ring (a shape, not only a color)
+ * is drawn by `.person` (sidebar) and `.avatar-xl` (perch) in shell.css.
+ */
 export function Avatar({
   id,
   name,

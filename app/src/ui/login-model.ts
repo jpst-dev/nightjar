@@ -18,8 +18,9 @@ export function serverLabel(url: string): string {
 }
 
 /**
- * Setup checks for the login form. Blur and submit both check the address and can
- * overlap: they share the request (and so its result), and a success is cached per address.
+ * Setup checks for the login form. The mount (a saved address), blur and submit all check the
+ * address and can overlap: they share the request (and so its result), and a success is cached
+ * per address.
  */
 export function createSetupCheck(get: (http: string) => Promise<SetupStatus>): SetupCheck {
   let done: { http: string; status: SetupStatus } | null = null;
