@@ -1,0 +1,330 @@
+// The open chat's controller: loads a room's history around my read position, pages older and newer
+// messages, sends with "sending"/"failed" states, reloads after a reconnect and keeps the drafts. No React:
+// the view reads `store` and calls the methods. The list itself is shaped only by `timeline.ts`.
+
+import type { Message, MessagePage, ServerMessage } from "@api/index";
+import type { Api } from "../lib/api";
+import { messageFor, type AppError } from "../lib/errors";
+import type { TimerLike } from "../lib/ws";
+import { createStore, type Store } from "../state/store";
+import {
+  addPending,
+  applyEvent,
+  confirm,
+  discardPending,
+  emptyList,
+  failPending,
+  replaceWith,
+  retryPending,
+  withPage,
+  type ChatList,
+} from "./timeline";
+
+export type ChatTransport = Pick<Api, "get" | "post" | "patch" | "del">;
+export type ChatStatus = "idle" | "loading" | "ready" | "error";
+export type ChatSnapshot = {
+  channelId: number | null;
+  status: ChatStatus;
+  list: ChatList | null;
+  loadingOlder: boolean;
+  loadingNewer: boolean;
+};
+
+export interface ChatSessionDeps {
+  transport: ChatTransport;
+  myId: number;
+  timers: TimerLike;
+  newClientId: () => string;
+  /** No answer to a send in this time marks it failed (a late success still confirms it). */
+  sendTimeoutMs?: number;
+}
+
+const PAGE = 50;
+/** Messages shown above the "Novas mensagens" line when a chat opens there. */
+const BEFORE_UNREAD = 25;
+const SEND_TIMEOUT_MS = 15000;
+
+type Opened = { channelId: number; readPosition: number; latest: number };
+/** The pages around the read position: `after` is null when the chat opens at its end. */
+type Around = { before: MessagePage; after: MessagePage | null };
+type Fetched<T> = { value: T; events: ServerMessage[] } | { error: AppError };
+/** One POST of a pending send; only the latest attempt per client id may fail it. */
+type Attempt = { timer: unknown };
+
+const IDLE: ChatSnapshot = { channelId: null, status: "idle", list: null, loadingOlder: false, loadingNewer: false };
+
+function asAppError(e: unknown): AppError {
+  return typeof e === "object" && e !== null && "kind" in e ? (e as AppError) : { kind: "unreachable" };
+}
+
+/** No answer, or the server failed: the same send may go again. A 4xx will fail again. */
+function retryable(e: AppError): boolean {
+  return e.kind === "unreachable" || (e.kind === "api" && e.status >= 500);
+}
+
+type ChatEvent = Extract<ServerMessage, { type: "message_created" | "message_updated" | "message_deleted" }>;
+
+function isChatEvent(m: ServerMessage): m is ChatEvent {
+  return m.type === "message_created" || m.type === "message_updated" || m.type === "message_deleted";
+}
+
+function eventChannel(m: ChatEvent): number {
+  return m.type === "message_deleted" ? m.channel_id : m.message.channel_id;
+}
+
+export class ChatSession {
+  readonly store: Store<ChatSnapshot> = createStore<ChatSnapshot>(IDLE);
+
+  private readonly transport: ChatTransport;
+  private readonly myId: number;
+  private readonly timers: TimerLike;
+  private readonly newClientId: () => string;
+  private readonly sendTimeoutMs: number;
+
+  private opened: Opened | null = null;
+  /** Bumped by open, close and reload: a load answer from an older epoch is dropped. */
+  private epoch = 0;
+  private helloSeen = false;
+  private readonly drafts = new Map<number, string>();
+  private readonly attempts = new Map<string, Attempt>();
+  /** Chat events seen while a load is in flight, replayed onto its page (the page may predate them). */
+  private log: { seq: number; msg: ServerMessage }[] = [];
+  private seq = 0;
+  private loads = 0;
+
+  constructor(deps: ChatSessionDeps) {
+    this.transport = deps.transport;
+    this.myId = deps.myId;
+    this.timers = deps.timers;
+    this.newClientId = deps.newClientId;
+    this.sendTimeoutMs = deps.sendTimeoutMs ?? SEND_TIMEOUT_MS;
+  }
+
+  /** `latest <= readPosition`: the last 50, no line. Otherwise 25 up to the position and 50 after it. */
+  async open(channelId: number, readPosition: number, latest: number): Promise<void> {
+    this.reset();
+    const opened: Opened = { channelId, readPosition, latest };
+    this.opened = opened;
+    const epoch = this.epoch;
+    this.store.set({ channelId, status: "loading", list: null, loadingOlder: false, loadingNewer: false });
+
+    const r = await this.fetch(() => this.requestAround(opened));
+    if (epoch !== this.epoch) return;
+    if ("error" in r) {
+      this.store.set({ ...this.store.get(), status: "error" });
+      return;
+    }
+    const { before, after } = r.value;
+    let list = withPage(emptyList(channelId), before, "initial");
+    if (after) list = { ...withPage(list, after, "newer"), unreadFrom: after.messages[0]?.id ?? null };
+    this.update({ status: "ready", list: this.replay(list, r.events) });
+  }
+
+  /** Drops the list and every send in flight; the drafts stay. */
+  close(): void {
+    this.reset();
+    this.store.set(IDLE);
+  }
+
+  async loadOlder(): Promise<void> {
+    const snap = this.store.get();
+    const first = snap.list?.messages[0];
+    if (!snap.list || snap.loadingOlder || !snap.list.hasOlder || !first) return;
+    await this.loadPage("older", `before=${first.id}&limit=${PAGE}`, snap.list.channelId);
+  }
+
+  async loadNewer(): Promise<void> {
+    const snap = this.store.get();
+    const last = snap.list?.messages[snap.list.messages.length - 1];
+    if (!snap.list || snap.loadingNewer || !snap.list.hasNewer || !last) return;
+    await this.loadPage("newer", `after=${last.id}&limit=${PAGE}`, snap.list.channelId);
+  }
+
+  send(text: string): void {
+    const list = this.store.get().list;
+    if (!list) return;
+    const clientId = this.newClientId();
+    const createdAt = Math.floor(Date.now() / 1000);
+    this.update({ list: addPending(list, { clientId, body: text, state: "sending", createdAt }) });
+    this.post(list.channelId, clientId, text);
+  }
+
+  /** Resends a send that failed without a reason, with the same client id (the server dedupes). */
+  retry(clientId: string): void {
+    const list = this.store.get().list;
+    const p = list?.pending.find((q) => q.clientId === clientId);
+    if (!list || !p || p.state !== "failed" || p.error !== undefined) return;
+    this.update({ list: retryPending(list, clientId) });
+    this.post(list.channelId, clientId, p.body);
+  }
+
+  discard(clientId: string): void {
+    const list = this.store.get().list;
+    if (list) this.update({ list: discardPending(list, clientId) });
+  }
+
+  /** The list changes only through the server's `message_updated`. */
+  async edit(messageId: number, text: string): Promise<AppError | null> {
+    try {
+      await this.transport.patch<Message>(`/api/messages/${messageId}`, { body: text });
+      return null;
+    } catch (e) {
+      return asAppError(e);
+    }
+  }
+
+  /** The list changes only through the server's `message_deleted`. */
+  async remove(messageId: number): Promise<AppError | null> {
+    try {
+      await this.transport.del(`/api/messages/${messageId}`);
+      return null;
+    } catch (e) {
+      return asAppError(e);
+    }
+  }
+
+  onServerMessage(m: ServerMessage): void {
+    if (m.type === "hello_ok") {
+      if (!this.helloSeen) {
+        this.helloSeen = true;
+        return;
+      }
+      const o = this.opened;
+      if (!o) return;
+      if (this.store.get().list) void this.reload(o);
+      else void this.open(o.channelId, o.readPosition, o.latest);
+      return;
+    }
+    if (m.type === "channel_deleted") {
+      if (this.opened?.channelId === m.channel_id) this.close();
+      return;
+    }
+    if (!isChatEvent(m) || eventChannel(m) !== this.opened?.channelId) return;
+    if (this.loads > 0) this.log.push({ seq: ++this.seq, msg: m });
+    const list = this.store.get().list;
+    if (list) this.update({ list: applyEvent(list, m, this.myId) });
+  }
+
+  draft(channelId: number): string {
+    return this.drafts.get(channelId) ?? "";
+  }
+
+  setDraft(channelId: number, text: string): void {
+    if (text === "") this.drafts.delete(channelId);
+    else this.drafts.set(channelId, text);
+  }
+
+  /** Same requests as `open`; the confirmed messages are replaced, the pending sends and the line stay. */
+  private async reload(o: Opened): Promise<void> {
+    const epoch = ++this.epoch;
+    this.update({ loadingOlder: false, loadingNewer: false });
+    const r = await this.fetch(() => this.requestAround(o));
+    const current = this.store.get().list;
+    if (epoch !== this.epoch || "error" in r || !current) return;
+    const { before, after } = r.value;
+    let list = replaceWith(current, before, after?.has_more ?? false);
+    if (after) list = withPage(list, after, "newer");
+    // A page asked for during the reload was cut from the old list: drop it.
+    this.epoch++;
+    this.update({ list: this.replay(list, r.events), loadingOlder: false, loadingNewer: false });
+  }
+
+  private async loadPage(dir: "older" | "newer", query: string, channelId: number): Promise<void> {
+    const loading = (on: boolean): Partial<ChatSnapshot> =>
+      dir === "older" ? { loadingOlder: on } : { loadingNewer: on };
+    const epoch = this.epoch;
+    this.update(loading(true));
+    const r = await this.fetch(() => this.transport.get<MessagePage>(this.pagePath(channelId, query)));
+    const current = this.store.get().list;
+    if (epoch !== this.epoch || !current) return;
+    if ("error" in r) this.update(loading(false));
+    else this.update({ list: this.replay(withPage(current, r.value, dir), r.events), ...loading(false) });
+  }
+
+  private requestAround(o: Opened): Promise<Around> {
+    if (o.latest <= o.readPosition) {
+      return this.transport
+        .get<MessagePage>(this.pagePath(o.channelId, `limit=${PAGE}`))
+        .then((before) => ({ before, after: null }));
+    }
+    return Promise.all([
+      this.transport.get<MessagePage>(this.pagePath(o.channelId, `before=${o.readPosition + 1}&limit=${BEFORE_UNREAD}`)),
+      this.transport.get<MessagePage>(this.pagePath(o.channelId, `after=${o.readPosition}&limit=${PAGE}`)),
+    ]).then(([before, after]) => ({ before, after }));
+  }
+
+  private pagePath(channelId: number, query: string): string {
+    return `/api/channels/${channelId}/messages?${query}`;
+  }
+
+  /** Runs a load and hands back its value with the chat events seen while it was in flight. */
+  private async fetch<T>(run: () => Promise<T>): Promise<Fetched<T>> {
+    const mark = this.seq;
+    this.loads++;
+    try {
+      const value = await run();
+      return { value, events: this.log.filter((e) => e.seq > mark).map((e) => e.msg) };
+    } catch (e) {
+      return { error: asAppError(e) };
+    } finally {
+      if (--this.loads === 0) this.log = [];
+    }
+  }
+
+  private replay(list: ChatList, events: ServerMessage[]): ChatList {
+    return events.reduce((l, m) => applyEvent(l, m, this.myId), list);
+  }
+
+  private post(channelId: number, clientId: string, body: string): void {
+    const previous = this.attempts.get(clientId);
+    if (previous) this.timers.clearTimeout(previous.timer);
+    const attempt: Attempt = { timer: null };
+    attempt.timer = this.timers.setTimeout(() => {
+      attempt.timer = null;
+      if (this.attempts.get(clientId) === attempt) this.fail(clientId);
+    }, this.sendTimeoutMs);
+    this.attempts.set(clientId, attempt);
+
+    this.transport.post<Message>(`/api/channels/${channelId}/messages`, { client_id: clientId, body }).then(
+      // Confirms even after the timeout marked it failed, or after a retry: the message is on the server.
+      (message) => {
+        const list = this.store.get().list;
+        if (list) this.update({ list: confirm(list, message) });
+      },
+      (e: unknown) => {
+        if (this.attempts.get(clientId) !== attempt) return;
+        this.timers.clearTimeout(attempt.timer);
+        const error = asAppError(e);
+        this.fail(clientId, retryable(error) ? undefined : messageFor(error));
+      },
+    );
+  }
+
+  private fail(clientId: string, error?: string): void {
+    const list = this.store.get().list;
+    if (list) this.update({ list: failPending(list, clientId, error) });
+  }
+
+  /** Sets snapshot fields; a new list also forgets the attempts of sends no longer pending in it. */
+  private update(patch: Partial<ChatSnapshot>): void {
+    const list = patch.list;
+    if (list) {
+      for (const [clientId, attempt] of this.attempts) {
+        if (list.pending.some((p) => p.clientId === clientId)) continue;
+        this.timers.clearTimeout(attempt.timer);
+        this.attempts.delete(clientId);
+      }
+    }
+    const snap = this.store.get();
+    const keys = Object.keys(patch) as (keyof ChatSnapshot)[];
+    if (keys.every((k) => Object.is(snap[k], patch[k]))) return;
+    this.store.set({ ...snap, ...patch });
+  }
+
+  private reset(): void {
+    this.epoch++;
+    this.opened = null;
+    for (const attempt of this.attempts.values()) this.timers.clearTimeout(attempt.timer);
+    this.attempts.clear();
+  }
+}
