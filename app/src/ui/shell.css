@@ -43,9 +43,10 @@
   font: inherit;
   color: var(--text);
   background: var(--raised);
-  border: 1px solid var(--line);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line);
   border-radius: var(--radius-sm);
-  padding: 7px 12px;
+  padding: 8px 13px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -61,7 +62,7 @@
 }
 .btn-ghost {
   background: transparent;
-  border-color: transparent;
+  box-shadow: none;
   color: var(--muted);
 }
 .btn-ghost:hover {
@@ -69,9 +70,9 @@
   background: var(--hover);
 }
 .icon-btn {
-  padding: 7px;
+  padding: 8px;
   background: transparent;
-  border-color: transparent;
+  box-shadow: none;
   color: var(--muted);
 }
 .icon-btn:hover {
@@ -312,7 +313,7 @@
   min-width: 0;
 }
 .stage-head h2 {
-  font-size: 19px;
+  font-size: var(--t-xl);
   margin: 0;
   min-width: 0;
   overflow: hidden;
@@ -326,7 +327,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -368,7 +369,7 @@
 .empty p {
   margin: 0;
   max-width: 34ch;
-  font-size: 15px;
+  font-size: var(--t-md);
 }
 .empty .mark {
   width: 44px;
@@ -400,7 +401,7 @@
   padding: 22px 12px 16px;
   border-radius: var(--radius-md);
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 0;
 }
 button.ptile {
   cursor: pointer;
@@ -409,11 +410,11 @@ button.ptile:hover {
   background: var(--raised);
 }
 .ptile.open {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .ptile .nm {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--t-md);
   line-height: 1.2;
   max-width: 100%;
   overflow: hidden;
@@ -421,7 +422,7 @@ button.ptile:hover {
   white-space: nowrap;
 }
 .ptile .st {
-  font-size: 12px;
+  font-size: var(--t-xs);
   color: var(--muted);
   display: flex;
   gap: 5px;
@@ -430,6 +431,13 @@ button.ptile:hover {
 }
 
 /* ---------- volume popover ---------- */
+/* `translate`, not `transform`: .pop is centered with its own transform. */
+@keyframes float-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
 .pop {
   position: absolute;
   top: calc(100% + 8px);
@@ -442,11 +450,12 @@ button.ptile:hover {
   border-radius: var(--radius-md);
   padding: 14px;
   box-shadow: 0 12px 32px #0008;
+  animation: float-in 160ms ease-out;
   display: grid;
   gap: 12px;
 }
 .pop h3 {
-  font-size: 15px;
+  font-size: var(--t-md);
   margin: 0;
 }
 .pop .row {
@@ -454,7 +463,7 @@ button.ptile:hover {
   grid-template-columns: 1fr auto;
   gap: 4px 10px;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--t-sm);
 }
 .pop .row input {
   grid-column: 1 / -1;
@@ -470,11 +479,11 @@ button.ptile:hover {
   grid-column: 1 / -1;
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--faint);
 }
 .hint {
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   color: var(--muted);
   margin: 0;
 }
@@ -488,12 +497,12 @@ button.ptile:hover {
   padding: 12px 10px 6px;
 }
 .dock .btn {
-  padding: 10px 16px;
+  padding: 11px 17px;
   border-radius: var(--radius-pill);
 }
 .dock .btn.off {
   background: color-mix(in srgb, var(--danger) 16%, var(--panel));
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, var(--panel));
   color: var(--text);
 }
 .dock .btn.off .icon {
@@ -501,7 +510,7 @@ button.ptile:hover {
 }
 .dock .leave {
   background: var(--danger);
-  border-color: transparent;
+  box-shadow: none;
   color: var(--danger-ink);
   font-weight: 600;
 }
@@ -512,7 +521,7 @@ button.ptile:hover {
 /* My share is live: the --live pill, always with the screen icon. */
 .dock .btn.live {
   background: color-mix(in srgb, var(--live) 14%, var(--panel));
-  border-color: color-mix(in srgb, var(--live) 55%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 55%, var(--panel));
 }
 .dock .btn.live:hover {
   background: color-mix(in srgb, var(--live) 22%, var(--panel));
@@ -550,7 +559,7 @@ button.ptile:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--t-xs);
   font-weight: 600;
   color: var(--live);
 }
@@ -616,17 +625,15 @@ button.ptile:hover {
   padding: 16px;
   min-width: 200px;
   background: var(--panel);
-  border: 1px solid color-mix(in srgb, var(--live) 55%, var(--panel));
   border-radius: var(--radius-md);
   text-align: center;
 }
 .share-card .nm {
-  font-size: 14px;
+  font-size: var(--t-md);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .share-card.stopped {
-  border-color: var(--line);
   color: var(--muted);
 }
 .share-card.stopped .stopped-icon {
@@ -651,7 +658,6 @@ button.ptile:hover {
   place-items: center;
   container-type: size;
   background: var(--bg);
-  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -695,7 +701,7 @@ button.ptile:hover {
   padding: 4px 10px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--bg) 90%, transparent);
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   pointer-events: none;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -725,13 +731,14 @@ button.ptile:hover {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px;
-  border: 1px solid var(--line);
+  padding: 7px 15px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line);
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--raised) 90%, transparent);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--t-sm);
   cursor: pointer;
 }
 button.pill:hover {
@@ -754,11 +761,10 @@ button.pill:hover {
   gap: 4px;
 }
 .player.compact .pill {
-  padding: 3px 9px;
-  font-size: 11.5px;
+  padding: 4px 10px;
+  font-size: var(--t-xs);
 }
 .player.full {
-  border: 0;
   border-radius: 0;
 }
 .tiles.strip {
@@ -802,6 +808,7 @@ button.pill:hover {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   box-shadow: 0 30px 80px #000a;
+  animation: float-in 160ms ease-out;
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
 }
@@ -814,7 +821,7 @@ button.pill:hover {
   gap: 2px;
 }
 .set-nav h2 {
-  font-size: 13px;
+  font-size: var(--t-sm);
   color: var(--faint);
   font-weight: 500;
   padding: 0 10px 8px;
@@ -851,7 +858,7 @@ button.pill:hover {
   padding: 20px 24px 6px;
 }
 .set-body header h2 {
-  font-size: 21px;
+  font-size: var(--d-sm);
   margin: 0;
 }
 .set-body {
@@ -873,7 +880,7 @@ button.pill:hover {
 /* ---------- settings controls ---------- */
 .legend {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--t-md);
 }
 .two {
   display: grid;
@@ -886,7 +893,7 @@ button.pill:hover {
   min-width: 0;
 }
 .field > span {
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   color: var(--muted);
 }
 .field select,
@@ -894,9 +901,10 @@ button.pill:hover {
   font: inherit;
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line);
   border-radius: var(--radius-sm);
-  padding: 8px 10px;
+  padding: 9px 11px;
   width: 100%;
   min-width: 0;
 }
@@ -914,9 +922,9 @@ button.pill:hover {
 .seg {
   display: inline-flex;
   background: var(--panel);
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
   border-radius: var(--radius-md);
-  padding: 3px;
+  padding: 4px;
   gap: 3px;
   flex: none;
 }
@@ -988,7 +996,7 @@ button.pill:hover {
 .meter-scale {
   display: flex;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--faint);
 }
 .gain-row {
@@ -1040,7 +1048,7 @@ button.pill:hover {
   background: var(--accent-ink);
 }
 .small {
-  font-size: 12.5px;
+  font-size: var(--t-xs);
 }
 .ok-text {
   color: var(--ok);
@@ -1057,7 +1065,7 @@ button.pill:hover {
   gap: 16px;
 }
 .page header h1 {
-  font-size: 28px;
+  font-size: var(--t-2xl);
   margin: 0;
 }
 .page header p {
@@ -1071,7 +1079,7 @@ button.pill:hover {
 }
 .btn-primary {
   background: var(--accent);
-  border-color: transparent;
+  box-shadow: none;
   color: var(--accent-ink);
   font-weight: 600;
 }
@@ -1084,7 +1092,7 @@ button.pill:hover {
 }
 .btn-danger-solid {
   background: var(--danger);
-  border-color: transparent;
+  box-shadow: none;
   color: var(--danger-ink);
   font-weight: 600;
 }
@@ -1094,7 +1102,6 @@ button.pill:hover {
 }
 .card {
   background: var(--panel);
-  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
 }
 .card-head {
@@ -1106,7 +1113,7 @@ button.pill:hover {
   border-bottom: 1px solid var(--line);
 }
 .card-head h2 {
-  font-size: 17px;
+  font-size: var(--t-lg);
   margin: 0;
 }
 .card-head .small {
@@ -1156,7 +1163,7 @@ button.pill:hover {
   gap: 6px;
 }
 .r .sub {
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   color: var(--muted);
 }
 .r.confirm {
@@ -1170,20 +1177,21 @@ button.pill:hover {
   font: inherit;
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line);
   border-radius: var(--radius-sm);
-  padding: 6px 10px;
+  padding: 7px 11px;
   width: 100%;
   max-width: 260px;
   min-width: 0;
 }
 .code {
   font-family: "Cascadia Mono", Consolas, monospace;
-  font-size: 13.5px;
+  font-size: var(--t-sm);
   letter-spacing: 0.04em;
 }
 .tag {
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   padding: 1px 7px;
   border-radius: var(--radius-sm);
   background: var(--raised);
@@ -1192,8 +1200,7 @@ button.pill:hover {
   white-space: nowrap;
 }
 .tag.admin {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
 }
 .add-row {
   display: flex;
@@ -1217,7 +1224,7 @@ button.pill:hover {
 .subhead {
   margin: 0;
   padding: 12px 18px 4px;
-  font-size: 13px;
+  font-size: var(--t-sm);
   font-weight: 400;
   font-family: var(--font-text);
   letter-spacing: 0;
@@ -1258,7 +1265,7 @@ button.pill:hover {
   padding: 20px 24px 6px;
 }
 .share-dialog header h2 {
-  font-size: 21px;
+  font-size: var(--d-sm);
   margin: 0;
 }
 .share-dialog section {
@@ -1294,9 +1301,6 @@ button.pill:hover {
 }
 
 /* ---------- detached share (video picture-in-picture) ---------- */
-.player.detached {
-  border-color: color-mix(in srgb, var(--live) 55%, var(--panel));
-}
 /* In PiP the video is sized like the PiP window (adaptive stream reads the element size), clipped
    by .player and hidden under the overlay; without the vars it keeps the frame size. */
 .player.detached .player-frame {
@@ -1319,13 +1323,13 @@ button.pill:hover {
   text-align: center;
 }
 .player-detached .nm {
-  font-size: 14px;
+  font-size: var(--t-md);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .player-detached .detached-note {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--t-sm);
 }
 
 /* ---------- diagnostics panel ---------- */
@@ -1338,7 +1342,7 @@ button.pill:hover {
   padding: 20px 24px 6px;
 }
 .diag-dialog header h2 {
-  font-size: 21px;
+  font-size: var(--d-sm);
   margin: 0;
 }
 .diag-dialog section {
@@ -1354,7 +1358,7 @@ button.pill:hover {
   border-radius: var(--radius-lg);
   color: var(--text);
   font-family: "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--t-xs);
   line-height: 1.5;
   user-select: text;
   white-space: pre-wrap;
@@ -1364,7 +1368,7 @@ button.pill:hover {
   margin-right: auto;
   align-self: center;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--t-sm);
 }
 
 /* ---------- push-to-talk key ---------- */
@@ -1377,7 +1381,7 @@ button.pill:hover {
 }
 .ptt-key kbd {
   font: inherit;
-  font-size: 13px;
+  font-size: var(--t-sm);
   font-weight: 600;
   color: var(--text);
   background: var(--bg);

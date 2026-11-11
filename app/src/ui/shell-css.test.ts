@@ -1,0 +1,128 @@
+// @ts-expect-error the project's tsconfig has no Node types; this test is the only reader of the disk.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+// Not `?raw`: vitest blanks every CSS import outside `test.css.include`, and that would pass with no rules at all.
+const shellCss: string = readFileSync(new URL("./shell.css", import.meta.url), "utf8");
+
+type Declaration = { prop: string; value: string };
+type Rule = { selectors: string[]; declarations: Declaration[] };
+
+/** Innermost `selector { ... }` blocks, so rules inside `@media` and `@keyframes` steps come out too. */
+function parse(css: string): Rule[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
+    selectors: selector!.split(",").map((s) => s.trim()),
+    declarations: body!.split(";").flatMap((d) => {
+      const colon = d.indexOf(":");
+      return colon < 0 ? [] : [{ prop: d.slice(0, colon).trim(), value: d.slice(colon + 1).trim() }];
+    }),
+  }));
+}
+
+const lastCompound = (selector: string) => selector.split(/[\s>+~]+/).at(-1)!;
+const hasClass = (compound: string, name: string) => new RegExp(`\\.${name}(?![\\w-])`).test(compound);
+const report = (rule: Rule, d: Declaration) => `${rule.selectors.join(", ")} { ${d.prop}: ${d.value} }`;
+
+function offenders(css: string, breaks: (rule: Rule, d: Declaration) => boolean): string[] {
+  return parse(css).flatMap((rule) => rule.declarations.filter((d) => breaks(rule, d)).map((d) => report(rule, d)));
+}
+
+const sizeOffenders = (css: string) =>
+  offenders(
+    css,
+    (rule, d) =>
+      d.prop === "font-size" &&
+      !/^var\(--[td]-[\w-]+\)$/.test(d.value) &&
+      !rule.selectors.every((s) => /\.avatar\b/.test(lastCompound(s))),
+  );
+
+const accentTextOffenders = (css: string) =>
+  offenders(css, (_, d) => d.prop === "color" && d.value.includes("var(--accent)"));
+
+const MAX_MOTION_MS = 200;
+// The canto's @keyframes name: the one animation allowed to run longer.
+const namesCanto = (s: string) => /(^|\s)canto(\s|$)/.test(s);
+
+// In a layer of `transition` or `animation`, the first time is the duration; a second one is the delay.
+function layerMs(layer: string): number | null {
+  const time = /(?:^|\s)(\d*\.?\d+)(ms|s)(?=\s|$)/.exec(layer);
+  return time ? Number(time[1]) * (time[2] === "s" ? 1000 : 1) : null;
+}
+
+const motionOffenders = (css: string) =>
+  offenders(css, (rule, d) => {
+    if (!["transition", "transition-duration", "animation", "animation-duration"].includes(d.prop)) return false;
+    const animation = d.prop.startsWith("animation");
+    const cantoRule = rule.declarations.some((o) => o.prop === "animation-name" && namesCanto(o.value));
+    if (animation && cantoRule) return false;
+    return d.value
+      .replace(/\([^)]*\)/g, "")
+      .split(",")
+      .some((layer) => !(animation && namesCanto(layer)) && (layerMs(layer) ?? 0) > MAX_MOTION_MS);
+  });
+
+const IN_THE_FLOW = ["side", "stage", "ptile", "player", "card", "share-card"];
+
+const flowBorderOffenders = (css: string) =>
+  offenders(
+    css,
+    (rule, d) =>
+      /^border(-(top|right|bottom|left))?(-width)?$/.test(d.prop) &&
+      !/^(0|none)\b/.test(d.value) &&
+      rule.selectors.some((s) => IN_THE_FLOW.some((name) => hasClass(lastCompound(s), name))),
+  );
+
+describe("the checkers", () => {
+  it("read the real stylesheet", () => {
+    expect(parse(shellCss).length).toBeGreaterThan(100);
+  });
+
+  it("sizes: scale tokens and avatar initials pass, anything else fails", () => {
+    expect(sizeOffenders(".a { font-size: var(--t-sm); } .b { font-size: var(--d-lg); }")).toEqual([]);
+    expect(sizeOffenders(".x .avatar-lg { font-size: 16px; }")).toEqual([]);
+    expect(sizeOffenders(".avatar-lg .nm { font-size: 16px; }")).toHaveLength(1);
+    expect(sizeOffenders("@media print { .a { font-size: 13px; } }")).toHaveLength(1);
+  });
+
+  it("accent: only the color property, only the accent itself", () => {
+    expect(accentTextOffenders(".a { accent-color: var(--accent); border-color: var(--accent); }")).toEqual([]);
+    expect(accentTextOffenders(".a { color: var(--accent-ink); }")).toEqual([]);
+    expect(accentTextOffenders(".a { color: var(--accent); }")).toHaveLength(1);
+  });
+
+  it("motion: the canto is exempt by name, and only the canto", () => {
+    expect(motionOffenders(".a { animation: canto 2.6s ease-out infinite; }")).toEqual([]);
+    expect(motionOffenders(".a { animation-name: canto; animation-duration: 2.6s; }")).toEqual([]);
+    expect(motionOffenders(".a { animation: rise 160ms ease-out 1s; }")).toEqual([]);
+    expect(motionOffenders(".a { transition: opacity 0.2s cubic-bezier(0.2, 0, 1, 1); }")).toEqual([]);
+    expect(motionOffenders(".a { animation: rise 0.25s; }")).toHaveLength(1);
+    expect(motionOffenders(".a { transition: opacity 0.1s, left 300ms; }")).toHaveLength(1);
+    expect(motionOffenders(".a { transition: canto 2.6s; }")).toHaveLength(1);
+  });
+
+  it("borders: the element itself with a width, not its parts", () => {
+    expect(flowBorderOffenders(".card-head { border-bottom: 1px solid; } .card .x { border: 1px solid; }")).toEqual([]);
+    expect(flowBorderOffenders(".player.full { border: 0; } .pop { border: 1px solid; }")).toEqual([]);
+    expect(flowBorderOffenders(".share-slot > .player { border: 1px solid; }")).toHaveLength(1);
+    expect(flowBorderOffenders(".share-card.stopped { border: 2px solid; }")).toHaveLength(1);
+  });
+});
+
+describe("shell.css", () => {
+  it("font sizes come from the scale", () => {
+    expect(sizeOffenders(shellCss)).toEqual([]);
+  });
+
+  it("the accent is never a text color", () => {
+    expect(accentTextOffenders(shellCss)).toEqual([]);
+  });
+
+  it("nothing but the canto runs longer than 200 ms", () => {
+    expect(motionOffenders(shellCss)).toEqual([]);
+  });
+
+  it("only what floats has a border", () => {
+    expect(flowBorderOffenders(shellCss)).toEqual([]);
+  });
+});
