@@ -119,3 +119,19 @@ group on Windows. Success = voice calls and screen share that work well.
   The X hides to the tray and keeps the call (setting `closeToTray`, default on).
 - Before plan 4 (chat over WebSocket): a password change and `--reset-password` must
   also close the user's other WebSocket sessions (today only disabling does).
+
+## Redesign (approved 2026-11-10, not applied yet)
+- The design review, prototypes, chat sketches, logo and icons live outside the repo, in
+  `Documents\www\nightjar-design` (source `tools/page.src.html`; rebuild with `node tools\build.mjs`).
+- Approved:
+  - direction B "Crepúsculo";
+  - logo "Poleiro";
+  - Bricolage Grotesque for headings and the app name;
+  - a tray icon with three states;
+  - the chat structure:
+    - the call's chat opens and minimizes;
+    - every voice room has its own chat, which people outside the call can also read and write;
+    - the room's chat button shows on hover and always shows the mention count;
+    - a chat opened outside a call has a close button.
+- None of it is in the app or the spec yet. Palette B, the embedded font and the room chats need a spec amendment;
+  the icons and the redesign go in together in plan 3d, after 3c.

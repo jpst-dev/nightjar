@@ -503,6 +503,25 @@ AGC/EC on, PTT off, AV1. The definitive stack was restored (backend on 3100 with
 
 ## M1 (user + cri)
 
+### M1 results (2026-11-10) — approved by the user
+
+The user and cri ran the guide below with the installer from `509dcae` (SHA-256 `CFD109F1…7160`) on the definitive
+server. Per the user, every test passed:
+
+- **Teste 0:** the settings carried over from Patio.
+- **Teste 1:** Forte with typing, including step 7 (speaking ring with voice, deafened, volume 0 %, share audio).
+- **Teste 2:** push-to-talk with a real key, with Nightjar focused, with another app focused and in a game; Alt+Tab
+  during `Definir tecla`.
+- **Teste 3:** real tray clicks.
+- **Teste 4 (2560×1080): not applicable.** cri's monitor is Full HD, and neither of them uses an ultrawide. The wide
+  source stays checked in the harness only (Task 7 fix, above).
+
+Viewer stats from a share during M1, recorded as an observation:
+- 1920×1080, AV1, 33 fps, 6.5 Mbps, 0 packets lost, decoder D3D11;
+- 8 freezes totalling 1.9 s in about 19 s.
+
+With no packet loss, the probable cause is a still screen (few frames to show), not the network. Not investigated.
+
 Installer: `Nightjar_0.1.0_x64-setup.exe` (SHA-256 above). Definitive server. One test at a time; write ✅/❌ and what
 was seen after each one. If something fails, stop at that test and report.
 
