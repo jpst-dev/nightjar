@@ -69,6 +69,7 @@ group on Windows. Success = voice calls and screen share that work well.
   signed in to the user's account, stop and tell the user (user, 2026-11-10).
 - No agent reads the content of other Claude sessions, not even read-only to check a relayed ok;
   if there is doubt about an ok of the user's, stop and ask the user (user, 2026-11-11).
+- Away mode (user, 2026-11-11): when the user turns it on in a session's chat (user-level skill away-mode), the reviewer session's answers count as the user's within that skill's scope. The skill's gates and every ask-first rule in this file still wait for the user. Decisions taken this way are logged as (Auxiliar, away mode, date), never as the user's.
 
 ## Plan 3 (app)
 - Milestones: 3a app + voice (noise gate, user management), 3b screen share,
