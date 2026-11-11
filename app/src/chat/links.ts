@@ -1,16 +1,23 @@
 // Link detection in message text. Only `http://`, `https://` and `www.` (opened as `https://`)
-// become links; every other scheme stays text. Opening goes through Rust (`open-url.ts`).
+// become links; every other scheme stays text. Opening goes through Rust (`open-url.ts`), whose
+// `check_url` accepts every `href` made here: a link ends at anything it refuses, a `'` inside a
+// link is sent as `%27`, and a link whose `href` would be too long stays text.
 
 export type Piece = { kind: "text"; text: string } | { kind: "link"; text: string; href: string };
 
-/** A link start (not inside a word) and everything up to whitespace, `<`, `>` or `"`. */
-const CANDIDATE = /(?<![\p{L}\p{N}_])(?:https?:\/\/|www\.)[^\s<>"]+/giu;
+/**
+ * A link start (not inside a word) and everything up to whitespace, `<`, `>`, `"`, a backtick, a
+ * backslash or a control character (`\p{Cc}` also covers U+0085, whitespace in Rust but not `\s`).
+ */
+const CANDIDATE = /(?<![\p{L}\p{N}_])(?:https?:\/\/|www\.)[^\s<>"`\\\p{Cc}]+/giu;
 /** The prefix the candidate starts with. */
 const PREFIX = /^(?:https?:\/\/|www\.)/i;
 /** A host starts with a letter or a digit. */
 const HOST_START = /^[\p{L}\p{N}]/u;
 /** Punctuation that ends a sentence rather than a link. */
 const TRAILING = ".,;:!?'";
+/** Longest `href` `check_url` opens, in Unicode scalar values. */
+const MAX_HREF_CHARS = 2048;
 
 function count(s: string, c: string): number {
   return s.split(c).length - 1;
@@ -50,8 +57,9 @@ export function splitLinks(text: string): Piece[] {
     const prefix = PREFIX.exec(linkText)?.[0];
     // Trimming can eat into the prefix (`www..`), or leave no host after it (`http://.`).
     if (prefix === undefined || !HOST_START.test(linkText.slice(prefix.length))) continue;
+    const href = (/^www\./i.test(prefix) ? `https://${linkText}` : linkText).replaceAll("'", "%27");
+    if ([...href].length > MAX_HREF_CHARS) continue;
     pushText(text.slice(at, start));
-    const href = /^www\./i.test(prefix) ? `https://${linkText}` : linkText;
     pieces.push({ kind: "link", text: linkText, href });
     at = start + linkText.length;
   }

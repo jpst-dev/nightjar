@@ -150,5 +150,10 @@ mod tests {
         assert_eq!(check_url(&ok), Ok(()));
         let long = format!("{ok}a");
         assert!(check_url(&long).is_err());
+        // Counted in characters, not bytes: `é` is two bytes in UTF-8.
+        let wide_ok = format!("https://{}", "é".repeat(2040));
+        assert_eq!(wide_ok.chars().count(), 2048);
+        assert_eq!(check_url(&wide_ok), Ok(()));
+        assert!(check_url(&format!("{wide_ok}é")).is_err());
     }
 }

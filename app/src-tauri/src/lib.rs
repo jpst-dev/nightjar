@@ -8,8 +8,8 @@ use tauri::webview::NewWindowResponse;
 use tauri::{DeviceEventFilter, Emitter, Manager, RunEvent, Url, WebviewWindowBuilder};
 
 /// The page never opens an app window ("Destacar" is the browser's video picture-in-picture), so
-/// every new-window request is denied; future external links must go through an external-open
-/// path, not `window.open`.
+/// every new-window request is denied; external links go to the system browser through the
+/// `open_url` command (`open_url.rs`), never `window.open`.
 fn allow_new_window(_url: &Url) -> bool {
     false
 }

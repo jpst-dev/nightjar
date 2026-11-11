@@ -4,6 +4,18 @@ import { splitLinks, type Piece } from "./links";
 const text = (t: string): Piece => ({ kind: "text", text: t });
 const link = (t: string, href = t): Piece => ({ kind: "link", text: t, href });
 
+/**
+ * Test-only mirror of `check_url` in `app/src-tauri/src/open_url.rs`: http/https (any case),
+ * something after the scheme, at most 2048 scalar values, and no whitespace (Rust's set, which
+ * includes U+0085), quote, backtick, angle bracket, backslash or control character.
+ */
+function passesCheckUrl(url: string): boolean {
+  if ([...url].length > 2048) return false;
+  const scheme = /^https?:\/\//i.exec(url)?.[0];
+  if (scheme === undefined || url.length === scheme.length) return false;
+  return !/[\s\u0085"'`<>\\\p{Cc}]/u.test(url);
+}
+
 describe("splitLinks", () => {
   it("plain_text_has_no_links", () => {
     expect(splitLinks("olá, tudo bem?")).toEqual([text("olá, tudo bem?")]);
@@ -70,6 +82,70 @@ describe("splitLinks", () => {
   it("javascript_and_file_stay_text", () => {
     for (const s of ["javascript:alert(1)", "file:///c:/Windows", "ftp://example.com", "mailto:a@b.com"]) {
       expect(splitLinks(s)).toEqual([text(s)]);
+    }
+  });
+
+  it("backtick_wrapped_url_excludes_the_backtick", () => {
+    expect(splitLinks("veja `https://x.org` aqui")).toEqual([text("veja `"), link("https://x.org"), text("` aqui")]);
+    expect(splitLinks("`www.x.org/a`")).toEqual([text("`"), link("www.x.org/a", "https://www.x.org/a"), text("`")]);
+  });
+
+  it("backslash_and_control_chars_end_the_link", () => {
+    expect(splitLinks("veja https://a.b\\c")).toEqual([text("veja "), link("https://a.b"), text("\\c")]);
+    expect(splitLinks("https://a.b/\u0001c")).toEqual([link("https://a.b/"), text("\u0001c")]);
+    expect(splitLinks("x https://a.b\u0085c")).toEqual([text("x "), link("https://a.b"), text("\u0085c")]);
+    expect(splitLinks("https://a.b/x\u007fy")).toEqual([link("https://a.b/x"), text("\u007fy")]);
+    expect(splitLinks("https://a.b/x\u0000y")).toEqual([link("https://a.b/x"), text("\u0000y")]);
+  });
+
+  it("apostrophe_is_percent_encoded_in_href", () => {
+    expect(splitLinks("https://en.wikipedia.org/wiki/Hitchhiker's_Guide")).toEqual([
+      link("https://en.wikipedia.org/wiki/Hitchhiker's_Guide", "https://en.wikipedia.org/wiki/Hitchhiker%27s_Guide"),
+    ]);
+    expect(splitLinks("www.x.com/it's'")).toEqual([link("www.x.com/it's", "https://www.x.com/it%27s"), text("'")]);
+  });
+
+  it("too_long_href_stays_text", () => {
+    const base = "https://example.com/";
+    const ok = base + "a".repeat(2048 - base.length);
+    expect(splitLinks(ok)).toEqual([link(ok)]);
+    expect(splitLinks(`${ok}a`)).toEqual([text(`${ok}a`)]);
+    // `www.` gains `https://` (8 more) in the href.
+    const www = "www." + "a".repeat(2036);
+    expect(splitLinks(www)).toEqual([link(www, `https://${www}`)]);
+    expect(splitLinks(`${www}a`)).toEqual([text(`${www}a`)]);
+    // Each `'` becomes `%27` (2 more) in the href.
+    const quoted = "https://example.com/'" + "a".repeat(2046 - 21);
+    expect(splitLinks(quoted)).toEqual([link(quoted, quoted.replace("'", "%27"))]);
+    expect(splitLinks(`${quoted}a`)).toEqual([text(`${quoted}a`)]);
+    // Counted in Unicode scalar values, not UTF-16 units.
+    const astral = "https://a.b/" + "😀".repeat(2036);
+    expect(splitLinks(astral)).toEqual([link(astral)]);
+    expect(splitLinks(`${astral}😀`)).toEqual([text(`${astral}😀`)]);
+  });
+
+  it("every_href_passes_the_rust_rules", () => {
+    const tricky = [
+      "`https://x.org`",
+      "https://en.wikipedia.org/wiki/Hitchhiker's_Guide",
+      "www.x.com/it's'",
+      "veja https://a.b\\c\\d",
+      "https://a.b/\u0001c https://a.b\u0085c https://a.b/x\u007fy https://a.b\u0000",
+      "https://a.b/\u2028c https://a.b/\u00a0c https://a.b/\u3000c https://a.b/\ufeffc",
+      "<https://a.b/c>\"https://d.e/f\"'https://g.h/i'",
+      "((https://a.b/c_(d)))!? HTTPS://A.B www.C.D",
+      "https://" + "a".repeat(2040),
+      "https://" + "a".repeat(2041),
+      "www." + "b".repeat(2036) + " www." + "b".repeat(2037),
+      "https://a.b/" + "'".repeat(1020) + "c",
+      "javascript:alert(1) file:///c:/ ftp://x mailto:a@b",
+    ];
+    for (const input of tricky) {
+      const pieces = splitLinks(input);
+      expect(pieces.map((p) => p.text).join("")).toBe(input);
+      for (const p of pieces) {
+        if (p.kind === "link") expect(passesCheckUrl(p.href), JSON.stringify(p.href)).toBe(true);
+      }
     }
   });
 
