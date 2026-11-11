@@ -1,5 +1,6 @@
 // "Testar microfone": record a few seconds, then play them back. Pure state machine; the
-// recorder, the player and the hold on the call's Mic are injected.
+// recorder, the player and the hold on the call's Mic are injected. Also `routeToOutput`, the
+// playback's choice of output device.
 
 export const MIC_TEST_MS = 5000;
 
