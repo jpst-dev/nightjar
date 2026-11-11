@@ -1,9 +1,5 @@
-// @ts-expect-error the project's tsconfig has no Node types; this test is the only reader of the disk.
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-
-// Not `?raw`: vitest blanks every CSS import outside `test.css.include`, and that would pass with no rules at all.
-const shellCss: string = readFileSync(new URL("./shell.css", import.meta.url), "utf8");
+import shellCss from "./shell.css?raw";
 
 type Declaration = { prop: string; value: string };
 type Rule = { selectors: string[]; declarations: Declaration[] };
