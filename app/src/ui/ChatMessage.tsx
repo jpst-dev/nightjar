@@ -29,8 +29,11 @@ export function editDecision(text: string, original: string): "save" | "cancel" 
   return text.trim() === original.trim() ? "cancel" : "save";
 }
 
-/** Message text as React text nodes, with links that open in the system browser (never navigation). */
-export function MessageText({ text }: { text: string }) {
+/**
+ * Message text as React text nodes, with links that open in the system browser (never navigation). `tabIndex`
+ * -1 keeps the links out of the tab order (a row that is not the list's tab stop).
+ */
+export function MessageText({ text, tabIndex }: { text: string; tabIndex?: number }) {
   return (
     <>
       {splitLinks(text).map((piece, i) =>
@@ -42,6 +45,7 @@ export function MessageText({ text }: { text: string }) {
             className="chat-link"
             href={piece.href}
             rel="noreferrer"
+            tabIndex={tabIndex}
             onClick={(e) => {
               e.preventDefault();
               void openUrl(piece.href);
@@ -137,6 +141,8 @@ export type ChatMessageProps = {
   /** Mine, or I am an admin. */
   canDelete: boolean;
   editing: boolean;
+  /** The list's one Tab stop (ChatView picks it); other rows, with their links and buttons, are out of the tab order. */
+  tabStop: boolean;
   onEdit(): void;
   /** Resolves to an error text, or null once saved. */
   onEditSave(text: string): Promise<string | null>;
@@ -165,12 +171,13 @@ export function sameMessageProps(a: ChatMessageProps, b: ChatMessageProps): bool
 
 /**
  * One message row. A group's first row carries the avatar, name and time; the others keep their time in the
- * avatar's gutter, shown on hover. The row is focusable: its actions show on hover and on focus inside it.
+ * avatar's gutter, shown on hover. The row is focusable (by Tab only while it is the tab stop; the arrows move
+ * between rows, ChatView's): its actions show on hover and on focus inside it.
  * Where the focus goes when the editor closes is ChatView's (it finds the row by `data-key`). Memoized: a render
  * of the chat (a keystroke in the composer, the call's speaking ring) skips the rows that did not change.
  */
 export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
-  const { row, author, mine, canDelete, editing } = props;
+  const { row, author, mine, canDelete, editing, tabStop } = props;
   const message = row.kind === "message" ? row.message : null;
   const pending = row.kind === "pending" ? row.pending : null;
   const authorId = message ? message.author_id : (author?.id ?? 0);
@@ -181,10 +188,11 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
   const fail = pending?.state === "failed" ? failActions(pending) : null;
   const disabled = author?.disabled === true;
   const actions = message !== null && !editing && (mine || canDelete);
+  const inner = tabStop ? undefined : -1;
 
   const cls = ["chat-msg", row.first && "first", pending?.state, disabled && "disabled"].filter(Boolean).join(" ");
   return (
-    <div className={cls} data-key={row.key} tabIndex={0}>
+    <div className={cls} data-key={row.key} tabIndex={tabStop ? 0 : -1}>
       {row.first ? <Avatar id={authorId} name={name} /> : <span className="chat-gut">{time}</span>}
       <div className="chat-body">
         {row.first && (
@@ -198,7 +206,7 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
           <EditBox original={message.body} onSave={props.onEditSave} onCancel={props.onEditCancel} />
         ) : (
           <div className="chat-text">
-            <MessageText text={body} />
+            <MessageText text={body} tabIndex={inner} />
             {message?.edited_at != null && <span className="chat-edited">{copy.chat.edited}</span>}
             {pending?.state === "sending" && <span className="chat-sending">{copy.chat.sending}</span>}
           </div>
@@ -212,13 +220,13 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
             {fail.retry && (
               <>
                 <span aria-hidden="true">·</span>
-                <button type="button" className="chat-textbtn" onClick={props.onRetry}>
+                <button type="button" className="chat-textbtn" tabIndex={inner} onClick={props.onRetry}>
                   {copy.chat.retry}
                 </button>
               </>
             )}
             <span aria-hidden="true">·</span>
-            <button type="button" className="chat-textbtn" onClick={props.onDiscard}>
+            <button type="button" className="chat-textbtn" tabIndex={inner} onClick={props.onDiscard}>
               {copy.chat.discard}
             </button>
           </div>
@@ -227,11 +235,23 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
       {actions && (
         <div className="chat-acts">
           {mine && (
-            <button type="button" className="chat-act" aria-label={copy.chat.edit} onClick={props.onEdit}>
+            <button
+              type="button"
+              className="chat-act"
+              aria-label={copy.chat.edit}
+              tabIndex={inner}
+              onClick={props.onEdit}
+            >
               <Icon name="edit" size={16} />
             </button>
           )}
-          <button type="button" className="chat-act danger" aria-label={copy.chat.delete} onClick={props.onDelete}>
+          <button
+            type="button"
+            className="chat-act danger"
+            aria-label={copy.chat.delete}
+            tabIndex={inner}
+            onClick={props.onDelete}
+          >
             <Icon name="trash" size={16} />
           </button>
         </div>

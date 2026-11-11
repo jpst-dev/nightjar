@@ -1,5 +1,14 @@
 import type { Message, User } from "@api/index";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+} from "react";
 import type { ChatSession, ChatSnapshot } from "../chat/session";
 import { rows, type ChatList, type Row } from "../chat/timeline";
 import { copy } from "../copy";
@@ -81,6 +90,36 @@ export function focusAfterClose(key: string, keys: string[], deleted: boolean): 
  */
 export function editCloseFocus(editingId: number | null, id: number, keys: string[]): FocusTarget | null {
   return editingId === id ? focusAfterClose(`m:${id}`, keys, false) : null;
+}
+
+/**
+ * The message list's one Tab stop among the focusable rows `keys` (in order): the last row focused in this chat
+ * while it is still listed, else the newest. Null: no rows.
+ */
+export function tabStopKey(keys: string[], lastFocused: string | null): string | null {
+  if (lastFocused !== null && keys.includes(lastFocused)) return lastFocused;
+  return keys[keys.length - 1] ?? null;
+}
+
+/**
+ * Where a key pressed on the focused row `current` moves the focus: ArrowUp/ArrowDown to the previous/next row,
+ * Home/End to the first/last loaded row. Null: not a move (another key, an arrow past an end, a row not listed).
+ */
+export function rovingKey(keys: string[], current: string, key: string): string | null {
+  const i = keys.indexOf(current);
+  if (i === -1) return null;
+  switch (key) {
+    case "ArrowUp":
+      return keys[i - 1] ?? null;
+    case "ArrowDown":
+      return keys[i + 1] ?? null;
+    case "Home":
+      return keys[0]!;
+    case "End":
+      return keys[keys.length - 1]!;
+    default:
+      return null;
+  }
 }
 
 /** Where the focus is when a pending target is applied: <body>, the composer, the rest of the chat, or outside. */
@@ -283,6 +322,9 @@ export function ChatView(props: ChatViewProps) {
     () => rowList.filter((r) => r.kind === "message" || r.kind === "pending").map((r) => r.key),
     [rowList],
   );
+  /** The row focused last, with its chat: the list's Tab stop while it is listed. */
+  const [focused, setFocused] = useState<{ channelId: number | null; key: string } | null>(null);
+  const stopKey = tabStopKey(focusKeys, focused?.channelId === channelId ? focused.key : null);
   const authorOf = (id: number): User | undefined => users.get(id) ?? (id === me.id ? me : undefined);
 
   /** After any move: whether it follows the end, the anchor, the pages at the edges and the read report. */
@@ -427,6 +469,25 @@ export function ChatView(props: ChatViewProps) {
     if (channelId !== null && takeComposerFocus?.(channelId, ready)) composerRef.current?.focus();
   });
 
+  // Focus anywhere in a row (Tab, an arrow, a click, a focus put back) makes that row the Tab stop.
+  const onRowFocus = (e: FocusEvent<HTMLDivElement>) => {
+    const key = (e.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key;
+    if (key === undefined || !focusKeys.includes(key)) return;
+    setFocused((f) => (f?.channelId === channelId && f.key === key ? f : { channelId, key }));
+  };
+  // The arrows, Home and End move between rows only from a row itself: not from its edit field or its buttons.
+  const onRowKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const key = (e.target as HTMLElement).dataset.key;
+    const next = key === undefined ? null : rovingKey(focusKeys, key, e.key);
+    const scroller = scrollRef.current;
+    if (next === null || !scroller) return;
+    e.preventDefault();
+    const row = rowElements(scroller).find((r) => r.dataset.key === next);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  };
+
   // ChatView puts the focus back, not the part that closed: the dialog's opener ("Apagar") is hidden by then.
   useEffect(() => {
     const target = focusRef.current;
@@ -442,7 +503,7 @@ export function ChatView(props: ChatViewProps) {
     <div ref={rootRef} className={`chat-view ${variant}`}>
       {ready ? (
         <div className="chat-scroll" ref={scrollRef} onScroll={settle}>
-          <div className="chat-list" ref={listRef}>
+          <div className="chat-list" ref={listRef} onFocus={onRowFocus} onKeyDown={onRowKey}>
             {snapshot.loadingOlder && <p className="chat-more">{copy.chat.loading}</p>}
             {rowList.length === 0 && <p className="chat-state">{copy.chat.empty}</p>}
             {rowList.map((row) => {
@@ -470,6 +531,7 @@ export function ChatView(props: ChatViewProps) {
                       mine={mine}
                       canDelete={mine || me.is_admin}
                       editing={editingId === m.id}
+                      tabStop={row.key === stopKey}
                       {...rowCallbacks.get(row)}
                     />
                   );
@@ -483,6 +545,7 @@ export function ChatView(props: ChatViewProps) {
                       mine
                       canDelete={false}
                       editing={false}
+                      tabStop={row.key === stopKey}
                       {...rowCallbacks.get(row)}
                     />
                   );

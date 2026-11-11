@@ -41,6 +41,7 @@ const render = (over: Partial<ChatMessageProps> & Pick<ChatMessageProps, "row">)
       mine={false}
       canDelete={false}
       editing={false}
+      tabStop
       onEdit={noop}
       onEditSave={async () => null}
       onEditCancel={noop}
@@ -66,6 +67,7 @@ describe("ChatMessage memo", () => {
     mine: false,
     canDelete: false,
     editing: false,
+    tabStop: false,
     onEdit: noop,
     onEditSave: async () => null,
     onEditCancel: noop,
@@ -89,6 +91,7 @@ describe("ChatMessage memo", () => {
     const p = pendingRow({});
     expect(sameMessageProps({ ...base, row: p }, { ...base, row: { ...p, pending: { ...p.pending } } })).toBe(false);
     expect(sameMessageProps(base, { ...base, editing: true })).toBe(false);
+    expect(sameMessageProps(base, { ...base, tabStop: true })).toBe(false);
     expect(sameMessageProps(base, { ...base, author: { ...ana } })).toBe(false);
     expect(sameMessageProps(base, { ...base, onDelete: () => {} })).toBe(false);
   });
@@ -162,11 +165,28 @@ describe("ChatMessage", () => {
 
   it("actions_show_on_keyboard_focus", () => {
     expect(render({ row: messageRow(msg()), canDelete: true })).toMatch(/<div class="chat-msg[^"]*"[^>]*tabindex="0"/);
+    expect(render({ row: messageRow(msg()), canDelete: true, tabStop: false })).toMatch(
+      /<div class="chat-msg[^"]*"[^>]*tabindex="-1"/,
+    );
     const hover = rulesFor(shellCss, ".chat-msg:hover .chat-acts");
     const focus = rulesFor(shellCss, ".chat-msg:focus-within .chat-acts");
     expect(focus.length).toBeGreaterThan(0);
     expect(focus).toEqual(hover);
     expect(focus.join(";")).toMatch(/display:\s*flex/);
+  });
+
+  it("only_the_tab_stop_row_has_tabbable_links_and_buttons", () => {
+    const row = messageRow(msg({ author_id: 1, body: "olha www.example.com" }));
+    const stop = render({ row, author: me, mine: true, canDelete: true });
+    expect(stop).not.toContain('tabindex="-1"');
+    const other = render({ row, author: me, mine: true, canDelete: true, tabStop: false });
+    expect(other).toContain('<a class="chat-link" href="https://www.example.com" rel="noreferrer" tabindex="-1">');
+    expect(other.match(/<button[^>]*tabindex="-1"/g)).toHaveLength(2);
+    expect(other.match(/<button/g)).toHaveLength(2);
+
+    const failed = render({ row: pendingRow({ state: "failed" }), author: me, mine: true, tabStop: false });
+    expect(failed.match(/<button[^>]*tabindex="-1"/g)).toHaveLength(2);
+    expect(render({ row: pendingRow({ state: "failed" }), author: me, mine: true })).not.toContain('tabindex="-1"');
   });
 
   it("pending_and_failed_rows", () => {

@@ -16,7 +16,9 @@ import {
   isAtBottom,
   pickAnchor,
   restoredScrollTop,
+  rovingKey,
   seenId,
+  tabStopKey,
   type ChatViewProps,
 } from "./ChatView";
 
@@ -137,6 +139,31 @@ describe("ChatView", () => {
     });
     expect(html).toContain(`aria-label="${copy.chat.delete}"`);
     expect(html).not.toContain(`aria-label="${copy.chat.edit}"`);
+  });
+
+  it("one tab stop in the list: the newest row; the others, with their links and buttons, are not tabbable", () => {
+    const html = render(
+      snap({
+        list: list({
+          messages: [
+            msg(1, 2, "olha www.example.com", today(20, 0)),
+            msg(2, 2, "tudo bem?", today(20, 1)),
+            msg(3, 1, "sim", today(20, 2)),
+          ],
+          pending: [{ clientId: "c-9", body: "x", state: "failed", createdAt: today(20, 3) }],
+          unreadFrom: 2,
+        }),
+      }),
+    );
+    const tags = html.match(/<div class="chat-msg[^"]*"[^>]*>/g)!;
+    expect(tags).toHaveLength(4);
+    expect(tags.filter((t) => t.includes('tabindex="0"'))).toEqual([expect.stringContaining('data-key="p:c-9"')]);
+    expect(tags.filter((t) => t.includes('tabindex="-1"'))).toHaveLength(3);
+    // The day pill and the unread line are never focusable.
+    expect(html).toMatch(/class="chat-day" data-key="[^"]*">/);
+    expect(html).toMatch(/class="chat-new" data-key="[^"]*" role="separator">/);
+    // A link in a row that is not the stop is reached through its row, not by Tab.
+    expect(html).toContain('<a class="chat-link" href="https://www.example.com" rel="noreferrer" tabindex="-1">');
   });
 
   it("the panel variant is marked for its spacing", () => {
@@ -260,6 +287,31 @@ describe("scrolling", () => {
     // Esc closed it while the save was in flight; the save's answer comes later and must not aim the focus.
     expect(editCloseFocus(null, 2, keys)).toBeNull();
     expect(editCloseFocus(1, 2, keys)).toBeNull();
+  });
+
+  it("the tab stop is the last focused row while it is listed, else the newest", () => {
+    const keys = ["m:1", "m:2", "p:c-9"];
+    expect(tabStopKey(keys, null)).toBe("p:c-9");
+    expect(tabStopKey(keys, "m:1")).toBe("m:1");
+    // Deleted, or gone in a reload: back to the newest.
+    expect(tabStopKey(keys, "m:7")).toBe("p:c-9");
+    expect(tabStopKey([], "m:1")).toBeNull();
+  });
+
+  it("arrows move between rows and Home/End to the loaded ends; nothing past an end or for other keys", () => {
+    const keys = ["m:1", "m:2", "m:3"];
+    expect(rovingKey(keys, "m:2", "ArrowUp")).toBe("m:1");
+    expect(rovingKey(keys, "m:2", "ArrowDown")).toBe("m:3");
+    expect(rovingKey(keys, "m:2", "Home")).toBe("m:1");
+    expect(rovingKey(keys, "m:2", "End")).toBe("m:3");
+    // Already at an end: Home/End keep the row; an arrow past it does nothing special.
+    expect(rovingKey(keys, "m:1", "Home")).toBe("m:1");
+    expect(rovingKey(keys, "m:3", "End")).toBe("m:3");
+    expect(rovingKey(keys, "m:1", "ArrowUp")).toBeNull();
+    expect(rovingKey(keys, "m:3", "ArrowDown")).toBeNull();
+    expect(rovingKey(keys, "m:2", "Enter")).toBeNull();
+    expect(rovingKey(keys, "m:2", "PageUp")).toBeNull();
+    expect(rovingKey(keys, "m:9", "ArrowDown")).toBeNull();
   });
 
   it("a pending focus target moves the focus only from nowhere or from inside the chat", () => {
