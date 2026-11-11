@@ -35,16 +35,19 @@ import {
   chatEscYields,
   chatLayout,
   chatStep,
+  composerFocusFor,
   escAction,
   joinSucceeded,
   joinedPlace,
   myChatShown,
   NO_CHAT,
   shownChat,
+  takesComposerFocus,
   withoutDeletedChat,
   type ChatFocus,
   type ChatInput,
   type ChatPlace,
+  type InputKind,
 } from "./chat-place";
 import { ChatView } from "./ChatView";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
@@ -380,6 +383,34 @@ export function Shell(props: ShellProps) {
     chatFocusRef.current = null;
     applyChatFocus(target);
   });
+  // How the last user action came: a chat opened with the pointer puts the cursor in its composer.
+  const inputKindRef = useRef<InputKind | null>(null);
+  useEffect(() => {
+    const pointer = () => {
+      inputKindRef.current = "pointer";
+    };
+    const keyboard = () => {
+      inputKindRef.current = "keyboard";
+    };
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", keyboard, true);
+    return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", keyboard, true);
+    };
+  }, []);
+  // The chat whose composer takes the focus once its list is ready (ChatView asks); dropped once another chat,
+  // or none, is on screen. Runs after ChatView's effects, so a ready list takes it first.
+  const composerFocusRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (composerFocusRef.current !== shownId) composerFocusRef.current = null;
+  });
+  const takeComposerFocus = useCallback((channelId: number, ready: boolean) => {
+    const modalOpen = document.querySelector('[aria-modal="true"]') !== null;
+    if (!takesComposerFocus(composerFocusRef.current, channelId, ready, modalOpen)) return false;
+    composerFocusRef.current = null;
+    return true;
+  }, []);
   // Every user action on the chat: the new place, the saved in-call choice and the focus.
   const stepChat = (input: ChatInput) => {
     const step = chatStep(place, input, { inCall, myRoomId });
@@ -387,6 +418,10 @@ export function Shell(props: ShellProps) {
     setChatPlace(step.place);
     if (step.save !== null) settings.save({ ...settings.get(), chatOpenInCall: step.save });
     chatFocusRef.current = step.focus;
+    // Opening (a room's chat button, the corner or the band's button), not closing or minimizing.
+    const after = { inCall, myRoomId, openChatId: step.place.open, inCallOpen: step.place.inCallOpen };
+    composerFocusRef.current =
+      input.kind === "dismiss" ? null : composerFocusFor(inputKindRef.current, shownChat(after));
   };
   const dismissChat = () => stepChat({ kind: "dismiss" });
   const onMyChat = () => stepChat({ kind: "my-chat" });
@@ -400,7 +435,9 @@ export function Shell(props: ShellProps) {
     stepChat({ kind: "row", channelId });
   };
 
-  const join = (channelId: number) => {
+  /** `fromChat`: the chat band's "Entrar na chamada", whose pointer click puts the cursor in the chat it lands in. */
+  const join = (channelId: number, fromChat = false) => {
+    const by = fromChat ? inputKindRef.current : null;
     setPage("stage");
     if (joinAction(view, channelId) === "ignore") return;
     setError(null);
@@ -412,6 +449,8 @@ export function Shell(props: ShellProps) {
         // my room's chat opens or stays minimized by the last choice.
         if (!joinSucceeded(call.current, channelId)) return;
         setChatPlace((p) => joinedPlace(p, channelId, settings.get().chatOpenInCall));
+        // Landing minimized shows no chat: the request is dropped on that render.
+        if (fromChat) composerFocusRef.current = composerFocusFor(by, channelId);
       })
       .catch((e: unknown) => setError(joinErrorText(e)));
   };
@@ -479,6 +518,7 @@ export function Shell(props: ShellProps) {
         onSeen={onChatSeen}
         active={chatIsActive}
         variant={layout === "panel" ? "panel" : "stage"}
+        takeComposerFocus={takeComposerFocus}
       />
     ) : null;
   const callControls: CallBandControls = {
@@ -515,7 +555,7 @@ export function Shell(props: ShellProps) {
             name={shownRoom.name}
             people={channels?.find((c) => c.id === shownId)?.people ?? []}
             status={callStatus}
-            onJoin={() => join(shownId)}
+            onJoin={() => join(shownId, true)}
             onClose={dismissChat}
           />
         ),

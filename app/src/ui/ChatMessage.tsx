@@ -1,5 +1,5 @@
 import type { User } from "@api/index";
-import { useCallback, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { splitLinks } from "../chat/links";
 import { openUrl } from "../chat/open-url";
 import { timeLabel, type Pending, type Row } from "../chat/timeline";
@@ -146,12 +146,30 @@ export type ChatMessageProps = {
   onDiscard(): void;
 };
 
+function sameRow(a: MessageRow | PendingRow, b: MessageRow | PendingRow): boolean {
+  if (a === b) return true;
+  if (a.key !== b.key || a.first !== b.first) return false;
+  if (a.kind === "message") return b.kind === "message" && a.message === b.message;
+  return b.kind === "pending" && a.pending === b.pending;
+}
+
+/**
+ * The memo's test: the row by its key, grouping and message (or pending send) object, which the timeline keeps
+ * across lists; every other prop by identity (ChatView keeps one set of callbacks per row).
+ */
+export function sameMessageProps(a: ChatMessageProps, b: ChatMessageProps): boolean {
+  const keys = Object.keys(a) as (keyof ChatMessageProps)[];
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => (k === "row" ? sameRow(a.row, b.row) : Object.is(a[k], b[k])));
+}
+
 /**
  * One message row. A group's first row carries the avatar, name and time; the others keep their time in the
  * avatar's gutter, shown on hover. The row is focusable: its actions show on hover and on focus inside it.
- * Where the focus goes when the editor closes is ChatView's (it finds the row by `data-key`).
+ * Where the focus goes when the editor closes is ChatView's (it finds the row by `data-key`). Memoized: a render
+ * of the chat (a keystroke in the composer, the call's speaking ring) skips the rows that did not change.
  */
-export function ChatMessage(props: ChatMessageProps) {
+export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
   const { row, author, mine, canDelete, editing } = props;
   const message = row.kind === "message" ? row.message : null;
   const pending = row.kind === "pending" ? row.pending : null;
@@ -220,4 +238,4 @@ export function ChatMessage(props: ChatMessageProps) {
       )}
     </div>
   );
-}
+}, sameMessageProps);

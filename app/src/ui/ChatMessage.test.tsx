@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Pending, Row } from "../chat/timeline";
 import { copy } from "../copy";
-import { ChatMessage, editDecision, failActions, type ChatMessageProps } from "./ChatMessage";
+import { ChatMessage, editDecision, failActions, sameMessageProps, type ChatMessageProps } from "./ChatMessage";
 import shellCss from "./shell.css?raw";
 
 const at = (h: number, m: number) => new Date(2026, 10, 11, h, m).getTime() / 1000;
@@ -58,6 +58,41 @@ function rulesFor(css: string, selector: string): string[] {
     .filter(([, sel]) => sel!.split(",").some((s) => s.trim() === selector))
     .map(([, , body]) => body!);
 }
+
+describe("ChatMessage memo", () => {
+  const base: ChatMessageProps = {
+    row: messageRow(msg()),
+    author: ana,
+    mine: false,
+    canDelete: false,
+    editing: false,
+    onEdit: noop,
+    onEditSave: async () => null,
+    onEditCancel: noop,
+    onDelete: noop,
+    onRetry: noop,
+    onDiscard: noop,
+  };
+
+  it("same_row_content_and_handlers_skip_the_render", () => {
+    // A new row object for the same message (the timeline keeps message objects across lists).
+    expect(sameMessageProps(base, { ...base, row: { ...base.row } })).toBe(true);
+    const p = pendingRow({});
+    expect(sameMessageProps({ ...base, row: p }, { ...base, row: { ...p } })).toBe(true);
+  });
+
+  it("any_change_renders_again", () => {
+    const row = base.row as Extract<Row, { kind: "message" }>;
+    expect(sameMessageProps(base, { ...base, row: { ...row, first: false } })).toBe(false);
+    expect(sameMessageProps(base, { ...base, row: { ...row, message: { ...row.message } } })).toBe(false);
+    expect(sameMessageProps(base, { ...base, row: messageRow(msg({ id: 11 })) })).toBe(false);
+    const p = pendingRow({});
+    expect(sameMessageProps({ ...base, row: p }, { ...base, row: { ...p, pending: { ...p.pending } } })).toBe(false);
+    expect(sameMessageProps(base, { ...base, editing: true })).toBe(false);
+    expect(sameMessageProps(base, { ...base, author: { ...ana } })).toBe(false);
+    expect(sameMessageProps(base, { ...base, onDelete: () => {} })).toBe(false);
+  });
+});
 
 describe("ChatMessage", () => {
   it("message_text_is_rendered_as_text", () => {

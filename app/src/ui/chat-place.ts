@@ -141,3 +141,27 @@ export function chatActive(v: { windowHidden: boolean; fullscreen: boolean }): b
 export function joinSucceeded(now: { status: string; channelId: number | null }, channelId: number): boolean {
   return now.status === "connected" && now.channelId === channelId;
 }
+
+/** How the last user action came: a pointer (mouse, pen, touch) or the keyboard. */
+export type InputKind = "pointer" | "keyboard";
+
+/**
+ * The chat whose composer takes the focus once its list is ready, after a user action that leaves `shownAfter` on
+ * screen: only a pointer action asks for it; a keyboard action keeps the focus rules (null).
+ */
+export function composerFocusFor(by: InputKind | null, shownAfter: number | null): number | null {
+  return by === "pointer" ? shownAfter : null;
+}
+
+/**
+ * The chat `channelId`'s composer takes the asked-for focus now: it is the one asked for, its list is ready and no
+ * dialog (`aria-modal`) holds the focus.
+ */
+export function takesComposerFocus(
+  request: number | null,
+  channelId: number,
+  ready: boolean,
+  modalOpen = false,
+): boolean {
+  return ready && !modalOpen && request !== null && request === channelId;
+}

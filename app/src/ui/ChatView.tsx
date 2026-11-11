@@ -1,12 +1,12 @@
 import type { Message, User } from "@api/index";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatSession, ChatSnapshot } from "../chat/session";
-import { rows, type ChatList } from "../chat/timeline";
+import { rows, type ChatList, type Row } from "../chat/timeline";
 import { copy } from "../copy";
 import { messageFor } from "../lib/errors";
 import { ChatComposer } from "./ChatComposer";
 import { ChatDeleteDialog } from "./ChatDeleteDialog";
-import { ChatMessage } from "./ChatMessage";
+import { ChatMessage, type ChatMessageProps } from "./ChatMessage";
 
 /** Within this many pixels of the bottom the list counts as at its end. */
 const END_SLACK_PX = 16;
@@ -115,6 +115,72 @@ export function seenId(list: ChatList, active: boolean, atBottom: boolean): numb
   return active && atBottom && last ? last.id : null;
 }
 
+/** What a row's buttons do, by message id or client id: ChatView's latest handlers. */
+export type RowHandlers = {
+  edit(id: number): void;
+  saveEdit(id: number, text: string): Promise<string | null>;
+  endEdit(id: number): void;
+  openDelete(id: number): void;
+  retry(clientId: string): void;
+  discard(clientId: string): void;
+};
+export type RowCallbacks = Pick<
+  ChatMessageProps,
+  "onEdit" | "onEditSave" | "onEditCancel" | "onDelete" | "onRetry" | "onDiscard"
+>;
+type MessageOrPending = Extract<Row, { kind: "message" | "pending" }>;
+
+const noop = () => {};
+const noSave = async () => null;
+
+/**
+ * One set of callbacks per row key, made once and kept while the row is listed, so a memoized row gets the same
+ * functions on every render; each one calls the handlers `handlers()` returns at that moment.
+ */
+export function createRowCallbacks(handlers: () => RowHandlers): {
+  get(row: MessageOrPending): RowCallbacks;
+  /** Forgets the rows whose key is not in `keys`. */
+  keep(keys: Iterable<string>): void;
+} {
+  const cache = new Map<string, RowCallbacks>();
+  const make = (row: MessageOrPending): RowCallbacks => {
+    if (row.kind === "message") {
+      const id = row.message.id;
+      return {
+        onEdit: () => handlers().edit(id),
+        onEditSave: (text) => handlers().saveEdit(id, text),
+        onEditCancel: () => handlers().endEdit(id),
+        onDelete: () => handlers().openDelete(id),
+        onRetry: noop,
+        onDiscard: noop,
+      };
+    }
+    const clientId = row.pending.clientId;
+    return {
+      onEdit: noop,
+      onEditSave: noSave,
+      onEditCancel: noop,
+      onDelete: noop,
+      onRetry: () => handlers().retry(clientId),
+      onDiscard: () => handlers().discard(clientId),
+    };
+  };
+  return {
+    get(row) {
+      let callbacks = cache.get(row.key);
+      if (!callbacks) {
+        callbacks = make(row);
+        cache.set(row.key, callbacks);
+      }
+      return callbacks;
+    },
+    keep(keys) {
+      const listed = new Set(keys);
+      for (const key of cache.keys()) if (!listed.has(key)) cache.delete(key);
+    },
+  };
+}
+
 function metricsOf(el: HTMLElement): ScrollMetrics {
   return { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
 }
@@ -166,15 +232,18 @@ export type ChatViewProps = {
   variant: "stage" | "panel";
   /** The clock for the day labels; pass a stable function (the rows are memoized on it). */
   now?: () => Date;
+  /**
+   * Asked after each render with whether the list is ready: true puts the cursor in the composer (a chat opened
+   * with the pointer, once). Without it the focus rules stay as they are.
+   */
+  takeComposerFocus?: (channelId: number, ready: boolean) => boolean;
 };
 
-const noop = () => {};
 const systemNow = () => new Date();
-const noSave = async () => null;
 
 /** A room's chat: the message list with its scrolling, the composer and the delete dialog. */
 export function ChatView(props: ChatViewProps) {
-  const { session, snapshot, place, users, me, onSeen, active, variant, now = systemNow } = props;
+  const { session, snapshot, place, users, me, onSeen, active, variant, now = systemNow, takeComposerFocus } = props;
   const { list, status, channelId } = snapshot;
   const ready = status === "ready" && list !== null;
 
@@ -340,6 +409,24 @@ export function ChatView(props: ChatViewProps) {
     if (vanished) endDelete(true);
   }, [vanished, endDelete]);
 
+  // The rows' callbacks call these through a ref: one set per row, so the memoized rows skip unrelated renders.
+  const handlersRef = useRef<RowHandlers | null>(null);
+  handlersRef.current = {
+    edit: setEditingId,
+    saveEdit,
+    endEdit,
+    openDelete,
+    retry: (clientId) => session.retry(clientId),
+    discard: (clientId) => session.discard(clientId),
+  };
+  const [rowCallbacks] = useState(() => createRowCallbacks(() => handlersRef.current!));
+  useEffect(() => rowCallbacks.keep(rowList.map((r) => r.key)), [rowCallbacks, rowList]);
+
+  // A chat opened with the pointer: the cursor goes to the composer once the list is ready (Shell decides).
+  useEffect(() => {
+    if (channelId !== null && takeComposerFocus?.(channelId, ready)) composerRef.current?.focus();
+  });
+
   // ChatView puts the focus back, not the part that closed: the dialog's opener ("Apagar") is hidden by then.
   useEffect(() => {
     const target = focusRef.current;
@@ -383,17 +470,11 @@ export function ChatView(props: ChatViewProps) {
                       mine={mine}
                       canDelete={mine || me.is_admin}
                       editing={editingId === m.id}
-                      onEdit={() => setEditingId(m.id)}
-                      onEditSave={(text) => saveEdit(m.id, text)}
-                      onEditCancel={() => endEdit(m.id)}
-                      onDelete={() => openDelete(m.id)}
-                      onRetry={noop}
-                      onDiscard={noop}
+                      {...rowCallbacks.get(row)}
                     />
                   );
                 }
-                case "pending": {
-                  const clientId = row.pending.clientId;
+                case "pending":
                   return (
                     <ChatMessage
                       key={row.key}
@@ -402,22 +483,25 @@ export function ChatView(props: ChatViewProps) {
                       mine
                       canDelete={false}
                       editing={false}
-                      onEdit={noop}
-                      onEditSave={noSave}
-                      onEditCancel={noop}
-                      onDelete={noop}
-                      onRetry={() => session.retry(clientId)}
-                      onDiscard={() => session.discard(clientId)}
+                      {...rowCallbacks.get(row)}
                     />
                   );
-                }
               }
             })}
           </div>
         </div>
       ) : (
         <p className="chat-state" role={status === "error" ? "alert" : undefined}>
-          {status === "error" ? copy.chat.loadFailed : copy.chat.loading}
+          {status === "error" ? (
+            <span>
+              {copy.chat.loadFailed}{" "}
+              <button type="button" className="chat-textbtn" onClick={() => void session.retryOpen()}>
+                {copy.chat.retry}
+              </button>
+            </span>
+          ) : (
+            copy.chat.loading
+          )}
         </p>
       )}
       <ChatComposer

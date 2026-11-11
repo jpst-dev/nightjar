@@ -10,12 +10,14 @@ import {
   chatEscYields,
   chatLayout,
   chatStep,
+  composerFocusFor,
   escAction,
   joinSucceeded,
   joinedPlace,
   myChatShown,
   openChat,
   shownChat,
+  takesComposerFocus,
   withoutDeletedChat,
   type ChatPlace,
 } from "./chat-place";
@@ -265,6 +267,37 @@ describe("the saved choice and the focus (rulings 2 and 3)", () => {
     // With nothing to dismiss, Esc changes nothing.
     const none = chatStep(min, { kind: "dismiss" }, ctx(ROOM));
     expect(none).toEqual({ place: min, save: null, focus: null });
+  });
+});
+
+describe("the composer after a pointer open (M3)", () => {
+  it("a_pointer_open_asks_for_the_shown_chats_composer", () => {
+    // Sidebar chat button, corner button, band chat button: whatever is shown after the step.
+    const outside = chatStep(NO_CHAT, { kind: "row", channelId: OTHER_ROOM }, ctx(null)).place;
+    expect(composerFocusFor("pointer", shownChat(viewOf(outside, null)))).toBe(OTHER_ROOM);
+    const min = joinedPlace(NO_CHAT, ROOM, false);
+    const opened = chatStep(min, { kind: "my-chat" }, ctx(ROOM)).place;
+    expect(composerFocusFor("pointer", shownChat(viewOf(opened, ROOM)))).toBe(ROOM);
+    // "Entrar na chamada" landing in my room's open chat.
+    expect(composerFocusFor("pointer", shownChat(viewOf(joinedPlace(outside, OTHER_ROOM, true), OTHER_ROOM)))).toBe(
+      OTHER_ROOM,
+    );
+    // Minimizing (or landing minimized) shows no chat: nothing to focus.
+    expect(composerFocusFor("pointer", shownChat(viewOf(min, ROOM)))).toBeNull();
+  });
+
+  it("a_keyboard_open_keeps_the_focus_rules", () => {
+    expect(composerFocusFor("keyboard", ROOM)).toBeNull();
+    expect(composerFocusFor(null, ROOM)).toBeNull();
+  });
+
+  it("the_composer_takes_the_focus_once_its_chats_list_is_ready", () => {
+    expect(takesComposerFocus(ROOM, ROOM, false)).toBe(false);
+    expect(takesComposerFocus(ROOM, ROOM, true)).toBe(true);
+    expect(takesComposerFocus(ROOM, OTHER_ROOM, true)).toBe(false);
+    expect(takesComposerFocus(null, ROOM, true)).toBe(false);
+    // An open dialog keeps its focus.
+    expect(takesComposerFocus(ROOM, ROOM, true, true)).toBe(false);
   });
 });
 

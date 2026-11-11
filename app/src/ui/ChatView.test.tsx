@@ -6,6 +6,7 @@ import { emptyList, type ChatList } from "../chat/timeline";
 import { copy } from "../copy";
 import {
   ChatView,
+  createRowCallbacks,
   edgeLoads,
   editCloseFocus,
   focusAfterClose,
@@ -48,6 +49,7 @@ const session = {
   remove: async () => null,
   loadOlder: async () => {},
   loadNewer: async () => {},
+  retryOpen: async () => {},
 } as unknown as ChatSession;
 
 const snap = (over: Partial<ChatSnapshot>): ChatSnapshot => ({
@@ -85,9 +87,13 @@ describe("ChatView", () => {
 
     const failed = render(snap({ status: "error", list: null }));
     expect(failed).toContain(copy.chat.loadFailed);
+    // "Tentar de novo" runs the open again.
+    expect(failed).toContain(`<button type="button" class="chat-textbtn">${copy.chat.retry}</button>`);
+    expect(loading).not.toContain(copy.chat.retry);
 
     const empty = render(snap({}));
     expect(empty).toContain(copy.chat.empty);
+    expect(empty).not.toContain(copy.chat.retry);
     expect(empty).not.toContain(copy.chat.loading);
 
     // The composer stays, with the draft, in every state.
@@ -261,6 +267,63 @@ describe("scrolling", () => {
     expect(mayRestoreFocus("chat")).toBe(true);
     expect(mayRestoreFocus("composer")).toBe(false);
     expect(mayRestoreFocus("elsewhere")).toBe(false);
+  });
+
+  it("row callbacks stay the same per row and call the latest handlers", () => {
+    const calls: unknown[][] = [];
+    const handlers = (tag: string) => ({
+      edit: (id: number) => calls.push([tag, "edit", id]),
+      saveEdit: async (id: number, text: string) => {
+        calls.push([tag, "save", id, text]);
+        return null;
+      },
+      endEdit: (id: number) => calls.push([tag, "end", id]),
+      openDelete: (id: number) => calls.push([tag, "delete", id]),
+      retry: (clientId: string) => calls.push([tag, "retry", clientId]),
+      discard: (clientId: string) => calls.push([tag, "discard", clientId]),
+    });
+    let current = handlers("first");
+    const cache = createRowCallbacks(() => current);
+    const m = { kind: "message", message: msg(7, 2, "oi", 0), first: true, key: "m:7" } as const;
+    const p = {
+      kind: "pending",
+      pending: { clientId: "c9", body: "x", state: "failed", createdAt: 0 },
+      first: false,
+      key: "p:c9",
+    } as const;
+    const forM = cache.get(m);
+    const forP = cache.get(p);
+    // A new row object with the same key (the list changed elsewhere): the same callbacks.
+    expect(cache.get({ ...m, first: false })).toBe(forM);
+    expect(cache.get(p)).toBe(forP);
+    expect(forM).not.toBe(forP);
+
+    current = handlers("latest");
+    forM.onEdit();
+    void forM.onEditSave("novo");
+    forM.onEditCancel();
+    forM.onDelete();
+    forP.onRetry();
+    forP.onDiscard();
+    expect(calls).toEqual([
+      ["latest", "edit", 7],
+      ["latest", "save", 7, "novo"],
+      ["latest", "end", 7],
+      ["latest", "delete", 7],
+      ["latest", "retry", "c9"],
+      ["latest", "discard", "c9"],
+    ]);
+    // A message row has no retry or discard; a pending row has no edit or delete.
+    forM.onRetry();
+    forM.onDiscard();
+    forP.onEdit();
+    forP.onDelete();
+    expect(calls).toHaveLength(6);
+
+    // Rows no longer listed are forgotten.
+    cache.keep(["m:7"]);
+    expect(cache.get(m)).toBe(forM);
+    expect(cache.get(p)).not.toBe(forP);
   });
 
   it("reports the newest loaded id only while active and at the end", () => {
