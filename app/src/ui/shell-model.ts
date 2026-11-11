@@ -280,23 +280,14 @@ export function pipSizeVars(win: { width: number; height: number }): { "--pip-w"
   return { "--pip-w": `${w}px`, "--pip-h": `${h}px` };
 }
 
-export type DockShareButton = {
-  action: "start" | "swap" | "stop";
-  label: string;
-  /** Sharing is live: the `--live` pill (always with the screen icon). */
-  live: boolean;
-  disabled: boolean;
-};
+export type DockShare = { kind: "start"; disabled: boolean; label: string } | { kind: "live" };
 
-/** "Compartilhar" when idle (disabled while the picker is open); "Trocar…" and "Parar…" while live. */
-export function dockShareButtons(share: ShareState): DockShareButton[] {
-  if (share.status === "live") {
-    return [
-      { action: "swap", label: copy.stage.dock.swapShare, live: true, disabled: false },
-      { action: "stop", label: copy.stage.dock.stopShare, live: true, disabled: false },
-    ];
-  }
-  return [{ action: "start", label: copy.stage.dock.share, live: false, disabled: share.status === "picking" }];
+/** The menu while live; else "Compartilhar", disabled while the picker is open or until the server's settings arrive. */
+export function dockShare(share: ShareState, canShare: boolean): DockShare {
+  if (share.status === "live") return { kind: "live" };
+  if (share.status === "picking") return { kind: "start", disabled: true, label: copy.stage.dock.share };
+  if (!canShare) return { kind: "start", disabled: true, label: copy.stage.dock.waitingServer };
+  return { kind: "start", disabled: false, label: copy.stage.dock.share };
 }
 
 /** Stage header status: a lost server connection first, then call progress, then the server status. */

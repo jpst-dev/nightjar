@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createLayerStack, trapIndex } from "./layers";
+import { createLayerStack, menuMove, trapIndex } from "./layers";
 
 function key(k: string) {
   return { key: k, preventDefault: vi.fn(), stopPropagation: vi.fn() };
@@ -97,5 +97,31 @@ describe("trapIndex", () => {
 
   it("nothing focusable: keep focus where it is", () => {
     expect(trapIndex(0, -1, false)).toBeNull();
+  });
+});
+
+describe("menuMove", () => {
+  it("moves one step inside the range", () => {
+    expect(menuMove(3, 0, "ArrowDown")).toBe(1);
+    expect(menuMove(3, 2, "ArrowUp")).toBe(1);
+  });
+
+  it("down from the last wraps to the first", () => {
+    expect(menuMove(3, 2, "ArrowDown")).toBe(0);
+  });
+
+  it("up from the first wraps to the last", () => {
+    expect(menuMove(3, 0, "ArrowUp")).toBe(2);
+  });
+
+  it("Home and End go to the ends from anywhere", () => {
+    expect(menuMove(3, 1, "Home")).toBe(0);
+    expect(menuMove(3, 1, "End")).toBe(2);
+  });
+
+  it("a single item stays where it is", () => {
+    for (const key of ["ArrowDown", "ArrowUp", "Home", "End"] as const) {
+      expect(menuMove(1, 0, key)).toBe(0);
+    }
   });
 });

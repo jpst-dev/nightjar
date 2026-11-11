@@ -1,0 +1,121 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Icon, type IconName } from "./icons";
+import { menuMove, useEscapeLayer } from "./layers";
+
+export type MenuItem<Id extends string> = { id: Id; label: string; icon: IconName; danger?: boolean };
+
+export type MenuButtonProps<Id extends string> = {
+  label: string;
+  icon: IconName;
+  className: string;
+  items: MenuItem<Id>[];
+  onSelect(id: Id): void;
+};
+
+/** Mounted only while open, so its Escape layer exists only then. `onClose` must be stable. */
+function MenuList<Id extends string>(p: {
+  label: string;
+  items: MenuItem<Id>[];
+  onChoose(id: Id): void;
+  onClose(): void;
+  listRef: { current: HTMLDivElement | null };
+}) {
+  const { listRef, onClose } = p;
+  useEscapeLayer(onClose);
+  useEffect(() => {
+    listRef.current?.querySelector("button")?.focus();
+  }, [listRef]);
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      // The button that opened it handles its own click (toggle), so ignore its wrapper.
+      const wrap = listRef.current?.parentElement;
+      if (wrap && !wrap.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [listRef, onClose]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // The key that opened the menu, still held: its repeats land here and must not choose an item.
+    if (e.repeat && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const buttons = [...e.currentTarget.querySelectorAll("button")];
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[menuMove(buttons.length, index, e.key)]?.focus();
+  };
+
+  return (
+    <div ref={listRef} className="menu" role="menu" aria-label={p.label} onKeyDown={onKeyDown}>
+      {p.items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          className={item.danger ? "danger" : undefined}
+          onClick={() => p.onChoose(item.id)}
+        >
+          <Icon name={item.icon} />
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A button that opens a menu above itself. */
+export function MenuButton<Id extends string>(p: MenuButtonProps<Id>) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Back to the button, unless the click focused something else (checked after the click's own focus change).
+  const close = useCallback(() => {
+    setOpen(false);
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (a === null || a === document.body) buttonRef.current?.focus();
+    }, 0);
+  }, []);
+
+  const onButtonKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "Enter" && e.key !== " " && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    setOpen(true);
+    listRef.current?.querySelector("button")?.focus();
+  };
+
+  return (
+    <div className="menu-wrap">
+      <button
+        ref={buttonRef}
+        type="button"
+        className={p.className}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={onButtonKey}
+      >
+        <Icon name={p.icon} />
+        {p.label}
+        <Icon name="chev" size={14} />
+      </button>
+      {open && (
+        <MenuList
+          label={p.label}
+          items={p.items}
+          listRef={listRef}
+          onClose={close}
+          onChoose={(id) => {
+            setOpen(false);
+            p.onSelect(id);
+          }}
+        />
+      )}
+    </div>
+  );
+}

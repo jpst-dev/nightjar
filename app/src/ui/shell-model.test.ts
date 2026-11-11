@@ -11,7 +11,7 @@ import {
   AVATAR_COLORS,
   avatarColor,
   callChannelName,
-  dockShareButtons,
+  dockShare,
   pipLeaveIsMine,
   pipPhase,
   pipSizeVars,
@@ -438,19 +438,27 @@ describe("statusMarks", () => {
   });
 });
 
-describe("dock share buttons", () => {
-  it("dock_share_button_reflects_state", () => {
-    expect(dockShareButtons({ status: "idle", codec: null, audio: false })).toEqual([
-      { action: "start", label: copy.stage.dock.share, live: false, disabled: false },
-    ]);
-    // The picker is open: no second dialog, no stop yet (closing the picker cancels).
-    expect(dockShareButtons({ status: "picking", codec: null, audio: false })).toEqual([
-      { action: "start", label: copy.stage.dock.share, live: false, disabled: true },
-    ]);
-    expect(dockShareButtons({ status: "live", codec: "av1", audio: true })).toEqual([
-      { action: "swap", label: copy.stage.dock.swapShare, live: true, disabled: false },
-      { action: "stop", label: copy.stage.dock.stopShare, live: true, disabled: false },
-    ]);
+describe("dockShare", () => {
+  const idle: ShareState = { status: "idle", codec: null, audio: false };
+
+  it("idle and able to share: Compartilhar, enabled", () => {
+    expect(dockShare(idle, true)).toEqual({ kind: "start", disabled: false, label: copy.stage.dock.share });
+  });
+
+  it("idle before the server's share settings: disabled, says it is waiting", () => {
+    expect(dockShare(idle, false)).toEqual({ kind: "start", disabled: true, label: copy.stage.dock.waitingServer });
+  });
+
+  it("picking: no second dialog, no stop yet (closing the picker cancels)", () => {
+    const picking: ShareState = { status: "picking", codec: null, audio: false };
+    expect(dockShare(picking, true)).toEqual({ kind: "start", disabled: true, label: copy.stage.dock.share });
+    expect(dockShare(picking, false)).toEqual({ kind: "start", disabled: true, label: copy.stage.dock.share });
+  });
+
+  it("live: the menu, whatever canShare says", () => {
+    const live: ShareState = { status: "live", codec: "av1", audio: true };
+    expect(dockShare(live, true)).toEqual({ kind: "live" });
+    expect(dockShare(live, false)).toEqual({ kind: "live" });
   });
 });
 

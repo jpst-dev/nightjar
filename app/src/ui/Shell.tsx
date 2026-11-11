@@ -29,7 +29,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { ShareDialog } from "./ShareDialog";
 import {
   callChannelName,
-  dockShareButtons,
+  dockShare,
   joinAction,
   joinErrorText,
   meLocation,
@@ -41,7 +41,6 @@ import {
   stageTiles,
   withMySpeaking,
   type ChannelMemo,
-  type DockShareButton,
 } from "./shell-model";
 import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
@@ -249,9 +248,10 @@ export function Shell(props: ShellProps) {
     openShareDialog();
   };
 
-  const onShareAction = (action: DockShareButton["action"]) => {
+  const onShareAction = (action: "start" | "swap" | "stats" | "stop") => {
     if (action === "start") openShareDialog();
     else if (action === "swap") restartShare();
+    else if (action === "stats") setStatsFor("me");
     else void call.stopShare();
   };
 
@@ -300,8 +300,7 @@ export function Shell(props: ShellProps) {
           onToggleMute={() => applyAudio(toggleMute(audio))}
           onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
           onLeave={leave}
-          shareButtons={dockShareButtons(view.share)}
-          canShare={shareSettings !== null && view.status !== "connecting"}
+          share={dockShare(view.share, shareSettings !== null && view.status !== "connecting")}
           onShareAction={onShareAction}
           shareAudioMissing={shareAudioMissing && view.share.status === "live"}
           onRestartShare={restartShare}

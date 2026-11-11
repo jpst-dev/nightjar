@@ -6,10 +6,17 @@ import { Banner } from "./Banner";
 import { Home } from "./Home";
 import type { HomeView } from "./home-model";
 import { Icon } from "./icons";
+import { MenuButton, type MenuItem } from "./Menu";
 import { Perch } from "./Perch";
 import { ShareGrid } from "./ShareGrid";
-import { stageMeta, type DockShareButton, type ShareCard, type Tile, type Tone } from "./shell-model";
+import { stageMeta, type DockShare, type ShareCard, type Tile, type Tone } from "./shell-model";
 import { DeafenButton, MicButton } from "./Sidebar";
+
+const SHARE_MENU: MenuItem<"swap" | "stats" | "stop">[] = [
+  { id: "swap", label: copy.stage.dock.swapShare, icon: "swap" },
+  { id: "stats", label: copy.share.stats, icon: "chart" },
+  { id: "stop", label: copy.stage.dock.stopShare, icon: "stop", danger: true },
+];
 
 export type StageProps = {
   inCall: boolean;
@@ -30,10 +37,8 @@ export type StageProps = {
   onToggleMute(): void;
   onToggleDeafen(): void;
   onLeave(): void;
-  shareButtons: DockShareButton[];
-  /** False until the server's share settings arrive. */
-  canShare: boolean;
-  onShareAction(action: DockShareButton["action"]): void;
+  share: DockShare;
+  onShareAction(action: "start" | "swap" | "stats" | "stop"): void;
   /** Asked for audio but the picker gave none: the share runs video-only. */
   shareAudioMissing: boolean;
   onRestartShare(): void;
@@ -158,24 +163,27 @@ export function Stage(p: StageProps) {
             className="btn"
             label={copy.stage.dock.audio}
           />
-          {p.shareButtons.map((b) => (
+          {p.share.kind === "live" ? (
+            <MenuButton
+              label={copy.stage.dock.sharing}
+              icon="screen"
+              className="btn live"
+              items={SHARE_MENU}
+              onSelect={p.onShareAction}
+            />
+          ) : (
             <button
-              key={b.action}
               type="button"
-              className={`btn${b.live ? " live" : ""}`}
-              disabled={b.disabled || (b.action === "start" && !p.canShare)}
-              onClick={() => p.onShareAction(b.action)}
+              className="btn"
+              disabled={p.share.disabled}
+              onClick={() => p.onShareAction("start")}
             >
               <Icon name="screen" />
-              {b.label}
-            </button>
-          ))}
-          {p.shareButtons.some((b) => b.live) && (
-            <button type="button" className="btn" onClick={() => p.onStats(null)}>
-              {copy.share.stats}
+              {p.share.label}
             </button>
           )}
-          <button type="button" className="btn leave" onClick={p.onLeave}>
+          <span className="dock-sep" aria-hidden="true" />
+          <button type="button" className="btn leave" aria-label={copy.stage.dock.leaveLabel} onClick={p.onLeave}>
             <Icon name="leave" />
             {copy.stage.dock.leave}
           </button>

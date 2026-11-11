@@ -44,6 +44,13 @@ export function trapIndex(count: number, index: number, shift: boolean): number 
   return null;
 }
 
+/** The item a menu key moves to, from `index`; the arrows wrap. */
+export function menuMove(count: number, index: number, key: "ArrowDown" | "ArrowUp" | "Home" | "End"): number {
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return (index + (key === "ArrowDown" ? 1 : count - 1)) % count;
+}
+
 const stack = createLayerStack();
 let installed = false;
 

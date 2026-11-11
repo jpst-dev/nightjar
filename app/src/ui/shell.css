@@ -622,7 +622,7 @@ button.perch-person:hover {
   }
 }
 
-/* ---------- volume popover ---------- */
+/* ---------- floating surfaces: entrance ---------- */
 /* `translate`, not `transform`: .pop is centered with its own transform. */
 @keyframes float-in {
   from {
@@ -630,6 +630,8 @@ button.perch-person:hover {
     translate: 0 4px;
   }
 }
+
+/* ---------- volume popover ---------- */
 .pop {
   position: absolute;
   top: calc(100% + 8px);
@@ -682,15 +684,29 @@ button.perch-person:hover {
 
 /* ---------- dock ---------- */
 .dock {
+  justify-self: center;
   display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px 10px 6px;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 10px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 12px 30px #0006;
 }
 .dock .btn {
-  padding: 11px 17px;
+  height: 42px;
+  padding: 0 16px;
+  gap: 8px;
   border-radius: var(--radius-pill);
+}
+.dock-sep {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: var(--line);
 }
 .dock .btn.off {
   background: color-mix(in srgb, var(--danger) 16%, var(--panel));
@@ -712,15 +728,59 @@ button.perch-person:hover {
 }
 /* My share is live: the --live pill, always with the screen icon. */
 .dock .btn.live {
-  background: color-mix(in srgb, var(--live) 14%, var(--panel));
+  background: color-mix(in srgb, var(--live) 16%, var(--panel));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 55%, var(--panel));
 }
 .dock .btn.live:hover {
   background: color-mix(in srgb, var(--live) 22%, var(--panel));
 }
-.dock .btn.live .icon {
+.dock .btn.live .icon:first-child {
   color: var(--live);
 }
+
+/* ---------- menu ---------- */
+.menu-wrap {
+  position: relative;
+  display: flex;
+}
+.menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  min-width: 232px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 40px #0008;
+  animation: float-in 160ms ease-out;
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.menu button:hover {
+  background: var(--hover);
+}
+.menu button:focus-visible {
+  outline-offset: -3px;
+}
+.menu button.danger {
+  color: var(--danger);
+}
+
 /* ---------- banners ---------- */
 .banner {
   display: flex;
