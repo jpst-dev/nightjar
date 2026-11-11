@@ -43,13 +43,15 @@ export function Sidebar(p: SidebarProps) {
         <h3 className="side-label">{copy.shell.voiceChannels}</h3>
         {p.channels.map((ch) => (
           <div key={ch.id}>
-            {/* The room button joins the call; the chat button after it shows on hover and on focus in the row. */}
+            {/* The room button joins the call; the chat button after it shows on hover and on keyboard focus in the row.
+                The data attributes are where Shell puts the focus back when that room's chat closes. */}
             <div className={`chan-row${p.openChatId === ch.id ? " open" : ""}`}>
               <button
                 type="button"
                 className={`chan${ch.here ? " here" : ""}`}
                 aria-current={ch.here ? "true" : undefined}
                 title={ch.here ? undefined : copy.shell.join(ch.name)}
+                data-room={ch.id}
                 onClick={() => p.onJoin(ch.id)}
               >
                 <Icon name="speaker" />
@@ -65,6 +67,7 @@ export function Sidebar(p: SidebarProps) {
                 className="btn icon-btn chan-chat"
                 title={copy.chat.open(ch.name)}
                 aria-label={copy.chat.open(ch.name)}
+                data-room-chat={ch.id}
                 onClick={() => p.onOpenChat(ch.id)}
               >
                 <Icon name="chat" size={16} />

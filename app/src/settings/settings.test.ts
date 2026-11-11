@@ -46,6 +46,7 @@ describe("settings", () => {
       pttBinding: null,
       pttReleaseMs: 200,
       closeToTray: true,
+      chatOpenInCall: false,
     });
   });
 
@@ -167,6 +168,7 @@ describe("settings", () => {
       pttBinding: null,
       pttReleaseMs: 200,
       closeToTray: true,
+      chatOpenInCall: false,
     });
     saveSettings(s, loaded);
     const written = JSON.parse(s.map.get("settings.v1")!) as Record<string, unknown>;
@@ -178,6 +180,24 @@ describe("settings", () => {
     expect(captureNoiseSuppression({ ...defaultSettings, noiseMode: "standard" })).toBe(true);
     expect(captureNoiseSuppression({ ...defaultSettings, noiseMode: "off" })).toBe(false);
     expect(captureNoiseSuppression({ ...defaultSettings, noiseMode: "strong" })).toBe(false);
+  });
+
+  it("chatOpenInCall_defaults_to_false_and_round_trips", () => {
+    const s = fakeStorage();
+    // First call: minimized. Settings saved before plan 4 have no value: minimized too.
+    expect(defaultSettings.chatOpenInCall).toBe(false);
+    expect(loadSettings(s).chatOpenInCall).toBe(false);
+    s.setItem("settings.v1", JSON.stringify({ closeToTray: false }));
+    expect(loadSettings(s).chatOpenInCall).toBe(false);
+    for (const v of [true, false]) {
+      saveSettings(s, { ...defaultSettings, chatOpenInCall: v });
+      expect(loadSettings(s).chatOpenInCall).toBe(v);
+    }
+    // Garbage falls back to minimized.
+    for (const v of ["true", 1, null]) {
+      s.setItem("settings.v1", JSON.stringify({ chatOpenInCall: v }));
+      expect(loadSettings(s).chatOpenInCall).toBe(false);
+    }
   });
 
   it("share_codec_defaults_to_null_and_rejects_garbage", () => {

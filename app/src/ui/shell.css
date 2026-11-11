@@ -198,8 +198,9 @@
   font-variant-numeric: tabular-nums;
 }
 /* A room's row: the room button, then its chat button over the row's right end. The chat button shows on
-   hover and on focus inside the row (opacity, not visibility, so Tab still reaches it from either side);
-   while its chat is open the row is marked, not the button. */
+   hover and on keyboard focus inside the row (opacity, not visibility, so Tab still reaches it from either side);
+   a mouse click leaves no visible focus, so the button does not stay shown after it. While its chat is open the
+   row is marked, not the button. */
 .chan-row {
   position: relative;
 }
@@ -213,7 +214,7 @@
   color: var(--text);
 }
 .chan-row:hover .chan,
-.chan-row:focus-within .chan {
+.chan-row:has(:focus-visible) .chan {
   padding-right: 42px;
 }
 .chan-chat {
@@ -228,7 +229,7 @@
   opacity: 0;
 }
 .chan-row:hover .chan-chat,
-.chan-row:focus-within .chan-chat {
+.chan-row:has(:focus-visible) .chan-chat {
   opacity: 1;
 }
 .chan-chat:hover {
@@ -2454,6 +2455,214 @@ input[type="range"]::-webkit-slider-thumb {
 .stage-body.with-chat {
   padding: 0;
   gap: 8px;
+}
+
+/* ---------- the chat in a call ---------- */
+/* My room's chat button: in the stage's top-right corner while the chat is minimized (a control: raised, an
+   inset line), the band's last item while a chat is open, in the same spot (sketch chat-mensagens.html). */
+.call-chat {
+  position: relative;
+  flex: none;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+}
+.call-chat.corner {
+  align-self: center;
+  margin: -6px -2px -6px 0;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.call-chat.corner:hover {
+  background: var(--hover);
+}
+/* Lit while my room's chat is open: the accent as a fill, never as text. */
+.call-chat.lit,
+.call-chat.lit:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+/* Unread in my room's chat (in a call only): a dot, no number, cut out of the button by a ring of its fill. */
+.chat-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px var(--raised);
+}
+.chat-band .chat-dot {
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.call-chat:hover .chat-dot {
+  box-shadow: 0 0 0 2px var(--hover);
+}
+
+/* My call as a band: flat items like the dock's, "Sair" keeps only its icon at the minimum width. Above the
+   chat below it (the history's mask is a layer of its own), so its share menu opens over the messages. */
+.chat-band.in-call {
+  position: relative;
+  z-index: 4;
+}
+.band-cb {
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
+  gap: 8px;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+}
+.band-cb.off {
+  background: color-mix(in srgb, var(--danger) 16%, var(--panel));
+  color: var(--danger);
+}
+.band-cb.off:hover {
+  background: color-mix(in srgb, var(--danger) 32%, var(--panel));
+}
+.chat-band .btn.live {
+  padding: 0 14px;
+  background: color-mix(in srgb, var(--live) 16%, var(--panel));
+  box-shadow: none;
+}
+.chat-band .btn.live:hover {
+  background: color-mix(in srgb, var(--live) 28%, var(--panel));
+}
+.chat-band .btn.live .icon:first-child {
+  color: var(--live);
+}
+/* The band sits at the top: its share menu opens below it. */
+.chat-band .menu {
+  top: calc(100% + 8px);
+  bottom: auto;
+  left: auto;
+  right: 0;
+}
+.band-leave {
+  padding: 0 14px;
+  background: var(--danger);
+  box-shadow: none;
+  color: var(--danger-ink);
+  font-weight: 600;
+}
+.band-leave:hover {
+  background: var(--danger);
+  filter: brightness(1.33);
+}
+@container chat-band (max-width: 760px) {
+  .band-leave {
+    padding: 0 10px;
+  }
+  .band-leave-label {
+    display: none;
+  }
+}
+
+/* A chat's title row: another room's chat under my call's band, or any chat in the side panel. Its X lands
+   where my room's chat button sits on the band above. */
+.chat-title {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 8px 0 16px;
+  color: var(--faint);
+}
+.chat-title h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--t-xl);
+  line-height: 1.3;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-title-x {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+}
+.chat-title.panel {
+  padding: 10px 6px 6px 16px;
+}
+.chat-title.panel h2 {
+  font-size: var(--t-lg);
+}
+.chat-title.panel .chat-title-x {
+  width: 32px;
+  height: 32px;
+}
+
+/* ---------- watching a share: the chat in a 340 px side panel ---------- */
+/* The call's area and the panel side by side. Not a size container: containment would trap the chat's
+   delete dialog (a fixed scrim) inside the panel. */
+.call-split {
+  position: relative;
+  flex: 1 0 auto;
+  display: flex;
+  min-width: 0;
+}
+.call-split.watching {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.call-split > .call-area {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.chat-panel {
+  flex: none;
+  width: 340px;
+  min-height: 0;
+  margin-left: 10px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent);
+  overflow: hidden;
+}
+/* Below 560 px left for the video, the panel opens over the video's right side. The split is the window less
+   306 px (shell padding, list, gap, stage padding): 560 + 10 + 340 = 910 px of split, a 1216 px window.
+   No z-index: a stacking context here would hold the chat's delete dialog under the band. */
+@media (max-width: 1215px) {
+  .chat-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    margin-left: 0;
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent),
+      0 16px 40px #0008;
+  }
+}
+/* With the panel open the rail moves under the video: the flow's slots join the grid, the main slot (absolute)
+   takes the first row's area and the others line up in the second row. CSS only: no player remounts. */
+.call-split.with-panel .share-grid.split {
+  grid-template: minmax(0, 1fr) auto / repeat(auto-fill, 208px);
+  gap: 10px;
+}
+.call-split.with-panel .share-grid.split .share-flow {
+  display: contents;
+}
+.call-split.with-panel .share-grid.split .share-slot {
+  grid-row: 2;
+}
+.call-split.with-panel .share-grid.split .share-slot.main {
+  grid-area: 1 / 1 / 2 / -1;
+  inset: 0;
 }
 
 /* ---------- chat composer ---------- */

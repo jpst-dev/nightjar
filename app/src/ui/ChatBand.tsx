@@ -1,27 +1,48 @@
 import { copy } from "../copy";
+import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
-import type { SidebarPerson, Tone } from "./shell-model";
+import { MenuButton } from "./Menu";
+import type { DockShare, SidebarPerson, Tone } from "./shell-model";
+import { DeafenButton, MicButton } from "./Sidebar";
+import { SHARE_MENU } from "./Stage";
 
-export type ChatBandProps = {
+/** My call's controls on the band, in place of "Entrar na chamada" and the X. */
+export type CallBandControls = {
+  audio: Audio;
+  share: DockShare;
+  onToggleMute(): void;
+  onToggleDeafen(): void;
+  onShareAction(action: "start" | "swap" | "stats" | "stop"): void;
+  onLeave(): void;
+  /** My room's chat is the one on screen: the chat button is lit and a click minimizes it. */
+  chatLit: boolean;
+  /** Unread in my room's chat while it is not the one on screen (`callChatDot`). */
+  chatDot: boolean;
+  onChat(): void;
+};
+
+type BandRoom = {
   /** The room's name. */
   name: string;
   /** Who is in the room's call. */
   people: SidebarPerson[];
   /** The connection, as the stage head shows it. */
   status: { text: string; tone: Tone };
-  onJoin(): void;
-  onClose(): void;
 };
 
+export type ChatBandProps = BandRoom &
+  ({ call?: undefined; onJoin(): void; onClose(): void } | { call: CallBandControls });
+
 /**
- * The room on a band above its chat, out of a call (sketch chat-mensagens.html, frame 3): who is there,
- * the connection, "Entrar na chamada" and the X.
+ * The room on a band above its chat (sketch chat-mensagens.html): who is there and the connection. Out of a call
+ * (frame 3) it ends in "Entrar na chamada" and the X; in my call (frame 1) the call shrinks to it, with mic, audio,
+ * share, "Sair" and my room's chat button, lit while that chat is open.
  */
 export function ChatBand(p: ChatBandProps) {
   const n = p.people.length;
   return (
-    <header className="chat-band">
+    <header className={`chat-band${p.call ? " in-call" : ""}`}>
       <div className="band-where">
         <h2>{p.name}</h2>
         {n > 0 && <span>{copy.chat.inCall(n)}</span>}
@@ -45,23 +66,105 @@ export function ChatBand(p: ChatBandProps) {
         <i aria-hidden="true" />
         {p.status.text}
       </span>
-      <div className="band-ctl">
-        <button type="button" className="btn btn-primary band-join" onClick={p.onJoin}>
-          <Icon name="speaker" />
-          <span className="band-long">{copy.chat.joinCall}</span>
-          <span className="band-short">{copy.chat.join}</span>
-        </button>
-        <span className="band-sep" aria-hidden="true" />
+      {p.call ? (
+        <CallControls c={p.call} />
+      ) : (
+        <div className="band-ctl">
+          <button type="button" className="btn btn-primary band-join" onClick={p.onJoin}>
+            <Icon name="speaker" />
+            <span className="band-long">{copy.chat.joinCall}</span>
+            <span className="band-short">{copy.chat.join}</span>
+          </button>
+          <span className="band-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="btn icon-btn band-x"
+            title={copy.chat.close}
+            aria-label={copy.chat.close}
+            onClick={p.onClose}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+      )}
+    </header>
+  );
+}
+
+/** Flat items like the dock's; "Sair" loses its label at the minimum width. */
+function CallControls({ c }: { c: CallBandControls }) {
+  return (
+    <div className="band-ctl">
+      <MicButton audio={c.audio} onClick={c.onToggleMute} className="btn icon-btn band-cb" />
+      <DeafenButton audio={c.audio} onClick={c.onToggleDeafen} className="btn icon-btn band-cb" />
+      {c.share.kind === "live" ? (
+        <MenuButton
+          label={copy.stage.dock.sharing}
+          icon="screen"
+          className="btn band-cb live"
+          items={SHARE_MENU}
+          onSelect={c.onShareAction}
+        />
+      ) : (
         <button
           type="button"
-          className="btn icon-btn band-x"
-          title={copy.chat.close}
-          aria-label={copy.chat.close}
-          onClick={p.onClose}
+          className="btn icon-btn band-cb"
+          title={c.share.label}
+          aria-label={c.share.label}
+          disabled={c.share.disabled}
+          onClick={() => c.onShareAction("start")}
         >
-          <Icon name="close" />
+          <Icon name="screen" />
         </button>
-      </div>
-    </header>
+      )}
+      <button type="button" className="btn band-cb band-leave" aria-label={copy.stage.dock.leaveLabel} onClick={c.onLeave}>
+        <Icon name="leave" />
+        <span className="band-leave-label">{copy.stage.dock.leave}</span>
+      </button>
+      <span className="band-sep" aria-hidden="true" />
+      <CallChatButton place="band" lit={c.chatLit} dot={c.chatDot} onClick={c.onChat} />
+    </div>
+  );
+}
+
+/**
+ * My room's chat button in a call: in the stage's top-right corner while the chat is minimized, the band's last
+ * item while a chat is open, in the same spot. Lit only while my room's chat is open; the dot (no number) marks
+ * unread in my room's chat while it is not on screen.
+ */
+export function CallChatButton(p: { place: "corner" | "band"; lit: boolean; dot: boolean; onClick(): void }) {
+  return (
+    <button
+      type="button"
+      className={`btn icon-btn call-chat ${p.place}${p.lit ? " lit" : ""}`}
+      data-call-chat={p.place}
+      aria-pressed={p.lit}
+      title={p.lit ? copy.chat.minimize : copy.chat.roomChat}
+      onClick={p.onClick}
+    >
+      <Icon name="chat" size={20} />
+      <span className="sr-only">{copy.chat.roomChat}</span>
+      {p.dot && (
+        <i className="chat-dot">
+          <span className="sr-only">{copy.chat.newMessages}</span>
+        </i>
+      )}
+    </button>
+  );
+}
+
+/**
+ * A chat's title row: another room's chat under my call's band (`stage`), or any chat in the side panel
+ * (`panel`). The chat icon, the title and the X.
+ */
+export function ChatTitle(p: { title: string; variant: "stage" | "panel"; xLabel: string; onX(): void }) {
+  return (
+    <div className={`chat-title ${p.variant}`}>
+      <Icon name="chat" size={p.variant === "panel" ? 16 : 18} />
+      <h2>{p.title}</h2>
+      <button type="button" className="btn icon-btn chat-title-x" title={p.xLabel} aria-label={p.xLabel} onClick={p.onX}>
+        <Icon name="close" size={p.variant === "panel" ? 16 : 18} />
+      </button>
+    </div>
   );
 }

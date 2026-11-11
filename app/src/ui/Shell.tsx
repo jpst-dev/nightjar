@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { isTauri } from "@tauri-apps/api/core";
 import type { ReadRequest, ServerMessage } from "@api/index";
 import { createChatReader, type ChatReader } from "../chat/chat-reader";
-import { countsAsRead, createReadPoster, readPosition } from "../chat/read-state";
+import { callChatDot, countsAsRead, createReadPoster, readPosition } from "../chat/read-state";
 import { ChatSession, type ChatSnapshot } from "../chat/session";
 import { Api } from "../lib/api";
 import { nativePttDeps } from "../lib/ptt-native";
@@ -28,14 +28,19 @@ import { withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { Call } from "../voice/room";
-import { ChatBand } from "./ChatBand";
+import { CallChatButton, ChatBand, ChatTitle, type CallBandControls } from "./ChatBand";
 import {
+  callEndedPlace,
   chatLayout,
+  chatStep,
   escAction,
   joinedPlace,
+  myChatShown,
   NO_CHAT,
-  openChat,
+  shownChat,
   withoutDeletedChat,
+  type ChatFocus,
+  type ChatInput,
   type ChatPlace,
 } from "./chat-place";
 import { ChatView } from "./ChatView";
@@ -80,6 +85,28 @@ const noop = () => {};
 function ChatEscape({ onEscape }: { onEscape: () => void }) {
   useEscapeLayer(onEscape);
   return null;
+}
+
+/**
+ * Puts the focus where a chat step sends it, after the render that moved the chat. A closed room's chat button
+ * shows only on hover or keyboard focus: when the focus there would not show it (a mouse close), the room button
+ * takes the focus instead.
+ */
+function applyChatFocus(target: ChatFocus): void {
+  if (target === null) return;
+  if (target.kind !== "room") {
+    document.querySelector<HTMLElement>(`[data-call-chat="${target.kind}"]`)?.focus();
+    return;
+  }
+  const chatButton = document.querySelector<HTMLElement>(`[data-room-chat="${target.channelId}"]`);
+  chatButton?.focus();
+  let shown = false;
+  try {
+    shown = chatButton?.matches(":focus-visible") ?? false;
+  } catch {
+    // An engine without :focus-visible: the room button, which is always shown.
+  }
+  if (!shown) document.querySelector<HTMLElement>(`[data-room="${target.channelId}"]`)?.focus();
 }
 
 export type ShellProps = {
@@ -281,60 +308,96 @@ export function Shell(props: ShellProps) {
   const channelMemo = useRef<ChannelMemo | null>(null);
   channelMemo.current = rememberChannel(channelMemo.current, state, view);
 
-  // A deleted room takes its open chat with it (the session closes on the same event).
-  const place = withoutDeletedChat(chatPlace, (id) => state === null || state.channels.has(id));
+  // A deleted room takes its open chat with it (the session closes on the same event). The end of the call
+  // (left, dropped, or a failed switch) takes the chat it was showing, back to the out-of-call screen.
+  const place = callEndedPlace(
+    withoutDeletedChat(chatPlace, (id) => state === null || state.channels.has(id)),
+    inCall,
+  );
   if (place !== chatPlace) setChatPlace(place);
   const myRoomId = inCall ? view.channelId : null;
   const cards = state ? shareCards(state, view, me.id) : [];
   const placeView = { inCall, myRoomId, openChatId: place.open, inCallOpen: place.inCallOpen };
   const layout = chatLayout({ ...placeView, watching: cards.some((c) => c.watched) });
   const showAdmin = page === "admin" && me.is_admin;
-  // Out of a call the open chat is the stage. (In a call it has no place on screen yet.)
-  const stageChatId = !showAdmin && layout === "stage" ? place.open : null;
-  const stageChat = stageChatId !== null ? (state?.channels.get(stageChatId) ?? null) : null;
+  // The chat on screen (the stage or the panel): the only one with messages, the only one that can count as
+  // read. A minimized chat is not open at all.
+  const shownId = !showAdmin && layout !== "none" ? shownChat(placeView) : null;
+  const shownRoom = shownId !== null ? (state?.channels.get(shownId) ?? null) : null;
+  const mineShown = shownId !== null && myChatShown(placeView);
+  // My room's chat button (corner or band): a dot for unread there while it is not on screen.
+  const chatDot = state !== null && callChatDot(state, myRoomId, mineShown);
 
   useEffect(() => {
-    if (stageChatId === null) return;
+    if (shownId === null) return;
     const s = serverStore.get();
-    void chat.open(stageChatId, s ? readPosition(s, stageChatId) : 0, s?.latest.get(stageChatId) ?? 0);
+    void chat.open(shownId, s ? readPosition(s, shownId) : 0, s?.latest.get(shownId) ?? 0);
     return () => {
       readerRef.current?.flush();
       chat.close();
     };
-  }, [chat, stageChatId, serverStore]);
+  }, [chat, shownId, serverStore]);
 
   // Until the open effect runs, the session still holds the previous chat: show this one as loading.
-  const stageSnap: ChatSnapshot =
-    chatSnap.channelId === stageChatId
+  const shownSnap: ChatSnapshot =
+    chatSnap.channelId === shownId
       ? chatSnap
-      : { channelId: stageChatId, status: "loading", list: null, loadingOlder: false, loadingNewer: false };
+      : { channelId: shownId, status: "loading", list: null, loadingOlder: false, loadingNewer: false };
   const windowHidden = view.windowHidden;
   const onChatSeen = (id: number) => {
-    if (stageChatId === null || !countsAsRead({ chatVisible: true, windowHidden, atEnd: true })) return;
+    if (shownId === null || !countsAsRead({ chatVisible: true, windowHidden, atEnd: true })) return;
     // Already my position (e.g. a chat opened with nothing new): nothing to post.
     const s = serverStore.get();
-    if (s && id <= readPosition(s, stageChatId)) return;
-    readerRef.current?.seen(stageChatId, id);
+    if (s && id <= readPosition(s, shownId)) return;
+    readerRef.current?.seen(shownId, id);
   };
-  const closeChat = useCallback(() => setChatPlace((p) => ({ ...p, open: null })), []);
-  const minimizeChat = useCallback(() => setChatPlace((p) => ({ ...p, inCallOpen: false })), []);
+
+  // Where the focus goes after the render that moves the chat (the target may exist only then).
+  const chatFocusRef = useRef<ChatFocus>(null);
+  useEffect(() => {
+    const target = chatFocusRef.current;
+    chatFocusRef.current = null;
+    applyChatFocus(target);
+  });
+  // Every user action on the chat: the new place, the saved in-call choice and the focus.
+  const stepChat = (input: ChatInput) => {
+    const step = chatStep(place, input, { inCall, myRoomId });
+    if (step.place === place) return;
+    setChatPlace(step.place);
+    if (step.save !== null) settings.save({ ...settings.get(), chatOpenInCall: step.save });
+    chatFocusRef.current = step.focus;
+  };
+  const dismissChat = () => stepChat({ kind: "dismiss" });
+  const onMyChat = () => stepChat({ kind: "my-chat" });
   const esc = escAction(placeView);
   // A stable layer callback: a new one would move the chat's layer above an open dialog or editor.
   const escRef = useRef<() => void>(noop);
-  escRef.current = esc === "close" ? closeChat : esc === "minimize" ? minimizeChat : noop;
-  const onChatEscape = useCallback(() => escRef.current(), []);
+  escRef.current = dismissChat;
+  const onChatEscape = useCallback(() => {
+    // A full-screen share takes Esc first: the chat behind it stays as it is.
+    if (document.fullscreenElement) return;
+    escRef.current();
+  }, []);
   const onOpenChat = (channelId: number) => {
     setPage("stage");
-    setChatPlace((p) => openChat(p, channelId, { inCall, myRoomId }));
+    stepChat({ kind: "row", channelId });
   };
 
   const join = (channelId: number) => {
     setPage("stage");
     if (joinAction(view, channelId) === "ignore") return;
-    setChatPlace((p) => joinedPlace(p, channelId));
     setError(null);
     setNotice(null);
-    call.join(channelId).catch((e: unknown) => setError(joinErrorText(e)));
+    call
+      .join(channelId)
+      .then(() => {
+        // Only a join that succeeded moves the chat (a superseded join resolves too): any other chat closes and
+        // my room's chat opens or stays minimized by the last choice.
+        const now = call.current;
+        if (now.status === "idle" || now.channelId !== channelId) return;
+        setChatPlace((p) => joinedPlace(p, channelId, settings.get().chatOpenInCall));
+      })
+      .catch((e: unknown) => setError(joinErrorText(e)));
   };
 
   const openShareDialog = () => {
@@ -384,6 +447,95 @@ export function Shell(props: ShellProps) {
   };
 
   const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }) : null;
+  const callStatus = stageStatus(props.status, view.status);
+  const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
+
+  // The chat on screen and where it goes: the stage (out of a call, or under my call's band) or the panel.
+  const shownView =
+    shownId !== null && shownRoom !== null && state !== null ? (
+      <ChatView
+        key={shownId}
+        session={chat}
+        snapshot={shownSnap}
+        place={shownRoom.name}
+        users={state.users}
+        me={me}
+        onSeen={onChatSeen}
+        active={!windowHidden}
+        variant={layout === "panel" ? "panel" : "stage"}
+      />
+    ) : null;
+  const callControls: CallBandControls = {
+    audio,
+    share,
+    onToggleMute: () => applyAudio(toggleMute(audio)),
+    onToggleDeafen: () => applyAudio(toggleDeafen(audio)),
+    onShareAction,
+    onLeave: leave,
+    chatLit: mineShown,
+    chatDot,
+    onChat: onMyChat,
+  };
+  // In a call with a chat open, the call shrinks to this band (no head, no dock).
+  const callBand =
+    inCall && shownView !== null ? (
+      <ChatBand
+        name={callChannelName(state, view, channelMemo.current) ?? ""}
+        people={channels?.find((c) => c.id === myRoomId)?.people ?? []}
+        status={callStatus}
+        call={callControls}
+      />
+    ) : null;
+  // The X on a title row: another room's chat closes, my room's chat (in the panel) minimizes.
+  const xLabel = esc === "minimize" ? copy.chat.minimize : copy.chat.close;
+  let stageChat: StageProps["chat"] = null;
+  let panel: StageProps["panel"] = null;
+  if (shownView !== null && shownRoom !== null && shownId !== null) {
+    if (layout === "stage") {
+      stageChat = {
+        label: shownRoom.name,
+        band: (
+          <ChatBand
+            name={shownRoom.name}
+            people={channels?.find((c) => c.id === shownId)?.people ?? []}
+            status={callStatus}
+            onJoin={() => join(shownId)}
+            onClose={dismissChat}
+          />
+        ),
+        view: shownView,
+      };
+    } else if (layout === "stage-under-band") {
+      stageChat = {
+        label: shownRoom.name,
+        band: callBand,
+        // My room's chat sits right under its band; another room's chat has its own title row.
+        view: mineShown ? (
+          shownView
+        ) : (
+          <>
+            <ChatTitle title={shownRoom.name} variant="stage" xLabel={xLabel} onX={dismissChat} />
+            {shownView}
+          </>
+        ),
+      };
+    } else if (layout === "panel") {
+      const title = mineShown ? copy.chat.roomChat : shownRoom.name;
+      panel = {
+        label: title,
+        band: callBand,
+        view: (
+          <>
+            <ChatTitle title={title} variant="panel" xLabel={xLabel} onX={dismissChat} />
+            {shownView}
+          </>
+        ),
+      };
+    }
+  }
+  // Minimized in a call: my room's chat button in the stage's top-right corner.
+  const corner =
+    inCall && shownId === null ? <CallChatButton place="corner" lit={false} dot={chatDot} onClick={onMyChat} /> : null;
 
   return (
     <div className="shell">
@@ -392,7 +544,7 @@ export function Shell(props: ShellProps) {
         me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
         location={meLocation(state, view, channelMemo.current)}
         audio={audio}
-        openChatId={stageChatId}
+        openChatId={shownId}
         onJoin={join}
         onOpenChat={onOpenChat}
         onToggleMute={() => applyAudio(toggleMute(audio))}
@@ -412,7 +564,7 @@ export function Shell(props: ShellProps) {
         <Stage
           inCall={inCall}
           channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
-          status={stageStatus(props.status, view.status)}
+          status={callStatus}
           tiles={state ? stageTiles(state, shown, me.id, audio.deafened) : []}
           error={error}
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
@@ -424,7 +576,7 @@ export function Shell(props: ShellProps) {
           onToggleMute={() => applyAudio(toggleMute(audio))}
           onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
           onLeave={leave}
-          share={dockShare(view.share, shareSettings !== null && view.status !== "connecting")}
+          share={share}
           onShareAction={onShareAction}
           shareAudioMissing={shareAudioMissing && view.share.status === "live"}
           onRestartShare={restartShare}
@@ -443,38 +595,12 @@ export function Shell(props: ShellProps) {
           home={homeView(homeChannels(props.status, channels), me.is_admin)}
           onJoin={join}
           onOpenAdmin={() => setPage("admin")}
-          chat={
-            stageChatId !== null && stageChat !== null && state !== null
-              ? {
-                  label: stageChat.name,
-                  band: (
-                    <ChatBand
-                      name={stageChat.name}
-                      people={channels?.find((c) => c.id === stageChatId)?.people ?? []}
-                      status={stageStatus(props.status, view.status)}
-                      onJoin={() => join(stageChatId)}
-                      onClose={closeChat}
-                    />
-                  ),
-                  view: (
-                    <ChatView
-                      key={stageChatId}
-                      session={chat}
-                      snapshot={stageSnap}
-                      place={stageChat.name}
-                      users={state.users}
-                      me={me}
-                      onSeen={onChatSeen}
-                      active={!windowHidden}
-                      variant="stage"
-                    />
-                  ),
-                }
-              : null
-          }
+          chat={stageChat}
+          panel={panel}
+          corner={corner}
         />
       )}
-      {stageChatId !== null && esc !== null && <ChatEscape onEscape={onChatEscape} />}
+      {shownId !== null && esc !== null && <ChatEscape onEscape={onChatEscape} />}
       {shareDialogOpen && shareSettings && (
         <ShareDialog
           share={shareSettings}

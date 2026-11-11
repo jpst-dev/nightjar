@@ -25,6 +25,8 @@ export type Settings = {
   /** How long the mic stays open after the push-to-talk key is released (0-1000 ms). */
   pttReleaseMs: number;
   closeToTray: boolean;
+  /** My room's chat open (true) or minimized when a call starts: the last choice, one value for all rooms. */
+  chatOpenInCall: boolean;
 };
 
 export type Session = { serverUrl: string; token: string; userId: number };
@@ -44,6 +46,8 @@ export const defaultSettings: Settings = {
   pttBinding: null,
   pttReleaseMs: 200,
   closeToTray: true,
+  // The first call starts with the chat minimized.
+  chatOpenInCall: false,
 };
 
 const SETTINGS_KEY = "settings.v1";
@@ -118,6 +122,7 @@ export function loadSettings(storage: StorageLike): Settings {
     pttBinding: pttBindingOf(r.pttBinding),
     pttReleaseMs: num(r.pttReleaseMs, d.pttReleaseMs, 0, 1000),
     closeToTray: bool(r.closeToTray, d.closeToTray),
+    chatOpenInCall: bool(r.chatOpenInCall, d.chatOpenInCall),
   };
 }
 

@@ -12,7 +12,7 @@ import { ShareGrid } from "./ShareGrid";
 import { stageMeta, type DockShare, type ShareCard, type Tile, type Tone } from "./shell-model";
 import { DeafenButton, MicButton } from "./Sidebar";
 
-const SHARE_MENU: MenuItem<"swap" | "stats" | "stop">[] = [
+export const SHARE_MENU: MenuItem<"swap" | "stats" | "stop">[] = [
   { id: "swap", label: copy.stage.dock.swapShare, icon: "swap" },
   { id: "stats", label: copy.share.stats, icon: "chart" },
   { id: "stop", label: copy.stage.dock.stopShare, icon: "stop", danger: true },
@@ -61,8 +61,15 @@ export type StageProps = {
   onStats(userId: number | null): void;
   /** What the stage shows out of a call. */
   home: HomeView;
-  /** A room's chat out of a call: its band in place of the head, its view in place of the home. */
+  /**
+   * A chat that takes the stage: its band in place of the head (out of a call the room's band; in a call my call's
+   * band, and no dock), its view in place of the home or the perch.
+   */
   chat: { label: string; band: ReactNode; view: ReactNode } | null;
+  /** While watching a share: my call's band in place of the head and the dock, the chat in a panel beside the video. */
+  panel: { label: string; band: ReactNode; view: ReactNode } | null;
+  /** In a call with the chat minimized: my room's chat button, in the head's top-right corner. */
+  corner: ReactNode | null;
   onJoin(channelId: number): void;
   onOpenAdmin(): void;
 };
@@ -79,12 +86,13 @@ export function Stage(p: StageProps) {
   const watchingLive = p.shareCards.some((c) => c.watched && c.sharing);
   const liveShares = p.shareCards.filter((c) => c.sharing).length;
   const meta = stageMeta(p.tiles.length, liveShares, watchingLive);
+  const band = p.chat?.band ?? p.panel?.band ?? null;
 
   return (
     <main className="stage" aria-label={p.chat?.label ?? p.channelName ?? copy.shell.outOfCall}>
-      {p.chat === null && (!p.inCall || !watching) && <div className="stars" />}
-      {p.chat !== null ? (
-        p.chat.band
+      {band === null && (!p.inCall || !watching) && <div className="stars" />}
+      {band !== null ? (
+        band
       ) : (
         <header className={`stage-head${p.inCall ? " in-call" : ""}`}>
           {p.channelName !== null && <h2>{p.channelName}</h2>}
@@ -94,6 +102,7 @@ export function Stage(p: StageProps) {
             {p.status.text}
           </span>
           <span className="grow" />
+          {p.inCall && p.corner}
         </header>
       )}
 
@@ -131,38 +140,46 @@ export function Stage(p: StageProps) {
         ) : !p.inCall ? (
           <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} />
         ) : (
-          <div className={`call-area${watching ? " watching" : p.shareCards.length > 0 ? " railed" : ""}`}>
-            <ShareGrid
-              cards={p.shareCards}
-              tracks={p.shareTracks}
-              windowHidden={p.windowHidden}
-              previewTrack={p.previewTrack}
-              getShareVolume={p.getShareVolume}
-              onShareVolume={setShareVolume}
-              onWatch={p.onWatch}
-              onUnwatch={p.onUnwatch}
-              onFocus={p.onFocusShare}
-              detachedId={p.detachedId}
-              onDetach={p.onDetach}
-              onStats={p.onStats}
-            />
-            <div className="perch-place">
-              <Perch
-                tiles={p.tiles}
-                getVolume={p.getVolume}
-                onVolume={p.onVolume}
-                shareCards={p.shareCards}
+          // The split is there in every in-call state, so the panel opening or closing never remounts a player.
+          <div className={`call-split${watching ? " watching" : ""}${p.panel !== null ? " with-panel" : ""}`}>
+            <div className={`call-area${watching ? " watching" : p.shareCards.length > 0 ? " railed" : ""}`}>
+              <ShareGrid
+                cards={p.shareCards}
+                tracks={p.shareTracks}
+                windowHidden={p.windowHidden}
+                previewTrack={p.previewTrack}
                 getShareVolume={p.getShareVolume}
                 onShareVolume={setShareVolume}
-                windowHidden={p.windowHidden}
-                strip={watching}
+                onWatch={p.onWatch}
+                onUnwatch={p.onUnwatch}
+                onFocus={p.onFocusShare}
+                detachedId={p.detachedId}
+                onDetach={p.onDetach}
+                onStats={p.onStats}
               />
+              <div className="perch-place">
+                <Perch
+                  tiles={p.tiles}
+                  getVolume={p.getVolume}
+                  onVolume={p.onVolume}
+                  shareCards={p.shareCards}
+                  getShareVolume={p.getShareVolume}
+                  onShareVolume={setShareVolume}
+                  windowHidden={p.windowHidden}
+                  strip={watching}
+                />
+              </div>
             </div>
+            {p.panel !== null && (
+              <aside className="chat-panel" aria-label={p.panel.label}>
+                {p.panel.view}
+              </aside>
+            )}
           </div>
         )}
       </div>
 
-      {p.inCall && (
+      {p.inCall && band === null && (
         <div className="dock">
           <MicButton
             audio={p.audio}

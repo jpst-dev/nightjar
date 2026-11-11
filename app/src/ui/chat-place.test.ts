@@ -2,12 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { Message, MessagePage } from "@api/index";
 import type { TimerLike } from "../lib/ws";
 import { ChatSession, type ChatTransport } from "../chat/session";
+import { defaultSettings } from "../settings/settings";
 import {
   NO_CHAT,
+  callEndedPlace,
   chatLayout,
+  chatStep,
   escAction,
   joinedPlace,
+  myChatShown,
   openChat,
+  shownChat,
   withoutDeletedChat,
   type ChatPlace,
 } from "./chat-place";
@@ -16,6 +21,16 @@ const ROOM = 5;
 const OTHER_ROOM = 6;
 
 const out = { inCall: false, myRoomId: null, watching: false } as const;
+
+/** The view Shell derives from a place: in a call in `myRoomId` (null = out of a call). */
+const viewOf = (p: ChatPlace, myRoomId: number | null, watching = false) => ({
+  inCall: myRoomId !== null,
+  myRoomId,
+  openChatId: p.open,
+  inCallOpen: p.inCallOpen,
+  watching,
+});
+const ctx = (myRoomId: number | null) => ({ inCall: myRoomId !== null, myRoomId });
 
 describe("chatLayout out of a call", () => {
   it("out_of_call_open_chat_is_the_stage", () => {
@@ -26,7 +41,7 @@ describe("chatLayout out of a call", () => {
   });
 
   it("the_app_starts_on_the_out_of_call_screen", () => {
-    expect(NO_CHAT).toEqual({ open: null, inCallOpen: false });
+    expect(NO_CHAT).toEqual({ open: null, inCallOpen: false, call: null });
     expect(chatLayout({ ...out, openChatId: NO_CHAT.open, inCallOpen: NO_CHAT.inCallOpen })).toBe("none");
   });
 });
@@ -45,28 +60,208 @@ describe("escAction", () => {
 
 describe("the place model", () => {
   it("opening_a_rooms_chat_out_of_a_call_sets_it_open", () => {
-    expect(openChat(NO_CHAT, ROOM, { inCall: false, myRoomId: null })).toEqual({ open: ROOM, inCallOpen: false });
-    const open: ChatPlace = { open: ROOM, inCallOpen: false };
+    expect(openChat(NO_CHAT, ROOM, { inCall: false, myRoomId: null })).toEqual({
+      open: ROOM,
+      inCallOpen: false,
+      call: null,
+    });
+    const open: ChatPlace = { open: ROOM, inCallOpen: false, call: null };
     expect(openChat(open, OTHER_ROOM, { inCall: false, myRoomId: null })).toEqual({
       open: OTHER_ROOM,
       inCallOpen: false,
+      call: null,
     });
     // The same chat again: nothing changes (the row button is not a toggle).
     expect(openChat(open, ROOM, { inCall: false, myRoomId: null })).toBe(open);
   });
 
   it("joining_the_rooms_call_hands_its_chat_to_the_in_call_rule", () => {
-    const open: ChatPlace = { open: ROOM, inCallOpen: false };
-    expect(joinedPlace(open, ROOM)).toEqual({ open: null, inCallOpen: false });
-    // Another room's chat stays open (in a call it sits under my call's band).
-    expect(joinedPlace(open, OTHER_ROOM)).toBe(open);
+    const open: ChatPlace = { open: ROOM, inCallOpen: false, call: null };
+    expect(joinedPlace(open, ROOM, false)).toEqual({ open: null, inCallOpen: false, call: ROOM });
+    expect(joinedPlace(open, ROOM, true)).toEqual({ open: null, inCallOpen: true, call: ROOM });
   });
 
   it("a_deleted_room_takes_its_open_chat_with_it", () => {
-    const open: ChatPlace = { open: ROOM, inCallOpen: true };
-    expect(withoutDeletedChat(open, (id) => id !== ROOM)).toEqual({ open: null, inCallOpen: true });
+    const open: ChatPlace = { open: ROOM, inCallOpen: true, call: OTHER_ROOM };
+    expect(withoutDeletedChat(open, (id) => id !== ROOM)).toEqual({ open: null, inCallOpen: true, call: OTHER_ROOM });
     expect(withoutDeletedChat(open, () => true)).toBe(open);
     expect(withoutDeletedChat(NO_CHAT, () => false)).toBe(NO_CHAT);
+  });
+});
+
+describe("the chat in a call", () => {
+  it("first_call_starts_minimized", () => {
+    expect(defaultSettings.chatOpenInCall).toBe(false);
+    const place = joinedPlace(NO_CHAT, ROOM, defaultSettings.chatOpenInCall);
+    expect(place).toEqual({ open: null, inCallOpen: false, call: ROOM });
+    // Minimized: the perch screen, nothing on the stage, Esc left alone.
+    expect(shownChat(viewOf(place, ROOM))).toBeNull();
+    expect(chatLayout(viewOf(place, ROOM))).toBe("none");
+    expect(escAction(viewOf(place, ROOM))).toBeNull();
+  });
+
+  it("last_choice_holds_across_rooms", () => {
+    // Room A: the corner button opens my room's chat, and the choice is saved.
+    const inA = joinedPlace(NO_CHAT, ROOM, false);
+    const opened = chatStep(inA, { kind: "my-chat" }, ctx(ROOM));
+    expect(opened.save).toBe(true);
+    // Leaving saves nothing; joining room B opens its chat by the saved choice.
+    const left = callEndedPlace(opened.place, false);
+    expect(left).toEqual(NO_CHAT);
+    const inB = joinedPlace(left, OTHER_ROOM, opened.save!);
+    expect(shownChat(viewOf(inB, OTHER_ROOM))).toBe(OTHER_ROOM);
+    expect(chatLayout(viewOf(inB, OTHER_ROOM))).toBe("stage-under-band");
+    // Minimizing in B is saved too, and the next call starts minimized.
+    const min = chatStep(inB, { kind: "my-chat" }, ctx(OTHER_ROOM));
+    expect(min.save).toBe(false);
+    const again = joinedPlace(callEndedPlace(min.place, false), ROOM, min.save!);
+    expect(chatLayout(viewOf(again, ROOM))).toBe("none");
+  });
+
+  it("in_call_open_chat_shrinks_the_call_to_the_band", () => {
+    const place = joinedPlace(NO_CHAT, ROOM, true);
+    const v = viewOf(place, ROOM);
+    expect(shownChat(v)).toBe(ROOM);
+    expect(chatLayout(v)).toBe("stage-under-band");
+    // The band's chat button is lit; the same click minimizes back to the perch.
+    expect(myChatShown(v)).toBe(true);
+    const min = chatStep(place, { kind: "my-chat" }, ctx(ROOM));
+    expect(chatLayout(viewOf(min.place, ROOM))).toBe("none");
+    expect(myChatShown(viewOf(min.place, ROOM))).toBe(false);
+    // My room's row button opens it in the same place.
+    const row = chatStep(min.place, { kind: "row", channelId: ROOM }, ctx(ROOM));
+    expect(row.place).toEqual(place);
+  });
+
+  it("another_rooms_chat_sits_under_my_band", () => {
+    for (const mine of [false, true]) {
+      const place = joinedPlace(NO_CHAT, ROOM, mine);
+      const other = chatStep(place, { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM)).place;
+      const v = viewOf(other, ROOM);
+      expect(shownChat(v)).toBe(OTHER_ROOM);
+      expect(chatLayout(v)).toBe("stage-under-band");
+      // The band's button is not lit (it leads to my room's chat).
+      expect(myChatShown(v)).toBe(false);
+      // X or Esc goes back to the perch, not to my room's chat.
+      expect(escAction(v)).toBe("close");
+      const closed = chatStep(other, { kind: "dismiss" }, ctx(ROOM)).place;
+      expect(chatLayout(viewOf(closed, ROOM))).toBe("none");
+      // The band's chat button leads to my room's chat.
+      const toMine = chatStep(other, { kind: "my-chat" }, ctx(ROOM)).place;
+      expect(shownChat(viewOf(toMine, ROOM))).toBe(ROOM);
+      expect(myChatShown(viewOf(toMine, ROOM))).toBe(true);
+    }
+  });
+
+  it("watching_puts_any_chat_in_the_panel", () => {
+    const mine = joinedPlace(NO_CHAT, ROOM, true);
+    expect(chatLayout(viewOf(mine, ROOM, true))).toBe("panel");
+    const other = chatStep(mine, { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM)).place;
+    expect(chatLayout(viewOf(other, ROOM, true))).toBe("panel");
+    expect(shownChat(viewOf(other, ROOM, true))).toBe(OTHER_ROOM);
+    // Minimized, nothing opens beside the video.
+    expect(chatLayout(viewOf(joinedPlace(NO_CHAT, ROOM, false), ROOM, true))).toBe("none");
+    // Esc closes the panel: my room's chat minimizes, another room's chat closes.
+    expect(escAction(viewOf(mine, ROOM, true))).toBe("minimize");
+    expect(chatLayout(viewOf(chatStep(mine, { kind: "dismiss" }, ctx(ROOM)).place, ROOM, true))).toBe("none");
+    expect(chatLayout(viewOf(chatStep(other, { kind: "dismiss" }, ctx(ROOM)).place, ROOM, true))).toBe("none");
+  });
+
+  it("esc_minimizes_in_a_call", () => {
+    const place = joinedPlace(NO_CHAT, ROOM, true);
+    expect(escAction(viewOf(place, ROOM))).toBe("minimize");
+    const step = chatStep(place, { kind: "dismiss" }, ctx(ROOM));
+    expect(step.place).toEqual({ open: null, inCallOpen: false, call: ROOM });
+    expect(step.save).toBe(false);
+    // Focus goes to the corner chat button that takes the band's place.
+    expect(step.focus).toEqual({ kind: "corner" });
+  });
+
+  it("leaving_the_call_closes_the_in_call_chat", () => {
+    const mine = joinedPlace(NO_CHAT, ROOM, true);
+    const other = chatStep(mine, { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM)).place;
+    for (const place of [mine, other, joinedPlace(NO_CHAT, ROOM, false)]) {
+      const left = callEndedPlace(place, false);
+      expect(left).toEqual(NO_CHAT);
+      // Back to the out-of-call screen.
+      expect(chatLayout(viewOf(left, null))).toBe("none");
+    }
+    // Still in the call (or switching rooms): nothing changes.
+    expect(callEndedPlace(mine, true)).toBe(mine);
+  });
+});
+
+describe("joining and leaving (ruling 1)", () => {
+  it("joining_closes_any_other_chat", () => {
+    const outside: ChatPlace = { open: OTHER_ROOM, inCallOpen: false, call: null };
+    expect(joinedPlace(outside, ROOM, false)).toEqual({ open: null, inCallOpen: false, call: ROOM });
+    // Switching calls with another room's chat open closes it too.
+    const inA = chatStep(joinedPlace(NO_CHAT, ROOM, true), { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM)).place;
+    expect(joinedPlace(inA, 7, true)).toEqual({ open: null, inCallOpen: true, call: 7 });
+  });
+
+  it("a_failed_join_keeps_the_out_of_call_chat", () => {
+    // The place changes only once the join succeeds: a failed join never applies `joinedPlace`, and the
+    // call ending afterwards leaves the out-of-call chat as it was.
+    const outside: ChatPlace = { open: ROOM, inCallOpen: false, call: null };
+    expect(callEndedPlace(outside, false)).toBe(outside);
+    expect(chatLayout(viewOf(outside, null))).toBe("stage");
+  });
+
+  it("a_failed_switch_ends_the_call_and_closes_its_chat", () => {
+    const inA = joinedPlace(NO_CHAT, ROOM, true);
+    // While the switch connects the call is still up; when it fails the call is over.
+    expect(callEndedPlace(inA, true)).toBe(inA);
+    expect(callEndedPlace(inA, false)).toEqual(NO_CHAT);
+  });
+});
+
+describe("the saved choice and the focus (rulings 2 and 3)", () => {
+  it("every_open_and_minimize_in_a_call_is_saved", () => {
+    const min = joinedPlace(NO_CHAT, ROOM, false);
+    // Corner button, my room's row button, the band's button while another chat is open: open, saved.
+    expect(chatStep(min, { kind: "my-chat" }, ctx(ROOM)).save).toBe(true);
+    expect(chatStep(min, { kind: "row", channelId: ROOM }, ctx(ROOM)).save).toBe(true);
+    const other = chatStep(min, { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM)).place;
+    expect(chatStep(other, { kind: "my-chat" }, ctx(ROOM)).save).toBe(true);
+    // The band's button and Esc (or the panel's X) on my room's chat: minimize, saved.
+    const open = joinedPlace(NO_CHAT, ROOM, true);
+    expect(chatStep(open, { kind: "my-chat" }, ctx(ROOM)).save).toBe(false);
+    expect(chatStep(open, { kind: "dismiss" }, ctx(ROOM)).save).toBe(false);
+  });
+
+  it("another_rooms_chat_and_out_of_call_chats_save_nothing", () => {
+    const open = joinedPlace(NO_CHAT, ROOM, true);
+    const other = chatStep(open, { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM));
+    expect(other.save).toBeNull();
+    expect(chatStep(other.place, { kind: "dismiss" }, ctx(ROOM)).save).toBeNull();
+    const outside = chatStep(NO_CHAT, { kind: "row", channelId: ROOM }, ctx(null));
+    expect(outside.save).toBeNull();
+    expect(chatStep(outside.place, { kind: "dismiss" }, ctx(null)).save).toBeNull();
+  });
+
+  it("closing_returns_focus_to_the_rooms_chat_button", () => {
+    const outside = chatStep(NO_CHAT, { kind: "row", channelId: OTHER_ROOM }, ctx(null));
+    expect(outside.focus).toBeNull();
+    expect(chatStep(outside.place, { kind: "dismiss" }, ctx(null)).focus).toEqual({
+      kind: "room",
+      channelId: OTHER_ROOM,
+    });
+    const other = chatStep(joinedPlace(NO_CHAT, ROOM, false), { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM));
+    expect(chatStep(other.place, { kind: "dismiss" }, ctx(ROOM)).focus).toEqual({
+      kind: "room",
+      channelId: OTHER_ROOM,
+    });
+  });
+
+  it("minimizing_focuses_the_corner_button_and_opening_the_bands", () => {
+    const min = joinedPlace(NO_CHAT, ROOM, false);
+    const opened = chatStep(min, { kind: "my-chat" }, ctx(ROOM));
+    expect(opened.focus).toEqual({ kind: "band" });
+    expect(chatStep(opened.place, { kind: "my-chat" }, ctx(ROOM)).focus).toEqual({ kind: "corner" });
+    // With nothing to dismiss, Esc changes nothing.
+    const none = chatStep(min, { kind: "dismiss" }, ctx(ROOM));
+    expect(none).toEqual({ place: min, save: null, focus: null });
   });
 });
 

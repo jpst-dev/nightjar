@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ChatBand, type ChatBandProps } from "./ChatBand";
+import { CallChatButton, ChatBand, ChatTitle, type CallBandControls, type ChatBandProps } from "./ChatBand";
 import type { SidebarChannel, SidebarPerson } from "./shell-model";
 import { Sidebar, type SidebarProps } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
@@ -17,7 +17,7 @@ const person = (id: number, name: string, over: Partial<SidebarPerson> = {}): Si
 
 const PEOPLE = [person(3, "bia"), person(2, "cri", { speaking: true }), person(4, "rafa", { micMuted: true })];
 
-const band = (over: Partial<ChatBandProps> = {}) =>
+const band = (over: Pick<Partial<ChatBandProps>, "people"> = {}) =>
   renderToStaticMarkup(
     <ChatBand
       name="Sala principal"
@@ -115,7 +115,7 @@ describe("Sidebar room rows", () => {
   });
 });
 
-const stage = (chat: StageProps["chat"]) =>
+const stage = (chat: StageProps["chat"], over: Partial<StageProps> = {}) =>
   renderToStaticMarkup(
     <Stage
       inCall={false}
@@ -152,6 +152,9 @@ const stage = (chat: StageProps["chat"]) =>
       onJoin={() => {}}
       onOpenAdmin={() => {}}
       chat={chat}
+      panel={null}
+      corner={null}
+      {...over}
     />,
   );
 
@@ -172,5 +175,167 @@ describe("Stage with a room's chat out of a call", () => {
     expect(html).not.toContain("stage-head");
     expect(html).not.toContain("stars");
     expect(html).not.toContain(home.slice(home.indexOf('<div class="stage-body">')));
+  });
+});
+
+// ---- the chat in a call ----
+
+const AUDIO = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
+
+const callBand = (over: Partial<CallBandControls> = {}) =>
+  renderToStaticMarkup(
+    <ChatBand
+      name="Sala principal"
+      people={PEOPLE}
+      status={{ text: "Conectado", tone: "ok" }}
+      call={{
+        audio: AUDIO,
+        share: { kind: "start", disabled: false, label: "Compartilhar" },
+        onToggleMute: () => {},
+        onToggleDeafen: () => {},
+        onShareAction: () => {},
+        onLeave: () => {},
+        chatLit: true,
+        chatDot: false,
+        onChat: () => {},
+        ...over,
+      }}
+    />,
+  );
+
+/** The band's or the corner's chat button, as markup. */
+const chatButton = (html: string) => /<button[^>]*data-call-chat="[^"]*"[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
+
+describe("ChatBand in a call", () => {
+  it("in_call_band_has_controls_and_a_lit_chat_button", () => {
+    const html = callBand();
+    expect(html).toContain("<h2>Sala principal</h2>");
+    expect(html).toContain("3 na chamada");
+    expect(count(html, /class="avatar avatar-md speaking"/g)).toBe(1);
+    // No join and no X: those belong to the band out of a call.
+    expect(html).not.toContain("Entrar na chamada");
+    expect(html).not.toContain('aria-label="Fechar chat"');
+    // Mic, audio, share, leave ("Sair", a label the minimum width drops), a separator, then the chat button.
+    const mic = html.indexOf('aria-label="Silenciar microfone"');
+    const audio = html.indexOf('aria-label="Desligar áudio"');
+    const share = html.indexOf('aria-label="Compartilhar"');
+    const leave = html.indexOf('aria-label="Sair da chamada"');
+    const label = html.indexOf('<span class="band-leave-label">Sair</span>');
+    const sep = html.indexOf("band-sep");
+    const chat = html.indexOf("data-call-chat=");
+    expect(mic).toBeGreaterThan(-1);
+    for (const [a, b] of [
+      [mic, audio],
+      [audio, share],
+      [share, leave],
+      [leave, label],
+      [label, sep],
+      [sep, chat],
+    ]) {
+      expect(b).toBeGreaterThan(a!);
+    }
+    // Lit while my room's chat is open: pressed, the lit class, and no dot.
+    const button = chatButton(html);
+    expect(button).toContain('data-call-chat="band"');
+    expect(button).toContain('aria-pressed="true"');
+    expect(button).toMatch(/class="[^"]*\blit\b/);
+    expect(button).toContain("Chat da sala");
+    expect(button).not.toContain("chat-dot");
+  });
+
+  it("in_call_band_shows_my_live_share_as_its_menu", () => {
+    const html = callBand({ share: { kind: "live" }, audio: { ...AUDIO, micMuted: true } });
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain("Compartilhando");
+    expect(html).toContain('aria-label="Ligar microfone"');
+  });
+
+  it("band_chat_button_shows_the_dot_while_another_chat_is_open", () => {
+    const html = chatButton(callBand({ chatLit: false, chatDot: true }));
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).not.toMatch(/class="[^"]*\blit\b/);
+    expect(html).toContain('class="chat-dot"');
+    // The dot says so to a screen reader too.
+    expect(html).toContain("Novas mensagens");
+  });
+
+  it("corner_button_shows_the_dot", () => {
+    const corner = (dot: boolean) =>
+      stage(null, {
+        inCall: true,
+        channelName: "Sala principal",
+        corner: <CallChatButton place="corner" lit={false} dot={dot} onClick={() => {}} />,
+      });
+    const html = corner(true);
+    // In the stage's head, after `.grow`: the top-right corner, with the perch screen and the dock as today.
+    const head = /<header class="stage-head in-call">[\s\S]*?<\/header>/.exec(html)?.[0] ?? "";
+    expect(head.indexOf('data-call-chat="corner"')).toBeGreaterThan(head.indexOf('class="grow"'));
+    expect(chatButton(html)).toContain('class="chat-dot"');
+    expect(chatButton(html)).toContain('aria-pressed="false"');
+    expect(html).toContain('class="dock"');
+    expect(html).toContain('class="call-area"');
+    expect(chatButton(corner(false))).not.toContain("chat-dot");
+  });
+
+  it("in_call_chat_takes_the_stage_under_the_band_and_hides_the_dock", () => {
+    const html = stage(
+      { label: "Sala principal", band: <header className="chat-band in-call" />, view: <div className="chat-view" /> },
+      { inCall: true, channelName: "Sala principal" },
+    );
+    expect(html).toContain('<header class="chat-band in-call"></header>');
+    expect(html).toContain('<div class="stage-body with-chat"><div class="chat-view"></div></div>');
+    // The call shrinks to the band: no head, no perch, no dock (mic and audio stay in the own-user bar).
+    expect(html).not.toContain("stage-head");
+    expect(html).not.toContain("call-area");
+    expect(html).not.toContain('class="dock"');
+  });
+
+  it("another_rooms_title_row_has_its_name_and_an_x", () => {
+    const html = renderToStaticMarkup(<ChatTitle title="Jogatina" variant="stage" xLabel="Fechar chat" onX={() => {}} />);
+    expect(html).toContain("<h2>Jogatina</h2>");
+    expect(html.indexOf("<svg")).toBeLessThan(html.indexOf("<h2>"));
+    expect(html.indexOf('aria-label="Fechar chat"')).toBeGreaterThan(html.indexOf("<h2>"));
+  });
+
+  it("watching_a_share_puts_the_chat_in_the_panel_beside_the_video", () => {
+    const watched = {
+      id: 2,
+      name: "cri",
+      watched: true,
+      focused: true,
+      isMe: false,
+      sharing: true,
+      audio: false,
+    };
+    const html = stage(null, {
+      inCall: true,
+      channelName: "Sala principal",
+      shareCards: [watched],
+      panel: { label: "Chat da sala", band: <header className="chat-band in-call" />, view: <div className="chat-view panel" /> },
+    });
+    expect(html).toContain('<header class="chat-band in-call"></header>');
+    expect(html).not.toContain("stage-head");
+    expect(html).not.toContain('class="dock"');
+    // The video keeps the stage; the panel comes after it in one split.
+    const split = html.indexOf('class="call-split watching with-panel"');
+    const area = html.indexOf('class="call-area watching"');
+    const panel = html.indexOf('<aside class="chat-panel" aria-label="Chat da sala"><div class="chat-view panel"></div></aside>');
+    expect(split).toBeGreaterThan(-1);
+    expect(area).toBeGreaterThan(split);
+    expect(panel).toBeGreaterThan(area);
+    // Minimized: the same split (the player never remounts), no panel, the head and the dock back.
+    const min = stage(null, { inCall: true, channelName: "Sala principal", shareCards: [watched] });
+    expect(min).toContain('class="call-split watching"');
+    expect(min).not.toContain("chat-panel");
+    expect(min).toContain("stage-head");
+    expect(min).toContain('class="dock"');
+  });
+});
+
+describe("Sidebar focus targets", () => {
+  it("room_and_chat_buttons_carry_the_room_id", () => {
+    const html = sidebar();
+    expect(html).toMatch(/<button type="button" class="chan"[^>]*data-room="1"/);
+    expect(html).toMatch(/<button type="button" class="btn icon-btn chan-chat"[^>]*data-room-chat="2"/);
   });
 });
