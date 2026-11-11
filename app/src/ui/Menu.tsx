@@ -41,6 +41,12 @@ function MenuList<Id extends string>(p: {
       e.preventDefault();
       return;
     }
+    // Tab does not walk out of an open menu: it closes it, and `onClose` puts the focus back on the button.
+    if (e.key === "Tab") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
     const buttons = [...e.currentTarget.querySelectorAll("button")];

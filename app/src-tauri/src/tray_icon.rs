@@ -21,7 +21,8 @@ pub fn tray_state(in_call: bool, muted: bool) -> TrayState {
     }
 }
 
-/// The smallest drawn size that covers the scale, so Windows only ever scales the icon down.
+/// The smallest drawn size that covers the scale, so Windows scales the icon down, not up; above
+/// 200 % no size covers it and the 32 px icon is scaled up.
 pub fn tray_size(scale_factor: f64) -> u32 {
     if !scale_factor.is_finite() || scale_factor <= 0.0 {
         return SIZES[0];

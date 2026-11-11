@@ -95,27 +95,18 @@
   color: #fff;
   flex: none;
   user-select: none;
-  transition: box-shadow 0.12s;
 }
 .avatar-sm {
   width: 24px;
   height: 24px;
   font-size: 11px;
 }
-.avatar.speaking {
-  box-shadow:
-    0 0 0 2px var(--bg),
-    0 0 0 4px var(--speak),
-    0 0 14px 2px color-mix(in srgb, var(--speak) 45%, transparent);
-}
 .avatar-xl {
   width: 84px;
   height: 84px;
   font-size: 30px;
-  transition: none;
 }
 .avatar-xl.speaking {
-  box-shadow: none;
   outline: 2.5px solid var(--speak);
   outline-offset: 3px;
 }
@@ -224,7 +215,6 @@
   height: 22px;
 }
 .person .avatar.speaking {
-  box-shadow: none;
   outline: 2px solid var(--speak);
   outline-offset: 1.5px;
 }
@@ -366,21 +356,6 @@
 .stage-banner {
   align-self: center;
   width: min(560px, 100%);
-}
-.empty {
-  flex: 1;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-  text-align: center;
-  color: var(--muted);
-  padding: 24px;
-}
-.empty p {
-  margin: 0;
-  max-width: 34ch;
-  font-size: var(--t-md);
 }
 
 /* ---------- out of a call ---------- */
@@ -680,7 +655,9 @@ button.perch-person:hover {
   bottom: calc(100% + 8px);
   transform: translateX(-50%);
 }
+/* Relative: its .sr-only status is then cut by the strip's scroll instead of widening the stage. */
 .call-area.watching .perch-person {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -816,6 +793,8 @@ button.perch-person:hover {
 }
 .dock .btn:disabled {
   background: transparent;
+  opacity: 1;
+  color: var(--faint);
 }
 .dock-sep {
   flex: none;
@@ -908,7 +887,7 @@ button.perch-person:hover {
   color: var(--text);
   line-height: 1.4;
 }
-.banner .icon {
+.banner > .icon {
   color: var(--danger);
 }
 .banner.info {
@@ -1483,7 +1462,7 @@ input[type="range"] {
 }
 input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   background: var(--line);
 }
 input[type="range"]::-webkit-slider-thumb {
@@ -1913,7 +1892,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .gate-card .seg {
   display: flex;
-  background: var(--bg);
 }
 .gate-card .seg button {
   flex: 1;
@@ -1922,7 +1900,6 @@ input[type="range"]::-webkit-slider-thumb {
   height: 40px;
   padding: 0 12px;
 }
-
 .gate-card .btn {
   height: 42px;
   justify-content: center;

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AuthResponse } from "@api/AuthResponse";
 import type { SetupStatus } from "@api/SetupStatus";
 import { validateAuthForm, type AuthMode } from "../boot";
@@ -77,6 +77,12 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
     if (!server.trim() || busy) return;
     await checkServer();
   }
+
+  // A saved address sits behind "Trocar", so no blur checks it: check it once here, or a server
+  // with no users still asks for an invite on the first submit.
+  useEffect(() => {
+    if (initialServerUrl) void checkServer();
+  }, []);
 
   async function submit(ev: FormEvent) {
     ev.preventDefault();
@@ -162,6 +168,8 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
                 edited(setServer)(e.target.value);
               }}
               onBlur={() => void onBlur()}
+              // With a saved address the field only appears after "Trocar": the focus goes to it.
+              autoFocus={Boolean(initialServerUrl)}
               autoComplete="url"
               spellCheck={false}
             />

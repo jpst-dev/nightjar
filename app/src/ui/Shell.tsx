@@ -45,7 +45,7 @@ import {
 import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { Sidebar } from "./Sidebar";
-import { Stage } from "./Stage";
+import { Stage, type StageProps } from "./Stage";
 
 const storage = window.localStorage;
 
@@ -248,7 +248,7 @@ export function Shell(props: ShellProps) {
     openShareDialog();
   };
 
-  const onShareAction = (action: "start" | "swap" | "stats" | "stop") => {
+  const onShareAction: StageProps["onShareAction"] = (action) => {
     if (action === "start") openShareDialog();
     else if (action === "swap") restartShare();
     else if (action === "stats") setStatsFor("me");

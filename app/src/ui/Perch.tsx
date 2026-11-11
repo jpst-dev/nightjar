@@ -14,6 +14,10 @@ export type PerchProps = {
   shareCards: ShareCard[];
   getShareVolume(userId: number): number;
   onShareVolume(userId: number, pct: number): void;
+  /** Minimized or in the tray: no canto (WebView2 would keep drawing frames nobody sees). */
+  windowHidden: boolean;
+  /** The one-line strip under a watched share, where the status line is not displayed. */
+  strip: boolean;
 };
 
 /** The people of the call on one or more branches; a click on someone else opens their volume. */
@@ -62,6 +66,8 @@ export function Perch(p: PerchProps) {
               <Person
                 tile={t}
                 open={open?.id === t.id}
+                canto={!p.windowHidden}
+                strip={p.strip}
                 buttonRef={(el) => {
                   if (el) personRefs.current.set(t.id, el);
                   else personRefs.current.delete(t.id);
@@ -92,11 +98,15 @@ export function Perch(p: PerchProps) {
 function Person({
   tile,
   open,
+  canto,
+  strip,
   buttonRef,
   onClick,
 }: {
   tile: Tile;
   open: boolean;
+  canto: boolean;
+  strip: boolean;
   buttonRef(el: HTMLButtonElement | null): void;
   onClick(): void;
 }) {
@@ -106,7 +116,7 @@ function Person({
   const body = (
     <>
       <span className="perch-av">
-        {tile.speaking && (
+        {tile.speaking && canto && (
           <>
             <i className="canto-ring" aria-hidden="true" />
             <i className="canto-ring" aria-hidden="true" />
@@ -121,6 +131,8 @@ function Person({
       </span>
       <span className="nm">{tile.name}</span>
       <span className="st">{status}</span>
+      {/* The strip keeps only the badge, which is aria-hidden. */}
+      {strip && marks.text && <span className="sr-only">{marks.text}</span>}
       {tile.sharing && (
         <span className="live-mark">
           <Icon name="screen" size={13} />

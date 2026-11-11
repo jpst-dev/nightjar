@@ -36,7 +36,7 @@ export function setTrayHandlers(h: TrayHandlers): () => void {
   };
 }
 
-/** The call state the tray shows (tooltip, mute entry text). */
+/** The call state the tray shows (icon, tooltip, mute entry text). */
 export function setTrayState(inCall: boolean, muted: boolean): void {
   if (!isTauri()) return;
   invoke("tray_set_state", { inCall, muted }).catch((e: unknown) => console.warn("tray: set state failed", e));

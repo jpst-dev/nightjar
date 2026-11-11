@@ -267,10 +267,10 @@ pub fn tray_set_state(tray: State<'_, Tray>, in_call: bool, muted: bool) -> Resu
         *last = state;
     }
     ui.icon
-        .set_icon(Some(icon_for(ui.icon.app_handle(), state)))
+        .set_tooltip(Some(tooltip(in_call)))
         .map_err(|e| e.to_string())?;
     ui.icon
-        .set_tooltip(Some(tooltip(in_call)))
+        .set_icon(Some(icon_for(ui.icon.app_handle(), state)))
         .map_err(|e| e.to_string())
 }
 

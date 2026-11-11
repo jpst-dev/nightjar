@@ -16,7 +16,9 @@ Sources of Nightjar's logo and icons, and the scripts that generate and check th
 
 ## Commands
 
-Run from anywhere; paths are relative to each script.
+Written to run from the repo root. The scripts find their own files relative to themselves, so
+they also work from another folder (with the script's path adjusted), but the `--css` path is
+read relative to the current folder.
 
 - `node design/tools/poleiro.mjs` writes `poleiro/` again. It must reproduce the committed
   SVGs: `git status --short design/poleiro` stays empty.
@@ -47,12 +49,18 @@ source stays outside the repo:
 - SHA-256: `413E7357809DDD12FD80A96A8A396DE0E401638D4ACD3CB3E37532F0472AC682`
 - Tools: Python 3.13.17, fonttools 4.68.0, brotli 1.2.1
 
-The two commands, from a folder that is not the download folder:
+The two commands, run from a scratch folder that is neither the download folder nor inside the
+repo, with `<download>` the folder that holds the TTF and `<repo>` this checkout. `python -I`
+must see fonttools and brotli (they were in a virtual environment outside the repo):
 
 ```
-python -I -m fontTools.varLib.instancer "BricolageGrotesque[opsz,wdth,wght].ttf" wght=600 wdth=100 -o BricolageGrotesque-opsz-600.ttf
-python -I -m fontTools.subset BricolageGrotesque-opsz-600.ttf --flavor=woff2 --name-IDs=0,1,2,3,4,5,6,13,14 "--unicodes=U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD" --output-file=app/public/fonts/BricolageGrotesque-600-latin.woff2
+python -I -m fontTools.varLib.instancer "<download>\BricolageGrotesque[opsz,wdth,wght].ttf" wght=600 wdth=100 -o BricolageGrotesque-opsz-600.ttf
+python -I -m fontTools.subset BricolageGrotesque-opsz-600.ttf --flavor=woff2 --name-IDs=0,1,2,3,4,5,6,13,14 "--unicodes=U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD" "--output-file=<repo>\app\public\fonts\BricolageGrotesque-600-latin.woff2"
 ```
+
+A rebuild is not byte-identical to the committed file: the instancer writes the time of the run
+into the `head` table's `modified` field (the committed file has 2026-11-11 02:48:49 UTC), and
+the subset keeps it.
 
 ## What stays outside the repo
 
@@ -66,10 +74,13 @@ The review page, the prototypes, the round-1 logos and the Noite outputs stay in
 The app's stroke icons (`app/src/ui/icons.tsx`) include drawings derived from Feather
 (`https://github.com/feathericons/feather`):
 
-- `gear` (Feather's `settings`), `speaker` (`volume`) and `hash` (`hash`);
+- `gear` (Feather's `settings`) and `speaker` (`volume`);
 - `close` (`x`), `chev` (`chevron-down`) and `plus` (`plus`), with the same geometry;
 - `micOff` (`mic-off`), `screen` (`monitor`), `chart` (`bar-chart-2`) and `leave` (`log-out`),
-  built the same way.
+  built the same way;
+- `volume` (`volume-1`), `alert` (`alert-triangle`), `info` (`info`), `expand` (`maximize`) and
+  `collapse` (`minimize`), derived by construction, not compared byte for byte (the repo holds no
+  copy of Feather's drawings to compare them with).
 
 Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full text is in
 `licenses/Feather-LICENSE.txt`.

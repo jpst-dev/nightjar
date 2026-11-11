@@ -76,13 +76,14 @@ export function Stage(p: StageProps) {
   // A watched person who stopped sharing is a placeholder: it does not make a screen live.
   const watchingLive = p.shareCards.some((c) => c.watched && c.sharing);
   const liveShares = p.shareCards.filter((c) => c.sharing).length;
+  const meta = stageMeta(p.tiles.length, liveShares, watchingLive);
 
   return (
     <main className="stage" aria-label={p.channelName ?? copy.shell.outOfCall}>
       {(!p.inCall || !watching) && <div className="stars" />}
       <header className={`stage-head${p.inCall ? " in-call" : ""}`}>
         {p.channelName !== null && <h2>{p.channelName}</h2>}
-        {p.inCall && <span className="stage-meta">{stageMeta(p.tiles.length, liveShares, watchingLive)}</span>}
+        {p.inCall && meta !== null && <span className="stage-meta">{meta}</span>}
         <span role="status" className={`net ${p.status.tone}`}>
           <i aria-hidden="true" />
           {p.status.text}
@@ -145,6 +146,8 @@ export function Stage(p: StageProps) {
                 shareCards={p.shareCards}
                 getShareVolume={p.getShareVolume}
                 onShareVolume={setShareVolume}
+                windowHidden={p.windowHidden}
+                strip={watching}
               />
             </div>
           </div>

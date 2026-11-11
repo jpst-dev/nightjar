@@ -700,6 +700,11 @@ describe("playerControls", () => {
 });
 
 describe("stageMeta", () => {
+  it("is nothing until the first person is on the list", () => {
+    expect(stageMeta(0, 0, false)).toBeNull();
+    expect(stageMeta(0, 1, true)).toBeNull();
+  });
+
   it("counts the people in the call", () => {
     expect(stageMeta(4, 0, false)).toBe("4 na chamada");
     expect(stageMeta(1, 2, false)).toBe("1 na chamada");

@@ -29,7 +29,7 @@ export type Tile = {
 export type Tone = "ok" | "muted" | "danger";
 
 /**
- * Avatar backgrounds: white initials at >= 4.5:1, hues kept away from the accent (violet)
+ * Avatar backgrounds: white initials at >= 4.5:1, hues kept away from the accent (gold)
  * and the speaking green (spec "Visual identity"). Checked by the tests.
  */
 export const AVATAR_COLORS: readonly string[] = [
@@ -310,8 +310,12 @@ export function stageStatus(ws: ConnectionStatus, call: CallStatus): { text: str
   return { text: copy.main.status[ws], tone: ws === "online" ? "ok" : "muted" };
 }
 
-/** Stage header count: the people in the call or, while watching, the screens that are live. */
-export function stageMeta(people: number, liveShares: number, watching: boolean): string {
+/**
+ * Stage header count: the people in the call or, while watching, the screens that are live.
+ * Null while nobody is on the list yet (just after joining), instead of "0 na chamada".
+ */
+export function stageMeta(people: number, liveShares: number, watching: boolean): string | null {
+  if (people === 0) return null;
   return watching ? copy.stage.meta.liveShares(liveShares) : copy.stage.meta.inCall(people);
 }
 

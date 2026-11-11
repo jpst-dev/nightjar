@@ -23,7 +23,6 @@ describe("Icon", () => {
     expect(renderToStaticMarkup(<Icon name={name} />)).toMatch(/^<svg[^>]*><[a-z]/);
   });
 
-
   it("headOff_mask_id_is_unique_per_instance_and_valid_in_url", () => {
     const html = renderToStaticMarkup(
       <>

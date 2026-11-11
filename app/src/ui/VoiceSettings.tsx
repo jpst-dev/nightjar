@@ -376,6 +376,7 @@ export function VoiceSettings({
         >
           {MIC_TEST_LABEL[micTestPhase]}
         </button>
+        {!mic && meterNote && <p className="hint">{meterNote}</p>}
         {micTestPhase === "playing" && !idle && <p className="hint">{copy.voiceSettings.micTest.held}</p>}
       </section>
 

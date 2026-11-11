@@ -27,6 +27,8 @@ function skyLightest(sky) {
 
 const i = process.argv.indexOf("--css");
 const css = i > 0 ? process.argv[i + 1] : null;
+// The gate run passes --css: without its path it must fail, not check the built-in palette instead.
+if (i > 0 && !css) throw new Error("--css needs the path of a tokens file");
 const t = css ? tokensFrom(css) : SKINS.b.tokens;
 const skyPoint = skyLightest(css ? t.sky : SKY.sky);
 
