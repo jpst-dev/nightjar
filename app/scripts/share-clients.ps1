@@ -19,6 +19,8 @@
 # Capture target: Edge --app window titled "Patio share target" (app/scripts/share-target.html).
 # -Stop closes only the process trees recorded in the scratch dir; never other Edge windows.
 # -Start refuses while any 'patio' process runs: quit the installed Nightjar from the tray (Sair) first.
+# -Start also refuses a saved Edge profile that holds an account. Both Edge profiles keep the test login and settings
+# between runs, and every Edge here starts with sync and implicit sign-in off.
 param(
   [switch]$Start,
   [switch]$Stop,
@@ -38,6 +40,27 @@ $scratch = Join-Path $env:TEMP 'patio-share-harness'
 $pidFile = Join-Path $scratch 'pids.json'
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
 if (-not (Test-Path $edge)) { $edge = 'C:\Program Files\Microsoft\Edge\Application\msedge.exe' }
+$targetProfile = Join-Path $scratch 'target-profile'
+$clientBProfile = Join-Path $scratch 'edge-profile'
+# Without these a new Edge profile signs in with the Windows account and turns sync on.
+$edgeNoAccount = @('--disable-sync', '--disable-features=msImplicitSignin')
+
+# The flags do not sign out a profile that already holds an account, so that profile is refused.
+function Assert-NoEdgeAccount([string]$profileDir) {
+  $preferences = Join-Path $profileDir 'Default\Preferences'
+  $localState = Join-Path $profileDir 'Local State'
+  $hasAccount = $false
+  if (Test-Path $preferences) {
+    $hasAccount = @((Get-Content $preferences -Raw | ConvertFrom-Json -Depth 100).account_info | Where-Object { $_.email }).Count -gt 0
+  }
+  if (-not $hasAccount -and (Test-Path $localState)) {
+    $hasAccount = [bool](Get-Content $localState -Raw | ConvertFrom-Json -Depth 100).profile.info_cache.Default.user_name
+  }
+  if ($hasAccount) {
+    throw "The Edge profile '$profileDir' holds a signed-in account. Nothing was started. " +
+      'Check which account it is, delete this profile folder, then run -Start again.'
+  }
+}
 
 function Stop-Recorded {
   if (-not (Test-Path $pidFile)) { Write-Host 'nothing recorded'; return }
@@ -69,6 +92,8 @@ if ($MicFileA) {
 }
 
 if (Test-Path $pidFile) { throw "harness already started ($pidFile exists); run -Stop first" }
+Assert-NoEdgeAccount $targetProfile
+Assert-NoEdgeAccount $clientBProfile
 New-Item -ItemType Directory -Force $scratch | Out-Null
 $started = @()
 function Track($name, $proc) {
@@ -92,14 +117,13 @@ if ($FakeUi) { $flags += '--use-fake-ui-for-media-stream' }
 try {
   # 1. Capture target window.
   $targetUrl = ([System.Uri](Join-Path $PSScriptRoot 'share-target.html')).AbsoluteUri + $TargetQuery
-  $targetProfile = Join-Path $scratch 'target-profile'
   $targetWindow = @('--window-size=1000,600', '--window-position=1500,300')
   if ($TargetSize) {
     $w, $h = $TargetSize -split 'x'
     $targetWindow = @("--window-size=$w,$h", '--window-position=0,0')
   }
   $p = Start-Process $edge -PassThru -ArgumentList (@(
-    "--user-data-dir=$targetProfile", '--no-first-run', '--no-default-browser-check') + $targetWindow + @(
+    "--user-data-dir=$targetProfile", '--no-first-run', '--no-default-browser-check') + $edgeNoAccount + $targetWindow + @(
     '--remote-debugging-port=9224', "--app=$targetUrl"))
   Track 'target' $p
 
@@ -136,8 +160,8 @@ try {
   $flagsB = $flags
   if ($MicFileB) { $flagsB += "--use-file-for-fake-audio-capture=`"$MicFileB`"" }
   $p = Start-Process $edge -PassThru -ArgumentList (@(
-    "--user-data-dir=$(Join-Path $scratch 'edge-profile')", '--no-first-run', '--no-default-browser-check',
-    '--remote-debugging-port=9223', "--auto-select-desktop-capture-source=`"$Capture`"") + $flagsB + @('http://localhost:1420'))
+    "--user-data-dir=$clientBProfile", '--no-first-run', '--no-default-browser-check',
+    '--remote-debugging-port=9223', "--auto-select-desktop-capture-source=`"$Capture`"") + $edgeNoAccount + $flagsB + @('http://localhost:1420'))
   Track 'clientB-edge' $p
   # 5. Wait until both CDP endpoints answer with a real page (Tauri's first build can take a while).
   foreach ($port in 9222, 9223) {

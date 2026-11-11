@@ -3,7 +3,7 @@
 // the PNGs back from the dumped page. No dependency. Usage: node tools/icons.mjs
 // Output: icons/ (nothing is copied into the app; that is a step for the app's own plan).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -44,15 +44,31 @@ const jobs = ${JSON.stringify(jobs)};
 })();
 </script>`,
 );
+// A temporary profile with sync and implicit sign-in off: never the user's own Edge profile or account.
+const profile = mkdtempSync(join(tmpdir(), "nightjar-icons-edge-"));
 let dom;
 try {
-  dom = execFileSync(EDGE, ["--headless=new", "--disable-gpu", "--virtual-time-budget=15000", "--dump-dom", pathToFileURL(page).href], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  dom = execFileSync(
+    EDGE,
+    [
+      "--headless=new",
+      `--user-data-dir=${profile}`,
+      "--disable-sync",
+      "--disable-features=msImplicitSignin",
+      "--disable-gpu",
+      "--virtual-time-budget=15000",
+      "--dump-dom",
+      pathToFileURL(page).href,
+    ],
+    {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    },
+  );
 } finally {
   rmSync(page, { force: true });
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 const m = dom.match(/@@(\{.*\})@@/s);
 if (!m) throw new Error("the page did not return the rasters");
