@@ -182,6 +182,18 @@ describe("shell.css", () => {
     expect(decls(".chat-img-bar > i")).toContainEqual({ prop: "background", value: "var(--accent)" });
   });
 
+  it("viewer_fits_the_image_to_the_window", () => {
+    const decls = (selector: string) =>
+      parse(shellCss)
+        .filter((rule) => rule.selectors.includes(selector))
+        .flatMap((rule) => rule.declarations);
+    expect(decls(".viewer")).toContainEqual({ prop: "background", value: "var(--chat-viewer-scrim)" });
+    expect(decls(".viewer")).toContainEqual({ prop: "position", value: "fixed" });
+    expect(decls(".viewer-img > img")).toContainEqual({ prop: "object-fit", value: "contain" });
+    expect(decls(".viewer-img > img")).toContainEqual({ prop: "max-width", value: "100%" });
+    expect(decls(".viewer-img > img")).toContainEqual({ prop: "max-height", value: "100%" });
+  });
+
   it("no_rule_overrides_image_orientation", () => {
     // <img> keeps the engine default (from-image), so a rotated JPEG draws as measured.
     const props = parse(shellCss).flatMap((rule) => rule.declarations.map((d) => d.prop));
@@ -196,6 +208,7 @@ describe("shell.css", () => {
       "./ChatComposer.tsx",
       "./ChatDeleteDialog.tsx",
       "./ChatImage.tsx",
+      "./ChatImageViewer.tsx",
       "./ChatMessage.tsx",
       "./ChatView.tsx",
     ]);

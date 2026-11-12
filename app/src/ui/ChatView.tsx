@@ -15,6 +15,8 @@ import { copy } from "../copy";
 import { messageFor } from "../lib/errors";
 import { charCount, ChatComposer, MAX_CHARS } from "./ChatComposer";
 import { ChatDeleteDialog } from "./ChatDeleteDialog";
+import { imageSrc } from "./ChatImage";
+import { ChatImageViewer, viewerOpenFor } from "./ChatImageViewer";
 import { ChatMessage, type ChatMessageProps } from "./ChatMessage";
 import { draggingFiles, type DragLike } from "./file-drag";
 
@@ -395,6 +397,8 @@ export function ChatView(props: ChatViewProps) {
     draftState.channelId === channelId ? draftState.text : channelId === null ? "" : session.draft(channelId);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [viewingId, setViewingId] = useState<number | null>(null);
+  const viewRef = useRef<{ id: number; keys: string[] } | null>(null);
   /** The last refused image's reason, until the next send or keystroke. */
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -533,7 +537,7 @@ export function ChatView(props: ChatViewProps) {
     if (ready) setNotice((n) => (n === copy.chat.image.notReady ? null : n));
   }, [ready]);
   const modeOf = (target: EventTarget | null): DropMode =>
-    dropMode({ ready, dialogOpen: deletingId !== null, inEditBox: insideEditBox(target) });
+    dropMode({ ready, dialogOpen: deletingId !== null || viewingId !== null, inEditBox: insideEditBox(target) });
   const endEdit = (id: number) => {
     const target = editCloseFocus(editingRef.current, id, focusKeys);
     if (!target) return;
@@ -566,6 +570,25 @@ export function ChatView(props: ChatViewProps) {
     return null;
   };
 
+  const openViewer = (id: number) => {
+    viewRef.current = { id, keys: focusKeys };
+    setViewingId(id);
+  };
+  const endView = useCallback((deleted: boolean) => {
+    const v = viewRef.current;
+    if (!v) return;
+    viewRef.current = null;
+    focusRef.current = focusAfterClose(`m:${v.id}`, v.keys, deleted);
+    setViewingId(null);
+  }, []);
+  const closeViewer = useCallback(() => endView(false), [endView]);
+  const viewing = viewerOpenFor(list?.messages ?? [], viewingId);
+  // Deleted elsewhere (or gone in a reload) while it was open: closed as deleted, the focus back in the chat.
+  const viewerVanished = viewingId !== null && viewing === undefined;
+  useEffect(() => {
+    if (viewerVanished) endView(true);
+  }, [viewerVanished, endView]);
+
   const deleting: Message | undefined =
     deletingId === null ? undefined : list?.messages.find((m) => m.id === deletingId);
   // Deleted elsewhere (or gone in a reload) while its dialog was open: closed as deleted.
@@ -581,8 +604,7 @@ export function ChatView(props: ChatViewProps) {
     saveEdit,
     endEdit,
     openDelete,
-    // The in-app viewer opens from here; it is not built yet.
-    openImage: noop,
+    openImage: openViewer,
     retry: (clientId) => session.retry(clientId),
     discard: (clientId) => session.discard(clientId),
     cancel: (clientId) => session.cancel(clientId),
@@ -724,6 +746,18 @@ export function ChatView(props: ChatViewProps) {
           imagesHidden={windowHidden}
           onCancel={cancelDelete}
           onConfirm={() => confirmDelete(deleting.id)}
+        />
+      )}
+      {viewing?.image && (
+        <ChatImageViewer
+          src={imageSrc(serverUrl, viewing.image)}
+          width={viewing.image.width}
+          height={viewing.image.height}
+          author={authorOf(viewing.author_id)}
+          authorId={viewing.author_id}
+          at={viewing.created_at}
+          hidden={windowHidden}
+          onClose={closeViewer}
         />
       )}
     </div>
