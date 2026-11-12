@@ -196,6 +196,8 @@ describe("shell.css", () => {
     expect(decls(".viewer-img > img")).toContainEqual({ prop: "width", value: "auto" });
     expect(decls(".viewer-img > img")).toContainEqual({ prop: "height", value: "auto" });
     expect(decls(".viewer-img")).toContainEqual({ prop: "place-items", value: "center" });
+    // One track the size of the box: with `auto` tracks a tall image would size its row and escape the cap.
+    expect(decls(".viewer-img")).toContainEqual({ prop: "grid-template", value: "minmax(0, 1fr) / minmax(0, 1fr)" });
     expect(decls(".viewer-img > img")).toContainEqual({ prop: "border-radius", value: "var(--radius-sm)" });
   });
 
