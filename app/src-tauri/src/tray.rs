@@ -4,6 +4,7 @@
 //! others see Nightjar go now instead of after the backend's reconcile, then calls `quit_now`,
 //! which ends through `app.exit(0)` → `RunEvent::Exit` (where push-to-talk removes its hooks).
 
+use std::ffi::c_void;
 use std::io::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +12,8 @@ use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, Window, WindowEvent, Wry};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 use crate::tray_icon::{TrayState, tray_image, tray_size, tray_state};
 
@@ -198,6 +200,49 @@ pub fn show_main(app: &AppHandle) {
     notify_visibility(app);
 }
 
+// toast-path:begin
+/// A click on a mention toast (`notify.rs`): shows and unminimizes the main window but never
+/// takes the focus. The focus call can make tao press a left Alt key through the input queue when
+/// Windows refuses the foreground change, and with a game in front that key goes to the game
+/// (user, 2026-11-12). When the window did not come to the front, its taskbar button flashes
+/// instead. The tray "Abrir" and a second launch keep `show_main`.
+pub fn show_main_without_focus(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    for (what, result) in [("show", window.show()), ("unminimize", window.unminimize())] {
+        if let Err(e) = result {
+            log(format_args!("main window {what} failed: {e}"));
+        }
+    }
+    // Queued after the show and the unminimize on the main thread, so the check sees their result.
+    let queued = app.run_on_main_thread(move || {
+        let Ok(main) = window.hwnd() else {
+            return;
+        };
+        // SAFETY: no arguments; it only reads which window is in the foreground (may be null).
+        let foreground = unsafe { GetForegroundWindow() };
+        if needs_attention(foreground, main.0) {
+            log(format_args!(
+                "notification click: window not in front, flashing the taskbar button"
+            ));
+            if let Err(e) = window.request_user_attention(Some(UserAttentionType::Informational)) {
+                log(format_args!("main window attention request failed: {e}"));
+            }
+        }
+    });
+    if let Err(e) = queued {
+        log(format_args!("main window front check not queued: {e}"));
+    }
+    notify_visibility(app);
+}
+
+/// Whether the main window needs the taskbar flash: it is not the foreground window.
+fn needs_attention(foreground: *mut c_void, main: *mut c_void) -> bool {
+    foreground != main
+}
+// toast-path:end
+
 /// Tells the page to re-check whether the window is hidden: a hide or show from Rust (e.g. a
 /// close sent to an inactive window from the taskbar thumbnail) may bring no focus or resize
 /// event, and watched share video must be unsubscribed while hidden.
@@ -306,6 +351,16 @@ mod tests {
         assert_eq!(menu_action("quit"), Some(TrayAction::Quit));
         assert_eq!(menu_action("Sair"), None);
         assert_eq!(menu_action(""), None);
+    }
+
+    #[test]
+    fn needs_attention_unless_the_window_is_in_front() {
+        let main = std::ptr::without_provenance_mut::<c_void>(0x10);
+        let other = std::ptr::without_provenance_mut::<c_void>(0x20);
+        assert!(!needs_attention(main, main));
+        assert!(needs_attention(other, main));
+        // No foreground window at all (e.g. while the desktop switches): not in front either.
+        assert!(needs_attention(std::ptr::null_mut(), main));
     }
 
     #[test]

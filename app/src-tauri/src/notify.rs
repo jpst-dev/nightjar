@@ -86,7 +86,8 @@ pub fn notify_mention(
 }
 
 /// Registers the click handler (in `setup`, so every toast reports its click). A click on one of
-/// our toasts brings the main window up and asks the page to open that chat; the page ignores a
+/// our toasts shows the main window without taking the focus (`tray::show_main_without_focus`)
+/// and asks the page to open that chat; the page ignores a
 /// channel it does not know. Runs on the plugin's thread, and only while the toast is on screen
 /// (a toast already in the Action Center reports nothing).
 pub fn on_click(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
@@ -95,7 +96,7 @@ pub fn on_click(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
         let Some(channel_id) = channel_of(action) else {
             return;
         };
-        tray::show_main(&handle);
+        tray::show_main_without_focus(&handle);
         if let Err(e) = handle.emit(OPEN_EVENT, channel_id) {
             log(format_args!("open event not sent: {e}"));
         }
@@ -113,6 +114,38 @@ mod tests {
         InvokeResponseBody::Json(json.to_owned())
             .deserialize()
             .expect("an ActionPerformed")
+    }
+
+    /// What may never run on a toast click: the focus call (tao's can inject a left Alt key press
+    /// that reaches a game in front), the Win32 calls behind it, and the focusing `show_main`.
+    /// Built with `concat!` so this test's own source does not match.
+    const FOCUS_CALLS: [&str; 6] = [
+        concat!("set_", "focus"),
+        concat!("SetForeground", "Window"),
+        concat!("Send", "Input"),
+        concat!("keybd_", "event"),
+        concat!("AttachThread", "Input"),
+        concat!("show_", "main("),
+    ];
+
+    #[test]
+    fn toast_click_never_reaches_a_focus_call() {
+        let notify = include_str!("notify.rs");
+        let tray = include_str!("tray.rs");
+        let begin = concat!("// toast-path:", "begin");
+        let end = concat!("// toast-path:", "end");
+        let start = tray
+            .find(begin)
+            .expect("toast-path begin marker in tray.rs");
+        let stop = tray.find(end).expect("toast-path end marker in tray.rs");
+        assert!(start < stop);
+        let toast_path = &tray[start..stop];
+        assert!(toast_path.contains("fn show_main_without_focus("));
+        assert!(notify.contains("tray::show_main_without_focus(&handle)"));
+        for call in FOCUS_CALLS {
+            assert!(!notify.contains(call), "notify.rs contains {call}");
+            assert!(!toast_path.contains(call), "the toast path contains {call}");
+        }
     }
 
     #[test]
