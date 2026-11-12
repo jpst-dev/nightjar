@@ -27,7 +27,6 @@ export function uploadImage(o: UploadOptions): { done: Promise<Upload>; abort():
     };
     x.onerror = unreachable;
     x.onabort = unreachable;
-    x.ontimeout = unreachable;
     x.onload = () => {
       if (x.status >= 200 && x.status < 300) {
         try {

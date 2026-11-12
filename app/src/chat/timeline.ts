@@ -6,13 +6,27 @@
 import type { Message, MessagePage, ServerMessage } from "@api/index";
 import { copy } from "../copy";
 
+/** The image of a send: shown from the user's own file until its message arrives. */
+export type PendingImage = {
+  /** Object URL of the picked file; the session revokes it when the send leaves the list. */
+  localUrl: string;
+  width: number;
+  height: number;
+  /** Upload progress, 0–1. */
+  progress: number;
+  /** The upload's name once it finished: a retry posts again without uploading (D7). */
+  name?: string;
+};
+
 export type Pending = {
   clientId: string;
   body: string;
-  state: "sending" | "failed";
+  /** `uploading`: the image goes first; the message is posted after it. */
+  state: "uploading" | "sending" | "failed";
   error?: string;
   /** Unix seconds, like `Message.created_at`. */
   createdAt: number;
+  image?: PendingImage;
 };
 
 export type ChatList = {
@@ -139,12 +153,38 @@ export function failPending(list: ChatList, clientId: string, error?: string): C
   });
 }
 
-/** Back to "sending", same `clientId` (the server dedupes a send that did reach it). */
+/**
+ * Back to "sending", same `clientId` (the server dedupes a send that did reach it); an image not yet
+ * uploaded goes back to "uploading" from 0.
+ */
 export function retryPending(list: ChatList, clientId: string): ChatList {
   return updatePending(list, clientId, (p) => {
     const { error: _error, ...rest } = p;
+    if (rest.image && rest.image.name === undefined) {
+      return { ...rest, state: "uploading", image: { ...rest.image, progress: 0 } };
+    }
     return { ...rest, state: "sending" };
   });
+}
+
+function uploading(list: ChatList, clientId: string): Pending | undefined {
+  return list.pending.find((p) => p.clientId === clientId && p.state === "uploading" && p.image);
+}
+
+/** The upload progress (0–1) of an image still uploading; anything else is left as it is. */
+export function setProgress(list: ChatList, clientId: string, progress: number): ChatList {
+  const p = uploading(list, clientId);
+  if (!p?.image || p.image.progress === progress) return list;
+  const image = { ...p.image, progress };
+  return updatePending(list, clientId, (q) => ({ ...q, image }));
+}
+
+/** The upload finished: the image keeps its name and the message is being posted. */
+export function setUploaded(list: ChatList, clientId: string, name: string): ChatList {
+  const p = uploading(list, clientId);
+  if (!p?.image) return list;
+  const image = { ...p.image, progress: 1, name };
+  return updatePending(list, clientId, (q) => ({ ...q, state: "sending", image }));
 }
 
 export function discardPending(list: ChatList, clientId: string): ChatList {

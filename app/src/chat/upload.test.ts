@@ -15,7 +15,6 @@ class FakeXhr {
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onabort: (() => void) | null = null;
-  ontimeout: (() => void) | null = null;
   aborted = false;
   open(method: string, url: string) {
     this.method = method;

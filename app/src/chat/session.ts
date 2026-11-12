@@ -1,13 +1,15 @@
 // The open chat's controller: loads a room's history around my read position, pages older and newer
-// messages, sends with "sending"/"failed" states, reloads after a reconnect and keeps the drafts and the
-// unsent messages of closed chats. No React: the view reads `store` and calls the methods. The list itself
+// messages, sends with "sending"/"failed" states (an image uploads first, then its message is posted),
+// reloads after a reconnect and keeps the drafts and the unsent messages of closed chats. No React: the view reads `store` and calls the methods. The list itself
 // is shaped only by `timeline.ts`.
 
-import type { Message, MessagePage, ServerMessage } from "@api/index";
+import type { CreateMessageRequest, Message, MessagePage, ServerMessage, Upload } from "@api/index";
+import { copy } from "../copy";
 import type { Api } from "../lib/api";
 import { messageFor, type AppError } from "../lib/errors";
 import type { TimerLike } from "../lib/ws";
 import { createStore, type Store } from "../state/store";
+import { checkImageFile, measureImage } from "./image-file";
 import {
   addPending,
   applyEvent,
@@ -17,6 +19,8 @@ import {
   failPending,
   replaceWith,
   retryPending,
+  setProgress,
+  setUploaded,
   withPage,
   type ChatList,
   type Pending,
@@ -41,6 +45,17 @@ export interface ChatSessionDeps {
   sendTimeoutMs?: number;
   /** Milliseconds, like `Date.now` (the default); gives a pending send its `createdAt`. */
   now?: () => number;
+  /** Uploads an image (`uploadImage` bound to the server and the login); fails with the `AppError` shapes. */
+  upload: (
+    file: Blob,
+    width: number,
+    height: number,
+    onProgress: (f: number) => void,
+  ) => { done: Promise<Upload>; abort(): void };
+  /** `URL.createObjectURL` / `revokeObjectURL`: the local preview of an image being sent. */
+  objectUrls: { create(b: Blob): string; revoke(url: string): void };
+  /** The size an image appears at; rejects when it cannot be decoded. Default `measureImage`. */
+  measure?: typeof measureImage;
 }
 
 const PAGE = 50;
@@ -54,12 +69,31 @@ type Around = { before: MessagePage; after: MessagePage | null };
 type Fetched<T> = { value: T; events: ServerMessage[] } | { error: AppError };
 /** One POST of a pending send; only the latest attempt per client id may fail it. */
 type Attempt = { channelId: number; timer: unknown };
+/**
+ * The file of an image send, kept until the send leaves the list (confirmed, discarded, cancelled, or its chat
+ * deleted), when its upload is aborted and its local URL revoked. `upload` is the upload in flight, if any:
+ * only that one may change the send.
+ */
+type ImageSend = {
+  channelId: number;
+  file: Blob;
+  width: number;
+  height: number;
+  localUrl: string;
+  upload: { abort(): void } | null;
+};
 
 const IDLE: ChatSnapshot = { channelId: null, status: "idle", list: null, loadingOlder: false, loadingNewer: false };
 
 function asAppError(e: unknown): AppError {
   return typeof e === "object" && e !== null && "kind" in e ? (e as AppError) : { kind: "unreachable" };
 }
+
+/** A file refused before uploading: the server's early 413/415 can reach the app as a reset on Windows. */
+const REFUSED: Record<"type" | "size", AppError> = {
+  type: { kind: "api", status: 415, code: "unsupported_media_type" },
+  size: { kind: "api", status: 413, code: "upload_too_large" },
+};
 
 /** No answer, or the server failed: the same send may go again. A 4xx will fail again. */
 function retryable(e: AppError): boolean {
@@ -85,6 +119,9 @@ export class ChatSession {
   private readonly newClientId: () => string;
   private readonly sendTimeoutMs: number;
   private readonly now: () => number;
+  private readonly upload: ChatSessionDeps["upload"];
+  private readonly objectUrls: ChatSessionDeps["objectUrls"];
+  private readonly measure: typeof measureImage;
 
   private opened: Opened | null = null;
   /** Bumped by open, close and reload: a load answer from an older epoch is dropped. */
@@ -96,6 +133,7 @@ export class ChatSession {
    */
   private readonly kept = new Map<number, Pending[]>();
   private readonly attempts = new Map<string, Attempt>();
+  private readonly images = new Map<string, ImageSend>();
   /** Chat events seen while a load is in flight, replayed onto its page (the page may predate them). */
   private log: { seq: number; msg: ServerMessage }[] = [];
   private seq = 0;
@@ -108,6 +146,9 @@ export class ChatSession {
     this.newClientId = deps.newClientId;
     this.sendTimeoutMs = deps.sendTimeoutMs ?? SEND_TIMEOUT_MS;
     this.now = deps.now ?? Date.now;
+    this.upload = deps.upload;
+    this.objectUrls = deps.objectUrls;
+    this.measure = deps.measure ?? measureImage;
   }
 
   /** `latest <= readPosition`: the last 50, no line. Otherwise 25 up to the position and 50 after it. */
@@ -146,12 +187,18 @@ export class ChatSession {
     this.store.set(IDLE);
   }
 
-  /** Closes and drops every kept send with its timer (the login ends). The session stays usable. */
+  /**
+   * Closes and drops every kept send with its timer, upload and local URL (the login ends). The session
+   * stays usable.
+   */
   dispose(): void {
     this.close();
     this.kept.clear();
     for (const attempt of this.attempts.values()) this.timers.clearTimeout(attempt.timer);
     this.attempts.clear();
+    const images = [...this.images.values()];
+    this.images.clear();
+    for (const image of images) this.dropImage(image);
   }
 
   async loadOlder(): Promise<void> {
@@ -177,18 +224,64 @@ export class ChatSession {
     this.post(list.channelId, clientId, text);
   }
 
-  /** Resends a send that failed without a reason, with the same client id (the server dedupes). */
+  /**
+   * Sends images at once, one message per file in order (D2); `text` goes with the first one sent. Each file
+   * is checked and measured first: a refused one is skipped, and the first refusal's message is returned (null
+   * when every file went). Nothing is sent when the chat is no longer open after measuring.
+   */
+  async sendImages(files: File[], text: string): Promise<string | null> {
+    const list = this.store.get().list;
+    if (!list) return null;
+    const channelId = list.channelId;
+    let refusal: string | null = null;
+    const accepted: { file: File; width: number; height: number }[] = [];
+    for (const file of files) {
+      const r = await this.checkImage(file);
+      if ("refusal" in r) refusal ??= r.refusal;
+      else accepted.push({ file, ...r });
+    }
+    if (accepted.length === 0 || this.opened?.channelId !== channelId) return refusal;
+
+    const createdAt = Math.floor(this.now() / 1000);
+    const pending = accepted.map(({ file, width, height }, i): Pending => {
+      const clientId = this.newClientId();
+      const localUrl = this.objectUrls.create(file);
+      this.images.set(clientId, { channelId, file, width, height, localUrl, upload: null });
+      const body = i === 0 ? text : "";
+      return { clientId, body, state: "uploading", createdAt, image: { localUrl, width, height, progress: 0 } };
+    });
+    const shown = this.shownList(channelId);
+    // Still loading (a reconnect): the open picks them up from `kept`.
+    if (shown) this.update({ list: pending.reduce(addPending, shown) });
+    else this.setKept(channelId, [...(this.kept.get(channelId) ?? []), ...pending]);
+    for (const p of pending) this.startUpload(channelId, p.clientId);
+    return refusal;
+  }
+
+  /**
+   * Resends a send that failed without a reason, with the same client id (the server dedupes). An image whose
+   * upload failed uploads again; one already uploaded only posts again, with its name (D7).
+   */
   retry(clientId: string): void {
     const list = this.store.get().list;
     const p = list?.pending.find((q) => q.clientId === clientId);
     if (!list || !p || p.state !== "failed" || p.error !== undefined) return;
     this.update({ list: retryPending(list, clientId) });
-    this.post(list.channelId, clientId, p.body);
+    if (p.image && p.image.name === undefined) this.startUpload(list.channelId, clientId);
+    else this.post(list.channelId, clientId, p.body, p.image?.name);
   }
 
   discard(clientId: string): void {
     const list = this.store.get().list;
     if (list) this.update({ list: discardPending(list, clientId) });
+  }
+
+  /**
+   * The X on a sending image (D7): its upload is aborted and the send discarded. A POST already in flight
+   * still confirms its message if it reached the server.
+   */
+  cancel(clientId: string): void {
+    this.discard(clientId);
   }
 
   /** The list changes only through the server's `message_updated`. */
@@ -329,7 +422,50 @@ export class ChatSession {
     return events.reduce((l, m) => applyEvent(l, m, this.myId), list);
   }
 
-  private post(channelId: number, clientId: string, body: string): void {
+  private async checkImage(file: File): Promise<{ width: number; height: number } | { refusal: string }> {
+    const refused = checkImageFile(file);
+    if (refused) return { refusal: messageFor(REFUSED[refused]) };
+    try {
+      return await this.measure(file);
+    } catch {
+      return { refusal: copy.chat.image.unreadable };
+    }
+  }
+
+  /** Uploads the send's image, then posts its message with the upload's name. No send timeout meanwhile. */
+  private startUpload(channelId: number, clientId: string): void {
+    const send = this.images.get(clientId);
+    if (!send) return;
+    const attempt = { abort: () => {} };
+    send.upload = attempt;
+    const live = () => this.images.get(clientId) === send && send.upload === attempt;
+    const u = this.upload(send.file, send.width, send.height, (f) => {
+      if (live()) this.change(channelId, (l) => setProgress(l, clientId, f));
+    });
+    attempt.abort = u.abort;
+    u.done.then(
+      (upload) => {
+        if (!live()) return;
+        send.upload = null;
+        this.change(channelId, (l) => setUploaded(l, clientId, upload.name));
+        const p = this.findPending(channelId, clientId);
+        if (p) this.post(channelId, clientId, p.body, upload.name);
+      },
+      (e: unknown) => {
+        if (!live()) return;
+        send.upload = null;
+        const error = asAppError(e);
+        this.fail(channelId, clientId, retryable(error) ? undefined : messageFor(error));
+      },
+    );
+  }
+
+  private findPending(channelId: number, clientId: string): Pending | undefined {
+    const pending = this.shownList(channelId)?.pending ?? this.kept.get(channelId) ?? [];
+    return pending.find((p) => p.clientId === clientId);
+  }
+
+  private post(channelId: number, clientId: string, body: string, image?: string): void {
     const previous = this.attempts.get(clientId);
     if (previous) this.timers.clearTimeout(previous.timer);
     const attempt: Attempt = { channelId, timer: null };
@@ -339,7 +475,9 @@ export class ChatSession {
     }, this.sendTimeoutMs);
     this.attempts.set(clientId, attempt);
 
-    this.transport.post<Message>(`/api/channels/${channelId}/messages`, { client_id: clientId, body }).then(
+    const request: CreateMessageRequest =
+      image === undefined ? { client_id: clientId, body } : { client_id: clientId, body, image };
+    this.transport.post<Message>(`/api/channels/${channelId}/messages`, request).then(
       // Confirms even after the timeout marked it failed, or after a retry: the message is on the server.
       (message) => {
         const list = this.shownList(channelId);
@@ -367,13 +505,18 @@ export class ChatSession {
   }
 
   private fail(channelId: number, clientId: string, error?: string): void {
+    this.change(channelId, (l) => failPending(l, clientId, error));
+  }
+
+  /** Changes `channelId`'s sends, in the shown list or in `kept`. */
+  private change(channelId: number, fn: (list: ChatList) => ChatList): void {
     const list = this.shownList(channelId);
     if (list) {
-      this.update({ list: failPending(list, clientId, error) });
+      this.update({ list: fn(list) });
       return;
     }
     const kept = this.kept.get(channelId);
-    if (kept) this.setKept(channelId, failPending({ ...emptyList(channelId), pending: kept }, clientId, error).pending);
+    if (kept) this.setKept(channelId, fn({ ...emptyList(channelId), pending: kept }).pending);
   }
 
   /** My message reached the server: its kept send, if any, is done. */
@@ -384,26 +527,44 @@ export class ChatSession {
     }
   }
 
-  /** Stores a closed chat's sends; the attempts of that chat's sends no longer in them are forgotten. */
+  /** Stores a closed chat's sends; the sends of that chat no longer in them are forgotten. */
   private setKept(channelId: number, pending: Pending[]): void {
     if (pending.length === 0) this.kept.delete(channelId);
     else this.kept.set(channelId, pending);
-    this.forgetAttempts(channelId, pending);
+    this.forgetSends(channelId, pending);
   }
 
-  /** Cancels and drops the attempts of `channelId`'s sends that are not in `pending`. */
-  private forgetAttempts(channelId: number, pending: Pending[]): void {
+  /**
+   * Forgets `channelId`'s sends that are not in `pending`: their POST attempts are cancelled, their uploads
+   * aborted and their local URLs revoked (once: the entry goes first).
+   */
+  private forgetSends(channelId: number, pending: Pending[]): void {
+    const gone = (clientId: string, owner: number) =>
+      owner === channelId && !pending.some((p) => p.clientId === clientId);
     for (const [clientId, attempt] of this.attempts) {
-      if (attempt.channelId !== channelId || pending.some((p) => p.clientId === clientId)) continue;
+      if (!gone(clientId, attempt.channelId)) continue;
       this.timers.clearTimeout(attempt.timer);
       this.attempts.delete(clientId);
     }
+    for (const [clientId, image] of this.images) {
+      if (!gone(clientId, image.channelId)) continue;
+      this.images.delete(clientId);
+      this.dropImage(image);
+    }
   }
 
-  /** Sets snapshot fields; a new list also forgets the attempts of its sends no longer pending in it. */
+  /** Aborts the image's upload in flight and revokes its local URL; its entry is already gone. */
+  private dropImage(image: ImageSend): void {
+    const upload = image.upload;
+    image.upload = null;
+    upload?.abort();
+    this.objectUrls.revoke(image.localUrl);
+  }
+
+  /** Sets snapshot fields; a new list also forgets its sends no longer pending in it. */
   private update(patch: Partial<ChatSnapshot>): void {
     const list = patch.list;
-    if (list) this.forgetAttempts(list.channelId, list.pending);
+    if (list) this.forgetSends(list.channelId, list.pending);
     const snap = this.store.get();
     const keys = Object.keys(patch) as (keyof ChatSnapshot)[];
     if (keys.every((k) => Object.is(snap[k], patch[k]))) return;

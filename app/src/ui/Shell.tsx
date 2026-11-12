@@ -4,7 +4,9 @@ import type { ReadRequest, ServerMessage } from "@api/index";
 import { createChatReader, type ChatReader } from "../chat/chat-reader";
 import { callChatDot, countsAsRead, createReadPoster, readPosition } from "../chat/read-state";
 import { ChatSession, type ChatSnapshot } from "../chat/session";
+import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
+import type { AppError } from "../lib/errors";
 import { nativePttDeps } from "../lib/ptt-native";
 import { setCloseToTray, setTrayHandlers, setTrayState } from "../lib/tray";
 import { watchWindowHidden } from "../lib/window-visibility";
@@ -84,6 +86,10 @@ const noPttView = () => NO_PTT_VIEW;
 const REAL_TIMERS: TimerLike = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
+const OBJECT_URLS = {
+  create: (b: Blob) => URL.createObjectURL(b),
+  revoke: (url: string) => URL.revokeObjectURL(url),
 };
 const noop = () => {};
 
@@ -188,8 +194,18 @@ export function Shell(props: ShellProps) {
         myId: session.userId,
         timers: REAL_TIMERS,
         newClientId: () => crypto.randomUUID(),
+        upload: (file, width, height, onProgress) => {
+          const u = uploadImage({ base: session.serverUrl, token: session.token, file, width, height, onProgress });
+          // A lost login logs out, as `Api` does for every other request; the send fails with its reason.
+          const done = u.done.catch((e: unknown) => {
+            if ((e as AppError).kind === "unauthorized") onUnauthorized();
+            throw e;
+          });
+          return { done, abort: u.abort };
+        },
+        objectUrls: OBJECT_URLS,
       }),
-    [api, session.userId],
+    [api, session.userId, session.serverUrl, session.token, onUnauthorized],
   );
   // The login ends: the sends kept for closed chats go with it.
   useEffect(() => () => chat.dispose(), [chat]);

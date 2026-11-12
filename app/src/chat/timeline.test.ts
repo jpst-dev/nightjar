@@ -11,6 +11,8 @@ import {
   replaceWith,
   retryPending,
   rows,
+  setProgress,
+  setUploaded,
   timeLabel,
   withPage,
   type ChatList,
@@ -123,6 +125,38 @@ describe("timeline", () => {
     expect(list.pending[0]?.clientId).toBe("abc");
     expect(list.pending[0]?.state).toBe("sending");
     expect(list.pending[0]?.error).toBeUndefined();
+  });
+
+  it("progress_and_uploaded_change_only_that_image", () => {
+    const image = { localUrl: "blob:1", width: 40, height: 30, progress: 0 };
+    let list = addPending(loaded([]), pending("img", { state: "uploading", image }));
+    list = addPending(list, pending("txt"));
+    list = setProgress(list, "img", 0.5);
+    expect(list.pending[0]).toEqual(pending("img", { state: "uploading", image: { ...image, progress: 0.5 } }));
+    // A text send, an unknown id, or the same progress: the same list.
+    expect(setProgress(list, "txt", 0.7)).toBe(list);
+    expect(setProgress(list, "nope", 0.7)).toBe(list);
+    expect(setProgress(list, "img", 0.5)).toBe(list);
+
+    list = setUploaded(list, "img", "a".repeat(32));
+    expect(list.pending[0]).toEqual(
+      pending("img", { state: "sending", image: { ...image, progress: 1, name: "a".repeat(32) } }),
+    );
+    // Uploaded: progress no longer changes it.
+    expect(setProgress(list, "img", 0.2)).toBe(list);
+    expect(setUploaded(list, "txt", "b".repeat(32))).toBe(list);
+    expect(list.pending[1]).toEqual(pending("txt"));
+  });
+
+  it("retry_of_an_image_not_uploaded_goes_back_to_uploading", () => {
+    const image = { localUrl: "blob:1", width: 40, height: 30, progress: 0.6 };
+    let list = addPending(loaded([]), pending("up", { state: "failed", image }));
+    list = addPending(list, pending("named", { state: "failed", image: { ...image, progress: 1, name: "n" } }));
+    list = retryPending(list, "up");
+    expect(list.pending[0]).toEqual(pending("up", { state: "uploading", image: { ...image, progress: 0 } }));
+    // An uploaded image only posts again (D7).
+    list = retryPending(list, "named");
+    expect(list.pending[1]).toEqual(pending("named", { state: "sending", image: { ...image, progress: 1, name: "n" } }));
   });
 
   it("discard_removes_only_that_pending", () => {

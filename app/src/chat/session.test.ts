@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Message, MessagePage, ServerMessage } from "@api/index";
+import type { Message, MessagePage, ServerMessage, Upload } from "@api/index";
+import { copy } from "../copy";
 import { messageFor, type AppError } from "../lib/errors";
 import type { TimerLike } from "../lib/ws";
 import { readPosition } from "./read-state";
-import { ChatSession, type ChatTransport } from "./session";
+import { MAX_IMAGE_BYTES } from "./image-file";
+import { ChatSession, type ChatSessionDeps, type ChatTransport } from "./session";
 
 const ME = 1;
 const OTHER = 2;
@@ -66,9 +68,63 @@ const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
 const NOW_MS = (T0 + 500) * 1000 + 999;
 
+type UploadCall = {
+  file: Blob;
+  width: number;
+  height: number;
+  progress: (f: number) => void;
+  resolve(u: Upload): void;
+  reject(e: unknown): void;
+  aborted: boolean;
+};
+
+/** Every upload stays open until the test resolves or rejects it; an abort rejects it as `unreachable`. */
+function fakeUploads() {
+  const uploads: UploadCall[] = [];
+  const upload: ChatSessionDeps["upload"] = (file, width, height, progress) => {
+    let resolve!: (u: Upload) => void;
+    let reject!: (e: unknown) => void;
+    const done = new Promise<Upload>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    const call: UploadCall = { file, width, height, progress, resolve, reject, aborted: false };
+    uploads.push(call);
+    return {
+      done,
+      abort: () => {
+        call.aborted = true;
+        reject({ kind: "unreachable" } satisfies AppError);
+      },
+    };
+  };
+  return { uploads, upload };
+}
+
+function fakeObjectUrls() {
+  let n = 0;
+  const created: string[] = [];
+  const revoked: string[] = [];
+  const objectUrls: ChatSessionDeps["objectUrls"] = {
+    create: () => {
+      const url = `blob:${++n}`;
+      created.push(url);
+      return url;
+    },
+    revoke: (url) => {
+      revoked.push(url);
+    },
+  };
+  return { objectUrls, created, revoked };
+}
+
 function setup() {
   const t = fakeTransport();
   const timers = fakeTimers();
+  const up = fakeUploads();
+  const urls = fakeObjectUrls();
+  /** The size `measure` reports for each image file; a file not here cannot be decoded. */
+  const sizes = new Map<Blob, { width: number; height: number }>();
   let n = 0;
   const session = new ChatSession({
     transport: t.transport,
@@ -76,11 +132,23 @@ function setup() {
     timers: timers.timers,
     newClientId: () => `c${++n}`,
     now: () => NOW_MS,
+    upload: up.upload,
+    objectUrls: urls.objectUrls,
+    measure: async (f) => {
+      const size = sizes.get(f);
+      if (!size) throw new Error("undecodable");
+      return size;
+    },
   });
   const snap = () => session.store.get();
   const list = () => snap().list!;
   const ids = () => list().messages.map((m) => m.id);
-  return { ...t, timers, session, snap, list, ids, clientIds: () => n };
+  const image = (name: string, width: number, height: number, type = "image/png"): File => {
+    const f = new File(["x"], name, { type });
+    sizes.set(f, { width, height });
+    return f;
+  };
+  return { ...t, ...up, ...urls, timers, session, snap, list, ids, image, clientIds: () => n };
 }
 
 /** Opens `ROOM` with nothing unread and answers with `ids`. */
@@ -618,6 +686,363 @@ describe("ChatSession: sending", () => {
     await flush();
     expect(s.ids()).toEqual([300, 301]);
     expect(s.list()).toMatchObject({ hasNewer: false, unreadFrom: 9, pending: [] });
+  });
+});
+
+describe("ChatSession: images", () => {
+  const NAME = "a".repeat(32);
+  const NAME2 = "b".repeat(32);
+  const uploaded = (name: string, width = 40, height = 30): Upload => ({
+    name,
+    url: `/files/${name}`,
+    content_type: "image/png",
+    size: 1,
+    width,
+    height,
+  });
+  const imageMsg = (id: number, clientId: string, name: string, body = ""): Message =>
+    msg(id, {
+      author_id: ME,
+      client_id: clientId,
+      body,
+      image: { url: `/files/${name}`, width: 40, height: 30, content_type: "image/png" },
+    });
+  const posts = (s: ReturnType<typeof setup>) => s.calls.filter((c) => c.method === "post");
+  const tooLarge: AppError = { kind: "api", status: 413, code: "upload_too_large" };
+
+  it("send_images_makes_one_pending_per_file_in_order_with_text_on_the_first", async () => {
+    const s = setup();
+    // No chat shown: nothing happens.
+    expect(await s.session.sendImages([s.image("x.png", 1, 1)], "oi")).toBeNull();
+    expect(s.uploads).toEqual([]);
+    expect(s.created).toEqual([]);
+
+    await openReady(s);
+    const a = s.image("a.png", 40, 30);
+    const b = s.image("b.webp", 10, 20, "image/webp");
+    expect(await s.session.sendImages([a, b], "olha")).toBeNull();
+    expect(s.list().pending).toEqual([
+      {
+        clientId: "c1",
+        body: "olha",
+        state: "uploading",
+        createdAt: T0 + 500,
+        image: { localUrl: "blob:1", width: 40, height: 30, progress: 0 },
+      },
+      {
+        clientId: "c2",
+        body: "",
+        state: "uploading",
+        createdAt: T0 + 500,
+        image: { localUrl: "blob:2", width: 10, height: 20, progress: 0 },
+      },
+    ]);
+    expect(s.uploads.map((u) => [u.file, u.width, u.height])).toEqual([
+      [a, 40, 30],
+      [b, 10, 20],
+    ]);
+    // Nothing is posted before its upload.
+    expect(posts(s)).toEqual([]);
+  });
+
+  it("progress_updates_the_pending", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "");
+    s.uploads[1]!.progress(0.25);
+    expect(s.list().pending.map((p) => p.image?.progress)).toEqual([0, 0.25]);
+    s.uploads[1]!.progress(0.75);
+    expect(s.list().pending.map((p) => p.image?.progress)).toEqual([0, 0.75]);
+    expect(s.list().pending.map((p) => p.state)).toEqual(["uploading", "uploading"]);
+  });
+
+  it("upload_then_post_with_the_name", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30)], "olha");
+    s.uploads[0]!.resolve(uploaded(NAME));
+    await flush();
+    expect(s.list().pending).toEqual([
+      {
+        clientId: "c1",
+        body: "olha",
+        state: "sending",
+        createdAt: T0 + 500,
+        image: { localUrl: "blob:1", width: 40, height: 30, progress: 1, name: NAME },
+      },
+    ]);
+    const post = posts(s).at(-1)!;
+    expect([post.path, post.body]).toEqual([
+      `/api/channels/${ROOM}/messages`,
+      { client_id: "c1", body: "olha", image: NAME },
+    ]);
+    const sent = imageMsg(4, "c1", NAME, "olha");
+    post.resolve(sent);
+    await flush();
+    expect(s.list().pending).toEqual([]);
+    expect(s.list().messages.at(-1)).toEqual(sent);
+  });
+
+  it("upload_network_error_fails_retryably", async () => {
+    const s = setup();
+    await openReady(s);
+    const a = s.image("a.png", 40, 30);
+    await s.session.sendImages([a], "olha");
+    s.uploads[0]!.progress(0.6);
+    // The connection drops in the middle of the upload.
+    s.uploads[0]!.reject(unreachable);
+    await flush();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", image: { localUrl: "blob:1" } }]);
+    expect(s.list().pending[0]!.error).toBeUndefined();
+    expect(s.list().pending[0]!.image!.name).toBeUndefined();
+    expect(posts(s)).toEqual([]);
+    expect(s.revoked).toEqual([]);
+
+    // "Tentar de novo" uploads the same file again, then posts.
+    s.session.retry("c1");
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "uploading", image: { progress: 0 } }]);
+    expect(s.uploads).toHaveLength(2);
+    expect(s.uploads[1]!.file).toBe(a);
+    expect(s.clientIds()).toBe(1);
+    // The first upload's late answer does nothing.
+    s.uploads[0]!.resolve(uploaded(NAME2));
+    s.uploads[1]!.resolve(uploaded(NAME));
+    await flush();
+    expect(posts(s).map((c) => c.body)).toEqual([{ client_id: "c1", body: "olha", image: NAME }]);
+  });
+
+  it("upload_413_fails_with_its_reason_discard_only", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "");
+    s.uploads[0]!.reject(tooLarge);
+    // A 401 on an upload: also a reason, no retry (the Shell's binding logs out).
+    s.uploads[1]!.reject({ kind: "unauthorized" } satisfies AppError);
+    await flush();
+    expect(s.list().pending).toMatchObject([
+      { clientId: "c1", state: "failed", error: messageFor(tooLarge) },
+      { clientId: "c2", state: "failed", error: messageFor({ kind: "unauthorized" }) },
+    ]);
+    expect(messageFor(tooLarge)).toBe(copy.errors.byCode.upload_too_large);
+    s.session.retry("c1");
+    s.session.retry("c2");
+    expect(s.uploads).toHaveLength(2);
+    expect(posts(s)).toEqual([]);
+    expect(s.list().pending.map((p) => p.state)).toEqual(["failed", "failed"]);
+    s.session.discard("c1");
+    expect(s.list().pending.map((p) => p.clientId)).toEqual(["c2"]);
+    expect(s.revoked).toEqual(["blob:1"]);
+  });
+
+  it("retry_after_upload_posts_without_reuploading", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30)], "olha");
+    s.uploads[0]!.resolve(uploaded(NAME));
+    await flush();
+    posts(s).at(-1)!.reject(unreachable);
+    await flush();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", image: { name: NAME, progress: 1 } }]);
+    expect(s.list().pending[0]!.error).toBeUndefined();
+
+    s.session.retry("c1");
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "sending", image: { name: NAME } }]);
+    expect(s.uploads).toHaveLength(1);
+    expect(posts(s).at(-1)!.body).toEqual({ client_id: "c1", body: "olha", image: NAME });
+
+    // The send times out: the retry still posts the same name.
+    s.timers.fireAll();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", image: { name: NAME } }]);
+    s.session.retry("c1");
+    expect(s.uploads).toHaveLength(1);
+    expect(posts(s)).toHaveLength(3);
+    expect(posts(s).at(-1)!.body).toEqual({ client_id: "c1", body: "olha", image: NAME });
+
+    // More than 1 h later the name was swept: the reason, and only "Descartar".
+    const swept: AppError = { kind: "api", status: 400, code: "invalid_image" };
+    posts(s).at(-1)!.reject(swept);
+    await flush();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", error: messageFor(swept) }]);
+  });
+
+  it("cancel_aborts_and_discards_and_revokes", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "olha");
+    s.uploads[0]!.progress(0.4);
+    s.session.cancel("c1");
+    expect(s.uploads[0]!.aborted).toBe(true);
+    expect(s.uploads[1]!.aborted).toBe(false);
+    expect(s.list().pending.map((p) => p.clientId)).toEqual(["c2"]);
+    expect(s.revoked).toEqual(["blob:1"]);
+    // The aborted upload's rejection fails nothing and posts nothing.
+    await flush();
+    expect(s.list().pending).toMatchObject([{ clientId: "c2", state: "uploading" }]);
+    expect(posts(s)).toEqual([]);
+    // Cancelling again, or an unknown id: no second revoke.
+    s.session.cancel("c1");
+    s.session.cancel("nope");
+    expect(s.revoked).toEqual(["blob:1"]);
+
+    // Cancelled while its POST is in flight: dropped and revoked; a late success still shows the message.
+    s.uploads[1]!.resolve(uploaded(NAME2));
+    await flush();
+    const post = posts(s).at(-1)!;
+    s.session.cancel("c2");
+    expect(s.list().pending).toEqual([]);
+    expect(s.revoked).toEqual(["blob:1", "blob:2"]);
+    expect(s.timers.delays()).toEqual([]);
+    post.resolve(imageMsg(4, "c2", NAME2));
+    await flush();
+    expect(s.ids()).toEqual([1, 2, 3, 4]);
+    expect(s.revoked).toEqual(["blob:1", "blob:2"]);
+  });
+
+  it("confirmed_or_discarded_image_revokes_its_local_url", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages(
+      [s.image("a.png", 40, 30), s.image("b.png", 40, 30), s.image("c.png", 40, 30), s.image("d.png", 40, 30)],
+      "",
+    );
+    for (const [i, u] of s.uploads.entries()) u.resolve(uploaded(String(i).repeat(32)));
+    await flush();
+    const [p1, p2, p3, p4] = posts(s);
+
+    // Confirmed by the POST's answer.
+    p1!.resolve(imageMsg(4, "c1", "0".repeat(32)));
+    await flush();
+    expect(s.revoked).toEqual(["blob:1"]);
+    // The event after the answer: no second revoke.
+    s.session.onServerMessage({ type: "message_created", message: imageMsg(4, "c1", "0".repeat(32)) });
+    expect(s.revoked).toEqual(["blob:1"]);
+
+    // Confirmed by the event first; the answer later changes nothing.
+    s.session.onServerMessage({ type: "message_created", message: imageMsg(5, "c2", "1".repeat(32)) });
+    expect(s.revoked).toEqual(["blob:1", "blob:2"]);
+    p2!.resolve(imageMsg(5, "c2", "1".repeat(32)));
+    await flush();
+    expect(s.revoked).toEqual(["blob:1", "blob:2"]);
+
+    // Discarded after a failure with a reason.
+    p3!.reject({ kind: "api", status: 400, code: "invalid_image" } satisfies AppError);
+    await flush();
+    s.session.discard("c3");
+    expect(s.revoked).toEqual(["blob:1", "blob:2", "blob:3"]);
+
+    // Confirmed by a reload's page (the answer was lost on the way).
+    s.session.onServerMessage(hello);
+    s.calls.at(-1)!.resolve({
+      messages: [
+        msg(1),
+        msg(2),
+        msg(3),
+        imageMsg(4, "c1", "0".repeat(32)),
+        imageMsg(5, "c2", "1".repeat(32)),
+        imageMsg(6, "c4", "3".repeat(32)),
+      ],
+      has_more: false,
+    });
+    await flush();
+    expect(s.list().pending).toEqual([]);
+    expect(s.revoked).toEqual(["blob:1", "blob:2", "blob:3", "blob:4"]);
+    p4!.reject(unreachable);
+    await flush();
+    expect(s.revoked).toEqual(["blob:1", "blob:2", "blob:3", "blob:4"]);
+  });
+
+  it("kept_image_sends_survive_close_and_keep_uploading", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "olha");
+    s.session.close();
+    expect(s.uploads.map((u) => u.aborted)).toEqual([false, false]);
+    expect(s.revoked).toEqual([]);
+
+    // While the chat is closed: one upload moves on, the other finishes and its POST fails.
+    s.uploads[0]!.progress(0.5);
+    s.uploads[1]!.resolve(uploaded(NAME2));
+    await flush();
+    expect(posts(s).map((c) => c.body)).toEqual([{ client_id: "c2", body: "", image: NAME2 }]);
+    posts(s)[0]!.reject(unreachable);
+    await flush();
+
+    const reopened = s.session.open(ROOM, 3, 3);
+    s.calls.at(-1)!.resolve(page([1, 2, 3]));
+    await reopened;
+    expect(s.list().pending).toMatchObject([
+      { clientId: "c1", body: "olha", state: "uploading", image: { localUrl: "blob:1", progress: 0.5 } },
+      { clientId: "c2", state: "failed", image: { localUrl: "blob:2", name: NAME2 } },
+    ]);
+    s.session.retry("c2");
+    expect(s.uploads).toHaveLength(2);
+    expect(posts(s).at(-1)!.body).toEqual({ client_id: "c2", body: "", image: NAME2 });
+
+    // The login ends: the upload is aborted and every local URL revoked, once.
+    s.session.close();
+    s.session.dispose();
+    expect(s.uploads[0]!.aborted).toBe(true);
+    expect([...s.revoked].sort()).toEqual(["blob:1", "blob:2"]);
+    await flush();
+    expect(s.timers.delays()).toEqual([]);
+    expect([...s.revoked].sort()).toEqual(["blob:1", "blob:2"]);
+  });
+
+  it("a_deleted_channel_aborts_its_kept_image_sends", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30)], "");
+    s.session.close();
+    s.session.onServerMessage({ type: "channel_deleted", channel_id: ROOM });
+    expect(s.uploads[0]!.aborted).toBe(true);
+    expect(s.revoked).toEqual(["blob:1"]);
+  });
+
+  it("refused_file_is_skipped_with_its_reason", async () => {
+    const s = setup();
+    await openReady(s);
+    const svg = new File(["<svg/>"], "x.svg", { type: "image/svg+xml" });
+    const big = { name: "big.png", type: "image/png", size: MAX_IMAGE_BYTES + 1 } as unknown as File;
+    const broken = new File(["x"], "broken.png", { type: "image/png" }); // not in `sizes`: undecodable
+    const ok = s.image("ok.png", 40, 30);
+    // The first refused file's reason; the text goes with the first image sent.
+    expect(await s.session.sendImages([svg, big, broken, ok], "olha")).toBe(
+      copy.errors.byCode.unsupported_media_type,
+    );
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", body: "olha", image: { localUrl: "blob:1" } }]);
+    expect(s.uploads.map((u) => u.file)).toEqual([ok]);
+    expect(s.created).toEqual(["blob:1"]);
+
+    expect(await s.session.sendImages([broken, s.image("ok2.png", 1, 1)], "")).toBe(copy.chat.image.unreadable);
+    expect(await s.session.sendImages([big], "texto")).toBe(copy.errors.byCode.upload_too_large);
+    expect(s.list().pending.map((p) => p.clientId)).toEqual(["c1", "c2"]);
+    expect(s.uploads).toHaveLength(2);
+  });
+
+  it("images_measured_after_the_chat_closed_are_dropped", async () => {
+    const s = setup();
+    await openReady(s);
+    const sending = s.session.sendImages([s.image("a.png", 40, 30)], "olha");
+    s.session.close();
+    expect(await sending).toBeNull();
+    expect(s.uploads).toEqual([]);
+    expect(s.created).toEqual([]);
+  });
+
+  it("send_timeout_starts_only_after_the_upload", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30)], "");
+    expect(s.timers.delays()).toEqual([]);
+    s.uploads[0]!.progress(0.1);
+    s.timers.fireAll();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "uploading" }]);
+    s.uploads[0]!.resolve(uploaded(NAME));
+    await flush();
+    expect(s.timers.delays()).toEqual([15000]);
+    s.timers.fireAll();
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", image: { name: NAME } }]);
+    expect(s.list().pending[0]!.error).toBeUndefined();
   });
 });
 

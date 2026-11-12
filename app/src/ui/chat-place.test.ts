@@ -342,6 +342,9 @@ function fakeTransport() {
 }
 
 const noTimers: TimerLike = { setTimeout: () => 0, clearTimeout: () => {} };
+/** These tests send no image. */
+const noUploads = () => ({ done: new Promise<never>(() => {}), abort: () => {} });
+const noObjectUrls = { create: () => "blob:none", revoke: () => {} };
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 const msg = (id: number, over: Partial<Message> = {}): Message => ({
   id,
@@ -362,6 +365,8 @@ describe("deleting the open room", () => {
       myId: 1,
       timers: noTimers,
       newClientId: () => "c-mine",
+      upload: noUploads,
+      objectUrls: noObjectUrls,
     });
     let place = openChat(NO_CHAT, ROOM, { inCall: false, myRoomId: null });
     const opening = session.open(ROOM, 3, 3);

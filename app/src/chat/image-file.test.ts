@@ -49,7 +49,7 @@ describe("measureImage", () => {
     const decode = vi.fn(async () => {
       throw new Error("bad");
     });
-    await expect(measureImage(blob, decode)).rejects.toBeDefined();
+    await expect(measureImage(blob, decode)).rejects.toThrow("bad");
   });
 
   it("measure_applies_the_exif_orientation", async () => {
