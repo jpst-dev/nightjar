@@ -24,6 +24,7 @@ import {
 
 const ROOM = 5;
 const OTHER_ROOM = 6;
+const TEXT = 7;
 
 const out = { inCall: false, myRoomId: null, watching: false } as const;
 
@@ -398,5 +399,28 @@ describe("deleting the open room", () => {
     await flush();
     expect(session.store.get().list).toBeNull();
     expect(session.store.get().channelId).toBeNull();
+  });
+});
+
+describe("text channels", () => {
+  it("text_channel_opens_in_the_panel_while_watching", () => {
+    const step = chatStep({ ...NO_CHAT, call: ROOM }, { kind: "row", channelId: TEXT }, ctx(ROOM));
+    expect(step.place.open).toBe(TEXT);
+    expect(step.place.call).toBe(ROOM);
+    expect(chatLayout({ ...viewOf(step.place, ROOM), watching: true })).toBe("panel");
+  });
+
+  it("esc_closes_a_text_channel_in_a_call", () => {
+    const place: ChatPlace = { open: TEXT, inCallOpen: false, call: ROOM };
+    expect(escAction(viewOf(place, ROOM, true))).toBe("close");
+    const step = chatStep(place, { kind: "dismiss" }, ctx(ROOM));
+    expect(step.place.open).toBeNull();
+    expect(step.save).toBeNull();
+    expect(step.focus).toEqual({ kind: "room", channelId: TEXT });
+  });
+
+  it("deleted_text_channel_closes_its_chat", () => {
+    const place: ChatPlace = { open: TEXT, inCallOpen: false, call: null };
+    expect(withoutDeletedChat(place, (id) => id !== TEXT).open).toBeNull();
   });
 });

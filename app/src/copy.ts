@@ -48,6 +48,9 @@ export const copy = {
   },
   shell: {
     voiceChannels: "Canais de voz",
+    textChannels: "Canais de texto", // provisional
+    channels: "Canais", // provisional
+    unread: "mensagens não lidas", // provisional
     admin: "Administração",
     settings: "Configurações",
     inChannel: (name: string) => `Em ${name}`,
@@ -274,6 +277,13 @@ export const copy = {
       missingName: "Digite um nome para o canal.",
       tooLong: "O nome do canal pode ter no máximo 40 caracteres.",
     },
+    // Text channels (plan 4c); provisional, reviewed by the user at use.
+    textChannels: {
+      title: "Canais de texto",
+      empty: "Nenhum canal de texto ainda.",
+      newLabel: "Novo canal de texto",
+      confirmDelete: (name: string) => `Apagar #${name}? O histórico do chat será apagado junto.`,
+    },
     invites: {
       title: "Convites",
       empty: "Nenhum convite ativo.",
@@ -348,9 +358,11 @@ export const copy = {
     confirmDelete: {
       title: "Apagar mensagem?",
       body: "Ela some para todos na sala, e não dá para desfazer.",
+      bodyText: "Ela some para todos no canal, e não dá para desfazer.", // provisional
       confirm: "Apagar",
       cancel: "Cancelar",
     },
+    textChannel: "canal de texto", // provisional
     roomChat: "Chat da sala",
     joinCall: "Entrar na chamada",
     join: "Entrar",

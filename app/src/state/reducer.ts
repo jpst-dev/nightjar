@@ -209,6 +209,12 @@ export function voiceChannels(s: ServerState): Channel[] {
     .sort((a, b) => a.position - b.position || a.id - b.id);
 }
 
+export function textChannels(s: ServerState): Channel[] {
+  return [...s.channels.values()]
+    .filter((c) => c.kind === "text")
+    .sort((a, b) => a.position - b.position || a.id - b.id);
+}
+
 export function channelOf(s: ServerState, userId: number): number | null {
   for (const [ch, m] of s.presence) if (m.has(userId)) return ch;
   return null;

@@ -20,6 +20,14 @@ export function callChatDot(s: ReadState, myRoomId: number | null, myRoomChatOpe
   return myRoomId !== null && !myRoomChatOpen && hasUnread(s, myRoomId);
 }
 
+/**
+ * The dot on a text channel's row: unread, unless this is the channel on screen and its chat counts as read
+ * (`shownAndRead`), so the dot does not blink on each new message before the read is posted.
+ */
+export function textChannelDot(s: ReadState, channelId: number, shownAndRead: boolean): boolean {
+  return !shownAndRead && hasUnread(s, channelId);
+}
+
 /** A chat counts as read when it is visible, the window is not hidden and the list is at its end. */
 export function countsAsRead(v: { chatVisible: boolean; windowHidden: boolean; atEnd: boolean }): boolean {
   return v.chatVisible && !v.windowHidden && v.atEnd;

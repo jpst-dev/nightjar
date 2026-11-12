@@ -3,7 +3,7 @@ import type { Channel, User } from "@api/index";
 import { copy } from "../copy";
 import { contrast, oklch } from "../theme/color-math";
 import tokensCss from "../theme/tokens.css?raw";
-import type { PresenceInfo, ServerState } from "../state/reducer";
+import { reduce, type PresenceInfo, type ServerState } from "../state/reducer";
 import type { ShareState } from "../share/session";
 import { NO_WATCH } from "../share/watching";
 import type { CallView } from "../voice/room";
@@ -23,7 +23,9 @@ import {
   rememberChannel,
   shareCards,
   shareLayout,
+  chatHeading,
   sidebarChannels,
+  sidebarTextChannels,
   stageMeta,
   stageStatus,
   statusMarks,
@@ -92,6 +94,76 @@ function inCall(
 }
 
 const off = { screenSharing: false };
+
+const textChannel = (id: number, name: string, position = id): Channel => ({ id, kind: "text", name, position });
+
+function withText(): ServerState {
+  const s = state();
+  s.channels.set(7, textChannel(7, "geral", 3));
+  s.channels.set(8, textChannel(8, "avisos", 4));
+  return s;
+}
+
+describe("sidebarTextChannels", () => {
+  it("sidebar_text_channels_mark_open_and_unread", () => {
+    const s = withText();
+    s.latest = new Map([[7, 9], [8, 4], [10, 20]]);
+    s.reads = new Map([[7, 5], [8, 4], [10, 1]]);
+    expect(sidebarTextChannels(s, null)).toEqual([
+      { id: 7, name: "geral", open: false, unread: true },
+      { id: 8, name: "avisos", open: false, unread: false },
+    ]);
+    const shown = sidebarTextChannels(s, { id: 8, countsAsRead: false });
+    expect(shown.map((c) => c.open)).toEqual([false, true]);
+    expect(shown.map((c) => c.unread)).toEqual([true, false]);
+  });
+
+  it("text_dot_on_the_shown_channel_follows_counts_as_read", () => {
+    const s = withText();
+    s.latest = new Map([[7, 9]]);
+    s.reads = new Map([[7, 5]]);
+    const dot = (shown: Parameters<typeof sidebarTextChannels>[1]) => sidebarTextChannels(s, shown)[0]!.unread;
+    expect(dot({ id: 7, countsAsRead: true })).toBe(false);
+    expect(dot({ id: 7, countsAsRead: false })).toBe(true);
+    expect(dot({ id: 8, countsAsRead: true })).toBe(true);
+    expect(dot(null)).toBe(true);
+  });
+
+  it("text_channel_without_read_position_has_no_dot", () => {
+    const s = withText();
+    s.latest = new Map([[7, 9]]);
+    expect(sidebarTextChannels(s, null)[0]!.unread).toBe(false);
+  });
+
+  it("own_message_does_not_light_the_text_dot", () => {
+    const s = reduce(withText(), {
+      type: "message_created",
+      message: { id: 12, channel_id: 7, author_id: 1, client_id: "c12", body: "oi", created_at: 0 },
+    } as never)!;
+    expect(sidebarTextChannels(s, null).find((c) => c.id === 7)!.unread).toBe(false);
+  });
+});
+
+describe("chatHeading", () => {
+  it("chat_heading_follows_the_channel", () => {
+    let s = withText();
+    expect(chatHeading(s.channels.get(7)!)).toEqual({
+      kind: "text",
+      title: "geral",
+      place: "#geral",
+      deleteBody: copy.chat.confirmDelete.bodyText,
+    });
+    expect(copy.chat.confirmDelete.bodyText).toContain("no canal");
+    s = reduce(s, { type: "channel_updated", channel: textChannel(7, "novidades", 3) } as never)!;
+    const renamed = chatHeading(s.channels.get(7)!);
+    expect(renamed.title).toBe("novidades");
+    expect(renamed.place).toBe("#novidades");
+    const room = chatHeading(s.channels.get(10)!);
+    expect(room).toEqual({ kind: "voice", title: "Geral", place: "Geral", deleteBody: copy.chat.confirmDelete.body });
+    expect(room.place).not.toContain("#");
+    expect(room.deleteBody).toContain("na sala");
+  });
+});
 
 describe("sidebarChannels", () => {
   it("lists voice channels in order with presence sorted by name", () => {

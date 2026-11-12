@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { Channel, ServerMessage, ShareSettings, User } from "@api/index";
 import type { TimerLike } from "../lib/ws";
 import { reduce } from "../state/reducer";
-import { callChatDot, countsAsRead, createReadPoster, hasUnread, readPosition, type ReadState } from "./read-state";
+import {
+  callChatDot,
+  countsAsRead,
+  createReadPoster,
+  hasUnread,
+  readPosition,
+  textChannelDot,
+  type ReadState,
+} from "./read-state";
 
 const ROOM = 10;
 const OTHER_ROOM = 11;
@@ -127,6 +135,24 @@ describe("in-call dot", () => {
     const s = reads({ [ROOM]: 0, [OTHER_ROOM]: 0 }, { [ROOM]: 8, [OTHER_ROOM]: 3 });
     expect(callChatDot(s, null, false)).toBe(false);
     expect(callChatDot(s, null, true)).toBe(false);
+  });
+});
+
+describe("text channel dot", () => {
+  const TEXT = 7;
+
+  it("text_dot_on_the_shown_channel_follows_counts_as_read", () => {
+    const s = reads({ [TEXT]: 3 }, { [TEXT]: 6 });
+    // Shown and counting as read: no dot, even before the read is posted.
+    expect(textChannelDot(s, TEXT, true)).toBe(false);
+    // Shown but scrolled up or the window hidden: the dot.
+    expect(textChannelDot(s, TEXT, false)).toBe(true);
+    expect(textChannelDot(reads({ [TEXT]: 6 }, { [TEXT]: 6 }), TEXT, false)).toBe(false);
+  });
+
+  it("text_channel_without_read_position_has_no_dot", () => {
+    const s = reads({}, { [TEXT]: 6 });
+    expect(textChannelDot(s, TEXT, false)).toBe(false);
   });
 });
 

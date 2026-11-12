@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Channel, ServerMessage, ShareSettings, User } from "@api/index";
-import { channelOf, reduce, visibleUsers, voiceChannels, type ServerState } from "./reducer";
+import { channelOf, reduce, textChannels, visibleUsers, voiceChannels, type ServerState } from "./reducer";
 
 const share: ShareSettings = {
   codec: "av1",
@@ -342,5 +342,12 @@ describe("selectors", () => {
   it("voiceChannels sorts by position then id and filters kind", () => {
     const s = start([channel(3, "c", 1), channel(1, "a", 2), channel(2, "b", 1)]);
     expect(voiceChannels(s).map((c) => c.id)).toEqual([2, 3, 1]);
+  });
+
+  it("text_channels_in_creation_order_without_rooms", () => {
+    const text = (id: number, name: string, position = id): Channel => ({ id, kind: "text", name, position });
+    const s = start([text(5, "e", 2), channel(1, "a"), text(4, "d", 1), text(3, "c", 2), channel(2, "b")]);
+    expect(textChannels(s).map((c) => c.id)).toEqual([4, 3, 5]);
+    expect(voiceChannels(s).map((c) => c.id)).toEqual([1, 2]);
   });
 });

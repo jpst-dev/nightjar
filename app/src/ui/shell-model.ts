@@ -1,9 +1,11 @@
 // View models for the main shell (pure; the components only render them).
+import { textChannelDot } from "../chat/read-state";
 import { copy } from "../copy";
+import type { Channel } from "@api/index";
 import { messageFor, type AppError } from "../lib/errors";
 import type { ConnectionStatus } from "../lib/ws";
 import type { ShareState } from "../share/session";
-import { voiceChannels, type ServerState } from "../state/reducer";
+import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import type { PttView } from "../voice/ptt";
 import type { CallStatus, CallView } from "../voice/room";
 
@@ -113,6 +115,28 @@ export function sidebarChannels(
     }
     return { id: ch.id, name: ch.name, here: isHere, people: people.sort(byName) };
   });
+}
+
+export type SidebarTextChannel = { id: number; name: string; open: boolean; unread: boolean };
+
+/** The text channel on screen and whether its chat counts as read (null: no text channel is shown). */
+export type ShownRead = { id: number; countsAsRead: boolean } | null;
+
+/** Text channels for the list: which one is on screen and which show the unread dot. */
+export function sidebarTextChannels(s: ServerState, shown: ShownRead): SidebarTextChannel[] {
+  return textChannels(s).map((ch) => {
+    const open = ch.id === shown?.id;
+    return { id: ch.id, name: ch.name, open, unread: textChannelDot(s, ch.id, open && shown.countsAsRead) };
+  });
+}
+
+export type ChatHeading = { kind: "text" | "voice"; title: string; place: string; deleteBody: string };
+
+/** What the chat's title row, composer and delete dialog say, derived from the current channel. */
+export function chatHeading(ch: Channel): ChatHeading {
+  return ch.kind === "text"
+    ? { kind: "text", title: ch.name, place: `#${ch.name}`, deleteBody: copy.chat.confirmDelete.bodyText }
+    : { kind: "voice", title: ch.name, place: ch.name, deleteBody: copy.chat.confirmDelete.body };
 }
 
 /** The call's channel as last seen in the server state. */
