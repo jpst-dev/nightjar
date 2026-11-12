@@ -21,10 +21,23 @@ const CHANNEL_KEY: &str = "channel_id";
 const TAP: &str = "tap";
 /// The page's event: open this chat (`lib/notify.ts`).
 const OPEN_EVENT: &str = "notification-open";
+/// The toast's sound: Windows' default (D10). It must be set: with no sound name the plugin passes
+/// none to `notify-rust`, and `tauri-winrt-notification` then writes `<audio silent="true"/>`, a
+/// silent toast. "Default" parses to its `Sound::Default`, which leaves the `<audio>` element out.
+const TOAST_SOUND: &str = "Default";
 
 /// The first `max` characters (Unicode scalar values) of `s`; a character is never split.
 pub fn truncate_chars(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
+}
+
+/// A toast title or body: control characters dropped (XML 1.0 refuses most of them, and the plugin
+/// drops the failed toast silently on its thread), then cut at `max` characters.
+fn toast_field(s: &str, max: usize) -> String {
+    truncate_chars(
+        &s.chars().filter(|c| !c.is_control()).collect::<String>(),
+        max,
+    )
 }
 
 /// The harness's dry run is on only for the exact value `1`.
@@ -48,7 +61,7 @@ fn log(msg: std::fmt::Arguments<'_>) {
 }
 
 /// Shows a mention's toast with Windows' default sound. The text is the page's (`toastText`),
-/// cut again here at 200 / 300 characters. The dry run logs only the channel id, never the text.
+/// without control characters and cut again here at 200 / 300 characters. The dry run logs only the channel id, never the text.
 #[tauri::command]
 pub fn notify_mention(
     app: AppHandle,
@@ -64,8 +77,9 @@ pub fn notify_mention(
     }
     app.notification()
         .builder()
-        .title(truncate_chars(&title, TITLE_MAX_CHARS))
-        .body(truncate_chars(&body, BODY_MAX_CHARS))
+        .title(toast_field(&title, TITLE_MAX_CHARS))
+        .body(toast_field(&body, BODY_MAX_CHARS))
+        .sound(TOAST_SOUND)
         .extra(CHANNEL_KEY, channel_id)
         .show()
         .map_err(|e| e.to_string())
@@ -118,6 +132,23 @@ mod tests {
         );
         assert_eq!(TITLE_MAX_CHARS, 200);
         assert_eq!(BODY_MAX_CHARS, 300);
+    }
+
+    #[test]
+    fn toast_field_drops_control_characters_before_the_cut() {
+        assert_eq!(toast_field("a\u{0001}b\u{0007}", 10), "ab");
+        assert_eq!(toast_field("a\u{0000}b\u{001b}c\u{007f}d", 10), "abcd");
+        assert_eq!(toast_field("oi @jp", 10), "oi @jp");
+        // The cut counts the characters left after the drop.
+        assert_eq!(toast_field("\u{0001}\u{0002}abc", 2), "ab");
+        assert_eq!(toast_field("a\u{0001}é😀b", 3), "aé😀");
+    }
+
+    #[test]
+    fn toast_sound_is_windows_default() {
+        // Without a sound name the toast is written with `<audio silent="true"/>`; "Default" is
+        // the default sound (no `<audio>` element).
+        assert_eq!(TOAST_SOUND, "Default");
     }
 
     #[test]
