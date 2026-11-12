@@ -356,6 +356,16 @@ export const copy = {
     open: (room: string) => `Abrir chat de ${room}`, // provisional
     minimize: "Minimizar chat", // provisional
     close: "Fechar chat", // provisional
+    // Images (plan 4b); all provisional, reviewed by the user at use.
+    image: {
+      add: "Enviar imagem",
+      sending: (percent: number) => `Enviando… ${percent} %`,
+      cancel: "Cancelar envio",
+      alt: (name: string) => `Imagem de ${name}`,
+      close: "Fechar imagem",
+      escCloses: "Esc fecha",
+      unreadable: "Não deu para ler essa imagem.",
+    },
   },
   errors: {
     unauthorized: "Sua sessão terminou. Entre de novo.",
@@ -379,6 +389,9 @@ export const copy = {
       message_too_long: "A mensagem passa de 4.000 caracteres.",
       invalid_client_id: "Algo deu errado ao enviar.",
       invalid_query: "Algo deu errado ao carregar as mensagens.", // provisional
+      unsupported_media_type: "Só dá para mandar imagens PNG, JPEG, GIF ou WebP.", // provisional
+      upload_too_large: "A imagem passa de 25 MB.", // provisional
+      invalid_image: "Não deu para anexar a imagem.", // provisional
     } as Readonly<Record<string, string>>,
     unknown: (code: string) => `Algo deu errado (código: ${code}).`,
   },

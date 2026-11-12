@@ -167,6 +167,12 @@ describe("shell.css", () => {
     expect(decls).toContainEqual({ prop: "white-space", value: "pre-line" });
   });
 
+  it("no_rule_overrides_image_orientation", () => {
+    // <img> keeps the engine default (from-image), so a rotated JPEG draws as measured.
+    const props = parse(shellCss).flatMap((rule) => rule.declarations.map((d) => d.prop));
+    expect(props).not.toContain("image-orientation");
+  });
+
   it("no_dangerously_set_inner_html_in_chat_files", () => {
     const files = Object.keys(chatSources);
     const components = files.filter((f) => /\/Chat\w+\.tsx$/.test(f) && !f.endsWith(".test.tsx"));

@@ -77,3 +77,21 @@ describe("copy", () => {
     );
   });
 });
+
+describe("image copy (plan 4b, provisional)", () => {
+  it("pins_the_image_strings", () => {
+    expect(copy.chat.image.add).toBe("Enviar imagem");
+    expect(copy.chat.image.sending(42)).toBe("Enviando… 42 %");
+    expect(copy.chat.image.cancel).toBe("Cancelar envio");
+    expect(copy.chat.image.alt("ana")).toBe("Imagem de ana");
+    expect(copy.chat.image.close).toBe("Fechar imagem");
+    expect(copy.chat.image.escCloses).toBe("Esc fecha");
+    expect(copy.chat.image.unreadable).toBe("Não deu para ler essa imagem.");
+  });
+
+  it("maps_the_upload_error_codes", () => {
+    expect(copy.errors.byCode.unsupported_media_type).toBe("Só dá para mandar imagens PNG, JPEG, GIF ou WebP.");
+    expect(copy.errors.byCode.upload_too_large).toBe("A imagem passa de 25 MB.");
+    expect(copy.errors.byCode.invalid_image).toBe("Não deu para anexar a imagem.");
+  });
+});
