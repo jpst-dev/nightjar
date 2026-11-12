@@ -1182,15 +1182,18 @@ WebSocket (server → client):
   its left edge; the mention itself is styled, never in gold text.
 - Counts: mentions of me in messages by others newer than my read position, per channel. They show on the
   text channel row, on the room row's chat button (always visible while above zero) and on my room's chat
-  button in a call. Claude's call: the app updates counts from the events; `hello_ok` is the truth after a
-  reconnection.
+  button in a call. **The server computes the counts (D2, user, 2026-11-12):** it sends `mention_count` only to
+  that person's connections, and only when the count changed; the app never computes a count; `hello_ok.mentions`
+  is the truth after a reconnection.
 - **Mute** per user and channel (text or room), stored on the server so it holds on every PC, from a menu on
   the row ("Silenciar" / "Reativar"). A muted channel never notifies, also for `@todos` and direct mentions;
   its unread state is dimmed, without a count.
 - **Desktop notification** for a mention of me in a channel that is not muted, when the window has no focus or
   that chat is not visible, with Windows' default sound. A click brings the window up and opens the chat. No
-  count on the tray icon. The mechanism is probably `tauri-plugin-notification` (a new dependency, asked in
-  the 4d plan).
+  count on the tray icon. The mechanism is `tauri-plugin-notification =2.8.1`, used from Rust only (user,
+  2026-11-12). The click never takes the focus through tao's `set_focus` (it can send a left Alt to a game in
+  front): it shows the window, asks Windows with a plain `SetForegroundWindow`, and flashes the taskbar button
+  when refused (user, 2026-11-12). Results: `docs/plans/2026-11-12-plan-4d-results.md`.
 
 ### Link previews (4e)
 - Title, site, description and image, fetched by the server, never by the app. Claude's call: one preview per

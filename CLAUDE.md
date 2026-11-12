@@ -217,3 +217,17 @@ group on Windows. Success = voice calls and screen share that work well.
     `ChatView` reports `onAtEnd`; Shell builds `ShownRead` for `sidebarTextChannels`.
   - Apps from 4b and older list only voice and ignore text channels: the user creates the first real text channel
     after the friends update.
+- 4d (mentions, mute, notifications) is merged and deployed (2026-11-12; migration `0005`, backup
+  `backend\data\main\app.db.2026-11-12-before-0005`). Results, rulings and known items:
+  `docs/plans/2026-11-12-plan-4d-results.md`. M1 with the group pending.
+  - The server computes mention counts (D2): `mention_count` only to that person's connections, only when it changed;
+    `hello_ok.mentions` / `hello_ok.muted` are the truth after a reconnect. Mute is `POST /api/channels/{id}/mute`.
+  - Notifications: `tauri-plugin-notification =2.8.1` from Rust only (no npm package, no capability, no CSP change).
+    Toast checks by agents run with `NIGHTJAR_NOTIFY_DRY_RUN=1` (only logs `notify (dry run): channel {id}`); a real
+    toast needs the user's ok, and only the user clicks it.
+  - A toast click never calls tao's `set_focus` (it can `SendInput` a left Alt into a game in front; user,
+    2026-11-12): `tray::show_main_without_focus` shows, unminimizes, asks with a plain `SetForegroundWindow` and, when
+    refused, flashes with `FlashWindowEx` (tao's `request_user_attention` silently does nothing there). A guard test
+    in `notify.rs` keeps it so. The tray "Abrir" keeps `show_main`.
+  - Release builds and fresh test binaries hit Windows App Control (`os error 4551`) often: build the installer in a
+    fresh `CARGO_TARGET_DIR` and remove the blocked build script, proc-macro DLL or crate output, then build again.
