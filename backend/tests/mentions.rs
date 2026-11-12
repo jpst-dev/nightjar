@@ -278,10 +278,10 @@ async fn delete_msg(app: &TestApp, token: &str, id: i64) -> u16 {
         .as_u16()
 }
 
-async fn put_mute(app: &TestApp, token: &str, channel: &str, body: Value) -> (u16, Value) {
+async fn post_mute(app: &TestApp, token: &str, channel: &str, body: Value) -> (u16, Value) {
     let res = app
         .client
-        .put(app.url(&format!("/api/channels/{channel}/mute")))
+        .post(app.url(&format!("/api/channels/{channel}/mute")))
         .bearer_auth(token)
         .json(&body)
         .send()
@@ -366,6 +366,37 @@ async fn edit_removing_a_mention_lowers_the_count() {
         events[0]
     );
     assert!(!any_mention_count(&events[1]), "{:?}", events[1]);
+}
+
+/// `@todos` edited into a direct mention: everyone who was counted gets their new count
+/// (the union with `everyone` is every active user), so B gets its unchanged 1 and C drops
+/// to 0.
+#[tokio::test]
+async fn edit_from_todos_to_a_direct_mention() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (ana, _) = register_member(&app, &admin, "ana").await;
+    let (bia, _) = register_member(&app, &admin, "bia").await;
+    let (caio, _) = register_member(&app, &admin, "caio").await;
+    let room = create_channel(&app, &admin, "text", "Geral").await;
+    let mut ws_a = connected(&app, &ana).await;
+    let mut ws_b = connected(&app, &bia).await;
+    let mut ws_c = connected(&app, &caio).await;
+
+    let (_, sent) = post_msg(&app, &ana, room, "c-1", "@todos").await;
+    let id = sent["id"].as_i64().unwrap();
+    let events = settle(&app, &admin, room, &mut [&mut ws_a, &mut ws_b, &mut ws_c]).await;
+    assert_eq!(counts_in(&events[1], room), vec![1]);
+    assert_eq!(counts_in(&events[2], room), vec![1]);
+
+    let (status, body) = patch_msg(&app, &ana, id, "só @bia").await;
+    assert_eq!(status, 200, "{body}");
+    let events = settle(&app, &admin, room, &mut [&mut ws_a, &mut ws_b, &mut ws_c]).await;
+    assert!(!any_mention_count(&events[0]), "{:?}", events[0]);
+    assert_eq!(counts_in(&events[1], room), vec![1], "{:?}", events[1]);
+    assert_eq!(counts_in(&events[2], room), vec![0], "{:?}", events[2]);
+    assert_eq!(hello_counts(&app, &bia).await.0, vec![(room, 1)]);
+    assert_eq!(hello_counts(&app, &caio).await.0, vec![]);
 }
 
 #[tokio::test]
@@ -498,7 +529,7 @@ async fn hello_ok_carries_mentions_and_muted() {
     assert_eq!(hello_counts(&app, &ana).await, (vec![], vec![]));
 
     post_msg(&app, &bia, room, "c-1", "@ana").await;
-    let (status, body) = put_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
+    let (status, body) = post_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
     assert_eq!(status, 204, "{body}");
 
     // A channel with no saved position: the mention sent before it reads as already
@@ -539,20 +570,20 @@ async fn mute_round_trip() {
             .collect()
     };
 
-    let (status, body) = put_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
+    let (status, body) = post_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
     assert_eq!(status, 204, "{body}");
     let events = settle(&app, &admin, room, &mut [&mut ws_a1, &mut ws_a2, &mut ws_b]).await;
     assert_eq!(mutes(&events[0]), vec![(room, true)], "{:?}", events[0]);
     assert_eq!(mutes(&events[1]), vec![(room, true)], "{:?}", events[1]);
     assert_eq!(mutes(&events[2]), vec![], "{:?}", events[2]);
 
-    let (status, _) = put_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
+    let (status, _) = post_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
     assert_eq!(status, 204);
     let events = settle(&app, &admin, room, &mut [&mut ws_a1, &mut ws_a2, &mut ws_b]).await;
     assert_eq!(mutes(&events[0]), vec![], "unchanged: no event");
     assert_eq!(mutes(&events[1]), vec![]);
 
-    let (status, _) = put_mute(&app, &ana, &room.to_string(), json!({ "muted": false })).await;
+    let (status, _) = post_mute(&app, &ana, &room.to_string(), json!({ "muted": false })).await;
     assert_eq!(status, 204);
     let events = settle(&app, &admin, room, &mut [&mut ws_a1, &mut ws_a2, &mut ws_b]).await;
     assert_eq!(mutes(&events[0]), vec![(room, false)]);
@@ -560,15 +591,15 @@ async fn mute_round_trip() {
     assert_eq!(mutes(&events[2]), vec![]);
     assert_eq!(hello_counts(&app, &ana).await.1, Vec::<i64>::new());
 
-    let (status, body) = put_mute(&app, &ana, "999999", json!({ "muted": true })).await;
+    let (status, body) = post_mute(&app, &ana, "999999", json!({ "muted": true })).await;
     assert_eq!((status, body), (404, json!({ "code": "not_found" })));
-    let (status, body) = put_mute(&app, &ana, "abc", json!({ "muted": true })).await;
+    let (status, body) = post_mute(&app, &ana, "abc", json!({ "muted": true })).await;
     assert_eq!((status, body), (404, json!({ "code": "not_found" })));
-    let (status, body) = put_mute(&app, &ana, &room.to_string(), json!({})).await;
+    let (status, body) = post_mute(&app, &ana, &room.to_string(), json!({})).await;
     assert_eq!((status, body), (400, json!({ "code": "invalid_body" })));
     let res = app
         .client
-        .put(app.url(&format!("/api/channels/{room}/mute")))
+        .post(app.url(&format!("/api/channels/{room}/mute")))
         .json(&json!({ "muted": true }))
         .send()
         .await
@@ -584,7 +615,7 @@ async fn muted_channel_still_counts() {
     let (bia, _) = register_member(&app, &admin, "bia").await;
     let room = create_channel(&app, &admin, "text", "Geral").await;
     let mut ws_a = connected(&app, &ana).await;
-    let (status, _) = put_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
+    let (status, _) = post_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
     assert_eq!(status, 204);
 
     post_msg(&app, &bia, room, "c-1", "@ana").await;
@@ -603,7 +634,7 @@ async fn deleting_a_channel_drops_mutes() {
     let (admin, _) = register_admin(&app).await;
     let (ana, _) = register_member(&app, &admin, "ana").await;
     let room = create_channel(&app, &admin, "text", "Geral").await;
-    let (status, _) = put_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
+    let (status, _) = post_mute(&app, &ana, &room.to_string(), json!({ "muted": true })).await;
     assert_eq!(status, 204);
     let mute_rows = || async {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM channel_mutes")

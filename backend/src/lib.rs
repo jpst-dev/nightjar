@@ -21,7 +21,7 @@ pub mod ws;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{delete, get, patch, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::error::ApiError;
@@ -48,13 +48,7 @@ pub fn build_app(state: AppState) -> Router {
         .collect();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-        ])
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE] as [HeaderName; 2]);
 
     Router::new()
@@ -87,7 +81,7 @@ pub fn build_app(state: AppState) -> Router {
             get(messages::history).post(messages::create),
         )
         .route("/api/channels/{id}/read", post(messages::read))
-        .route("/api/channels/{id}/mute", put(mutes::set))
+        .route("/api/channels/{id}/mute", post(mutes::set))
         .route(
             "/api/messages/{id}",
             patch(messages::update).delete(messages::remove),

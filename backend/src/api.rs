@@ -288,7 +288,7 @@ pub struct ChannelMentions {
     pub count: i64,
 }
 
-/// Body of `PUT /api/channels/{id}/mute`.
+/// Body of `POST /api/channels/{id}/mute`.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct SetMuteRequest {
     pub muted: bool,

@@ -484,7 +484,8 @@ pub async fn remove(
     let affected = mentions::affected(Some(&before), None, &active, author_id);
     let counts = mentions::count_events(&mut tx, channel_id, &affected).await?;
     tx.commit().await.map_err(ApiError::internal)?;
-    uploads::remove_files_async(&state.config.uploads.dir, names).await;
+    // The events go out before the files are removed, so a count from a later write
+    // cannot overtake this delete's counts. The reply still waits for the files.
     state.hub.send(ServerMessage::MessageDeleted {
         channel_id,
         message_id: id,
@@ -493,5 +494,6 @@ pub async fn remove(
     for event in counts {
         state.hub.send(event);
     }
+    uploads::remove_files_async(&state.config.uploads.dir, names).await;
     Ok(StatusCode::NO_CONTENT)
 }

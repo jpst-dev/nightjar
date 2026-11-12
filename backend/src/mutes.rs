@@ -1,4 +1,4 @@
-//! Per-user channel mute: one row per user and channel, set with `PUT …/mute`.
+//! Per-user channel mute: one row per user and channel, set with `POST …/mute`.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -11,7 +11,7 @@ use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::state::AppState;
 
-/// `PUT /api/channels/{id}/mute`: idempotent. When the state changed, `mute_updated` goes
+/// `POST /api/channels/{id}/mute`: idempotent. When the state changed, `mute_updated` goes
 /// to the user's own connections.
 pub async fn set(
     State(state): State<AppState>,
