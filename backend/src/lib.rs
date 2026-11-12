@@ -7,6 +7,7 @@ pub mod error;
 pub mod extract;
 pub mod invites;
 pub mod media;
+pub mod mentions;
 pub mod messages;
 pub mod presence;
 pub mod reconcile;

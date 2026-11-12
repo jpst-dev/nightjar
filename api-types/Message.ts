@@ -5,4 +5,12 @@ import type { MessageImage } from "./MessageImage";
  * A chat message of a voice room. `image` is its attachment, or null for a text-only
  * message.
  */
-export type Message = { id: number, channel_id: number, author_id: number, client_id: string, body: string, created_at: number, edited_at?: number | null, image?: MessageImage | null, };
+export type Message = { id: number, channel_id: number, author_id: number, client_id: string, body: string, created_at: number, edited_at?: number | null, image?: MessageImage | null, 
+/**
+ * Ids of the active users the text mentions, sorted.
+ */
+mentions: Array<number>, 
+/**
+ * The text has an `@todos`.
+ */
+mentions_everyone: boolean, };

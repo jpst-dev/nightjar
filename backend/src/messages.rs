@@ -14,6 +14,7 @@ use crate::auth::session::AuthUser;
 use crate::channels;
 use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery};
+use crate::mentions;
 use crate::now;
 use crate::state::AppState;
 use crate::uploads;
@@ -36,13 +37,17 @@ type MessageRow = (
     Option<i64>,
     Option<i64>,
     Option<String>,
+    bool,
+    Option<String>,
 );
 
 /// The `SELECT … FROM` of a [`MessageRow`], as a literal for `concat!`.
 macro_rules! select_message {
     () => {
         "SELECT m.id, m.channel_id, m.author_id, m.client_id, m.body, m.created_at, m.edited_at,
-                u.name, u.width, u.height, u.content_type
+                u.name, u.width, u.height, u.content_type, m.mentions_everyone,
+                (SELECT group_concat(mm.user_id) FROM message_mentions mm
+                 WHERE mm.message_id = m.id)
          FROM messages m
          LEFT JOIN uploads u ON u.message_id = m.id AND u.purpose = 'attachment'"
     };
@@ -61,6 +66,8 @@ fn message_from_row(
         width,
         height,
         content_type,
+        mentions_everyone,
+        mentions,
     ): MessageRow,
 ) -> Message {
     let image = match (name, width, height, content_type) {
@@ -72,6 +79,10 @@ fn message_from_row(
         }),
         _ => None,
     };
+    let mut mentions: Vec<i64> = mentions
+        .map(|ids| ids.split(',').filter_map(|id| id.parse().ok()).collect())
+        .unwrap_or_default();
+    mentions.sort_unstable();
     Message {
         id,
         channel_id,
@@ -81,6 +92,8 @@ fn message_from_row(
         created_at,
         edited_at,
         image,
+        mentions,
+        mentions_everyone,
     }
 }
 
@@ -251,6 +264,8 @@ pub async fn create(
             .await
             .map_err(ApiError::internal)?;
     }
+    let active = mentions::active_users(&mut tx).await?;
+    mentions::store(&mut tx, id, &mentions::find_mentions(body, &active)).await?;
     // Sending moves the author's read position: one's own messages never count as unread.
     let moved = advance_read(&mut tx, user.id, channel_id, id).await?;
     let row = fetch_row(&mut tx, id).await?;
@@ -374,6 +389,8 @@ pub async fn update(
         .execute(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
+    let active = mentions::active_users(&mut tx).await?;
+    mentions::store(&mut tx, id, &mentions::find_mentions(body, &active)).await?;
     let row = fetch_row(&mut tx, id).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     let message = message_from_row(row);

@@ -192,6 +192,13 @@ pub struct Message {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub image: Option<MessageImage>,
+    /// Ids of the active users the text mentions, sorted.
+    #[serde(default)]
+    #[ts(type = "Array<number>")]
+    pub mentions: Vec<i64>,
+    /// The text has an `@todos`.
+    #[serde(default)]
+    pub mentions_everyone: bool,
 }
 
 /// The image of a message. `url` is the path `/files/{name}`; the app prefixes its

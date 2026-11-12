@@ -252,3 +252,47 @@ async fn migration_0004_creates_uploads() {
         .unwrap();
     assert_eq!(left, 0, "deleting the message must delete its upload row");
 }
+
+#[tokio::test]
+async fn migration_0005_applies() {
+    let app = common::TestApp::spawn().await;
+    let pool = &app.pool;
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('u', 'x', 0, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO channels (kind, name, position, created_at) VALUES ('text', 'Geral', 1, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO messages (channel_id, author_id, client_id, body, created_at) VALUES (1, 1, 'c1', 'x', 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let everyone: i64 = sqlx::query_scalar("SELECT mentions_everyone FROM messages")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(everyone, 0);
+    sqlx::query("INSERT INTO message_mentions (message_id, user_id) VALUES (1, 1)")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO channel_mutes (user_id, channel_id) VALUES (1, 1)")
+        .execute(pool)
+        .await
+        .unwrap();
+    // A mention row is stored once per user.
+    assert!(
+        sqlx::query("INSERT INTO message_mentions (message_id, user_id) VALUES (1, 1)")
+            .execute(pool)
+            .await
+            .is_err()
+    );
+}
