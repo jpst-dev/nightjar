@@ -128,7 +128,7 @@ const le24 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff];
  * The first bytes of each image type (the backend's signatures) with a header that says `w` x `h`: PNG IHDR, JPEG
  * SOF0, GIF screen and first frame, WebP VP8X.
  */
-const HEADERS: Record<string, (w: number, h: number) => number[]> = {
+const HEADERS: Record<string, (w: number, h: number, screen?: [number, number]) => number[]> = {
   "image/png": (w, h) => [
     ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13],
     ...ascii("IHDR"),
@@ -136,19 +136,22 @@ const HEADERS: Record<string, (w: number, h: number) => number[]> = {
     ...be32(h),
   ],
   "image/jpeg": (w, h) => [0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, ...be16(h), ...be16(w), 1, 1, 0x11, 0],
-  // A logical screen of the image's size, and a first frame of the same size at 0, 0.
-  "image/gif": (w, h) => [
+  // A logical screen (the image's size unless given), and a first frame of the image's size at 0, 0.
+  "image/gif": (w, h, [sw, sh] = [w, h]) => [
     ...ascii("GIF89a"),
-    ...[...le16(w), ...le16(h), 0, 0, 0],
+    ...[...le16(sw), ...le16(sh), 0, 0, 0],
     ...[0x2c, 0, 0, 0, 0, ...le16(w), ...le16(h), 0],
   ],
   "image/webp": (w, h) => [...ascii("RIFFxxxxWEBPVP8X"), 10, 0, 0, 0, 0, 0, 0, 0, ...le24(w - 1), ...le24(h - 1)],
 };
 
-/** A file whose first bytes match `type` and say `width` x `height` (none for any other type). */
-function imageFile(name: string, type = "image/png", width = 1, height = 1): File {
+/**
+ * A file whose first bytes match `type` and say `width` x `height` (none for any other type); `gifScreen` is a GIF's
+ * logical screen, when not the image's size.
+ */
+function imageFile(name: string, type = "image/png", width = 1, height = 1, gifScreen?: [number, number]): File {
   const head = new Uint8Array(30);
-  head.set(HEADERS[type]?.(width, height) ?? []);
+  head.set(HEADERS[type]?.(width, height, gifScreen) ?? []);
   return new File([head, "x"], name, { type });
 }
 
@@ -183,8 +186,14 @@ function setup() {
   const snap = () => session.store.get();
   const list = () => snap().list!;
   const ids = () => list().messages.map((m) => m.id);
-  const image = (name: string, width: number, height: number, type = "image/png"): File => {
-    const f = imageFile(name, type, width, height);
+  const image = (
+    name: string,
+    width: number,
+    height: number,
+    type = "image/png",
+    gifScreen?: [number, number],
+  ): File => {
+    const f = imageFile(name, type, width, height, gifScreen);
     sizes.set(f, { width, height });
     return f;
   };
@@ -1196,7 +1205,8 @@ describe("ChatSession: images", () => {
     await openReady(s);
     // In `sizes`, so a decode would succeed: the header refuses it first.
     const huge = s.image("huge.png", 7072, 7072);
-    const hugeGif = s.image("tiny-screen.gif", 8000, 8000, "image/gif");
+    // A 10 x 10 logical screen hiding an 8000 x 8000 first frame.
+    const hugeGif = s.image("tiny-screen.gif", 8000, 8000, "image/gif", [10, 10]);
     expect(await s.session.sendImages([huge, hugeGif], "olha")).toEqual({
       refusal: copy.errors.byCode.image_too_large,
       sent: 0,

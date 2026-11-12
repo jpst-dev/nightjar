@@ -178,6 +178,22 @@ describe("parseImageSize", () => {
     expect(parseImageSize(j.slice(0, HEADER_LIMIT), "image/jpeg")).toBeNull();
   });
 
+  it("jpeg_sof_read_ending_exactly_at_the_header_limit", () => {
+    // SOI, 15 full APP1 segments and one of 65510 bytes: the SOF0 marker starts at byte 1048567, so its width (the
+    // last byte read) ends exactly at 1048576.
+    const withLast = (lastPayload: number) =>
+      jpeg(...Array.from({ length: 15 }, () => segment(0xe1, 65_533)), segment(0xe2, lastPayload), sof(0xc0, 640, 480));
+    const atLimit = withLast(65_506);
+    expect([...atLimit.slice(HEADER_LIMIT - 9, HEADER_LIMIT - 7)]).toEqual([0xff, 0xc0]);
+    expect(parseImageSize(atLimit, "image/jpeg")).toEqual({ width: 640, height: 480 });
+    expect(parseImageSize(atLimit.slice(0, HEADER_LIMIT), "image/jpeg")).toEqual({ width: 640, height: 480 });
+    // One more payload byte: the width ends at 1048577, past the limit.
+    const past = withLast(65_507);
+    expect([...past.slice(HEADER_LIMIT - 8, HEADER_LIMIT - 6)]).toEqual([0xff, 0xc0]);
+    expect(parseImageSize(past, "image/jpeg")).toBeNull();
+    expect(parseImageSize(past.slice(0, HEADER_LIMIT), "image/jpeg")).toBeNull();
+  });
+
   it("jpeg_truncated_needs_more", () => {
     const j = jpeg(segment(0xe1, 5000), sof(0xc0, 640, 480));
     // The SOF0 starts at 5006; its width ends at 5015.

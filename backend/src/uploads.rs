@@ -234,8 +234,7 @@ async fn receive(
             return Err(too_large());
         }
         if let Some(h) = head.as_mut() {
-            let room = HEADER_LIMIT - h.len();
-            h.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            append_capped(h, &chunk);
         }
         // Write out first when this chunk would take the buffer past WRITE_BUFFER
         // (only once the file exists: before that the buffer holds < SNIFF_BYTES).
@@ -283,6 +282,20 @@ async fn receive(
         write_out(f, buf).await?;
     }
     Ok((content_type, size))
+}
+
+/// Appends to the header copy `head` the part of `chunk` that fits under `HEADER_LIMIT`.
+/// The allocation grows by doubling, capped at `HEADER_LIMIT` (a plain extend could
+/// reach about twice that).
+fn append_capped(head: &mut Vec<u8>, chunk: &[u8]) {
+    let take = chunk.len().min(HEADER_LIMIT - head.len());
+    if head.capacity() - head.len() < take {
+        let want = (head.capacity() * 2)
+            .max(head.len() + take)
+            .min(HEADER_LIMIT);
+        head.reserve_exact(want - head.len());
+    }
+    head.extend_from_slice(&chunk[..take]);
 }
 
 /// Appends `buf` to `file` on a blocking thread; hands both back, `buf` emptied.
@@ -1084,6 +1097,61 @@ mod tests {
         // Not a marker where one should start.
         let stray = jpeg(&[segment(0xE0, 14), vec![0x00], sof(0xC0, 1, 1)]);
         assert_eq!(image_dimensions(&stray, "image/jpeg"), Invalid);
+    }
+
+    #[test]
+    fn header_copy_never_holds_or_allocates_past_the_limit() {
+        let body: Vec<u8> = (0..HEADER_LIMIT + 5000).map(|i| (i % 251) as u8).collect();
+        // A first chunk just under a power of two (doubling would overshoot to ~2 MiB),
+        // the test helper's 300 bytes, 8 KiB, and one chunk larger than the limit.
+        for first in [262_143, 300, 8192, HEADER_LIMIT + 10] {
+            let mut head = Vec::new();
+            append_capped(&mut head, &body[..first]);
+            for chunk in body[first..].chunks(300) {
+                append_capped(&mut head, chunk);
+                assert!(
+                    head.capacity() <= HEADER_LIMIT,
+                    "{first}: {}",
+                    head.capacity()
+                );
+            }
+            assert!(
+                head.capacity() <= HEADER_LIMIT,
+                "{first}: {}",
+                head.capacity()
+            );
+            assert!(
+                head[..] == body[..HEADER_LIMIT],
+                "{first}: wrong bytes kept"
+            );
+        }
+    }
+
+    #[test]
+    fn jpeg_sof_read_ending_exactly_at_the_header_limit() {
+        // SOI, 15 full APP1 segments and one of 65510 bytes: the SOF0 marker starts at
+        // byte 1048567, so its width (the last byte read) ends exactly at 1048576.
+        let jpeg_with_last = |last_payload: usize| {
+            let mut parts: Vec<Vec<u8>> = (0..15).map(|_| segment(0xE1, 65_533)).collect();
+            parts.push(segment(0xE2, last_payload));
+            parts.push(sof(0xC0, 640, 480));
+            jpeg(&parts)
+        };
+        let at_limit = jpeg_with_last(65_506);
+        assert_eq!(&at_limit[HEADER_LIMIT - 9..HEADER_LIMIT - 7], &[0xFF, 0xC0]);
+        assert_eq!(image_dimensions(&at_limit, "image/jpeg"), Found(640, 480));
+        assert_eq!(
+            image_dimensions(&at_limit[..HEADER_LIMIT], "image/jpeg"),
+            Found(640, 480)
+        );
+        // One more payload byte: the width ends at 1048577, past the limit.
+        let past = jpeg_with_last(65_507);
+        assert_eq!(&past[HEADER_LIMIT - 8..HEADER_LIMIT - 6], &[0xFF, 0xC0]);
+        assert_eq!(image_dimensions(&past, "image/jpeg"), Invalid);
+        assert_eq!(
+            image_dimensions(&past[..HEADER_LIMIT], "image/jpeg"),
+            Invalid
+        );
     }
 
     #[test]

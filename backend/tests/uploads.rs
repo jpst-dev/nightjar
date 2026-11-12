@@ -451,6 +451,35 @@ async fn upload_jpeg_without_a_sof_in_its_first_mib_is_415() {
 }
 
 #[tokio::test]
+async fn upload_jpeg_with_its_sof_just_past_the_first_mib_is_415() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    const HEADER_LIMIT: usize = 1024 * 1024;
+    // The SOF0 marker starts at byte 1048568, so its width ends one byte past the cap.
+    let mut jpeg = vec![0xFF, 0xD8];
+    for _ in 0..15 {
+        jpeg.extend_from_slice(&jpeg_segment(0xE1, 65_533));
+    }
+    jpeg.extend_from_slice(&jpeg_segment(0xE2, 65_507));
+    assert_eq!(jpeg.len(), HEADER_LIMIT - 8);
+    jpeg.extend_from_slice(&[0xFF, 0xC0, 0, 11, 8, 0x01, 0xE0, 0x02, 0x80, 1, 1, 0x11, 0]);
+    jpeg.extend_from_slice(&[0xFF, 0xDA, 0, 2, 1, 2, 3, 0xFF, 0xD9]);
+    assert!(jpeg.len() > HEADER_LIMIT);
+
+    // The last 300-byte chunk crosses the cap and holds every byte that can decide
+    // (from the SOF0 marker on): the server reads it all, then answers. The body is
+    // left open, so no byte is sent past that point.
+    assert!(jpeg.len() - jpeg.len() % 300 < HEADER_LIMIT - 8);
+    let mut req = upload_head(&app, &token, "Transfer-Encoding: chunked");
+    req.extend_from_slice(&chunks(&jpeg));
+    let (status, body) = raw_http(&app, &req).await;
+    assert_eq!(status, 415, "{body}");
+    assert_eq!(body, json!({ "code": "unsupported_media_type" }));
+    assert!(dir_entries(&app).is_empty(), "{:?}", dir_entries(&app));
+    assert_eq!(upload_rows(&app).await, 0);
+}
+
+#[tokio::test]
 async fn aborted_upload_leaves_no_file() {
     let app = TestApp::spawn().await;
     let (token, _) = register_admin(&app).await;
