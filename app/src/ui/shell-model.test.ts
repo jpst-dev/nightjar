@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Channel, User } from "@api/index";
+import type { Channel, ServerMessage, User } from "@api/index";
 import { copy } from "../copy";
 import { contrast, oklch } from "../theme/color-math";
 import tokensCss from "../theme/tokens.css?raw";
@@ -136,11 +136,19 @@ describe("sidebarTextChannels", () => {
   });
 
   it("own_message_does_not_light_the_text_dot", () => {
-    const s = reduce(withText(), {
-      type: "message_created",
-      message: { id: 12, channel_id: 7, author_id: 1, client_id: "c12", body: "oi", created_at: 0 },
-    } as never)!;
-    expect(sidebarTextChannels(s, null).find((c) => c.id === 7)!.unread).toBe(false);
+    const seeded = withText();
+    seeded.latest = new Map([[7, 9]]);
+    seeded.reads = new Map([[7, 5]]);
+    const created = (authorId: number) =>
+      ({
+        type: "message_created",
+        message: { id: 12, channel_id: 7, author_id: authorId, client_id: "c12", body: "oi", created_at: 0 },
+      }) as ServerMessage;
+    expect(sidebarTextChannels(seeded, null)[0]!.unread).toBe(true);
+    const mine = reduce(seeded, created(1))!;
+    expect(sidebarTextChannels(mine, null).find((c) => c.id === 7)!.unread).toBe(false);
+    const theirs = reduce(seeded, created(2))!;
+    expect(sidebarTextChannels(theirs, null).find((c) => c.id === 7)!.unread).toBe(true);
   });
 });
 
@@ -154,7 +162,7 @@ describe("chatHeading", () => {
       deleteBody: copy.chat.confirmDelete.bodyText,
     });
     expect(copy.chat.confirmDelete.bodyText).toContain("no canal");
-    s = reduce(s, { type: "channel_updated", channel: textChannel(7, "novidades", 3) } as never)!;
+    s = reduce(s, { type: "channel_updated", channel: textChannel(7, "novidades", 3) } as ServerMessage)!;
     const renamed = chatHeading(s.channels.get(7)!);
     expect(renamed.title).toBe("novidades");
     expect(renamed.place).toBe("#novidades");
