@@ -61,3 +61,52 @@ export function insertMention(
     ? { text: head + text.slice(caret), caret: head.length + 1 }
     : { text: `${head} ${text.slice(caret)}`, caret: head.length + 1 };
 }
+
+/** What the composer keeps for the `@` list. */
+export type PickerField = {
+  draft: string;
+  /** The caret while the selection is collapsed; null for a range or before the field reports one. */
+  caret: number | null;
+  focused: boolean;
+  /** The `@` of a token whose list was closed with Esc: it stays closed while the caret is in that token. */
+  closedAt: number | null;
+  /** The active option, for the token and query (`PickerView.key`) it was chosen in. */
+  choice: { key: string; index: number };
+};
+
+/** The open list: its token (`start` up to `caret`), its options and the active one. */
+export type PickerView = { start: number; caret: number; key: string; items: PickerItem[]; active: number };
+
+/**
+ * The list for the field, or null when closed: closed unless the field has the focus and a collapsed caret right
+ * after an `@` token, something matches, and that token was not closed with Esc. The active option is the choice
+ * made for this token and query (held at the last option), else the first: a new query starts at the top.
+ */
+export function pickerView(
+  f: PickerField,
+  users: User[],
+  meId: number,
+  inCall: (id: number) => boolean,
+): PickerView | null {
+  if (!f.focused || f.caret === null) return null;
+  const caret = Math.min(f.caret, f.draft.length);
+  const token = mentionQuery(f.draft, caret);
+  if (token === null || token.start === f.closedAt) return null;
+  const items = pickerItems(token.query, users, meId, inCall);
+  if (items.length === 0) return null;
+  const key = `${token.start}:${token.query}`;
+  const active = f.choice.key === key ? Math.min(f.choice.index, items.length - 1) : 0;
+  return { start: token.start, caret, key, items, active };
+}
+
+/** `closedAt` once the caret is at `caret` in `text`: kept only while the caret is still in that token. */
+export function keepClosed(text: string, caret: number | null, closedAt: number | null): number | null {
+  if (closedAt === null || caret === null) return null;
+  return mentionQuery(text, caret)?.start === closedAt ? closedAt : null;
+}
+
+/** The choice after an arrow in the open list; it wraps at both ends. */
+export function moveChoice(view: PickerView, dir: "up" | "down"): { key: string; index: number } {
+  const n = view.items.length;
+  return { key: view.key, index: (view.active + (dir === "down" ? 1 : n - 1)) % n };
+}

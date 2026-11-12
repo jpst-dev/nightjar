@@ -3017,15 +3017,20 @@ button.chat-img {
   display: flex;
   margin: 0 2px 6px;
 }
-/* The `@` list (plan 4d, D8; sketch "Menções"): floats above the composer, over the last messages (menu style). */
+/* The `@` list (plan 4d, D8; sketch "Menções"): floats above the composer, over the last messages (menu style).
+   Its height stops below the title strip in a short window: 140px is the composer's room (46px field, 10px
+   margin, the 8px gap) plus the call's band (60px) or a title row above the chat. The options scroll; the footer
+   stays. Full, it is about 390px (the label, 8 people, the separator, todos and the footer). */
 .mention-picker {
   position: absolute;
   left: 0;
   bottom: calc(100% + 8px);
   z-index: 3;
   width: min(300px, 100%);
+  max-height: min(390px, calc(100vh - var(--titlebar-h) - 140px));
   padding: 6px;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
   background: var(--raised);
   border: 1px solid var(--line);
@@ -3034,8 +3039,12 @@ button.chat-img {
   animation: float-in 160ms ease-out;
 }
 .mention-picker-list {
+  min-height: 0;
   display: grid;
   gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
 .mention-picker-label {
   padding: 4px 10px 2px;
@@ -3051,7 +3060,7 @@ button.chat-img {
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.mention-picker-item:hover,
+/* One highlight: the pointer moving over an option makes it the active one, the one Enter picks. */
 .mention-picker-item.sel {
   background: var(--hover);
 }

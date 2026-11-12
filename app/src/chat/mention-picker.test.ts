@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { User } from "@api/index";
-import { insertMention, mentionQuery, pickerItems } from "./mention-picker";
+import {
+  insertMention,
+  keepClosed,
+  mentionQuery,
+  moveChoice,
+  pickerItems,
+  pickerView,
+  type PickerField,
+} from "./mention-picker";
 
 const user = (id: number, username: string, disabled = false): User => ({
   id,
@@ -62,5 +70,65 @@ describe("insertMention", () => {
     expect(insertMention("oi @b", 5, 3, "bia")).toEqual({ text: "oi @bia ", caret: 8 });
     expect(insertMention("oi @b x", 5, 3, "bia")).toEqual({ text: "oi @bia x", caret: 8 });
     expect(insertMention("@", 1, 0, "jp.silva")).toEqual({ text: "@jp.silva ", caret: 10 });
+  });
+});
+
+describe("pickerView", () => {
+  const people = [user(1, "jp"), user(2, "bia"), user(3, "bruno"), user(4, "lu")];
+  const none = () => false;
+  /** The field focused with the caret at `|`, nothing closed, no choice yet. */
+  const field = (marked: string, over: Partial<PickerField> = {}): PickerField => ({
+    draft: marked.replace("|", ""),
+    caret: marked.indexOf("|"),
+    focused: true,
+    closedAt: null,
+    choice: { key: "", index: 0 },
+    ...over,
+  });
+  const view = (f: PickerField) => pickerView(f, people, 1, none);
+
+  it("opens_on_a_token_with_matches_only", () => {
+    const open = view(field("chama o @b|"))!;
+    expect(open.start).toBe(8);
+    expect(open.items.map((i) => (i.kind === "user" ? i.username : "todos"))).toEqual(["bia", "bruno"]);
+    expect(open.active).toBe(0);
+    // Not focused, a selected range, no token, or nothing matches: closed.
+    expect(view(field("chama o @b|", { focused: false }))).toBeNull();
+    expect(view(field("chama o @b|", { caret: null }))).toBeNull();
+    expect(view(field("joao@b|"))).toBeNull();
+    expect(view(field("chama o @x|"))).toBeNull();
+    // A caret past the end (the draft changed under it) reads as the end.
+    expect(view(field("@b", { caret: 9 }))?.start).toBe(0);
+  });
+
+  it("esc_closes_that_token_until_the_caret_leaves_it", () => {
+    // Esc sets `closedAt` to the token's `@`: closed while typing on in that token.
+    expect(view(field("oi @b|", { closedAt: 3 }))).toBeNull();
+    expect(view(field("oi @br|", { closedAt: 3 }))).toBeNull();
+    expect(keepClosed("oi @br", 6, 3)).toBe(3);
+    // The caret leaves the token (a space, a move away, a range): `closedAt` clears, and a new `@` opens again.
+    expect(keepClosed("oi @br ", 7, 3)).toBeNull();
+    expect(keepClosed("oi @br", 1, 3)).toBeNull();
+    expect(keepClosed("oi @br", null, 3)).toBeNull();
+    expect(view(field("oi @br @b|", { closedAt: keepClosed("oi @br @b", 9, 3) }))?.start).toBe(7);
+    // Back into the closed token after leaving it: open again (`closedAt` was cleared on the way out).
+    expect(view(field("oi @b|", { closedAt: keepClosed("oi @b ", 6, 3) }))?.start).toBe(3);
+    // Nothing closed stays nothing closed.
+    expect(keepClosed("oi @b", 5, null)).toBeNull();
+  });
+
+  it("active_option_moves_wraps_and_resets_when_the_query_changes", () => {
+    const first = view(field("@|"))!;
+    expect(first.items).toHaveLength(4); // bia, bruno, lu, todos
+    const down = moveChoice(first, "down");
+    expect(view(field("@|", { choice: down }))!.active).toBe(1);
+    expect(view(field("@|", { choice: moveChoice(first, "up") }))!.active).toBe(3);
+    const last = view(field("@|", { choice: { key: first.key, index: 3 } }))!;
+    expect(view(field("@|", { choice: moveChoice(last, "down") }))!.active).toBe(0);
+    // The same choice after another letter: a new query starts at the first option.
+    expect(view(field("@b|", { choice: down }))!.active).toBe(0);
+    // A choice past the end of a shorter list (same key) is held at the last option.
+    const b = view(field("@b|"))!;
+    expect(view(field("@b|", { choice: { key: b.key, index: 7 } }))!.active).toBe(1);
   });
 });

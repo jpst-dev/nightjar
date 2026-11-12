@@ -232,6 +232,14 @@ describe("shell.css", () => {
     expect(decls(".mention-picker")).toContainEqual({ prop: "bottom", value: "calc(100% + 8px)" });
     expect(decls(".mention-picker-item.sel")).toContainEqual({ prop: "background", value: "var(--hover)" });
     expect(decls(".mention-picker-foot")).toContainEqual({ prop: "color", value: "var(--faint)" });
+    // One highlight: hover makes an option active (ChatComposer), so no separate hover look.
+    const hover = parse(shellCss).filter((r) => r.selectors.some((s) => /\.mention-picker-item:hover/.test(s)));
+    expect(hover).toEqual([]);
+    // It fits under the title strip in a short window; the options scroll, the footer stays.
+    const maxHeight = decls(".mention-picker").find((d) => d.prop === "max-height")?.value;
+    expect(maxHeight).toBe("min(390px, calc(100vh - var(--titlebar-h) - 140px))");
+    expect(decls(".mention-picker-list")).toContainEqual({ prop: "overflow-y", value: "auto" });
+    expect(decls(".mention-picker-list")).toContainEqual({ prop: "min-height", value: "0" });
   });
 
   it("message_text_wraps_anywhere", () => {

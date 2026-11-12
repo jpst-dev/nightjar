@@ -1,11 +1,18 @@
 import type { User } from "@api/index";
-import { Fragment, useCallback, useId, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { IMAGE_TYPES } from "../chat/image-file";
-import { insertMention, mentionQuery, pickerItems, type PickerItem } from "../chat/mention-picker";
+import {
+  insertMention,
+  keepClosed,
+  moveChoice,
+  pickerView,
+  type PickerItem,
+  type PickerView,
+} from "../chat/mention-picker";
 import { copy } from "../copy";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
-import { menuMove, useEscapeLayer } from "./layers";
+import { useEscapeLayer } from "./layers";
 
 /** The server's limit, in Unicode scalar values of the trimmed text. */
 export const MAX_CHARS = 4000;
@@ -67,24 +74,66 @@ export function pickerKey(e: KeyLike & { key: string }): "up" | "down" | "pick" 
   }
 }
 
+/**
+ * What a key does in the message field: with the `@` list open, its keys first ("up", "down", "pick": Enter and
+ * Tab insert and never send; Esc is the list's Escape layer, so "default" here); else `composerKey`.
+ */
+export function fieldKey(
+  e: KeyLike,
+  open: boolean,
+  text: string,
+  disabled: boolean,
+): "up" | "down" | "pick" | "send" | "block" | "default" {
+  if (open) {
+    const move = pickerKey(e);
+    if (move === "close") return "default";
+    if (move !== null) return move;
+  }
+  return composerKey(e, text, disabled);
+}
+
+/** The field's combobox attributes for the list `listId`, open (`view`) or closed. */
+export function pickerAria(
+  listId: string,
+  view: PickerView | null,
+): {
+  "aria-autocomplete": "list";
+  "aria-expanded": boolean;
+  "aria-controls"?: string;
+  "aria-activedescendant"?: string;
+} {
+  return view === null
+    ? { "aria-autocomplete": "list", "aria-expanded": false }
+    : {
+        "aria-autocomplete": "list",
+        "aria-expanded": true,
+        "aria-controls": listId,
+        "aria-activedescendant": `${listId}-${view.active}`,
+      };
+}
+
 /** The token `@todos` inserts: the server's word, not the list's label. */
 const EVERYONE = "todos";
 
 /**
  * The `@` list above the composer (sketch "Menções"): people, then a separator and "todos". The focus stays in
  * the field, which points at the active option (`aria-activedescendant`); options are `{id}-{index}`. Mounted only
- * while open, so its Escape layer exists only then: Esc closes the list, not the chat.
+ * while open, so its Escape layer exists only then: Esc closes the list, not the chat. The pointer moving over an
+ * option makes it the active one (`onActive`), so the one highlight is always the option Enter picks; the active
+ * option is kept in view when the options scroll.
  */
 export function MentionPicker({
   items,
   active,
   onPick,
+  onActive,
   onClose,
   id,
 }: {
   items: PickerItem[];
   active: number;
   onPick(item: PickerItem): void;
+  onActive(index: number): void;
   onClose(): void;
   id: string;
 }) {
@@ -92,6 +141,10 @@ export function MentionPicker({
   close.current = onClose;
   const escape = useCallback(() => close.current(), []);
   useEscapeLayer(escape);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelectorAll('[role="option"]')[active]?.scrollIntoView({ block: "nearest" });
+  }, [active]);
   const m = copy.chat.mentions;
   const people = items.some((item) => item.kind === "user");
   const option = (item: PickerItem, i: number) => ({
@@ -101,11 +154,15 @@ export function MentionPicker({
     className: i === active ? "mention-picker-item sel" : "mention-picker-item",
     // The field keeps the focus (and the caret) through a click.
     onMouseDown: (e: { preventDefault(): void }) => e.preventDefault(),
+    // Move, not enter: an option scrolled under a still pointer does not take the keyboard's choice.
+    onMouseMove: () => {
+      if (i !== active) onActive(i);
+    },
     onClick: () => onPick(item),
   });
   return (
     <div className="mention-picker">
-      <div className="mention-picker-list" role="listbox" id={id} aria-label={m.group}>
+      <div ref={listRef} className="mention-picker-list" role="listbox" id={id} aria-label={m.group}>
         {people && (
           <div className="mention-picker-label" aria-hidden="true">
             {m.group}
@@ -178,8 +235,6 @@ export type ChatComposerProps = {
   meId: number;
   /** In a call in any room: "na chamada" in the `@` list. */
   inCall(id: number): boolean;
-  /** The field takes the focus when mounted, with the caret at the end (the `@` list can show at once). */
-  autoFocus?: boolean;
 };
 
 /**
@@ -190,25 +245,19 @@ export type ChatComposerProps = {
  */
 export function ChatComposer(props: ChatComposerProps) {
   const { place, draft, onDraft, onSend, onImages, notice, disabled, inputRef } = props;
-  const { users, meId, inCall, autoFocus = false } = props;
+  const { users, meId, inCall } = props;
   const pickerRef = useRef<HTMLInputElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement | null>(null);
   const listId = useId();
-  const [focused, setFocused] = useState(autoFocus);
-  // The caret while the selection is collapsed; null for a range or before the field reports one.
-  const [caret, setCaret] = useState<number | null>(autoFocus ? draft.length : null);
-  // The `@` of a token whose list was closed with Esc: it stays closed while the caret is in that token.
+  // The `@` list's state (`PickerField` without the draft); `pickerView` derives the list from it.
+  const [focused, setFocused] = useState(false);
+  const [caret, setCaret] = useState<number | null>(null);
   const [closedAt, setClosedAt] = useState<number | null>(null);
-  // The active option, for the token and query it was chosen in (a new query starts at the first one).
   const [choice, setChoice] = useState({ key: "", index: 0 });
   // Where the caret goes once the field shows an inserted mention.
   const nextCaret = useRef<number | null>(null);
 
-  const token = focused && caret !== null ? mentionQuery(draft, Math.min(caret, draft.length)) : null;
-  const items = token ? pickerItems(token.query, users, meId, inCall) : [];
-  const open = token !== null && items.length > 0 && closedAt !== token.start;
-  const tokenKey = token ? `${token.start}:${token.query}` : "";
-  const active = choice.key === tokenKey ? Math.min(choice.index, items.length - 1) : 0;
+  const view = pickerView({ draft, caret, focused, closedAt, choice }, users, meId, inCall);
 
   useLayoutEffect(() => {
     const at = nextCaret.current;
@@ -229,14 +278,13 @@ export function ChatComposer(props: ChatComposerProps) {
   const track = (el: HTMLTextAreaElement) => {
     const at = el.selectionStart === el.selectionEnd ? el.selectionStart : null;
     setCaret(at);
-    const t = at === null ? null : mentionQuery(el.value, at);
-    if (t === null || t.start !== closedAt) setClosedAt(null);
+    setClosedAt(keepClosed(el.value, at, closedAt));
   };
 
   const pick = (item: PickerItem) => {
-    if (token === null || caret === null) return;
+    if (view === null) return;
     const name = item.kind === "user" ? item.username : EVERYONE;
-    const next = insertMention(draft, Math.min(caret, draft.length), token.start, name);
+    const next = insertMention(draft, view.caret, view.start, name);
     nextCaret.current = next.caret;
     setCaret(next.caret);
     onDraft(next.text);
@@ -247,13 +295,14 @@ export function ChatComposer(props: ChatComposerProps) {
   const label = copy.chat.placeholder(place);
   return (
     <div className="chat-composer-wrap">
-      {open && (
+      {view && (
         <MentionPicker
-          items={items}
-          active={active}
+          items={view.items}
+          active={view.active}
           id={listId}
           onPick={pick}
-          onClose={() => setClosedAt(token.start)}
+          onActive={(index) => setChoice({ key: view.key, index })}
+          onClose={() => setClosedAt(view.start)}
         />
       )}
       {notice && (
@@ -291,11 +340,7 @@ export function ChatComposer(props: ChatComposerProps) {
           value={draft}
           placeholder={label}
           aria-label={label}
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={open ? `${listId}-${active}` : undefined}
-          autoFocus={autoFocus}
+          {...pickerAria(listId, view)}
           onChange={(e) => {
             onDraft(e.target.value);
             track(e.currentTarget);
@@ -309,25 +354,12 @@ export function ChatComposer(props: ChatComposerProps) {
           onPaste={(e) => pasteImages(e, onImages)}
           onKeyDown={(e) => {
             const key = { key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing };
-            if (open) {
-              // Esc belongs to the list's Escape layer; Enter and Tab insert and never send.
-              const move = pickerKey(key);
-              if (move === "up" || move === "down") {
-                e.preventDefault();
-                const to = menuMove(items.length, active, move === "up" ? "ArrowUp" : "ArrowDown");
-                setChoice({ key: tokenKey, index: to });
-                return;
-              }
-              if (move === "pick") {
-                e.preventDefault();
-                pick(items[active]!);
-                return;
-              }
-            }
-            const action = composerKey(key, draft, disabled);
+            const action = fieldKey(key, view !== null, draft, disabled);
             if (action === "default") return;
             e.preventDefault();
             if (action === "send") onSend(draft.trim());
+            else if (view !== null && (action === "up" || action === "down")) setChoice(moveChoice(view, action));
+            else if (view !== null && action === "pick") pick(view.items[view.active]!);
           }}
         />
         {counter && <span className={`chat-counter${count > MAX_CHARS ? " over" : ""}`}>{counter}</span>}

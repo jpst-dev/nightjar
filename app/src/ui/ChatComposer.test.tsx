@@ -2,13 +2,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { copy } from "../copy";
 import type { User } from "@api/index";
-import type { PickerItem } from "../chat/mention-picker";
+import { pickerView, type PickerItem } from "../chat/mention-picker";
 import {
   ChatComposer,
   composerKey,
   counterLabel,
+  fieldKey,
   MentionPicker,
   pasteImages,
+  pickerAria,
   pickerKey,
   type ChatComposerProps,
   type PasteLike,
@@ -150,7 +152,7 @@ describe("ChatComposer", () => {
     ];
     const m = copy.chat.mentions;
     const html = renderToStaticMarkup(
-      <MentionPicker items={items} active={0} onPick={() => {}} onClose={() => {}} id="mp" />,
+      <MentionPicker items={items} active={0} onPick={() => {}} onActive={() => {}} onClose={() => {}} id="mp" />,
     );
     expect(html).toContain(`>${m.group}<`);
     expect(html).toContain(`>${m.inCall}<`);
@@ -170,7 +172,14 @@ describe("ChatComposer", () => {
 
     // Only "todos" matches: no people label and no separator.
     const only = renderToStaticMarkup(
-      <MentionPicker items={[{ kind: "everyone" }]} active={0} onPick={() => {}} onClose={() => {}} id="mp" />,
+      <MentionPicker
+        items={[{ kind: "everyone" }]}
+        active={0}
+        onPick={() => {}}
+        onActive={() => {}}
+        onClose={() => {}}
+        id="mp"
+      />,
     );
     expect(only).not.toContain(`>${m.group}<`);
     expect(only).not.toContain("mention-picker-sep");
@@ -192,30 +201,60 @@ describe("ChatComposer", () => {
   });
 
   it("composer_aria_when_open", () => {
-    const html = renderWith({ draft: "tô dentro, vou chamar o @b", autoFocus: true });
+    const view = pickerView(
+      { draft: "vou chamar o @b", caret: 15, focused: true, closedAt: null, choice: { key: "", index: 0 } },
+      users,
+      1,
+      (id) => id === 2,
+    );
+    const pick = () => {};
+    // The field's attributes and the list they point at, rendered the way ChatComposer renders them.
+    const html = renderToStaticMarkup(
+      <>
+        <textarea {...pickerAria("mp", view)} />
+        <MentionPicker items={view!.items} active={view!.active} onPick={pick} onActive={pick} onClose={pick} id="mp" />
+      </>,
+    );
     const field = /<textarea[^>]*>/.exec(html)![0];
     expect(field).toContain('aria-autocomplete="list"');
     expect(field).toContain('aria-expanded="true"');
-    const controls = /aria-controls="([^"]+)"/.exec(field)![1]!;
-    const active = /aria-activedescendant="([^"]+)"/.exec(field)![1]!;
-    expect(html).toContain(`role="listbox" id="${controls}"`);
-    expect(html).toMatch(new RegExp(`id="${active}"[^>]*aria-selected="true"`));
+    expect(field).toContain('aria-controls="mp"');
+    expect(field).toContain('aria-activedescendant="mp-0"');
+    expect(html).toContain('role="listbox" id="mp"');
+    expect(html).toMatch(/id="mp-0"[^>]*aria-selected="true"/);
     // `@b` lists bia (in a call) and nobody else; "todos" does not start with "b".
     expect(html).toContain(">bia<");
     expect(html).not.toContain(">lu<");
     expect(html).not.toContain(`>${copy.chat.mentions.everyone}<`);
 
-    // Not focused, nothing to list, or no `@` token at the caret: closed, with no list.
-    for (const over of [
-      { draft: "vou chamar o @b" },
-      { draft: "vou chamar o @x", autoFocus: true },
-      { draft: "joao@b", autoFocus: true },
-    ]) {
-      const closed = renderWith(over);
-      expect(closed).toContain('aria-expanded="false"');
-      expect(closed).not.toContain("aria-controls");
-      expect(closed).not.toContain("aria-activedescendant");
-      expect(closed).not.toContain('role="listbox"');
-    }
+    // Closed: no list, and the field says so.
+    expect(pickerAria("mp", null)).toEqual({ "aria-autocomplete": "list", "aria-expanded": false });
+    // The composer as mounted (no focus yet) renders closed even with a token at the end.
+    const closed = renderWith({ draft: "vou chamar o @b" });
+    expect(closed).toContain('aria-autocomplete="list"');
+    expect(closed).toContain('aria-expanded="false"');
+    expect(closed).not.toContain("aria-controls");
+    expect(closed).not.toContain("aria-activedescendant");
+    expect(closed).not.toContain('role="listbox"');
+  });
+
+  it("enter_with_the_list_open_picks_and_never_sends", () => {
+    const k = (key: string, open: boolean, over: Partial<{ shiftKey: boolean; isComposing: boolean }> = {}) =>
+      fieldKey({ key, shiftKey: false, isComposing: false, ...over }, open, "oi @b", false);
+    // Open: the list's keys.
+    expect(k("Enter", true)).toBe("pick");
+    expect(k("Tab", true)).toBe("pick");
+    expect(k("ArrowUp", true)).toBe("up");
+    expect(k("ArrowDown", true)).toBe("down");
+    // Esc is the list's Escape layer, never the field's.
+    expect(k("Escape", true)).toBe("default");
+    // Shift+Enter is still a new line; Enter while an IME composes is still the IME's.
+    expect(k("Enter", true, { shiftKey: true })).toBe("default");
+    expect(k("Enter", true, { isComposing: true })).toBe("default");
+    // Closed: the composer's own keys (Enter sends; arrows and Tab are the field's).
+    expect(k("Enter", false)).toBe("send");
+    expect(k("ArrowDown", false)).toBe("default");
+    expect(k("Tab", false)).toBe("default");
+    expect(fieldKey({ key: "Enter", shiftKey: false, isComposing: false }, false, " ", false)).toBe("block");
   });
 });
