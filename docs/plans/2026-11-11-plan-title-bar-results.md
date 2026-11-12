@@ -127,3 +127,7 @@ Reviewer verdict: "With fixes". No critical issues; the rebase resolution and ev
   of `--titlebar-h + 8px`. Test: `a_tall_dialog_starts_below_the_strip`.
 - Minor, fixed: M1 item 8 now says that in full screen the video covers the strip, as the spec says.
 - After the fixes: `npm run check` 1016 tests passed, `npm run build` exit 0. Rust unchanged.
+
+## M1 (2026-11-12)
+
+The user ran the whole checklist with the branch installer (`8ea9aa1`): all ok.

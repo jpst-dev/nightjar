@@ -166,6 +166,17 @@ group on Windows. Success = voice calls and screen share that work well.
 - "Testar microfone" records 5 s from the Mic's monitor (the processed signal, no second capture) and plays
   it back; during playback the published track is held silent, never muted.
 
+## Title bar (custom window frame; merged 2026-11-12)
+- Spec "Window frame (custom title bar; user-approved 2026-11-11)"; plan and results:
+  `docs/plans/2026-11-11-plan-title-bar.md`, `docs/plans/2026-11-11-plan-title-bar-results.md` (M1 ok, user).
+- The main window is frameless: `"decorations": false` and `"theme": "Dark"` must stay. The DWM border is `--line`
+  (`app/src-tauri/src/window_border.rs`); on Windows 10 the call fails, is logged, and the border stays gray.
+- The snap-layouts flyout is given up (user, option A); Win+Z, edge snapping and double-click stay.
+- Window controls are out of the Tab order (`IN_TAB_ORDER = false`: Alt+Space opens the system menu) and never take
+  the focus on a click (`WinButton` cancels `mousedown`).
+- The strip renders only in Tauri and is `--titlebar-h` (32 px) tall at `z-index: 20`. Any new fixed or full-window
+  layer starts below the strip or sits under it (like `.scrim` and the image viewer).
+
 ## Plan 4 (chat)
 - Design: spec section "Plan 4 (chat) — detailed design" (approved 2026-11-11). Stages, each with its own merge:
   4.0 before the chat, 4a voice-room chat (text), 4b images, 4c text channels, 4d mentions/mute/notifications,
