@@ -14,6 +14,35 @@ fn allow_new_window(_url: &Url) -> bool {
     false
 }
 
+/// Where Tauri 2 serves the app's own files on Windows: its custom protocol over WebView2 is
+/// `http://tauri.localhost` (`https://` only with the window's `useHttpsScheme`, which is off).
+const APP_ORIGIN: &str = "http://tauri.localhost";
+
+/// Same scheme, host and port (the default port when none is written).
+fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// The main window only ever shows the app: a navigation is allowed only to the app's own origin,
+/// or, in `tauri dev`, to the dev server (`dev_url`, `build.devUrl`). Everything else (other hosts
+/// and ports, `https` on the app's host, `file:`, `data:`, `javascript:`, `blob:`, `about:`) is
+/// refused. Chat links never navigate: they go to the system browser through `open_url`.
+fn navigation_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
+    let app: Url = APP_ORIGIN.parse().expect("app origin is a URL");
+    same_origin(url, &app) || dev_url.is_some_and(|dev| same_origin(url, dev))
+}
+
+/// What a refused navigation logs: the scheme, host and port, never the path or the query.
+fn log_origin(url: &Url) -> String {
+    match (url.host_str(), url.port()) {
+        (Some(host), Some(port)) => format!("{}://{host}:{port}", url.scheme()),
+        (Some(host), None) => format!("{}://{host}", url.scheme()),
+        (None, _) => format!("{}:", url.scheme()),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -54,7 +83,8 @@ pub fn run() {
                 },
             )?);
             // The main window comes from tauri.conf.json (`create: false`) but is built here so it can
-            // answer WebView2's new-window request: without a handler WebView2 opens its default popup.
+            // answer WebView2's new-window request (without a handler WebView2 opens its default popup)
+            // and refuse every navigation away from the app.
             let config = app
                 .config()
                 .app
@@ -63,6 +93,13 @@ pub fn run() {
                 .find(|w| w.label == "main")
                 .expect("main window config")
                 .clone();
+            // The dev server is an app origin only in `tauri dev`; a release build loads only
+            // `APP_ORIGIN`.
+            let dev_url = if tauri::is_dev() {
+                app.config().build.dev_url.clone()
+            } else {
+                None
+            };
             WebviewWindowBuilder::from_config(app, &config)?
                 .on_new_window(|url, _features| {
                     if allow_new_window(&url) {
@@ -70,6 +107,16 @@ pub fn run() {
                     } else {
                         NewWindowResponse::Deny
                     }
+                })
+                .on_navigation(move |url| {
+                    let allowed = navigation_allowed(url, dev_url.as_ref());
+                    if !allowed {
+                        use std::io::Write;
+                        // Not `eprintln!`: a closed stderr (release build, no console) must not panic.
+                        let _ =
+                            writeln!(std::io::stderr(), "navigation refused: {}", log_origin(url));
+                    }
+                    allowed
                 })
                 .build()?;
             Ok(())
@@ -99,5 +146,82 @@ mod tests {
     fn no_window_opens() {
         assert!(!allow_new_window(&"about:blank".parse().unwrap()));
         assert!(!allow_new_window(&"https://example.com/".parse().unwrap()));
+    }
+
+    fn url(s: &str) -> Url {
+        s.parse().unwrap()
+    }
+
+    fn dev_url() -> Url {
+        url("http://localhost:1420")
+    }
+
+    #[test]
+    fn navigation_allows_the_app_origin_with_any_path() {
+        for u in [
+            "http://tauri.localhost",
+            "http://tauri.localhost/",
+            "http://tauri.localhost/index.html",
+            "http://tauri.localhost/a/b?c=d#e",
+            "http://TAURI.localhost:80/",
+        ] {
+            assert!(navigation_allowed(&url(u), None), "{u}");
+            assert!(navigation_allowed(&url(u), Some(&dev_url())), "{u}");
+        }
+    }
+
+    #[test]
+    fn navigation_allows_the_dev_origin_only_in_dev() {
+        for u in ["http://localhost:1420", "http://localhost:1420/a?b=c#d"] {
+            assert!(navigation_allowed(&url(u), Some(&dev_url())), "{u}");
+            assert!(!navigation_allowed(&url(u), None), "{u}");
+        }
+    }
+
+    #[test]
+    fn navigation_refuses_everything_else() {
+        for u in [
+            "http://tauri.localhost.evil.com/",
+            "https://tauri.localhost/",
+            "http://tauri.localhost:8080/",
+            "http://localhost:1421/",
+            "https://localhost:1420/",
+            "http://localhost/",
+            "http://127.0.0.1:1420/",
+            "https://example.com/",
+            "http://example.com/",
+            "file:///C:/x",
+            "data:text/html,x",
+            "javascript:alert(1)",
+            "about:blank",
+            "blob:http://tauri.localhost/0b6f1c2e-0000-0000-0000-000000000000",
+            "tauri://localhost/",
+        ] {
+            assert!(!navigation_allowed(&url(u), Some(&dev_url())), "{u}");
+            assert!(!navigation_allowed(&url(u), None), "{u}");
+        }
+    }
+
+    #[test]
+    fn app_origin_is_http_tauri_localhost() {
+        // Tauri 2 serves the app on Windows from `http://tauri.localhost` unless the window sets
+        // `useHttpsScheme`; the main window must not, or the allowed origin is wrong.
+        assert_eq!(APP_ORIGIN, "http://tauri.localhost");
+        assert!(!include_str!("../tauri.conf.json").contains("useHttpsScheme"));
+    }
+
+    #[test]
+    fn refused_navigation_logs_no_path_or_query() {
+        assert_eq!(
+            log_origin(&url("https://example.com:8443/a?token=x#y")),
+            "https://example.com:8443"
+        );
+        assert_eq!(
+            log_origin(&url("https://example.com/a?token=x")),
+            "https://example.com"
+        );
+        assert_eq!(log_origin(&url("data:text/html,secret")), "data:");
+        assert_eq!(log_origin(&url("javascript:alert(1)")), "javascript:");
+        assert_eq!(log_origin(&url("file:///C:/x")), "file:");
     }
 }
