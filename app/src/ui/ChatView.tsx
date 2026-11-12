@@ -369,6 +369,8 @@ export type ChatViewProps = {
   deleteBody: string;
   users: Map<number, User>;
   me: User;
+  /** In a call in any room: "na chamada" in the composer's `@` list. */
+  inCall(id: number): boolean;
   /** The newest loaded id, while `active` and at the end. */
   onSeen(id: number): void;
   /** Whether the list is at the end of the whole chat, reported when it changes. */
@@ -396,7 +398,7 @@ const systemNow = () => new Date();
  */
 export function ChatView(props: ChatViewProps) {
   const { session, snapshot, place, users, me, onSeen, active, variant, now = systemNow, takeComposerFocus } = props;
-  const { serverUrl, windowHidden, onAtEnd, deleteBody } = props;
+  const { serverUrl, windowHidden, onAtEnd, deleteBody, inCall } = props;
   const { list, status, channelId } = snapshot;
   const ready = status === "ready" && list !== null;
 
@@ -445,6 +447,15 @@ export function ChatView(props: ChatViewProps) {
   const [focused, setFocused] = useState<{ channelId: number | null; key: string } | null>(null);
   const stopKey = tabStopKey(focusKeys, focused?.channelId === channelId ? focused.key : null);
   const authorOf = (id: number): User | undefined => users.get(id) ?? (id === me.id ? me : undefined);
+  // Stored mentions are styled by the active users' current names; kept per users list (the rows are memoized).
+  const nameOf = useCallback(
+    (id: number): string | null => {
+      const user = users.get(id) ?? (id === me.id ? me : undefined);
+      return user && !user.disabled ? user.username : null;
+    },
+    [users, me],
+  );
+  const pickerUsers = useMemo(() => [...users.values()], [users]);
 
   /** After any move: whether it follows the end, the anchor, the pages at the edges and the read report. */
   const settle = useCallback(() => {
@@ -699,6 +710,8 @@ export function ChatView(props: ChatViewProps) {
                       key={row.key}
                       row={row}
                       author={authorOf(m.author_id)}
+                      meId={me.id}
+                      nameOf={nameOf}
                       mine={mine}
                       canDelete={mine || me.is_admin}
                       editing={editingId === m.id}
@@ -715,6 +728,8 @@ export function ChatView(props: ChatViewProps) {
                       key={row.key}
                       row={row}
                       author={me}
+                      meId={me.id}
+                      nameOf={nameOf}
                       mine
                       canDelete={false}
                       editing={false}
@@ -754,6 +769,9 @@ export function ChatView(props: ChatViewProps) {
         notice={notice}
         disabled={!ready}
         inputRef={composerRef}
+        users={pickerUsers}
+        meId={me.id}
+        inCall={inCall}
       />
       {deleting && (
         <ChatDeleteDialog

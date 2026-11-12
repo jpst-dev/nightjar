@@ -28,6 +28,7 @@ export type IconName =
   | "edit"
   | "trash"
   | "hash"
+  | "at"
   | "winMin"
   | "winMax"
   | "winRestore";
@@ -97,6 +98,13 @@ const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
   edit: <path d="M4 20l1.2-4.6L15.6 5a2.1 2.1 0 0 1 3 3L8.2 18.4zM13.5 7l3.5 3.5" />,
   trash: <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5" />,
   hash: <path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16" />,
+  // Feather's `at-sign`, scaled (radius 3.6): the chat messages sketch's drawing.
+  at: (
+    <>
+      <circle cx="12" cy="12" r="3.6" />
+      <path d="M15.6 9v4.4a2.4 2.4 0 0 0 4.8 0V12a8.4 8.4 0 1 0-3.3 6.7" />
+    </>
+  ),
   // Window controls: drawn for the app, shown at 12 px.
   winMin: <path d="M5 12h14" />,
   winMax: <path d="M8 5h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z" />,

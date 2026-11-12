@@ -89,6 +89,11 @@ const IN_THE_FLOW = [
   "dot",
   "chat-title",
   "kind",
+  "at",
+  "mention-picker-item",
+  "mention-picker-label",
+  "mention-picker-sep",
+  "mention-picker-foot",
 ];
 
 const flowBorderOffenders = (css: string) =>
@@ -193,6 +198,40 @@ describe("shell.css", () => {
     // The name no longer fills the row (the kind and the mark follow it); the X keeps the right end.
     expect(decls(".chat-title h2")).not.toContainEqual({ prop: "flex", value: "1" });
     expect(decls(".chat-title-x")).toContainEqual({ prop: "margin-left", value: "auto" });
+  });
+
+  it("mention_row_and_tokens", () => {
+    const decls = (selector: string) =>
+      parse(shellCss)
+        .filter((rule) => rule.selectors.includes(selector))
+        .flatMap((rule) => rule.declarations);
+    expect(decls(".chat-msg.mention")).toContainEqual({ prop: "background", value: "var(--chat-mention-row)" });
+    // The tint stays on hover and focus (the hover rule would otherwise replace it).
+    expect(decls(".chat-msg.mention:hover")).toContainEqual({ prop: "background", value: "var(--chat-mention-row)" });
+    // The 2 px gold mark is a positioned background, not a border.
+    const mark = decls(".chat-msg.mention::before");
+    expect(mark).toContainEqual({ prop: "background", value: "var(--accent)" });
+    expect(mark).toContainEqual({ prop: "position", value: "absolute" });
+    expect(mark).toContainEqual({ prop: "width", value: "2px" });
+    // The time in --muted: --faint falls below 4.5:1 on the tint.
+    expect(decls(".chat-msg.mention .chat-meta time")).toContainEqual({ prop: "color", value: "var(--muted)" });
+    expect(decls(".chat-msg.mention .chat-gut")).toContainEqual({ prop: "color", value: "var(--muted)" });
+    // Tokens: text in --text, weight 600, on the mention tints.
+    expect(decls(".at")).toContainEqual({ prop: "color", value: "var(--text)" });
+    expect(decls(".at")).toContainEqual({ prop: "font-weight", value: "600" });
+    expect(decls(".at")).toContainEqual({ prop: "background", value: "var(--chat-mention)" });
+    expect(decls(".at.me")).toContainEqual({ prop: "background", value: "var(--chat-mention-me)" });
+  });
+
+  it("mention_picker_floats_above_the_composer", () => {
+    const decls = (selector: string) =>
+      parse(shellCss)
+        .filter((rule) => rule.selectors.includes(selector))
+        .flatMap((rule) => rule.declarations);
+    expect(decls(".mention-picker")).toContainEqual({ prop: "position", value: "absolute" });
+    expect(decls(".mention-picker")).toContainEqual({ prop: "bottom", value: "calc(100% + 8px)" });
+    expect(decls(".mention-picker-item.sel")).toContainEqual({ prop: "background", value: "var(--hover)" });
+    expect(decls(".mention-picker-foot")).toContainEqual({ prop: "color", value: "var(--faint)" });
   });
 
   it("message_text_wraps_anywhere", () => {

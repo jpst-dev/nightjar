@@ -1,6 +1,7 @@
-import type { User } from "@api/index";
+import type { Message, User } from "@api/index";
 import { memo, useCallback, useRef, useState } from "react";
 import { splitLinks } from "../chat/links";
+import { mentionsMe, splitMentions } from "../chat/mentions";
 import { openUrl } from "../chat/open-url";
 import { timeLabel, type Pending, type Row } from "../chat/timeline";
 import { copy } from "../copy";
@@ -33,16 +34,53 @@ export function editDecision(text: string, original: string, hasImage = false): 
   return text.trim() === original.trim() ? "cancel" : "save";
 }
 
+export type StoredMention = (name: string) => { me: boolean } | null;
+
+/**
+ * The mentions the server stored for `m`, by name as written (without the `@`, any case): its users by their
+ * current name (`nameOf`, active users only), `me` for mine; `todos` when it mentions everyone, which includes me.
+ */
+export function storedMentions(m: Message, meId: number, nameOf: (id: number) => string | null): StoredMention {
+  return (name) => {
+    const n = name.toLowerCase();
+    if (n === "todos") return m.mentions_everyone ? { me: true } : null;
+    const id = m.mentions.find((id) => nameOf(id)?.toLowerCase() === n);
+    return id === undefined ? null : { me: id === meId };
+  };
+}
+
+/** A text piece with its stored mentions as tokens: `.at`, and `.at.me` for me and `@todos`. */
+function TextWithMentions({ text, stored }: { text: string; stored: StoredMention }) {
+  return (
+    <>
+      {splitMentions(text, stored).map((piece, i) =>
+        piece.kind === "text" ? (
+          piece.text
+        ) : (
+          <span key={i} className={piece.me ? "at me" : "at"}>
+            {piece.text}
+          </span>
+        ),
+      )}
+    </>
+  );
+}
+
 /**
  * Message text as React text nodes, with links that open in the system browser (never navigation). `tabIndex`
- * -1 keeps the links out of the tab order (a row that is not the list's tab stop).
+ * -1 keeps the links out of the tab order (a row that is not the list's tab stop). With `stored`, the mentions it
+ * knows are styled in the text between links (never inside one).
  */
-export function MessageText({ text, tabIndex }: { text: string; tabIndex?: number }) {
+export function MessageText({ text, tabIndex, stored }: { text: string; tabIndex?: number; stored?: StoredMention }) {
   return (
     <>
       {splitLinks(text).map((piece, i) =>
         piece.kind === "text" ? (
-          piece.text
+          stored ? (
+            <TextWithMentions key={i} text={piece.text} stored={stored} />
+          ) : (
+            piece.text
+          )
         ) : (
           <a
             key={i}
@@ -144,6 +182,10 @@ export type ChatMessageProps = {
   row: MessageRow | PendingRow;
   /** For a pending row: me. Undefined: an author this client does not know. */
   author: User | undefined;
+  /** My user id: a mention of me (or `@todos`) by someone else tints the row. */
+  meId: number;
+  /** An active user's name, null for an unknown or disabled one: the stored mentions are styled by name. */
+  nameOf(id: number): string | null;
   mine: boolean;
   /** Mine, or I am an admin. */
   canDelete: boolean;
@@ -206,8 +248,13 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
   const disabled = author?.disabled === true;
   const actions = message !== null && !editing && (mine || canDelete);
   const inner = tabStop ? undefined : -1;
+  const { meId, nameOf } = props;
+  const stored = message ? storedMentions(message, meId, nameOf) : undefined;
+  const mention = message !== null && mentionsMe(message, meId);
 
-  const cls = ["chat-msg", row.first && "first", pending?.state, disabled && "disabled"].filter(Boolean).join(" ");
+  const cls = ["chat-msg", row.first && "first", pending?.state, disabled && "disabled", mention && "mention"]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div className={cls} data-key={row.key} tabIndex={tabStop ? 0 : -1}>
       {row.first ? <Avatar id={authorId} name={name} /> : <span className="chat-gut">{time}</span>}
@@ -229,7 +276,7 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
         ) : (
           (body !== "" || edited || sending) && (
             <div className="chat-text">
-              <MessageText text={body} tabIndex={inner} />
+              <MessageText text={body} tabIndex={inner} stored={stored} />
               {edited && <span className="chat-edited">{copy.chat.edited}</span>}
               {sending && <span className="chat-sending">{copy.chat.sending}</span>}
             </div>

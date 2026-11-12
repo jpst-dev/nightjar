@@ -96,7 +96,10 @@ The app's stroke icons (`app/src/ui/icons.tsx`) include drawings derived from Fe
   credited too;
 - `hash` (`hash`): the text channel's `#` from the chat messages sketch (frame 8, "Canal de
   texto aberto fora de chamada"), built like Feather's: two crossbars and two slanted strokes on
-  the 24-unit grid. Derived by construction, not compared byte for byte.
+  the 24-unit grid. Derived by construction, not compared byte for byte;
+- `at` (`at-sign`): the `@` of the mention list's "todos" row, from the chat messages sketch
+  (frame "Menções"): Feather's `at-sign` scaled down (inner circle radius 3.6, the outer arc
+  radius 8.4). Feather-derived, by construction, not compared byte for byte.
 
 Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full text is in
 `licenses/Feather-LICENSE.txt`.

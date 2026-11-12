@@ -23,6 +23,7 @@ const redesignIcons: IconName[] = [
   "winMax",
   "winRestore",
   "hash",
+  "at",
 ];
 
 describe("Icon", () => {

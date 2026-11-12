@@ -1,20 +1,39 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { copy } from "../copy";
-import { ChatComposer, composerKey, counterLabel, pasteImages, type PasteLike } from "./ChatComposer";
+import type { User } from "@api/index";
+import type { PickerItem } from "../chat/mention-picker";
+import {
+  ChatComposer,
+  composerKey,
+  counterLabel,
+  MentionPicker,
+  pasteImages,
+  pickerKey,
+  type ChatComposerProps,
+  type PasteLike,
+} from "./ChatComposer";
 
-const render = (draft: string, disabled = false, notice: string | null = null) =>
+const user = (id: number, username: string): User => ({ id, username, is_admin: false, disabled: false });
+const users = [user(1, "jp"), user(2, "bia"), user(3, "lu"), user(4, "cri")];
+
+const renderWith = (over: Partial<ChatComposerProps>) =>
   renderToStaticMarkup(
     <ChatComposer
       place="Sala principal"
-      draft={draft}
+      draft=""
       onDraft={() => {}}
       onSend={() => {}}
       onImages={() => {}}
-      notice={notice}
-      disabled={disabled}
+      disabled={false}
+      users={users}
+      meId={1}
+      inCall={(id) => id === 2}
+      {...over}
     />,
   );
+const render = (draft: string, disabled = false, notice: string | null = null) =>
+  renderWith({ draft, disabled, notice });
 
 const file = (name: string, type: string) => new File(["x"], name, { type });
 /** A paste carrying `files` and `text` (its `text/plain`), recording what the handler did. */
@@ -121,5 +140,82 @@ describe("ChatComposer", () => {
 
   it("keeps the draft while disabled", () => {
     expect(render("rascunho", true)).toContain(">rascunho</textarea>");
+  });
+
+  it("picker_renders_the_sketch_list", () => {
+    const items: PickerItem[] = [
+      { kind: "user", id: 2, username: "bia", inCall: true },
+      { kind: "user", id: 3, username: "lu", inCall: false },
+      { kind: "everyone" },
+    ];
+    const m = copy.chat.mentions;
+    const html = renderToStaticMarkup(
+      <MentionPicker items={items} active={0} onPick={() => {}} onClose={() => {}} id="mp" />,
+    );
+    expect(html).toContain(`>${m.group}<`);
+    expect(html).toContain(`>${m.inCall}<`);
+    expect(html.match(new RegExp(m.inCall, "g"))).toHaveLength(1);
+    expect(html).toContain('class="mention-picker-sep"');
+    expect(html).toContain(`>${m.everyone}<`);
+    expect(html).toContain(`>${m.everyoneHint}<`);
+    expect(html).toContain(`>${m.footer}<`);
+    expect(html).toContain('role="listbox" id="mp"');
+    expect(html.match(/role="option"/g)).toHaveLength(3);
+    expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/id="mp-0"[^>]*aria-selected="true"/);
+    // The order of the sketch: people, the separator, then todos.
+    expect(html.indexOf(">bia<")).toBeLessThan(html.indexOf(">lu<"));
+    expect(html.indexOf(">lu<")).toBeLessThan(html.indexOf("mention-picker-sep"));
+    expect(html.indexOf("mention-picker-sep")).toBeLessThan(html.indexOf(`>${m.everyone}<`));
+
+    // Only "todos" matches: no people label and no separator.
+    const only = renderToStaticMarkup(
+      <MentionPicker items={[{ kind: "everyone" }]} active={0} onPick={() => {}} onClose={() => {}} id="mp" />,
+    );
+    expect(only).not.toContain(`>${m.group}<`);
+    expect(only).not.toContain("mention-picker-sep");
+  });
+
+  it("picker_key_mapping", () => {
+    const k = (key: string, over: Partial<{ shiftKey: boolean; isComposing: boolean }> = {}) =>
+      pickerKey({ key, shiftKey: false, isComposing: false, ...over });
+    expect(k("ArrowUp")).toBe("up");
+    expect(k("ArrowDown")).toBe("down");
+    expect(k("Enter")).toBe("pick");
+    expect(k("Tab")).toBe("pick");
+    expect(k("Escape")).toBe("close");
+    expect(k("Enter", { shiftKey: true })).toBeNull();
+    expect(k("Tab", { shiftKey: true })).toBeNull();
+    expect(k("Enter", { isComposing: true })).toBeNull();
+    expect(k("ArrowDown", { isComposing: true })).toBeNull();
+    expect(k("a")).toBeNull();
+  });
+
+  it("composer_aria_when_open", () => {
+    const html = renderWith({ draft: "tô dentro, vou chamar o @b", autoFocus: true });
+    const field = /<textarea[^>]*>/.exec(html)![0];
+    expect(field).toContain('aria-autocomplete="list"');
+    expect(field).toContain('aria-expanded="true"');
+    const controls = /aria-controls="([^"]+)"/.exec(field)![1]!;
+    const active = /aria-activedescendant="([^"]+)"/.exec(field)![1]!;
+    expect(html).toContain(`role="listbox" id="${controls}"`);
+    expect(html).toMatch(new RegExp(`id="${active}"[^>]*aria-selected="true"`));
+    // `@b` lists bia (in a call) and nobody else; "todos" does not start with "b".
+    expect(html).toContain(">bia<");
+    expect(html).not.toContain(">lu<");
+    expect(html).not.toContain(`>${copy.chat.mentions.everyone}<`);
+
+    // Not focused, nothing to list, or no `@` token at the caret: closed, with no list.
+    for (const over of [
+      { draft: "vou chamar o @b" },
+      { draft: "vou chamar o @x", autoFocus: true },
+      { draft: "joao@b", autoFocus: true },
+    ]) {
+      const closed = renderWith(over);
+      expect(closed).toContain('aria-expanded="false"');
+      expect(closed).not.toContain("aria-controls");
+      expect(closed).not.toContain("aria-activedescendant");
+      expect(closed).not.toContain('role="listbox"');
+    }
   });
 });

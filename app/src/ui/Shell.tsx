@@ -22,7 +22,7 @@ import {
   saveSharePrefs,
   type SharePrefs,
 } from "../share/options";
-import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
+import { channelOf, textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
@@ -556,6 +556,7 @@ export function Shell(props: ShellProps) {
         deleteBody={heading.deleteBody}
         users={state.users}
         me={me}
+        inCall={(id) => channelOf(state, id) !== null}
         onSeen={onChatSeen}
         onAtEnd={onChatAtEnd}
         active={chatIsActive}

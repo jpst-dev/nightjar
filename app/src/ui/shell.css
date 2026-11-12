@@ -2364,6 +2364,40 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--faint);
   white-space: nowrap;
 }
+/* A message by someone else that mentions me (plan 4d, D11): a light gold tint, kept on hover and focus, and a
+   2 px gold mark on the left edge (a positioned background, not a border). The time goes to --muted: --faint
+   falls below 4.5:1 on the tint. */
+.chat-msg.mention,
+.chat-msg.mention:hover,
+.chat-msg.mention:focus-within {
+  background: var(--chat-mention-row);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.chat-msg.mention::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+}
+.chat-msg.mention .chat-meta time,
+.chat-msg.mention .chat-gut {
+  color: var(--muted);
+}
+/* A stored mention: text in --text on the mention tints (the gold one for me and @todos), never gold text. */
+.at {
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--chat-mention);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.at.me {
+  background: var(--chat-mention-me);
+}
 
 /* The message's actions: a small floating bar (line + shadow), on hover and on focus inside the row. */
 .chat-acts {
@@ -2982,6 +3016,76 @@ button.chat-img {
 .chat-notice {
   display: flex;
   margin: 0 2px 6px;
+}
+/* The `@` list (plan 4d, D8; sketch "Menções"): floats above the composer, over the last messages (menu style). */
+.mention-picker {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 3;
+  width: min(300px, 100%);
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 40px #0008;
+  animation: float-in 160ms ease-out;
+}
+.mention-picker-list {
+  display: grid;
+  gap: 2px;
+}
+.mention-picker-label {
+  padding: 4px 10px 2px;
+  font-size: var(--t-xs);
+  color: var(--faint);
+}
+.mention-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.mention-picker-item:hover,
+.mention-picker-item.sel {
+  background: var(--hover);
+}
+.mention-picker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mention-picker-sub {
+  margin-left: auto;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mention-picker-at {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--line);
+  color: var(--text);
+}
+.mention-picker-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+.mention-picker-foot {
+  padding: 6px 10px 2px;
+  font-size: var(--t-xs);
+  color: var(--faint);
 }
 
 /* ---------- chat delete dialog ---------- */

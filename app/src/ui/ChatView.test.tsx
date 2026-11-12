@@ -83,6 +83,7 @@ const render = (snapshot: ChatSnapshot, over: Partial<ChatViewProps> = {}) =>
       deleteBody={copy.chat.confirmDelete.body}
       users={users}
       me={me}
+      inCall={() => false}
       onSeen={() => {}}
       active
       variant="stage"

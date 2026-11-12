@@ -24,6 +24,12 @@ const msg = (over: Partial<Message> = {}): Message => ({
 
 const ana: User = { id: 2, username: "ana", is_admin: false, disabled: false };
 const me: User = { id: 1, username: "jp", is_admin: false, disabled: false };
+const names = new Map([
+  [1, "jp"],
+  [2, "ana"],
+  [3, "bia"],
+]);
+const nameOf = (id: number) => names.get(id) ?? null;
 
 type MessageRow = Extract<Row, { kind: "message" }>;
 type PendingRow = Extract<Row, { kind: "pending" }>;
@@ -41,6 +47,8 @@ const render = (over: Partial<ChatMessageProps> & Pick<ChatMessageProps, "row">)
   renderToStaticMarkup(
     <ChatMessage
       author={ana}
+      meId={1}
+      nameOf={nameOf}
       mine={false}
       canDelete={false}
       editing={false}
@@ -71,6 +79,8 @@ describe("ChatMessage memo", () => {
   const base: ChatMessageProps = {
     row: messageRow(msg()),
     author: ana,
+    meId: 1,
+    nameOf,
     mine: false,
     canDelete: false,
     editing: false,
@@ -106,6 +116,7 @@ describe("ChatMessage memo", () => {
     expect(sameMessageProps(base, { ...base, author: { ...ana } })).toBe(false);
     expect(sameMessageProps(base, { ...base, onDelete: () => {} })).toBe(false);
     expect(sameMessageProps(base, { ...base, imagesHidden: true })).toBe(false);
+    expect(sameMessageProps(base, { ...base, nameOf: () => null })).toBe(false);
   });
 
   it("the window hiding and showing again redraws a memoized image row both ways", () => {
@@ -312,5 +323,52 @@ describe("ChatMessage", () => {
     expect(editDecision("   ", "velho")).toBe("none");
     expect(editDecision("x".repeat(4001), "velho")).toBe("none");
     expect(editDecision("x".repeat(4000), "velho")).toBe("save");
+  });
+});
+
+describe("mentions in a message", () => {
+  it("mention_row_is_tinted", () => {
+    const html = render({ row: messageRow(msg({ body: "@jp foi você que criou", mentions: [1] })) });
+    expect(html).toContain('class="chat-msg first mention"');
+    expect(html).toContain('<span class="at me">@jp</span> foi você que criou');
+    // `@todos` mentions me too.
+    const all = render({ row: messageRow(msg({ body: "@todos campeonato amanhã", mentions_everyone: true })) });
+    expect(all).toContain('class="chat-msg first mention"');
+    expect(all).toContain('<span class="at me">@todos</span>');
+    // My own `@todos` (or a mention of myself) is styled but never tints my row.
+    const own = render({
+      row: messageRow(msg({ author_id: 1, body: "@todos bora, @jp também", mentions: [1], mentions_everyone: true })),
+      author: me,
+      mine: true,
+    });
+    expect(own).toContain('class="chat-msg first"');
+    expect(own).not.toMatch(/class="chat-msg[^"]*mention/);
+    expect(own).toContain('<span class="at me">@todos</span>');
+  });
+
+  it("other_mention_token", () => {
+    const html = render({ row: messageRow(msg({ body: "@BIA teu mic tá chiando, @zé e @lu", mentions: [3] })) });
+    // Stored, not me: `.at` without `me`, as written; the row is not tinted.
+    expect(html).toContain('<span class="at">@BIA</span> teu mic tá chiando, @zé e @lu');
+    expect(html).toContain('class="chat-msg first"');
+    // Unstored names stay plain text: `@zé` (no such user) and `@lu` (not stored by the server).
+    expect(html.match(/class="at/g)).toHaveLength(1);
+    // A trailing dot is dropped until the name matches; the dot stays text.
+    const dot = render({ row: messageRow(msg({ body: "oi @bia...", mentions: [3] })) });
+    expect(dot).toContain('oi <span class="at">@bia</span>...');
+  });
+
+  it("mention_inside_a_link_is_not_styled", () => {
+    const html = render({ row: messageRow(msg({ body: "olha https://x.com/@jp aqui @jp", mentions: [1] })) });
+    expect(html).toContain('href="https://x.com/@jp"');
+    expect(html).toContain(">https://x.com/@jp</a>");
+    expect(html).toContain(' aqui <span class="at me">@jp</span>');
+    expect(html.match(/class="at/g)).toHaveLength(1);
+  });
+
+  it("pending_row_has_no_styled_mention", () => {
+    const html = render({ row: pendingRow({ body: "@jp oi" }), author: me, mine: true });
+    expect(html).not.toContain('class="at');
+    expect(html).toContain("@jp oi");
   });
 });
