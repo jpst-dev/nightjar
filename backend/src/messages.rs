@@ -16,6 +16,7 @@ use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery};
 use crate::mentions;
 use crate::now;
+use crate::preview::{self, links::first_link};
 use crate::state::AppState;
 use crate::uploads;
 
@@ -129,6 +130,11 @@ async fn fetch_row(conn: &mut SqliteConnection, id: i64) -> Result<MessageRow, A
         .fetch_one(&mut *conn)
         .await
         .map_err(ApiError::internal)
+}
+
+/// The message `id` as the API shows it, attachment and preview included.
+pub(crate) async fn load(conn: &mut SqliteConnection, id: i64) -> Result<Message, ApiError> {
+    fetch_row(conn, id).await.map(message_from_row)
 }
 
 /// 1-64 chars of `[A-Za-z0-9-]`.
@@ -314,6 +320,10 @@ pub async fn create(
     for event in counts {
         state.hub.send(event);
     }
+    // After the commit and the events; never for an idempotent repeat (returned above).
+    if let Some(url) = first_link(body) {
+        preview::spawn(state, id, url);
+    }
     Ok((StatusCode::CREATED, Json(message)))
 }
 
@@ -424,16 +434,17 @@ pub async fn update(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(ApiError::internal)?;
-    let found: Option<(i64, i64, bool)> = sqlx::query_as(
+    let found: Option<(i64, i64, bool, String)> = sqlx::query_as(
         "SELECT m.channel_id, m.author_id, EXISTS(SELECT 1 FROM uploads u
-                                    WHERE u.message_id = m.id AND u.purpose = 'attachment')
+                                    WHERE u.message_id = m.id AND u.purpose = 'attachment'),
+                m.body
          FROM messages m WHERE m.id = ?",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    let (channel_id, author_id, has_image) = found.ok_or_else(ApiError::not_found)?;
+    let (channel_id, author_id, has_image, old_body) = found.ok_or_else(ApiError::not_found)?;
     // Only the author edits; an admin can delete but never edit.
     if author_id != user.id {
         return Err(ApiError::forbidden());
@@ -452,6 +463,15 @@ pub async fn update(
     mentions::store(&mut tx, id, &after).await?;
     let affected = mentions::affected(Some(&before), Some(&after), &active, author_id);
     let counts = mentions::count_events(&mut tx, channel_id, &affected).await?;
+    // D11: an edit that keeps the first link keeps the preview; one that changes or removes it
+    // drops the preview here, and a new link is fetched after the commit.
+    let new_link = first_link(body);
+    let link_changed = first_link(&old_body) != new_link;
+    let cleared = if link_changed {
+        preview::clear(&mut tx, id).await?
+    } else {
+        Vec::new()
+    };
     let row = fetch_row(&mut tx, id).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     let message = message_from_row(row);
@@ -461,6 +481,10 @@ pub async fn update(
     });
     for event in counts {
         state.hub.send(event);
+    }
+    uploads::remove_files_async(&state.config.uploads.dir, cleared).await;
+    if let Some(url) = new_link.filter(|_| link_changed) {
+        preview::spawn(state, id, url);
     }
     Ok(Json(message))
 }

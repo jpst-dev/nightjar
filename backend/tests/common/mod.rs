@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +8,9 @@ use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
 use backend::media::ParticipantInfo;
 use backend::media::fake::FakeMediaServer;
+use backend::preview::Previewer;
+use backend::preview::fetch::Limits;
+use backend::preview::guard::FetchPolicy;
 use backend::state::AppState;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -15,6 +18,15 @@ use tempfile::TempDir;
 pub const PW: &str = "correct-horse-battery";
 /// Upper bound for any single wait in a test, so a bug fails instead of hanging.
 pub const WAIT: Duration = Duration::from_secs(5);
+
+/// Link-preview limits for the tests: short, so a failing fetch ends fast.
+pub const PREVIEW_LIMITS: Limits = Limits {
+    request_timeout: Duration::from_secs(3),
+    max_redirects: 3,
+    html_bytes: 64 * 1024,
+    image_bytes: 1024 * 1024,
+    image_pixels: 16_000_000,
+};
 
 pub struct TestApp {
     pub addr: SocketAddr,
@@ -51,6 +63,12 @@ impl TestApp {
             config.auth.max_failures_per_account,
         ));
         let hub_capacity = config.server.ws_hub_capacity;
+        // Previews reach only the tests' own 127.0.0.1 servers.
+        let previews = Previewer::new(
+            FetchPolicy::local_test(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
+            PREVIEW_LIMITS,
+        )
+        .unwrap();
         let state = AppState {
             pool: pool.clone(),
             config: Arc::new(config),
@@ -59,6 +77,7 @@ impl TestApp {
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             limiter,
             presence: Default::default(),
+            previews: Arc::new(previews),
         };
         let app = backend::build_app(state.clone());
 

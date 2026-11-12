@@ -6,6 +6,7 @@ use crate::auth::rate_limit::Limiter;
 use crate::config::Config;
 use crate::media::MediaServer;
 use crate::presence::{Presence, PresenceChange, changes_to_events};
+use crate::preview::Previewer;
 use crate::ws::hub::Hub;
 
 #[derive(Clone)]
@@ -17,6 +18,8 @@ pub struct AppState {
     pub registration_lock: Arc<tokio::sync::Mutex<()>>,
     pub limiter: Arc<Limiter>,
     pub presence: Arc<Mutex<Presence>>,
+    /// Link previews: the fetch client and its slots (plan 4e).
+    pub previews: Arc<Previewer>,
 }
 
 impl AppState {

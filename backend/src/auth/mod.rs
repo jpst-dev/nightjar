@@ -355,6 +355,13 @@ mod tests {
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             limiter,
             presence: Default::default(),
+            previews: Arc::new(
+                crate::preview::Previewer::new(
+                    crate::preview::guard::FetchPolicy::public(),
+                    crate::preview::fetch::Limits::SPEC,
+                )
+                .unwrap(),
+            ),
         };
         let app = crate::build_app(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

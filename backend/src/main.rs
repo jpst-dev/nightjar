@@ -7,6 +7,9 @@ use anyhow::Context;
 use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
 use backend::media::livekit::LiveKitMedia;
+use backend::preview::Previewer;
+use backend::preview::fetch::Limits;
+use backend::preview::guard::FetchPolicy;
 use backend::state::AppState;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
@@ -67,6 +70,8 @@ async fn main() -> anyhow::Result<()> {
         config.auth.max_failures_per_account,
     ));
     let hub_capacity = config.server.ws_hub_capacity;
+    // Production previews reach public addresses on ports 80 and 443 only (D9).
+    let previews = Arc::new(Previewer::new(FetchPolicy::public(), Limits::SPEC)?);
     let state = AppState {
         pool,
         config: Arc::new(config),
@@ -75,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
         registration_lock: Arc::new(tokio::sync::Mutex::new(())),
         limiter,
         presence: Default::default(),
+        previews,
     };
     backend::reconcile::spawn(state.clone());
     backend::uploads::spawn_sweeper(state.clone());
