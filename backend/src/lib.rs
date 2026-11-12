@@ -11,6 +11,7 @@ pub mod mentions;
 pub mod messages;
 pub mod mutes;
 pub mod presence;
+pub mod preview;
 pub mod reconcile;
 pub mod state;
 pub mod uploads;

@@ -17,6 +17,43 @@ function passesCheckUrl(url: string): boolean {
 }
 
 describe("splitLinks", () => {
+  // Same rows as `first_link_case_table` in `backend/src/preview/links.rs`: the server previews
+  // the first link the app shows. Change one table, change the other.
+  it("first_link_case_table", () => {
+    const rows: [string, string | null][] = [
+      ["oi", null],
+      ["veja https://a.com/x.", "https://a.com/x"],
+      ["www.a.com, e http://b.com", "https://www.a.com"],
+      ["(https://pt.wikipedia.org/wiki/A_(b))", "https://pt.wikipedia.org/wiki/A_(b)"],
+      ["HTTPS://A.com", "HTTPS://A.com"],
+      ["ftp://a.com https://b.com", "https://b.com"],
+      ["`https://a.com`", "https://a.com"],
+      ["https://a.com/it's", "https://a.com/it%27s"],
+      ["xhttps://a.com", null],
+      ["http://.", null],
+      ["www..", null],
+      ["https://" + "a".repeat(2040), "https://" + "a".repeat(2040)],
+      ["https://" + "a".repeat(2041), null],
+      ["https://a.com\u0085b", "https://a.com"],
+      ["ação https://á.com/ç", "https://á.com/ç"],
+      // U+FEFF is JS `\s` but not Rust whitespace: both end the link.
+      ["https://a.com﻿b", "https://a.com"],
+      ["https://a.com b", "https://a.com"],
+      ["https://a.com b", "https://a.com"],
+      ["xhttps://www.a.com", "https://www.a.com"],
+      // A skipped candidate swallows everything up to its end (no overlapping candidate).
+      ["http://./https://b.com", null],
+      ["http://. https://b.com", "https://b.com"],
+      // `ſ` matches `s` under `/iu`, then the prefix check refuses it; the candidate is consumed.
+      ["httpſ://a.com/https://b.com", null],
+      ["https://" + "a".repeat(2041) + " https://b.com", "https://b.com"],
+    ];
+    for (const [body, want] of rows) {
+      const first = splitLinks(body).find((p) => p.kind === "link");
+      expect(first?.kind === "link" ? first.href : null, body.slice(0, 60)).toBe(want);
+    }
+  });
+
   it("plain_text_has_no_links", () => {
     expect(splitLinks("olá, tudo bem?")).toEqual([text("olá, tudo bem?")]);
     expect(splitLinks("")).toEqual([]);
