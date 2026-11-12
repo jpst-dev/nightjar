@@ -105,6 +105,19 @@ describe("ChatMessage memo", () => {
     expect(sameMessageProps(base, { ...base, onDelete: () => {} })).toBe(false);
     expect(sameMessageProps(base, { ...base, imagesHidden: true })).toBe(false);
   });
+
+  it("the window hiding and showing again redraws a memoized image row both ways", () => {
+    // ChatView keeps the row object and its callbacks; only `imagesHidden` follows the window.
+    const image = { url: "/files/abc", width: 800, height: 450, content_type: "image/png" };
+    const shown: ChatMessageProps = { ...base, row: messageRow(msg({ image })) };
+    const hidden: ChatMessageProps = { ...shown, imagesHidden: true };
+    expect(sameMessageProps(shown, hidden)).toBe(false);
+    expect(sameMessageProps(hidden, shown)).toBe(false);
+    const html = (p: ChatMessageProps) => renderToStaticMarkup(<ChatMessage {...p} />);
+    expect(html(shown)).toContain("<img ");
+    expect(html(hidden)).not.toContain("<img");
+    expect(html({ ...hidden, imagesHidden: false })).toContain("<img ");
+  });
 });
 
 describe("ChatMessage", () => {

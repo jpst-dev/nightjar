@@ -87,6 +87,7 @@ describe("image copy (plan 4b, provisional)", () => {
     expect(copy.chat.image.close).toBe("Fechar imagem");
     expect(copy.chat.image.escCloses).toBe("Esc fecha");
     expect(copy.chat.image.unreadable).toBe("Não deu para ler essa imagem.");
+    expect(copy.chat.image.notReady).toBe("Espere o chat carregar para mandar imagens.");
   });
 
   it("maps_the_upload_error_codes", () => {

@@ -365,6 +365,7 @@ export const copy = {
       close: "Fechar imagem",
       escCloses: "Esc fecha",
       unreadable: "Não deu para ler essa imagem.",
+      notReady: "Espere o chat carregar para mandar imagens.", // provisional
     },
   },
   errors: {

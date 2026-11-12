@@ -14,4 +14,10 @@ describe("the app's CSP", () => {
     expect(csp.get("img-src")).toBe("img-src 'self' data: blob: https:");
     expect(conf.app.security.csp.match(/img-src/g)).toHaveLength(1);
   });
+
+  it("the_main_window_leaves_file_drops_to_the_page", () => {
+    // Tauri's own drop handler would take every file drop on Windows: the chat's HTML5 drop needs it off.
+    const main = conf.app.windows.find((w) => w.label === "main");
+    expect(main?.dragDropEnabled).toBe(false);
+  });
 });

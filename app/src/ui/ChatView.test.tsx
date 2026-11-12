@@ -1,20 +1,23 @@
 import type { Message, User } from "@api/index";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ChatSession, ChatSnapshot } from "../chat/session";
+import type { ChatSession, ChatSnapshot, SendImagesResult } from "../chat/session";
 import { emptyList, type ChatList } from "../chat/timeline";
 import { copy } from "../copy";
 import {
   ChatView,
   allowFileDrag,
+  createImageSends,
   createRowCallbacks,
   draftForImages,
   dropImages,
+  dropMode,
   edgeLoads,
   editCloseFocus,
   focusAfterClose,
   mayRestoreFocus,
   initialScrollTop,
+  insideEditBox,
   nextBlocked,
   isAtBottom,
   pickAnchor,
@@ -24,6 +27,7 @@ import {
   tabStopKey,
   type ChatViewProps,
   type DragLike,
+  type ImageSendView,
 } from "./ChatView";
 
 const me: User = { id: 1, username: "jp", is_admin: false, disabled: false };
@@ -219,13 +223,14 @@ describe("images from the chat", () => {
 
   it("drop_on_the_chat_sends_images", () => {
     // Dragging files over the chat allows the drop, as a copy.
+    expect(dropMode({ ready: true, dialogOpen: false, inEditBox: false })).toBe("send");
     const over = drag(["Files"]);
-    allowFileDrag(over.e);
+    allowFileDrag(over.e, "send");
     expect(over.log).toEqual(["prevented"]);
     expect(over.e.dataTransfer!.dropEffect).toBe("copy");
     // Dragged text (or a link): the drop is not taken; the field handles a text drop itself.
     const text = drag(["text/plain", "text/html"]);
-    allowFileDrag(text.e);
+    allowFileDrag(text.e, "send");
     expect(text.log).toEqual([]);
     expect(text.e.dataTransfer!.dropEffect).toBe("none");
 
@@ -233,14 +238,127 @@ describe("images from the chat", () => {
     const png = file("a.png", "image/png");
     const webp = file("b.webp", "image/webp");
     const dropped = drag(["Files"], [png, webp]);
-    dropImages(dropped.e, (f) => sent.push(f));
+    dropImages(dropped.e, "send", (f) => sent.push(f));
     expect(sent).toEqual([[png, webp]]);
     expect(dropped.log).toEqual(["prevented"]);
 
     const droppedText = drag(["text/plain"]);
-    dropImages(droppedText.e, (f) => sent.push(f));
+    dropImages(droppedText.e, "send", (f) => sent.push(f));
     expect(droppedText.log).toEqual([]);
     expect(sent).toHaveLength(1);
+  });
+
+  it("no_drop_behind_the_delete_dialog_or_on_an_edit_field", () => {
+    expect(dropMode({ ready: true, dialogOpen: true, inEditBox: false })).toBe("blocked");
+    expect(dropMode({ ready: true, dialogOpen: false, inEditBox: true })).toBe("blocked");
+    expect(dropMode({ ready: false, dialogOpen: true, inEditBox: false })).toBe("blocked");
+    // No copy cursor, and the webview does not open the file either.
+    const over = drag(["Files"]);
+    allowFileDrag(over.e, "blocked");
+    expect(over.log).toEqual(["prevented"]);
+    expect(over.e.dataTransfer!.dropEffect).toBe("none");
+    const sent: File[][] = [];
+    const dropped = drag(["Files"], [file("a.png", "image/png")]);
+    dropImages(dropped.e, "blocked", (f) => sent.push(f));
+    expect(dropped.log).toEqual(["prevented"]);
+    expect(sent).toEqual([]);
+
+    // The edit field is found from the drop target up.
+    const inEdit = { closest: (s: string) => (s === ".chat-editbox" ? {} : null) };
+    const elsewhere = { closest: () => null };
+    expect(insideEditBox(inEdit as unknown as EventTarget)).toBe(true);
+    expect(insideEditBox(elsewhere as unknown as EventTarget)).toBe(false);
+    expect(insideEditBox(null)).toBe(false);
+    expect(insideEditBox({} as EventTarget)).toBe(false);
+  });
+
+  it("not_ready_chat_shows_no_copy_cursor_and_a_notice", () => {
+    expect(dropMode({ ready: false, dialogOpen: false, inEditBox: false })).toBe("not-ready");
+    const over = drag(["Files"]);
+    allowFileDrag(over.e, "not-ready");
+    expect(over.log).toEqual(["prevented"]);
+    expect(over.e.dataTransfer!.dropEffect).toBe("none");
+    // A drop that still arrives (the chat stopped being ready mid-drag) goes to the sender, which says why.
+    const sent: File[][] = [];
+    const dropped = drag(["Files"], [file("a.png", "image/png")]);
+    dropImages(dropped.e, "not-ready", (f) => sent.push(f));
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("image sends from the composer and the drop", () => {
+  const png = new File(["x"], "a.png", { type: "image/png" });
+
+  /** A view whose sends resolve only when the test says (the session is still measuring). */
+  function fakeView(over: Partial<{ ready: boolean; draft: string }> = {}) {
+    const state = { ready: over.ready ?? true, draft: over.draft ?? "olha isso", notice: null as string | null };
+    const texts: string[] = [];
+    const answers: ((r: SendImagesResult) => void)[] = [];
+    const log: string[] = [];
+    const view: ImageSendView = {
+      ready: () => state.ready,
+      draft: () => state.draft,
+      send: (_files, text) => {
+        texts.push(text);
+        return new Promise((resolve) => answers.push(resolve));
+      },
+      clearDraft: () => {
+        log.push("clear");
+        state.draft = "";
+      },
+      notice: (text) => {
+        state.notice = text;
+      },
+      following: (on) => log.push(on ? "follow" : "unfollow"),
+    };
+    return { state, texts, answers, log, sends: createImageSends(() => view) };
+  }
+
+  it("two_quick_image_sends_carry_the_draft_once", async () => {
+    const v = fakeView();
+    const first = v.sends([png]);
+    const second = v.sends([png]);
+    expect(v.texts).toEqual(["olha isso", ""]);
+    v.answers[1]!({ refusal: null, sent: 1 });
+    await second;
+    // The second send does not clear the draft: its text is the first one's.
+    expect(v.state.draft).toBe("olha isso");
+    v.answers[0]!({ refusal: null, sent: 1 });
+    await first;
+    expect(v.state.draft).toBe("");
+    expect(v.log.filter((l) => l === "clear")).toHaveLength(1);
+  });
+
+  it("a send that sent nothing leaves the draft for the next one", async () => {
+    const v = fakeView();
+    const first = v.sends([png]);
+    v.answers[0]!({ refusal: copy.errors.byCode.unsupported_media_type!, sent: 0 });
+    await first;
+    expect(v.state.draft).toBe("olha isso");
+    expect(v.state.notice).toBe(copy.errors.byCode.unsupported_media_type);
+    expect(v.log).toEqual(["follow", "unfollow"]);
+    const again = v.sends([png]);
+    expect(v.texts).toEqual(["olha isso", "olha isso"]);
+    v.answers[1]!({ refusal: null, sent: 1 });
+    await again;
+    expect(v.state.draft).toBe("");
+  });
+
+  it("a draft typed while measuring stays", async () => {
+    const v = fakeView();
+    const first = v.sends([png]);
+    v.state.draft = "olha isso e mais";
+    v.answers[0]!({ refusal: null, sent: 1 });
+    await first;
+    expect(v.state.draft).toBe("olha isso e mais");
+  });
+
+  it("not ready: nothing is sent and the composer says why", async () => {
+    const v = fakeView({ ready: false });
+    await v.sends([png]);
+    expect(v.texts).toEqual([]);
+    expect(v.state.notice).toBe(copy.chat.image.notReady);
+    expect(v.state.draft).toBe("olha isso");
   });
 
   it("the draft goes with the first image unless it is over the limit", () => {

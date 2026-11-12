@@ -9,13 +9,16 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
-import type { ChatSession, ChatSnapshot } from "../chat/session";
+import type { ChatSession, ChatSnapshot, SendImagesResult } from "../chat/session";
 import { rows, type ChatList, type Row } from "../chat/timeline";
 import { copy } from "../copy";
 import { messageFor } from "../lib/errors";
 import { charCount, ChatComposer, MAX_CHARS } from "./ChatComposer";
 import { ChatDeleteDialog } from "./ChatDeleteDialog";
 import { ChatMessage, type ChatMessageProps } from "./ChatMessage";
+import { draggingFiles, type DragLike } from "./file-drag";
+
+export type { DragLike } from "./file-drag";
 
 /** Within this many pixels of the bottom the list counts as at its end. */
 const END_SLACK_PX = 16;
@@ -154,31 +157,88 @@ export function seenId(list: ChatList, active: boolean, atBottom: boolean): numb
   return active && atBottom && last ? last.id : null;
 }
 
-export type DragLike = {
-  dataTransfer: { types: readonly string[]; files: ArrayLike<File>; dropEffect: string } | null;
-  preventDefault(): void;
-};
+/**
+ * What a file drag over the chat does: "send" (a copy), "blocked" (the delete dialog is open, or it is over an
+ * edit field: no drop), "not-ready" (no copy cursor; a drop that still arrives gets the composer's notice).
+ */
+export type DropMode = "send" | "blocked" | "not-ready";
 
-const draggingFiles = (e: DragLike) => e.dataTransfer?.types.includes("Files") === true;
-
-/** Dragging files over the chat allows the drop (as a copy); other drags (text, a link) are left alone. */
-export function allowFileDrag(e: DragLike): void {
-  if (!draggingFiles(e)) return;
-  e.preventDefault();
-  e.dataTransfer!.dropEffect = "copy";
+export function dropMode(v: { ready: boolean; dialogOpen: boolean; inEditBox: boolean }): DropMode {
+  if (v.dialogOpen || v.inEditBox) return "blocked";
+  return v.ready ? "send" : "not-ready";
 }
 
-/** Files dropped on the chat are sent (the session refuses the ones that are not images, with the reason). */
-export function dropImages(e: DragLike, onImages: (files: File[]) => void): void {
+/** The drag is over a message's edit field (any element inside it). */
+export function insideEditBox(target: EventTarget | null): boolean {
+  const el = target as Partial<Pick<Element, "closest">> | null;
+  return typeof el?.closest === "function" && el.closest(".chat-editbox") !== null;
+}
+
+/**
+ * A file drag over the chat: taken (so the webview never opens the file), with the copy cursor only when it can
+ * send. Other drags (text, a link) are left alone.
+ */
+export function allowFileDrag(e: DragLike, mode: DropMode): void {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer!.dropEffect = mode === "send" ? "copy" : "none";
+}
+
+/** Files dropped on the chat go to `onImages` (the session refuses the ones that are not images, with the reason). */
+export function dropImages(e: DragLike, mode: DropMode, onImages: (files: File[]) => void): void {
   if (!draggingFiles(e)) return;
   e.preventDefault();
   const files = Array.from(e.dataTransfer!.files);
-  if (files.length > 0) onImages(files);
+  if (mode !== "blocked" && files.length > 0) onImages(files);
 }
 
 /** The text that goes with the first image (D2): the trimmed draft; null when it is over the limit (it stays). */
 export function draftForImages(draft: string): string | null {
   return charCount(draft) > MAX_CHARS ? null : draft.trim();
+}
+
+/** What an image send needs from ChatView, read at each step (the chat may change while the session measures). */
+export type ImageSendView = {
+  ready(): boolean;
+  /** The draft as it is now. */
+  draft(): string;
+  send(files: File[], text: string): Promise<SendImagesResult>;
+  clearDraft(): void;
+  notice(text: string | null): void;
+  /** The list follows its end for the new rows; off again when nothing was sent. */
+  following(on: boolean): void;
+};
+
+/**
+ * Picked, pasted or dropped images: one message per image, the draft with the first (D2). The draft's text rides
+ * with one send at a time: a send that starts while another still carries it goes without text. The draft clears
+ * once something was sent with it, unless it changed meanwhile; a send that sent nothing leaves it for the next.
+ * Not ready: nothing is sent, and the composer says why.
+ */
+export function createImageSends(view: () => ImageSendView): (files: File[]) => Promise<void> {
+  let carried: string | null = null;
+  return async (files) => {
+    const v = view();
+    if (!v.ready()) {
+      v.notice(copy.chat.image.notReady);
+      return;
+    }
+    if (files.length === 0) return;
+    v.notice(null);
+    const taken = v.draft();
+    const own = carried === null ? draftForImages(taken) : null;
+    if (own) carried = own;
+    v.following(true);
+    try {
+      const result = await v.send(files, own ?? "");
+      const now = view();
+      if (result.sent === 0) now.following(false);
+      if (result.sent > 0 && own !== null && now.draft() === taken) now.clearDraft();
+      if (result.refusal) now.notice(result.refusal);
+    } finally {
+      if (own) carried = null;
+    }
+  };
 }
 
 /** What a row's buttons do, by message id or client id: ChatView's latest handlers. */
@@ -455,19 +515,25 @@ export function ChatView(props: ChatViewProps) {
     session.send(text);
     setDraft("");
   };
-  // Picked, pasted or dropped: one message per image, the draft with the first (D2). The draft clears once
-  // something was sent, unless it changed meanwhile.
-  const sendImages = async (files: File[]) => {
-    if (!ready || channelId === null) return;
-    setNotice(null);
-    const taken = draft;
-    const text = draftForImages(taken);
-    view.current.wantEnd = true;
-    const result = await session.sendImages(files, text ?? "");
-    if (result.sent === 0) view.current.wantEnd = false;
-    if (result.sent > 0 && text !== null && session.draft(channelId) === taken) setDraft("");
-    if (result.refusal) setNotice(result.refusal);
+  // Image sends read this render's chat through a ref: one sender per chat, so the draft rides with one send.
+  const imageViewRef = useRef<ImageSendView | null>(null);
+  imageViewRef.current = {
+    ready: () => ready && channelId !== null,
+    draft: () => (channelId === null ? "" : session.draft(channelId)),
+    send: (files, text) => session.sendImages(files, text),
+    clearDraft: () => setDraft(""),
+    notice: setNotice,
+    following: (on) => {
+      view.current.wantEnd = on;
+    },
   };
+  const [sendImages] = useState(() => createImageSends(() => imageViewRef.current!));
+  // The "wait for the chat" notice goes once the chat is ready.
+  useEffect(() => {
+    if (ready) setNotice((n) => (n === copy.chat.image.notReady ? null : n));
+  }, [ready]);
+  const modeOf = (target: EventTarget | null): DropMode =>
+    dropMode({ ready, dialogOpen: deletingId !== null, inEditBox: insideEditBox(target) });
   const endEdit = (id: number) => {
     const target = editCloseFocus(editingRef.current, id, focusKeys);
     if (!target) return;
@@ -563,9 +629,9 @@ export function ChatView(props: ChatViewProps) {
     <div
       ref={rootRef}
       className={`chat-view ${variant}`}
-      onDragEnter={allowFileDrag}
-      onDragOver={allowFileDrag}
-      onDrop={(e) => dropImages(e, (files) => void sendImages(files))}
+      onDragEnter={(e) => allowFileDrag(e, modeOf(e.target))}
+      onDragOver={(e) => allowFileDrag(e, modeOf(e.target))}
+      onDrop={(e) => dropImages(e, modeOf(e.target), (files) => void sendImages(files))}
     >
       {ready ? (
         <div className="chat-scroll" ref={scrollRef} onScroll={settle}>
