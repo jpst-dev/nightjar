@@ -211,6 +211,11 @@ describe("shell.css", () => {
     // --text, so this rule comes after it.
     expect(decls(".chan-row:hover > .chan.muted")).toContainEqual({ prop: "color", value: "var(--muted)" });
     expect(at(".chan-row:hover > .chan.muted")).toBeGreaterThan(at(".chan-row:hover > .chan"));
+    // A room's people count: --faint at rest, --muted on a hovered row (--faint on --hover is 4.43:1).
+    expect(decls(".chan .count")).toContainEqual({ prop: "color", value: "var(--faint)" });
+    expect(decls(".chan-row:hover > .chan .count")).toContainEqual({ prop: "color", value: "var(--muted)" });
+    expect(at(".chan-row:hover > .chan .count")).toBeGreaterThan(at(".chan .count"));
+    expect(at(".chan-row:hover > .chan .count")).toBeGreaterThan(at(".chan-row:hover > .chan"));
     // The open row's accent stroke is its first icon only: the crossed bell keeps the row's color.
     expect(decls(".chan.here > .icon")).toContainEqual({ prop: "stroke", value: "var(--accent)" });
     expect(at(".chan.here .icon")).toBe(-1);

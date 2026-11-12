@@ -372,6 +372,10 @@
 .chan-row:hover > .chan.muted {
   color: var(--muted);
 }
+/* A room's people count on a hovered row: --muted, for the same reason. */
+.chan-row:hover > .chan .count {
+  color: var(--muted);
+}
 .chan-row.open,
 .chan-row:has(> .chan.here) {
   background: var(--raised);
