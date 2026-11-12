@@ -333,6 +333,7 @@ mod tests {
     }
 
     async fn spawn() -> Harness {
+        crate::install_crypto_provider();
         let dir = tempfile::tempdir().unwrap();
         let text = include_str!("../../config.example.toml")
             .replace("api_secret = \"\"", "api_secret = \"test-secret\"");

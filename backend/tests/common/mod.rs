@@ -32,6 +32,7 @@ impl TestApp {
     }
 
     pub async fn spawn_with(tweak: impl FnOnce(&mut Config)) -> TestApp {
+        backend::install_crypto_provider();
         let dir = tempfile::tempdir().unwrap();
         let example = include_str!("../../config.example.toml")
             .replace("api_secret = \"\"", "api_secret = \"test-secret\"");

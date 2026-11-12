@@ -51,6 +51,8 @@ pub struct LiveKitMedia {
 impl LiveKitMedia {
     /// Does not connect anywhere; fails only on invalid config.
     pub fn new(cfg: &LiveKitConfig) -> anyhow::Result<Self> {
+        // `RoomClient` builds a `reqwest::Client`, which needs the provider.
+        crate::install_crypto_provider();
         anyhow::ensure!(!cfg.api_key.is_empty(), "livekit.api_key is empty");
         anyhow::ensure!(!cfg.api_secret.is_empty(), "livekit.api_secret is empty");
         anyhow::ensure!(!cfg.api_url.is_empty(), "livekit.api_url is empty");

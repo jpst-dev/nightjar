@@ -36,6 +36,18 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// Installs `ring` as the process-wide rustls crypto provider, once; a later call, or a
+/// provider already installed, is a no-op.
+///
+/// It exists because reqwest's `rustls-no-provider` feature (link previews, plan 4e D1)
+/// unifies onto every reqwest in the build, `livekit-api`'s included: from then on every
+/// `reqwest::Client` build panics unless a provider is installed first. `LiveKitMedia::new`,
+/// `main`, the preview fetcher and the test harnesses call this before building a client.
+pub fn install_crypto_provider() {
+    // Err means a provider is already installed: that is fine.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub fn build_app(state: AppState) -> Router {
     let origins: Vec<HeaderValue> = state
         .config
@@ -105,4 +117,16 @@ pub fn build_app(state: AppState) -> Router {
         })
         .layer(cors)
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_crypto_provider_twice_is_fine() {
+        install_crypto_provider();
+        install_crypto_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    }
 }

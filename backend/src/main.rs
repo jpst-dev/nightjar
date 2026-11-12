@@ -36,6 +36,7 @@ fn parse_args() -> anyhow::Result<Cli> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    backend::install_crypto_provider();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
