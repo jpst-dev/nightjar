@@ -3,6 +3,7 @@ mod ptt;
 mod ptt_keys;
 mod tray;
 mod tray_icon;
+mod window_border;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{DeviceEventFilter, Emitter, Manager, RunEvent, Url, WebviewWindowBuilder};
@@ -100,7 +101,7 @@ pub fn run() {
             } else {
                 None
             };
-            WebviewWindowBuilder::from_config(app, &config)?
+            let window = WebviewWindowBuilder::from_config(app, &config)?
                 .on_new_window(|url, _features| {
                     if allow_new_window(&url) {
                         NewWindowResponse::Allow
@@ -119,6 +120,7 @@ pub fn run() {
                     allowed
                 })
                 .build()?;
+            window_border::apply(&window);
             Ok(())
         })
         .build(tauri::generate_context!())
