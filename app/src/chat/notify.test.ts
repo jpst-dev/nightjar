@@ -76,6 +76,16 @@ describe("createNotifier", () => {
     expect(shown).toHaveLength(203);
   });
 
+  it("first_id_is_still_deduped_after_199_others", () => {
+    const shown: number[] = [];
+    const n = createNotifier((channelId) => shown.push(channelId));
+    n.onMessage(message({ id: 1 }), ctx(), "bia", text);
+    for (let id = 2; id <= 200; id++) n.onMessage(message({ id }), ctx(), "bia", text);
+    expect(shown).toHaveLength(200);
+    n.onMessage(message({ id: 1 }), ctx(), "bia", text);
+    expect(shown).toHaveLength(200);
+  });
+
   it("passes_the_toast_text_and_skips_what_should_not_notify", () => {
     const calls: [number, { title: string; body: string }][] = [];
     const n = createNotifier((channelId, t) => calls.push([channelId, t]));

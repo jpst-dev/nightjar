@@ -143,7 +143,7 @@ export type SidebarTextChannel = {
   muted: boolean;
 };
 
-/** The text channel on screen and whether its chat counts as read (null: no text channel is shown). */
+/** The chat on screen (text channel or room) and whether it counts as read (null: no chat is shown). */
 export type ShownRead = { id: number; countsAsRead: boolean } | null;
 
 /** Text channels for the list: which one is on screen, which show the unread dot and the mention counts. */

@@ -176,6 +176,14 @@ describe("mention counts in the sidebar", () => {
     const shown = sidebarChannels(s, idle, null, { id: 10, countsAsRead: true });
     expect(shown[0]!.mentions).toBe(0);
   });
+
+  it("another_chat_shown_keeps_the_count", () => {
+    const s = withText();
+    s.mentions = new Map([[7, 2], [10, 2]]);
+    const other = { id: 8, countsAsRead: true };
+    expect(sidebarTextChannels(s, other).find((c) => c.id === 7)!.mentions).toBe(2);
+    expect(sidebarChannels(s, idle, null, other).find((c) => c.id === 10)!.mentions).toBe(2);
+  });
 });
 
 describe("chatHeading", () => {
