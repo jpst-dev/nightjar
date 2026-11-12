@@ -14,6 +14,7 @@ use crate::extract::ApiJson;
 use crate::media::{TokenRequest, room_name};
 use crate::now;
 use crate::state::AppState;
+use crate::uploads;
 
 const MAX_NAME_CHARS: usize = 40;
 
@@ -202,13 +203,30 @@ pub async fn remove(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_id(&id)?;
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    // The uploads the cascade (channel → messages → uploads) removes; their files go
+    // after the commit.
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT u.name FROM uploads u JOIN messages m ON m.id = u.message_id
+         WHERE m.channel_id = ?",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
     let kind: Option<String> =
         sqlx::query_scalar("DELETE FROM channels WHERE id = ? RETURNING kind")
             .bind(id)
-            .fetch_optional(&state.pool)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(ApiError::internal)?;
     let kind = kind.ok_or_else(ApiError::not_found)?;
+    tx.commit().await.map_err(ApiError::internal)?;
+    uploads::remove_files_async(&state.config.uploads.dir, names).await;
     if kind == "voice" {
         // VoiceLeft/ScreenShareStopped go out before ChannelDeleted.
         state.update_presence(|p| p.remove_channel(id));

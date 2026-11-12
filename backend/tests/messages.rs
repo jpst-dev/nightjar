@@ -732,3 +732,267 @@ async fn read_that_does_not_move_sends_no_event() {
     }
     assert!(ws_try_next(&mut ws, QUIET).await.is_none());
 }
+
+// ---- Images (plan 4b) ----
+
+const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// Uploads a 100-byte PNG as `token` (640 × 480); returns its name.
+async fn upload_png(app: &TestApp, token: &str) -> String {
+    let mut bytes = PNG_SIG.to_vec();
+    bytes.resize(100, 7);
+    let res = app
+        .client
+        .post(app.url("/api/uploads?width=640&height=480"))
+        .bearer_auth(token)
+        .header("content-type", "image/png")
+        .body(bytes)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let body: Value = res.json().await.unwrap();
+    body["name"].as_str().unwrap().to_string()
+}
+
+/// POST /api/channels/{channel}/messages with an `image` field.
+async fn post_img(
+    app: &TestApp,
+    token: &str,
+    channel: i64,
+    client_id: &str,
+    body: &str,
+    image: Value,
+) -> (u16, Value) {
+    let res = app
+        .client
+        .post(app.url(&format!("/api/channels/{channel}/messages")))
+        .bearer_auth(token)
+        .json(&json!({ "client_id": client_id, "body": body, "image": image }))
+        .send()
+        .await
+        .unwrap();
+    (res.status().as_u16(), res.json().await.unwrap_or_default())
+}
+
+/// The message an upload is attached to (`None` while unattached); panics if no row.
+async fn attached_to(app: &TestApp, name: &str) -> Option<i64> {
+    sqlx::query_scalar("SELECT message_id FROM uploads WHERE name = ?")
+        .bind(name)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+async fn upload_exists(app: &TestApp, name: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM uploads WHERE name = ?)")
+        .bind(name)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+fn file_exists(app: &TestApp, name: &str) -> bool {
+    app.state.config.uploads.dir.join(name).exists()
+}
+
+fn image_json(name: &str) -> Value {
+    json!({
+        "url": format!("/files/{name}"),
+        "width": 640,
+        "height": 480,
+        "content_type": "image/png",
+    })
+}
+
+#[tokio::test]
+async fn send_with_image_returns_it_and_broadcasts_it() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let room = create_voice(&app, &admin).await;
+    let name = upload_png(&app, &admin).await;
+    let mut ws = connected(&app, &admin).await;
+
+    let (status, sent) = post_img(&app, &admin, room, "img-1", " olha ", json!(name)).await;
+    assert_eq!(status, 201, "{sent}");
+    assert_eq!(sent["body"], json!("olha"));
+    assert_eq!(sent["image"], image_json(&name));
+    assert_eq!(attached_to(&app, &name).await, sent["id"].as_i64());
+
+    match ws_next(&mut ws).await {
+        ServerMessage::MessageCreated { message } => {
+            assert_eq!(serde_json::to_value(&message).unwrap(), sent);
+        }
+        other => panic!("expected message_created, got {other:?}"),
+    }
+
+    // A text-only message carries `image: null`.
+    let (status, text) = post_msg(&app, &admin, room, "txt-1", "só texto").await;
+    assert_eq!(status, 201, "{text}");
+    assert_eq!(text["image"], Value::Null);
+
+    let (_, page) = get_page(&app, &admin, room, "").await;
+    assert_eq!(page["messages"], json!([sent, text]));
+    let (_, older) = get_page(&app, &admin, room, &format!("?before={}", text["id"])).await;
+    assert_eq!(older["messages"], json!([sent]));
+    let (_, newer) = get_page(&app, &admin, room, "?after=0").await;
+    assert_eq!(newer["messages"], json!([sent, text]));
+}
+
+#[tokio::test]
+async fn image_only_message_may_have_empty_text() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let room = create_voice(&app, &admin).await;
+
+    for (i, text) in ["", "  \n "].into_iter().enumerate() {
+        let name = upload_png(&app, &admin).await;
+        let (status, sent) =
+            post_img(&app, &admin, room, &format!("img-{i}"), text, json!(name)).await;
+        assert_eq!(status, 201, "{text:?}: {sent}");
+        assert_eq!(sent["body"], json!(""));
+        assert_eq!(sent["image"], image_json(&name));
+    }
+}
+
+#[tokio::test]
+async fn text_only_message_still_refuses_empty() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let room = create_voice(&app, &admin).await;
+
+    let (status, body) = post_msg(&app, &admin, room, "c1", " ").await;
+    assert_eq!((status, body), (400, json!({ "code": "empty_message" })));
+    let (status, body) = post_img(&app, &admin, room, "c1", " ", Value::Null).await;
+    assert_eq!((status, body), (400, json!({ "code": "empty_message" })));
+}
+
+#[tokio::test]
+async fn stale_or_foreign_image_name_is_refused() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (bob, _) = register_member(&app, &admin, "bob").await;
+    let room = create_voice(&app, &admin).await;
+
+    let bobs = upload_png(&app, &bob).await;
+    let used = upload_png(&app, &admin).await;
+    let (status, first) = post_img(&app, &admin, room, "first", "", json!(used)).await;
+    assert_eq!(status, 201, "{first}");
+    let preview = backend::uploads::new_name().unwrap();
+    sqlx::query(
+        "INSERT INTO uploads
+         (name, uploader_id, message_id, purpose, content_type, size, width, height, created_at)
+         VALUES (?, ?, NULL, 'preview', 'image/png', 100, 1, 1, ?)",
+    )
+    .bind(&preview)
+    .bind(admin_id)
+    .bind(backend::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let unknown = backend::uploads::new_name().unwrap();
+    let upper = used.to_uppercase();
+    let mut ws = connected(&app, &admin).await;
+
+    let refused = [
+        unknown.as_str(),
+        "../app.db",
+        "",
+        bobs.as_str(),
+        used.as_str(),
+        preview.as_str(),
+        upper.as_str(),
+    ];
+    for (i, image) in refused.into_iter().enumerate() {
+        for text in ["", "com texto"] {
+            let (status, body) =
+                post_img(&app, &admin, room, &format!("c{i}"), text, json!(image)).await;
+            assert_eq!(
+                (status, body),
+                (400, json!({ "code": "invalid_image" })),
+                "{image:?} {text:?}"
+            );
+        }
+    }
+
+    assert!(ws_try_next(&mut ws, QUIET).await.is_none());
+    let (_, page) = get_page(&app, &admin, room, "").await;
+    assert_eq!(page["messages"], json!([first]));
+    assert_eq!(attached_to(&app, &bobs).await, None);
+    assert_eq!(attached_to(&app, &preview).await, None);
+    assert_eq!(attached_to(&app, &used).await, first["id"].as_i64());
+}
+
+#[tokio::test]
+async fn retry_with_same_client_id_and_image_returns_the_stored_message() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let room = create_voice(&app, &admin).await;
+    let name = upload_png(&app, &admin).await;
+    let (status, first) = post_img(&app, &admin, room, "retry-img", "oi", json!(name)).await;
+    assert_eq!(status, 201, "{first}");
+    let mut ws = connected(&app, &admin).await;
+
+    let (status, again) = post_img(&app, &admin, room, "retry-img", "oi", json!(name)).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again, first);
+    // A retry carrying another (fresh) upload still returns the stored message and
+    // attaches nothing.
+    let fresh = upload_png(&app, &admin).await;
+    let (status, again) = post_img(&app, &admin, room, "retry-img", "oi", json!(fresh)).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again, first);
+    assert!(ws_try_next(&mut ws, QUIET).await.is_none());
+
+    assert_eq!(attached_to(&app, &fresh).await, None);
+    let attached: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM uploads WHERE message_id = ?")
+        .bind(first["id"].as_i64().unwrap())
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(attached, 1);
+}
+
+#[tokio::test]
+async fn edit_may_empty_the_text_of_an_image_message() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let room = create_voice(&app, &admin).await;
+    let name = upload_png(&app, &admin).await;
+    let (_, sent) = post_img(&app, &admin, room, "img-1", "legenda", json!(name)).await;
+    let id = sent["id"].as_i64().unwrap();
+
+    let (status, edited) = patch_msg(&app, &admin, id, "  ").await;
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(edited["body"], json!(""));
+    assert_eq!(edited["image"], image_json(&name));
+    assert!(edited["edited_at"].as_i64().is_some());
+    let (_, page) = get_page(&app, &admin, room, "").await;
+    assert_eq!(page["messages"][0], edited);
+
+    let (_, text) = post_msg(&app, &admin, room, "txt-1", "só texto").await;
+    let (status, body) = patch_msg(&app, &admin, text["id"].as_i64().unwrap(), "").await;
+    assert_eq!((status, body), (400, json!({ "code": "empty_message" })));
+}
+
+#[tokio::test]
+async fn deleting_a_message_removes_its_upload_and_file() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let room = create_voice(&app, &admin).await;
+    let name = upload_png(&app, &admin).await;
+    let other = upload_png(&app, &admin).await;
+    let (_, sent) = post_img(&app, &admin, room, "img-1", "", json!(name)).await;
+    // Present before, so the checks after the delete cannot pass vacuously.
+    assert!(upload_exists(&app, &name).await && file_exists(&app, &name));
+
+    let (status, _) = delete_msg(&app, &admin, sent["id"].as_i64().unwrap()).await;
+    assert_eq!(status, 204);
+
+    assert!(!upload_exists(&app, &name).await);
+    assert!(
+        !file_exists(&app, &name),
+        "the file is removed before the reply"
+    );
+    assert!(upload_exists(&app, &other).await && file_exists(&app, &other));
+}

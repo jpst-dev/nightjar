@@ -172,7 +172,8 @@ pub struct ShareSettings {
     pub bitrate_kbps_60: u32,
 }
 
-/// A chat message of a voice room.
+/// A chat message of a voice room. `image` is its attachment, or null for a text-only
+/// message.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct Message {
     #[ts(type = "number")]
@@ -188,6 +189,21 @@ pub struct Message {
     #[serde(default)]
     #[ts(as = "Option<i32>", optional = nullable)]
     pub edited_at: Option<i64>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub image: Option<MessageImage>,
+}
+
+/// The image of a message. `url` is the path `/files/{name}`; the app prefixes its
+/// server URL. `width` and `height` are the uploader's, for layout only.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct MessageImage {
+    pub url: String,
+    #[ts(type = "number")]
+    pub width: i64,
+    #[ts(type = "number")]
+    pub height: i64,
+    pub content_type: String,
 }
 
 /// Reply of `POST /api/uploads`: a stored image not yet attached to a message.
@@ -205,11 +221,15 @@ pub struct Upload {
     pub height: i64,
 }
 
-/// Body of `POST /api/channels/{id}/messages`.
+/// Body of `POST /api/channels/{id}/messages`. `image`: the name of one of the sender's
+/// uploads, not yet attached.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct CreateMessageRequest {
     pub client_id: String,
     pub body: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub image: Option<String>,
 }
 
 /// Body of `PATCH /api/messages/{id}`.
@@ -376,6 +396,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     ShareCodec::export_all(&cfg).map_err(to_io)?;
     ShareSettings::export_all(&cfg).map_err(to_io)?;
     Message::export_all(&cfg).map_err(to_io)?;
+    MessageImage::export_all(&cfg).map_err(to_io)?;
     Upload::export_all(&cfg).map_err(to_io)?;
     CreateMessageRequest::export_all(&cfg).map_err(to_io)?;
     UpdateMessageRequest::export_all(&cfg).map_err(to_io)?;

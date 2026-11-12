@@ -83,8 +83,11 @@ pub fn build_app(state: AppState) -> Router {
             "/api/messages/{id}",
             patch(messages::update).delete(messages::remove),
         )
-        // The only route without axum's 2 MB body limit: `uploads::create` streams the
-        // body to disk and counts the bytes against `uploads.max_bytes` itself.
+        // `uploads::create` streams the body to disk and counts the bytes against
+        // `uploads.max_bytes` itself. It reads `req.into_body()`, which axum's 2 MB
+        // default does not limit either way (`FromRequest for Request` is `Ok(req)`);
+        // the layer documents the intent and guards a future switch to a limited body
+        // extractor. Every other route keeps the default.
         .route(
             "/api/uploads",
             post(uploads::create).layer(DefaultBodyLimit::disable()),

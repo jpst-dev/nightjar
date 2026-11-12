@@ -368,3 +368,85 @@ async fn deleting_a_channel_deletes_its_messages_and_reads() {
 
     assert_eq!(counts().await, (0, 0));
 }
+
+/// Uploads a small PNG and sends it as an image message in `channel`; returns the
+/// upload's name.
+async fn send_image(app: &TestApp, token: &str, channel: i64, client_id: &str) -> String {
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    png.resize(100, 7);
+    let res = app
+        .client
+        .post(app.url("/api/uploads?width=10&height=10"))
+        .bearer_auth(token)
+        .header("content-type", "image/png")
+        .body(png)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let name = res.json::<Value>().await.unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let res = app
+        .client
+        .post(app.url(&format!("/api/channels/{channel}/messages")))
+        .bearer_auth(token)
+        .json(&json!({ "client_id": client_id, "body": "", "image": name }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+    name
+}
+
+#[tokio::test]
+async fn deleting_a_channel_removes_its_uploads_and_files() {
+    let app = TestApp::spawn().await;
+    let admin = register_admin(&app).await;
+    let channel_id = |res: Value| res["id"].as_i64().unwrap();
+    let gone = channel_id(
+        create(&app, &admin, "voice", "Geral")
+            .await
+            .json()
+            .await
+            .unwrap(),
+    );
+    let kept = channel_id(
+        create(&app, &admin, "text", "Papo")
+            .await
+            .json()
+            .await
+            .unwrap(),
+    );
+    let doomed = [
+        send_image(&app, &admin, gone, "a1").await,
+        send_image(&app, &admin, gone, "a2").await,
+    ];
+    let survivor = send_image(&app, &admin, kept, "b1").await;
+    let dir = app.state.config.uploads.dir.clone();
+    let rows = |name: String| {
+        let pool = app.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM uploads WHERE name = ?")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    // Present before, so the checks after the delete cannot pass vacuously.
+    for name in &doomed {
+        assert_eq!(rows(name.clone()).await, 1);
+        assert!(dir.join(name).exists());
+    }
+
+    assert_eq!(delete(&app, &admin, gone).await.status(), 204);
+
+    for name in &doomed {
+        assert_eq!(rows(name.clone()).await, 0, "{name}");
+        assert!(!dir.join(name).exists(), "{name}: removed before the reply");
+    }
+    assert_eq!(rows(survivor.clone()).await, 1);
+    assert!(dir.join(&survivor).exists());
+}

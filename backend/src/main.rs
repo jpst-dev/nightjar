@@ -55,10 +55,8 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let uploads_dir = &config.uploads.dir;
-    if let Err(e) = std::fs::create_dir_all(uploads_dir) {
-        error!("cannot create uploads dir {}: {e}", uploads_dir.display());
-        anyhow::bail!("creating uploads dir {}: {e}", uploads_dir.display());
-    }
+    std::fs::create_dir_all(uploads_dir)
+        .with_context(|| format!("creating uploads dir {}", uploads_dir.display()))?;
     backend::auth::password::warm_dummy().await;
     let media = Arc::new(LiveKitMedia::new(&config.livekit)?);
     let bind = config.server.bind.clone();
@@ -78,6 +76,7 @@ async fn main() -> anyhow::Result<()> {
         presence: Default::default(),
     };
     backend::reconcile::spawn(state.clone());
+    backend::uploads::spawn_sweeper(state.clone());
 
     let listener = tokio::net::TcpListener::bind(&bind)
         .await

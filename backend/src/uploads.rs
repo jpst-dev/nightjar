@@ -1,5 +1,6 @@
 //! Image uploads: format sniffing by magic bytes, random file names, the streamed
-//! upload (`POST /api/uploads`) and file serving (`GET /files/{name}`).
+//! upload (`POST /api/uploads`), file serving (`GET /files/{name}`), file removal
+//! and the hourly sweep.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -50,12 +51,17 @@ async fn blocking<T: Send + 'static>(
         .unwrap_or_else(|e| Err(std::io::Error::other(e)))
 }
 
-/// Removes `path`; a file already gone is fine, any other failure is logged.
-fn remove_quietly(path: &std::path::Path) {
-    if let Err(e) = std::fs::remove_file(path)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!("could not remove {}: {e}", path.display());
+/// Removes `path`; a file already gone is fine, any other failure is logged. True
+/// only when this call removed the file.
+fn remove_quietly(path: &std::path::Path) -> bool {
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("could not remove {}: {e}", path.display());
+            }
+            false
+        }
     }
 }
 
@@ -310,6 +316,191 @@ pub async fn serve(
         .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'")
         .body(Body::from_stream(chunks))
         .map_err(ApiError::internal)
+}
+
+/// Removes the files named `names` from `dir`. Blocking `std::fs`: async code calls
+/// [`remove_files_async`]. A file already gone is fine; any other failure, or a name
+/// that is not an upload name, is logged. Never fails.
+pub fn remove_files(dir: &std::path::Path, names: &[String]) {
+    for name in names {
+        if valid_name(name) {
+            remove_quietly(&dir.join(name));
+        } else {
+            tracing::warn!("not removing {name:?}: not an upload name");
+        }
+    }
+}
+
+/// [`remove_files`] on a blocking thread. Handlers call it after their commit, once
+/// the rows (and with them the files' links) are gone.
+pub async fn remove_files_async(dir: &std::path::Path, names: Vec<String>) {
+    if names.is_empty() {
+        return;
+    }
+    let dir = dir.to_path_buf();
+    let _ = blocking(move || {
+        remove_files(&dir, &names);
+        Ok(())
+    })
+    .await;
+}
+
+/// What one sweep removed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SweepStats {
+    /// Uploads never attached to a message within `SWEEP_AGE_SECS`, rows and files.
+    pub unattached: usize,
+    /// Files without a row, older than `SWEEP_AGE_SECS`.
+    pub orphans: usize,
+    /// `.part` files older than `SWEEP_AGE_SECS`, left by a backend that died mid-upload.
+    pub parts: usize,
+}
+
+/// The sweep removes what has been unattached, unrecorded or unfinished for longer
+/// than this. The age also protects an upload in progress, and the gap between the
+/// rename and the insert.
+const SWEEP_AGE_SECS: i64 = 3600;
+/// The sweep runs at startup and then this often.
+const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Removes, as of `now` (unix seconds):
+/// - attachment uploads never attached to a message, created more than an hour ago,
+///   with their files;
+/// - files in `dir` without a row, modified more than an hour ago;
+/// - `<name>.part` files modified more than an hour ago.
+///
+/// Only entries named like an upload (32 lowercase hex, optionally `.part`) are ever
+/// touched: anything else in `dir` is left alone, whatever its age.
+pub async fn sweep(
+    pool: &sqlx::SqlitePool,
+    dir: &std::path::Path,
+    now: i64,
+) -> anyhow::Result<SweepStats> {
+    use anyhow::Context;
+
+    let cutoff = now - SWEEP_AGE_SECS;
+    // One statement: a send that is attaching one of these holds the write lock
+    // (`BEGIN IMMEDIATE`), so it either attaches first or finds the name gone.
+    let unattached: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM uploads
+         WHERE message_id IS NULL AND purpose = 'attachment' AND created_at < ?
+         RETURNING name",
+    )
+    .bind(cutoff)
+    .fetch_all(pool)
+    .await
+    .context("removing unattached uploads")?;
+    let mut stats = SweepStats {
+        unattached: unattached.len(),
+        ..SweepStats::default()
+    };
+    remove_files_async(dir, unattached).await;
+
+    // The listing comes before the rows are read: a file renamed in after it is not
+    // seen, and one listed here whose row is inserted later is younger than the cutoff.
+    let list_dir = dir.to_path_buf();
+    let old = blocking(move || old_entries(&list_dir, cutoff))
+        .await
+        .with_context(|| format!("listing {}", dir.display()))?;
+    if old.is_empty() {
+        return Ok(stats);
+    }
+    let recorded: std::collections::HashSet<String> =
+        sqlx::query_scalar("SELECT name FROM uploads")
+            .fetch_all(pool)
+            .await
+            .context("listing upload names")?
+            .into_iter()
+            .collect();
+    let doomed: Vec<String> = old
+        .into_iter()
+        .filter(|name| name.ends_with(".part") || !recorded.contains(name))
+        .collect();
+    let remove_dir = dir.to_path_buf();
+    let (orphans, parts) = blocking(move || {
+        let (mut orphans, mut parts) = (0, 0);
+        for name in &doomed {
+            if remove_quietly(&remove_dir.join(name)) {
+                if name.ends_with(".part") {
+                    parts += 1;
+                } else {
+                    orphans += 1;
+                }
+            }
+        }
+        Ok((orphans, parts))
+    })
+    .await
+    .context("removing old files")?;
+    stats.orphans = orphans;
+    stats.parts = parts;
+    Ok(stats)
+}
+
+/// Names of the regular files in `dir` named like an upload or its `.part` file and
+/// modified before `cutoff` (unix seconds). An entry whose metadata cannot be read is
+/// logged and skipped.
+fn old_entries(dir: &std::path::Path, cutoff: i64) -> std::io::Result<Vec<String>> {
+    let mut old = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                tracing::warn!("sweep: reading an entry of {}: {e}", dir.display());
+                continue;
+            }
+        };
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !(valid_name(&name) || name.strip_suffix(".part").is_some_and(valid_name)) {
+            continue;
+        }
+        let modified = entry.metadata().and_then(|m| {
+            if m.is_file() {
+                m.modified().map(Some)
+            } else {
+                Ok(None)
+            }
+        });
+        match modified {
+            Ok(Some(time)) => {
+                let secs = time
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                if secs < cutoff {
+                    old.push(name);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("sweep: reading the metadata of {name}: {e}"),
+        }
+    }
+    Ok(old)
+}
+
+/// Runs [`sweep`] at startup and every `SWEEP_INTERVAL`.
+pub fn spawn_sweeper(state: AppState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            // The first tick is immediate: that is the startup run.
+            ticker.tick().await;
+            match sweep(&state.pool, &state.config.uploads.dir, now()).await {
+                Ok(stats) if stats != SweepStats::default() => tracing::info!(
+                    "upload sweep removed {} unattached uploads, {} files without a row, \
+                     {} part files",
+                    stats.unattached,
+                    stats.orphans,
+                    stats.parts
+                ),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("upload sweep failed: {e:#}"),
+            }
+        }
+    });
 }
 
 /// Content type from the first bytes, or `None` when it is not a supported image.

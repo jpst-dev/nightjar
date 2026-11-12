@@ -92,6 +92,25 @@ LiveKit server that holds rooms you want to keep.
 | `bitrate_kbps_30` | `5000` | Must be > 0. |
 | `bitrate_kbps_60` | `8000` | Must be > 0. |
 
+### `[uploads]`
+
+| Key | Default (example) | Meaning |
+|---|---|---|
+| `dir` | `./uploads` | Folder for the chat images, one file per image under its random name. Relative paths resolve against the config file's folder. Created at startup. Give it a folder of its own: the sweep removes old files there that are named like an upload. |
+| `max_bytes` | `26214400` | Largest image accepted (25 MiB); more is `413 upload_too_large`. Must be > 0. |
+
+**The sweep** runs at startup and then every hour. It removes:
+- uploads never attached to a message within 1 h (the row and its file);
+- files in `dir` without a row, modified more than 1 h ago;
+- `<name>.part` files modified more than 1 h ago (left when the backend dies mid-upload).
+
+Only entries named like an upload (32 lowercase hex characters, optionally `.part`) are touched.
+Deleting a message or a channel removes its image files right after the commit.
+
+**Files are served without login** at `/files/{name}` (the name is 128 random bits; there is
+no listing). At home only the tailnet reaches them. **On a VPS anyone with the link can reach
+them from the internet**: this is reviewed when the move to a VPS happens.
+
 ## LiveKit keys and webhook
 
 Start LiveKit (PowerShell, from the repo root; the node IP is the host's Tailscale IPv4):

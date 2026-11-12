@@ -13,6 +13,7 @@ export * from "./ErrorBody";
 export * from "./Invite";
 export * from "./LoginRequest";
 export * from "./Message";
+export * from "./MessageImage";
 export * from "./MessagePage";
 export * from "./ReadRequest";
 export * from "./RegisterRequest";

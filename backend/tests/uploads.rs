@@ -1,5 +1,6 @@
 mod common;
 
+use backend::uploads::SweepStats;
 use common::{TestApp, WAIT, create_voice, register_admin};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -303,8 +304,7 @@ async fn upload_over_the_cap_is_413() {
     assert_eq!(status, 413, "{body}");
     assert_eq!(body, json!({ "code": "upload_too_large" }));
 
-    // Give a refused request's cleanup time to land before looking at the dir.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The part file is removed before the 413 goes out: no wait here.
     assert!(dir_entries(&app).is_empty(), "{:?}", dir_entries(&app));
     assert_eq!(upload_rows(&app).await, 0);
 
@@ -339,12 +339,28 @@ async fn aborted_upload_leaves_no_file() {
     );
     stream.write_all(head.as_bytes()).await.unwrap();
     stream.write_all(&png(2000)).await.unwrap();
-    // Let the handler start writing the part file, then the client goes away.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Wait until the handler has created the part file, so the test cannot pass
+    // trivially; then the client goes away.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !dir_entries(&app).iter().any(|n| n.ends_with(".part")) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no part file appeared: {:?}",
+            dir_entries(&app)
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     drop(stream);
 
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(dir_entries(&app).is_empty(), "{:?}", dir_entries(&app));
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !dir_entries(&app).is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "part file left behind: {:?}",
+            dir_entries(&app)
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(upload_rows(&app).await, 0);
 }
 
@@ -448,4 +464,143 @@ async fn files_unknown_or_malformed_name_is_404() {
         let body: Value = res.json().await.unwrap_or_default();
         assert_eq!(body, json!({ "code": "not_found" }), "{path}");
     }
+}
+
+// ---- The sweep ----
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// Sets `name`'s modified time in the uploads dir to `age` ago.
+fn age_file(app: &TestApp, name: &str, age: Duration) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(app.state.config.uploads.dir.join(name))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() - age)
+        .unwrap();
+}
+
+/// Writes `bytes` as `name` in the uploads dir, modified `age` ago.
+fn put_file(app: &TestApp, name: &str, age: Duration) {
+    std::fs::write(app.state.config.uploads.dir.join(name), png(100)).unwrap();
+    age_file(app, name, age);
+}
+
+async fn upload_name(app: &TestApp, token: &str) -> String {
+    let (status, body) = upload(app, Some(token), "?width=1&height=1", "image/png", png(100)).await;
+    assert_eq!(status, 201, "{body}");
+    body["name"].as_str().unwrap().to_string()
+}
+
+async fn set_created_at(app: &TestApp, name: &str, created_at: i64) {
+    sqlx::query("UPDATE uploads SET created_at = ? WHERE name = ?")
+        .bind(created_at)
+        .bind(name)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+async fn has_row(app: &TestApp, name: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM uploads WHERE name = ?)")
+        .bind(name)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+async fn sweep(app: &TestApp) -> SweepStats {
+    backend::uploads::sweep(&app.pool, &app.state.config.uploads.dir, backend::now())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sweep_removes_unattached_uploads_older_than_an_hour() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    let room = create_voice(&app, &token).await;
+    let now = backend::now();
+    let old = upload_name(&app, &token).await;
+    let young = upload_name(&app, &token).await;
+    let attached = upload_name(&app, &token).await;
+    let res = app
+        .client
+        .post(app.url(&format!("/api/channels/{room}/messages")))
+        .bearer_auth(&token)
+        .json(&json!({ "client_id": "c1", "body": "", "image": attached }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    set_created_at(&app, &old, now - 2 * 3600).await;
+    set_created_at(&app, &young, now - 50 * 60).await;
+    set_created_at(&app, &attached, now - 30 * 24 * 3600).await;
+
+    let stats = sweep(&app).await;
+
+    assert_eq!(
+        stats,
+        SweepStats {
+            unattached: 1,
+            orphans: 0,
+            parts: 0
+        }
+    );
+    assert!(!has_row(&app, &old).await);
+    let mut kept = vec![young.clone(), attached.clone()];
+    kept.sort();
+    assert_eq!(dir_entries(&app), kept);
+    assert!(has_row(&app, &young).await && has_row(&app, &attached).await);
+}
+
+#[tokio::test]
+async fn sweep_removes_old_files_without_a_row_and_keeps_young_ones() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    let orphan_old = backend::uploads::new_name().unwrap();
+    let orphan_young = backend::uploads::new_name().unwrap();
+    put_file(&app, &orphan_old, 2 * HOUR);
+    put_file(&app, &orphan_young, Duration::from_secs(10 * 60));
+    // A file with a row is kept however old the file is.
+    let recorded = upload_name(&app, &token).await;
+    age_file(&app, &recorded, 48 * HOUR);
+    // Not one of our names: never touched, whatever its age.
+    put_file(&app, "notes.txt", 48 * HOUR);
+
+    let stats = sweep(&app).await;
+
+    assert_eq!(
+        stats,
+        SweepStats {
+            unattached: 0,
+            orphans: 1,
+            parts: 0
+        }
+    );
+    let mut kept = vec![orphan_young, recorded.clone(), "notes.txt".to_string()];
+    kept.sort();
+    assert_eq!(dir_entries(&app), kept);
+    assert!(has_row(&app, &recorded).await);
+}
+
+#[tokio::test]
+async fn sweep_removes_stale_part_files() {
+    let app = TestApp::spawn().await;
+    let stale = format!("{}.part", backend::uploads::new_name().unwrap());
+    let live = format!("{}.part", backend::uploads::new_name().unwrap());
+    put_file(&app, &stale, 2 * HOUR);
+    put_file(&app, &live, Duration::from_secs(10 * 60));
+
+    let stats = sweep(&app).await;
+
+    assert_eq!(
+        stats,
+        SweepStats {
+            unattached: 0,
+            orphans: 0,
+            parts: 1
+        }
+    );
+    assert_eq!(dir_entries(&app), vec![live]);
 }
