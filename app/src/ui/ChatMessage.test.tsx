@@ -17,6 +17,8 @@ const msg = (over: Partial<Message> = {}): Message => ({
   body: "oi",
   created_at: at(21, 5),
   edited_at: null,
+  mentions: [],
+  mentions_everyone: false,
   ...over,
 });
 

@@ -36,6 +36,8 @@ function hello(channels: Channel[], voice: Hello["voice"] = []): ServerMessage {
     share,
     reads: [],
     latest: [],
+    mentions: [],
+    muted: [],
   } as ServerMessage;
 }
 
@@ -349,5 +351,65 @@ describe("selectors", () => {
     const s = start([text(5, "e", 2), channel(1, "a"), text(4, "d", 1), text(3, "c", 2), channel(2, "b")]);
     expect(textChannels(s).map((c) => c.id)).toEqual([4, 3, 5]);
     expect(voiceChannels(s).map((c) => c.id)).toEqual([1, 2]);
+  });
+});
+
+describe("mentions and mute", () => {
+  const helloWith = (over: Partial<Hello>): ServerMessage =>
+    ({ ...(hello([channel(1, "a"), channel(2, "b")]) as Hello), ...over }) as ServerMessage;
+
+  it("hello_ok_sets_mentions_and_muted", () => {
+    const s = reduce(
+      null,
+      helloWith({
+        mentions: [
+          { channel_id: 1, count: 3 },
+          { channel_id: 2, count: 0 },
+          { channel_id: 99, count: 4 },
+        ],
+        muted: [2, 99],
+      }),
+    )!;
+    expect([...s.mentions]).toEqual([[1, 3]]);
+    expect([...s.muted]).toEqual([2]);
+    const again = reduce(s, hello([channel(1, "a")]))!;
+    expect(again.mentions.size).toBe(0);
+    expect(again.muted.size).toBe(0);
+  });
+
+  it("mention_count_zero_removes_the_entry", () => {
+    let s = start();
+    s = reduce(s, { type: "mention_count", channel_id: 1, count: 2 } as ServerMessage)!;
+    expect(s.mentions.get(1)).toBe(2);
+    s = reduce(s, { type: "mention_count", channel_id: 1, count: 5 } as ServerMessage)!;
+    expect(s.mentions.get(1)).toBe(5);
+    s = reduce(s, { type: "mention_count", channel_id: 1, count: 0 } as ServerMessage)!;
+    expect(s.mentions.has(1)).toBe(false);
+    const same = reduce(s, { type: "mention_count", channel_id: 1, count: 0 } as ServerMessage)!;
+    expect(same).toBe(s);
+  });
+
+  it("mute_updated_toggles", () => {
+    let s = start();
+    s = reduce(s, { type: "mute_updated", channel_id: 2, muted: true } as ServerMessage)!;
+    expect(s.muted.has(2)).toBe(true);
+    const before = s;
+    s = reduce(s, { type: "mute_updated", channel_id: 2, muted: true } as ServerMessage)!;
+    expect(s).toBe(before);
+    s = reduce(s, { type: "mute_updated", channel_id: 2, muted: false } as ServerMessage)!;
+    expect(s.muted.has(2)).toBe(false);
+  });
+
+  it("channel_deleted_drops_counts_and_mute", () => {
+    let s = reduce(null, helloWith({ mentions: [{ channel_id: 1, count: 3 }], muted: [1] }))!;
+    s = reduce(s, { type: "channel_deleted", channel_id: 1 } as ServerMessage)!;
+    expect(s.mentions.has(1)).toBe(false);
+    expect(s.muted.has(1)).toBe(false);
+  });
+
+  it("unknown_channel_count_is_ignored", () => {
+    const s = start();
+    expect(reduce(s, { type: "mention_count", channel_id: 99, count: 2 } as ServerMessage)).toBe(s);
+    expect(reduce(s, { type: "mute_updated", channel_id: 99, muted: true } as ServerMessage)).toBe(s);
   });
 });

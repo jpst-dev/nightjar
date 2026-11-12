@@ -54,7 +54,7 @@ function fakeTimers() {
 }
 
 function msg(id: number, over: Partial<Message> = {}): Message {
-  return { id, channel_id: ROOM, author_id: OTHER, client_id: `c-${id}`, body: `m${id}`, created_at: T0 + id, ...over };
+  return { id, channel_id: ROOM, author_id: OTHER, client_id: `c-${id}`, body: `m${id}`, created_at: T0 + id, mentions: [], mentions_everyone: false, ...over };
 }
 
 function page(ids: number[], has_more = false, over: Partial<Message> = {}): MessagePage {

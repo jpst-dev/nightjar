@@ -48,6 +48,8 @@ const msg = (id: number, author: number, body: string, created: number): Message
   body,
   created_at: created,
   edited_at: null,
+  mentions: [],
+  mentions_everyone: false,
 });
 
 const session = {

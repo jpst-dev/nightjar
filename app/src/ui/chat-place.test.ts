@@ -355,6 +355,8 @@ const msg = (id: number, over: Partial<Message> = {}): Message => ({
   body: `m${id}`,
   created_at: 1_800_000_000 + id,
   edited_at: null,
+  mentions: [],
+  mentions_everyone: false,
   ...over,
 });
 

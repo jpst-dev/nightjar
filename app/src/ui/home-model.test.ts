@@ -14,6 +14,8 @@ const room = (id: number, name: string, people: string[] = []): SidebarChannel =
     micMuted: false,
     deafened: false,
   })),
+  mentions: 0,
+  muted: false,
 });
 
 function rooms(view: HomeView): Extract<HomeView, { kind: "rooms" }> {

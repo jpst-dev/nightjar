@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { SidebarChannel, SidebarTextChannel } from "./shell-model";
 import { Sidebar, TextChannelRow, type SidebarProps } from "./Sidebar";
 
-const room: SidebarChannel = { id: 1, name: "Geral", here: false, people: [] };
+const room: SidebarChannel = { id: 1, name: "Geral", here: false, people: [], mentions: 0, muted: false };
 const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChannel => ({
   name: `canal-${over.id}`,
   open: false,
   unread: false,
+  mentions: 0,
+  muted: false,
   ...over,
 });
 

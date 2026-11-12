@@ -13,6 +13,8 @@ const message: Message = {
   body: "quem não tiver a DLC <nova> me avisa",
   created_at: new Date(2026, 10, 11, 21, 5).getTime() / 1000,
   edited_at: null,
+  mentions: [],
+  mentions_everyone: false,
 };
 const jp: User = { id: 1, username: "jp", is_admin: false, disabled: false };
 

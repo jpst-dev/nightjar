@@ -3,12 +3,16 @@ import type { Channel, ServerMessage, ShareSettings, User } from "@api/index";
 import type { TimerLike } from "../lib/ws";
 import { reduce } from "../state/reducer";
 import {
+  callChatBadge,
   callChatDot,
+  countLabel,
   countsAsRead,
   createReadPoster,
   hasUnread,
+  mentionCount,
   readPosition,
   textChannelDot,
+  type CountState,
   type ReadState,
 } from "./read-state";
 
@@ -84,6 +88,8 @@ describe("read position and unread", () => {
       share: {} as ShareSettings,
       reads: [],
       latest: [{ channel_id: ROOM, message_id: 8 }],
+      mentions: [],
+      muted: [],
     } as ServerMessage)!;
     expect(callChatDot(s, ROOM, false)).toBe(false);
     // Only what arrives after it counts.
@@ -121,6 +127,8 @@ describe("in-call dot", () => {
       share: {} as ShareSettings,
       reads: [{ channel_id: ROOM, last_read_message_id: 9 }],
       latest: [{ channel_id: ROOM, message_id: 9 }],
+      mentions: [],
+      muted: [],
     } as ServerMessage)!;
     s = reduce(s, {
       type: "message_created",
@@ -241,5 +249,51 @@ describe("countsAsRead", () => {
     expect(countsAsRead({ chatVisible: false, windowHidden: false, atEnd: true })).toBe(false);
     expect(countsAsRead({ chatVisible: true, windowHidden: true, atEnd: true })).toBe(false);
     expect(countsAsRead({ chatVisible: true, windowHidden: false, atEnd: false })).toBe(false);
+  });
+});
+
+function counts(mentions: Record<number, number>, muted: number[] = [], r: Record<number, number> = {}, latest: Record<number, number> = {}): CountState {
+  return {
+    ...reads(r, latest),
+    mentions: new Map(Object.entries(mentions).map(([k, v]) => [Number(k), v] as const)),
+    muted: new Set(muted),
+  };
+}
+
+describe("mention counts", () => {
+  it("mention_count_on_the_shown_channel_follows_counts_as_read", () => {
+    const s = counts({ [ROOM]: 3 });
+    expect(mentionCount(s, ROOM, true)).toBe(0);
+    expect(mentionCount(s, ROOM, false)).toBe(3);
+    expect(mentionCount(s, OTHER_ROOM, true)).toBe(0);
+    expect(mentionCount(counts({ [OTHER_ROOM]: 2 }), OTHER_ROOM, false)).toBe(2);
+    // On screen, but scrolled up, hidden or covered: countsAsRead is false, the count shows.
+    const v = { chatVisible: true, windowHidden: false, atEnd: false };
+    expect(mentionCount(s, ROOM, countsAsRead(v))).toBe(3);
+    expect(mentionCount(s, ROOM, countsAsRead({ ...v, atEnd: true }))).toBe(0);
+  });
+
+  it("muted_row_has_no_count", () => {
+    const s = counts({ [ROOM]: 3 }, [ROOM], { [ROOM]: 5 }, { [ROOM]: 8 });
+    expect(mentionCount(s, ROOM, false)).toBe(0);
+    // The server kept counting: Reativar shows it.
+    expect(mentionCount({ ...s, muted: new Set() }, ROOM, false)).toBe(3);
+    // The unread dot stays (the row dims it).
+    expect(textChannelDot(s, ROOM, false)).toBe(true);
+  });
+
+  it("count_label_caps_at_99", () => {
+    expect(countLabel(1)).toBe("1");
+    expect(countLabel(99)).toBe("99");
+    expect(countLabel(100)).toBe("99+");
+  });
+
+  it("call_chat_badge_count_replaces_the_dot", () => {
+    const s = counts({ [ROOM]: 2 }, [], { [ROOM]: 5 }, { [ROOM]: 8 });
+    expect(callChatBadge(s, ROOM, false)).toEqual({ count: 2, dot: false });
+    expect(callChatBadge({ ...s, muted: new Set([ROOM]) }, ROOM, false)).toEqual({ count: 0, dot: true });
+    expect(callChatBadge(s, ROOM, true)).toEqual({ count: 0, dot: false });
+    expect(callChatBadge(s, null, false)).toEqual({ count: 0, dot: false });
+    expect(callChatBadge(counts({}, [], { [ROOM]: 5 }, { [ROOM]: 8 }), ROOM, false)).toEqual({ count: 0, dot: true });
   });
 });

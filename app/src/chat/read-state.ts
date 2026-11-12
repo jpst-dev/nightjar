@@ -5,6 +5,8 @@ import type { TimerLike } from "../lib/ws";
 import type { ServerState } from "../state/reducer";
 
 export type ReadState = Pick<ServerState, "reads" | "latest">;
+/** Read state plus the server's mention counts and my muted channels. */
+export type CountState = ReadState & Pick<ServerState, "mentions" | "muted">;
 
 /** My read position in a channel. Missing means read: up to its newest message, or 0. */
 export function readPosition(s: ReadState, channelId: number): number {
@@ -26,6 +28,31 @@ export function callChatDot(s: ReadState, myRoomId: number | null, myRoomChatOpe
  */
 export function textChannelDot(s: ReadState, channelId: number, shownAndRead: boolean): boolean {
   return !shownAndRead && hasUnread(s, channelId);
+}
+
+/**
+ * My mention count in a channel: 0 when it is muted (the server keeps counting, "Reativar" shows it again),
+ * and 0 on the chat on screen that counts as read (`shownAndRead`), so the count does not blink before the
+ * read is posted.
+ */
+export function mentionCount(s: CountState, channelId: number, shownAndRead: boolean): number {
+  if (s.muted.has(channelId) || shownAndRead) return 0;
+  return s.mentions.get(channelId) ?? 0;
+}
+
+/** The pill's text: "99+" above 99. */
+export function countLabel(n: number): string {
+  return n > 99 ? "99+" : String(n);
+}
+
+/** My room's chat button in a call: the count replaces the dot; with no count, the 4a dot. */
+export function callChatBadge(
+  s: CountState,
+  myRoomId: number | null,
+  myRoomChatOpen: boolean,
+): { count: number; dot: boolean } {
+  const count = myRoomId !== null && !myRoomChatOpen ? mentionCount(s, myRoomId, false) : 0;
+  return count > 0 ? { count, dot: false } : { count: 0, dot: callChatDot(s, myRoomId, myRoomChatOpen) };
 }
 
 /** A chat counts as read when it is visible, the window is not hidden and the list is at its end. */

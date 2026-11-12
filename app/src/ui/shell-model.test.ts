@@ -31,6 +31,7 @@ import {
   statusMarks,
   stageTiles,
   type ShareCard,
+  type ShownRead,
   pttDockKey,
   withMySpeaking,
 } from "./shell-model";
@@ -71,6 +72,8 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
     share: {} as ServerState["share"],
     reads: new Map(),
     latest: new Map(),
+    mentions: new Map(),
+    muted: new Set(),
   };
 }
 
@@ -110,8 +113,8 @@ describe("sidebarTextChannels", () => {
     s.latest = new Map([[7, 9], [8, 4], [10, 20]]);
     s.reads = new Map([[7, 5], [8, 4], [10, 1]]);
     expect(sidebarTextChannels(s, null)).toEqual([
-      { id: 7, name: "geral", open: false, unread: true },
-      { id: 8, name: "avisos", open: false, unread: false },
+      { id: 7, name: "geral", open: false, unread: true, mentions: 0, muted: false },
+      { id: 8, name: "avisos", open: false, unread: false, mentions: 0, muted: false },
     ]);
     const shown = sidebarTextChannels(s, { id: 8, countsAsRead: false });
     expect(shown.map((c) => c.open)).toEqual([false, true]);
@@ -149,6 +152,29 @@ describe("sidebarTextChannels", () => {
     expect(sidebarTextChannels(mine, null).find((c) => c.id === 7)!.unread).toBe(false);
     const theirs = reduce(seeded, created(2))!;
     expect(sidebarTextChannels(theirs, null).find((c) => c.id === 7)!.unread).toBe(true);
+  });
+});
+
+describe("mention counts in the sidebar", () => {
+  it("text_rows_carry_mentions_and_muted", () => {
+    const s = withText();
+    s.mentions = new Map([[7, 2], [8, 4]]);
+    s.muted = new Set([8]);
+    const rows = (shown: ShownRead) => sidebarTextChannels(s, shown).map((c) => [c.mentions, c.muted]);
+    expect(rows(null)).toEqual([[2, false], [0, true]]);
+    expect(rows({ id: 7, countsAsRead: true })).toEqual([[0, false], [0, true]]);
+    expect(rows({ id: 7, countsAsRead: false })).toEqual([[2, false], [0, true]]);
+  });
+
+  it("room_rows_carry_mentions_and_muted", () => {
+    const s = state();
+    s.mentions = new Map([[10, 3], [11, 1]]);
+    s.muted = new Set([11]);
+    const rows = sidebarChannels(s, idle);
+    expect(rows.map((c) => [c.mentions, c.muted])).toEqual([[3, false], [0, true]]);
+    expect(rows[0]!.mentions).toBeGreaterThan(0);
+    const shown = sidebarChannels(s, idle, null, { id: 10, countsAsRead: true });
+    expect(shown[0]!.mentions).toBe(0);
   });
 });
 

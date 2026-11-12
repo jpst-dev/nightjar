@@ -41,6 +41,8 @@ function msg(id: number, over: Partial<Message> = {}): Message {
     body: `m${id}`,
     created_at: T0 + id,
     edited_at: null,
+    mentions: [],
+    mentions_everyone: false,
     ...over,
   };
 }

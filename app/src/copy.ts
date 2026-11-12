@@ -51,6 +51,13 @@ export const copy = {
     textChannels: "Canais de texto", // provisional
     channels: "Canais", // provisional
     unread: "mensagens não lidas", // provisional
+    // Row menu and the muted mark (plan 4d; provisional)
+    mute: {
+      mute: "Silenciar",
+      unmute: "Reativar",
+      options: (name: string) => `Opções de ${name}`,
+      muted: "silenciado",
+    },
     admin: "Administração",
     settings: "Configurações",
     inChannel: (name: string) => `Em ${name}`,
@@ -318,10 +325,25 @@ export const copy = {
       hintEnd: "no PC do servidor.",
     },
   },
+  // Windows notification for a mention (plan 4d; provisional)
+  notify: {
+    inText: (author: string, channel: string) => `${author} em #${channel}`,
+    inRoom: (author: string, room: string) => `${author} em ${room}`,
+    image: "Enviou uma imagem",
+  },
   // The voice room's chat (plan 4a; the approved sketch chat-mensagens.html). Marked "provisional":
   // not in the sketch, reviewed by the user at M1.
   chat: {
     placeholder: (room: string) => `Mensagem em ${room}`,
+    // The `@` list and the mention pill (plan 4d; the list's strings are from the approved sketch)
+    mentions: {
+      group: "Pessoas",
+      inCall: "na chamada",
+      everyone: "todos",
+      everyoneHint: "avisa o grupo inteiro",
+      footer: "↑ ↓ escolhe · Enter ou Tab insere · Esc fecha",
+      count: (n: number) => (n === 1 ? "1 menção" : `${n} menções`), // provisional
+    },
     newMessages: "Novas mensagens",
     today: "Hoje",
     yesterday: "Ontem",

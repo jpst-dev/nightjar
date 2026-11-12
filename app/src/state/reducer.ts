@@ -21,6 +21,10 @@ export type ServerState = {
   reads: Map<number, number>;
   /** channel id -> newest message id; absent = no messages; known channels only */
   latest: Map<number, number>;
+  /** channel id -> my mention count, from the server only; only counts above 0, known channels only */
+  mentions: Map<number, number>;
+  /** ids of the channels I muted, from the server only; known channels only */
+  muted: Set<number>;
 };
 
 function isVisibleUser(s: { users: Map<number, User> }, userId: number): boolean {
@@ -99,7 +103,10 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     for (const r of msg.reads) if (channels.has(r.channel_id)) reads.set(r.channel_id, r.last_read_message_id);
     // No saved position (the server read channels and reads apart): read up to the newest message.
     for (const id of channels.keys()) if (!reads.has(id)) reads.set(id, latest.get(id) ?? 0);
-    return { me: msg.user, users, channels, presence, held, share: msg.share, reads, latest };
+    const mentions = new Map<number, number>();
+    for (const m of msg.mentions) if (channels.has(m.channel_id) && m.count > 0) mentions.set(m.channel_id, m.count);
+    const muted = new Set(msg.muted.filter((id) => channels.has(id)));
+    return { me: msg.user, users, channels, presence, held, share: msg.share, reads, latest, mentions, muted };
   }
   if (!state) return null;
 
@@ -152,7 +159,11 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       reads.delete(msg.channel_id);
       const latest = new Map(state.latest);
       latest.delete(msg.channel_id);
-      return { ...state, channels, presence, held, reads, latest };
+      const mentions = new Map(state.mentions);
+      mentions.delete(msg.channel_id);
+      const muted = new Set(state.muted);
+      muted.delete(msg.channel_id);
+      return { ...state, channels, presence, held, reads, latest, mentions, muted };
     }
     case "user_joined": {
       const users = new Map(state.users);
@@ -171,6 +182,27 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       const s = raise(state, "latest", channel_id, id);
       // Sending moves the author's read position: my own message from another PC is read.
       return author_id === state.me.id ? raise(s, "reads", channel_id, id) : s;
+    }
+    case "mention_count": {
+      // The server's count for this user (0: none). The app never computes one.
+      if (!state.channels.has(msg.channel_id)) return state;
+      if (msg.count <= 0) {
+        if (!state.mentions.has(msg.channel_id)) return state;
+        const mentions = new Map(state.mentions);
+        mentions.delete(msg.channel_id);
+        return { ...state, mentions };
+      }
+      if (state.mentions.get(msg.channel_id) === msg.count) return state;
+      const mentions = new Map(state.mentions);
+      mentions.set(msg.channel_id, msg.count);
+      return { ...state, mentions };
+    }
+    case "mute_updated": {
+      if (!state.channels.has(msg.channel_id) || state.muted.has(msg.channel_id) === msg.muted) return state;
+      const muted = new Set(state.muted);
+      if (msg.muted) muted.add(msg.channel_id);
+      else muted.delete(msg.channel_id);
+      return { ...state, muted };
     }
     case "read_updated":
       return raise(state, "reads", msg.channel_id, msg.last_read_message_id);

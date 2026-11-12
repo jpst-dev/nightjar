@@ -1,5 +1,5 @@
 // View models for the main shell (pure; the components only render them).
-import { textChannelDot } from "../chat/read-state";
+import { mentionCount, textChannelDot } from "../chat/read-state";
 import { copy } from "../copy";
 import type { Channel } from "@api/index";
 import { messageFor, type AppError } from "../lib/errors";
@@ -18,7 +18,15 @@ export type SidebarPerson = {
   /** Only known for me; remote participants' deafen isn't published. */
   deafened: boolean;
 };
-export type SidebarChannel = { id: number; name: string; here: boolean; people: SidebarPerson[] };
+export type SidebarChannel = {
+  id: number;
+  name: string;
+  here: boolean;
+  people: SidebarPerson[];
+  /** My mention count (0 when muted, or when this chat is on screen and counts as read). */
+  mentions: number;
+  muted: boolean;
+};
 export type Tile = {
   id: number;
   name: string;
@@ -95,6 +103,7 @@ export function sidebarChannels(
   s: ServerState,
   call: CallView,
   local: { id: number; deafened: boolean } | null = null,
+  shown: ShownRead = null,
 ): SidebarChannel[] {
   const here = inCallChannel(call);
   return voiceChannels(s).map((ch) => {
@@ -113,20 +122,43 @@ export function sidebarChannels(
         deafened: isHere && local?.id === id && local.deafened,
       });
     }
-    return { id: ch.id, name: ch.name, here: isHere, people: people.sort(byName) };
+    return {
+      id: ch.id,
+      name: ch.name,
+      here: isHere,
+      people: people.sort(byName),
+      mentions: mentionCount(s, ch.id, ch.id === shown?.id && shown.countsAsRead),
+      muted: s.muted.has(ch.id),
+    };
   });
 }
 
-export type SidebarTextChannel = { id: number; name: string; open: boolean; unread: boolean };
+export type SidebarTextChannel = {
+  id: number;
+  name: string;
+  open: boolean;
+  unread: boolean;
+  /** My mention count (0 when muted, or when this chat is on screen and counts as read). */
+  mentions: number;
+  muted: boolean;
+};
 
 /** The text channel on screen and whether its chat counts as read (null: no text channel is shown). */
 export type ShownRead = { id: number; countsAsRead: boolean } | null;
 
-/** Text channels for the list: which one is on screen and which show the unread dot. */
+/** Text channels for the list: which one is on screen, which show the unread dot and the mention counts. */
 export function sidebarTextChannels(s: ServerState, shown: ShownRead): SidebarTextChannel[] {
   return textChannels(s).map((ch) => {
     const open = ch.id === shown?.id;
-    return { id: ch.id, name: ch.name, open, unread: textChannelDot(s, ch.id, open && shown.countsAsRead) };
+    const shownAndRead = open && shown.countsAsRead;
+    return {
+      id: ch.id,
+      name: ch.name,
+      open,
+      unread: textChannelDot(s, ch.id, shownAndRead),
+      mentions: mentionCount(s, ch.id, shownAndRead),
+      muted: s.muted.has(ch.id),
+    };
   });
 }
 
