@@ -159,6 +159,11 @@ export function seenId(list: ChatList, active: boolean, atBottom: boolean): numb
   return active && atBottom && last ? last.id : null;
 }
 
+/** At the end of the whole chat: scrolled to the bottom with no newer page left to load. */
+export function atEndOf(bottom: boolean, list: ChatList): boolean {
+  return bottom && !list.hasNewer;
+}
+
 /**
  * What a file drag over the chat does: "send" (a copy), "blocked" (the delete dialog is open, or it is over an
  * edit field: no drop), "not-ready" (no copy cursor; a drop that still arrives gets the composer's notice).
@@ -348,6 +353,8 @@ type ViewState = {
   wantEnd: boolean;
   anchor: Anchor | null;
   seen: number | null;
+  /** The last value given to `onAtEnd`; null until the first settle reports one. */
+  atEnd: boolean | null;
   blocked: EdgeBlocked;
   /** The load flags and list the last settle saw, to tell a failed page. */
   lastLoad: LoadView | null;
@@ -362,6 +369,8 @@ export type ChatViewProps = {
   me: User;
   /** The newest loaded id, while `active` and at the end. */
   onSeen(id: number): void;
+  /** Whether the list is at the end of the whole chat, reported when it changes. */
+  onAtEnd?(atEnd: boolean): void;
   active: boolean;
   variant: "stage" | "panel";
   /** Prefixes the path of a message's image. */
@@ -385,7 +394,7 @@ const systemNow = () => new Date();
  */
 export function ChatView(props: ChatViewProps) {
   const { session, snapshot, place, users, me, onSeen, active, variant, now = systemNow, takeComposerFocus } = props;
-  const { serverUrl, windowHidden } = props;
+  const { serverUrl, windowHidden, onAtEnd } = props;
   const { list, status, channelId } = snapshot;
   const ready = status === "ready" && list !== null;
 
@@ -412,11 +421,12 @@ export function ChatView(props: ChatViewProps) {
     wantEnd: false,
     anchor: null,
     seen: null,
+    atEnd: null,
     blocked: NOT_BLOCKED,
     lastLoad: null,
   });
-  const latest = useRef({ snapshot, active, onSeen, session });
-  latest.current = { snapshot, active, onSeen, session };
+  const latest = useRef({ snapshot, active, onSeen, onAtEnd, session });
+  latest.current = { snapshot, active, onSeen, onAtEnd, session };
   /** The message being deleted and the focusable rows when its dialog opened. */
   const deleteRef = useRef<{ id: number; keys: string[] } | null>(null);
   /** Where the focus goes after the next render (an editor or the delete dialog just closed); used or dropped then. */
@@ -437,13 +447,14 @@ export function ChatView(props: ChatViewProps) {
   /** After any move: whether it follows the end, the anchor, the pages at the edges and the read report. */
   const settle = useCallback(() => {
     const el = scrollRef.current;
-    const { snapshot: s, active: isActive, onSeen: seen, session: chat } = latest.current;
+    const { snapshot: s, active: isActive, onSeen: seen, onAtEnd: reportEnd, session: chat } = latest.current;
     if (!el || !s.list || s.status !== "ready") return;
     const v = view.current;
     const m = metricsOf(el);
     const bottom = isAtBottom(m);
     if (!bottom || !s.list.hasNewer) v.wantEnd = false;
-    v.follow = bottom && !s.list.hasNewer;
+    const atEnd = atEndOf(bottom, s.list);
+    v.follow = atEnd;
     v.anchor = captureAnchor(el);
     const load: LoadView = { list: s.list, loadingOlder: s.loadingOlder, loadingNewer: s.loadingNewer };
     v.blocked = nextBlocked(v.blocked, v.lastLoad ?? load, load, m);
@@ -455,6 +466,10 @@ export function ChatView(props: ChatViewProps) {
     if (id !== null && id !== v.seen) {
       v.seen = id;
       seen(id);
+    }
+    if (atEnd !== v.atEnd) {
+      v.atEnd = atEnd;
+      reportEnd?.(atEnd);
     }
   }, []);
 

@@ -75,6 +75,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
   renderToStaticMarkup(
     <Sidebar
       channels={[channel(1, "Sala principal", { people: PEOPLE }), channel(2, "Jogatina")]}
+      textChannels={[]}
       me={{ id: 1, name: "jp", isAdmin: false }}
       location={{ text: "Fora de chamada", inCall: false }}
       audio={{ micMuted: false, deafened: false, mutedBeforeDeafen: false }}

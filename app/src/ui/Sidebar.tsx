@@ -3,10 +3,12 @@ import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
-import { statusMarks, type SidebarChannel } from "./shell-model";
+import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
 
 export type SidebarProps = {
   channels: SidebarChannel[];
+  /** Listed above the rooms; the section is left out when there is none. */
+  textChannels: SidebarTextChannel[];
   me: { id: number; name: string; isAdmin: boolean };
   location: { text: string; inCall: boolean };
   audio: Audio;
@@ -22,7 +24,7 @@ export type SidebarProps = {
 
 export function Sidebar(p: SidebarProps) {
   return (
-    <aside className="side" aria-label={copy.shell.voiceChannels}>
+    <aside className="side" aria-label={copy.shell.channels}>
       <div className="side-head" data-tauri-drag-region="deep">
         <Logo variant="tile" size={30} />
         <h2>{copy.appName}</h2>
@@ -40,6 +42,14 @@ export function Sidebar(p: SidebarProps) {
       </div>
 
       <nav className="side-list">
+        {p.textChannels.length > 0 && (
+          <>
+            <h3 className="side-label">{copy.shell.textChannels}</h3>
+            {p.textChannels.map((ch) => (
+              <TextChannelRow key={ch.id} channel={ch} onOpenChat={p.onOpenChat} />
+            ))}
+          </>
+        )}
         <h3 className="side-label">{copy.shell.voiceChannels}</h3>
         {p.channels.map((ch) => (
           <div key={ch.id}>
@@ -116,6 +126,31 @@ export function Sidebar(p: SidebarProps) {
         </button>
       </div>
     </aside>
+  );
+}
+
+/**
+ * A text channel's row: one button that opens its chat (never a call, and not a toggle). The data attribute is where
+ * Shell puts the focus back when that chat closes.
+ */
+export function TextChannelRow(p: { channel: SidebarTextChannel; onOpenChat(channelId: number): void }) {
+  const ch = p.channel;
+  return (
+    <button
+      type="button"
+      className={`chan tx${ch.open ? " here" : ""}${ch.unread ? " unread" : ""}`}
+      aria-current={ch.open ? "true" : undefined}
+      data-text-channel={ch.id}
+      onClick={() => p.onOpenChat(ch.id)}
+    >
+      <Icon name="hash" />
+      <span className="name">{ch.name}</span>
+      {ch.unread && (
+        <i className="dot">
+          <span className="sr-only">{copy.shell.unread}</span>
+        </i>
+      )}
+    </button>
   );
 }
 

@@ -85,6 +85,8 @@ const IN_THE_FLOW = [
   "chat-new",
   "chat-list",
   "chat-img",
+  "chan",
+  "dot",
 ];
 
 const flowBorderOffenders = (css: string) =>
@@ -160,6 +162,22 @@ describe("shell.css", () => {
 
   it("only what floats has a border", () => {
     expect(flowBorderOffenders(shellCss)).toEqual([]);
+  });
+
+  it("text_channel_rows_mark_unread", () => {
+    const decls = (selector: string) =>
+      parse(shellCss)
+        .filter((rule) => rule.selectors.includes(selector))
+        .flatMap((rule) => rule.declarations);
+    expect(decls(".chan.unread .name")).toContainEqual({ prop: "font-weight", value: "600" });
+    expect(decls(".chan.unread")).toContainEqual({ prop: "color", value: "var(--text)" });
+    expect(decls(".chan .dot")).toContainEqual({ prop: "background", value: "var(--text)" });
+    expect(decls(".chan .dot")).toContainEqual({ prop: "flex", value: "none" });
+    expect(decls(".chan .dot")).toContainEqual({ prop: "width", value: "8px" });
+    expect(decls(".chan .dot")).toContainEqual({ prop: "height", value: "8px" });
+    expect(decls(".chan.tx > .icon")).toContainEqual({ prop: "stroke", value: "var(--faint)" });
+    // The open channel's # is the accent as a stroke, never as text.
+    expect(decls(".chan.tx.here > .icon")).toContainEqual({ prop: "stroke", value: "var(--accent)" });
   });
 
   it("message_text_wraps_anywhere", () => {

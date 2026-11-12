@@ -93,7 +93,10 @@ The app's stroke icons (`app/src/ui/icons.tsx`) include drawings derived from Fe
   has Feather's lid line, handle and two slats, tapered and with square corners. Credited here,
   derived by construction, not compared byte for byte. The pencil's band line (the line across
   the pencil) follows Lucide's `pencil` (`https://github.com/lucide-icons/lucide`), so Lucide is
-  credited too.
+  credited too;
+- `hash` (`hash`): the text channel's `#` from the chat messages sketch (frame 8, "Canal de
+  texto aberto fora de chamada"), built like Feather's: two crossbars and two slanted strokes on
+  the 24-unit grid. Derived by construction, not compared byte for byte.
 
 Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full text is in
 `licenses/Feather-LICENSE.txt`.

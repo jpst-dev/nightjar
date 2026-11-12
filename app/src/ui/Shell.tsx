@@ -65,10 +65,12 @@ import {
   rememberChannel,
   shareCards,
   sidebarChannels,
+  sidebarTextChannels,
   stageStatus,
   stageTiles,
   withMySpeaking,
   type ChannelMemo,
+  type ShownRead,
 } from "./shell-model";
 import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
@@ -111,14 +113,19 @@ function chatEscapeYields(): boolean {
 }
 
 /**
- * Puts the focus where a chat step sends it, after the render that moved the chat. A closed room's chat button
- * shows only on hover or keyboard focus: when the focus there would not show it (a mouse close), the room button
- * takes the focus instead.
+ * Puts the focus where a chat step sends it, after the render that moved the chat. A text channel's chat goes back
+ * to its row button. A closed room's chat button shows only on hover or keyboard focus: when the focus there would
+ * not show it (a mouse close), the room button takes the focus instead.
  */
 function applyChatFocus(target: ChatFocus): void {
   if (target === null) return;
   if (target.kind !== "room") {
     document.querySelector<HTMLElement>(`[data-call-chat="${target.kind}"]`)?.focus();
+    return;
+  }
+  const textRow = document.querySelector<HTMLElement>(`[data-text-channel="${target.channelId}"]`);
+  if (textRow) {
+    textRow.focus();
     return;
   }
   const chatButton = document.querySelector<HTMLElement>(`[data-room-chat="${target.channelId}"]`);
@@ -387,6 +394,16 @@ export function Shell(props: ShellProps) {
     return () => document.removeEventListener("fullscreenchange", update);
   }, []);
   const chatIsActive = chatActive({ windowHidden, fullscreen });
+  // Whether the shown chat's list is at its end (ChatView reports it), for the dot on a text channel on screen.
+  // False again whenever another chat (or none) is shown, so a newly opened chat keeps its dot until the end is seen.
+  const [shownEnd, setShownEnd] = useState<{ id: number | null; atEnd: boolean }>({ id: null, atEnd: false });
+  if (shownEnd.id !== shownId) setShownEnd({ id: shownId, atEnd: false });
+  const shownAtEnd = shownEnd.id === shownId && shownEnd.atEnd;
+  const onChatAtEnd = (atEnd: boolean) => setShownEnd((e) => (e.id === shownId ? { id: shownId, atEnd } : e));
+  const shownRead: ShownRead =
+    shownId === null
+      ? null
+      : { id: shownId, countsAsRead: countsAsRead({ chatVisible: !fullscreen, windowHidden, atEnd: shownAtEnd }) };
   const onChatSeen = (id: number) => {
     if (shownId === null || !countsAsRead({ chatVisible: !fullscreen, windowHidden, atEnd: true })) return;
     // Already my position (e.g. a chat opened with nothing new): nothing to post.
@@ -521,6 +538,7 @@ export function Shell(props: ShellProps) {
   };
 
   const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }) : null;
+  const textRows = state ? sidebarTextChannels(state, shownRead) : [];
   const callStatus = stageStatus(props.status, view.status);
   const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
 
@@ -535,6 +553,7 @@ export function Shell(props: ShellProps) {
         users={state.users}
         me={me}
         onSeen={onChatSeen}
+        onAtEnd={onChatAtEnd}
         active={chatIsActive}
         variant={layout === "panel" ? "panel" : "stage"}
         serverUrl={session.serverUrl}
@@ -618,6 +637,7 @@ export function Shell(props: ShellProps) {
     <div className="shell">
       <Sidebar
         channels={channels ?? []}
+        textChannels={textRows}
         me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
         location={meLocation(state, view, channelMemo.current)}
         audio={audio}

@@ -7,6 +7,7 @@ import { copy } from "../copy";
 import {
   ChatView,
   allowFileDrag,
+  atEndOf,
   createImageSends,
   createRowCallbacks,
   draftForImages,
@@ -590,5 +591,12 @@ describe("scrolling", () => {
     expect(seenId(l, false, true)).toBeNull();
     expect(seenId(l, true, false)).toBeNull();
     expect(seenId(list({}), true, true)).toBeNull();
+  });
+
+  it("at_end_needs_the_bottom_and_no_newer_page", () => {
+    expect(atEndOf(true, list({ hasNewer: false }))).toBe(true);
+    expect(atEndOf(true, list({ hasNewer: true }))).toBe(false);
+    expect(atEndOf(false, list({ hasNewer: false }))).toBe(false);
+    expect(atEndOf(false, list({ hasNewer: true }))).toBe(false);
   });
 });

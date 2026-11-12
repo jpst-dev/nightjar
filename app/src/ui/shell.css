@@ -289,6 +289,28 @@
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
+/* A text channel's row: its # in --faint, the open channel's # in the accent stroke; unread in --text, the name
+   at 600 and a dot at the end. */
+.chan.tx > .icon {
+  stroke: var(--faint);
+}
+.chan.tx.here > .icon {
+  stroke: var(--accent);
+}
+.chan.unread {
+  color: var(--text);
+}
+.chan.unread .name {
+  font-weight: 600;
+}
+.chan .dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text);
+  flex: none;
+}
 /* A room's row: the room button, then its chat button over the row's right end. The chat button shows on
    hover and on keyboard focus inside the row (opacity, not visibility, so Tab still reaches it from either side);
    a mouse click leaves no visible focus, so the button does not stay shown after it. While its chat is open the
