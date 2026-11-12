@@ -411,6 +411,10 @@ export const copy = {
       unreadable: "Não deu para ler essa imagem.",
       notReady: "Espere o chat carregar para mandar imagens.", // provisional
     },
+    // Link previews (plan 4e).
+    preview: {
+      open: (label: string) => `Abrir ${label} no navegador`, // provisional
+    },
   },
   errors: {
     unauthorized: "Sua sessão terminou. Entre de novo.",

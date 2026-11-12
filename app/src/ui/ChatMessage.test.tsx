@@ -286,6 +286,15 @@ describe("ChatMessage", () => {
     expect(render({ row: messageRow(msg()) })).not.toContain("chat-img");
   });
 
+  it("message_with_preview_shows_card_after_image", () => {
+    const image = { url: "/files/abc", width: 800, height: 600, content_type: "image/png" };
+    const preview = { url: "https://example.com/a", site: "example.com", title: "Um título" };
+    const html = render({ row: messageRow(msg({ body: "olha https://example.com/a", image, preview })) });
+    expect(html).toContain('class="chat-preview"');
+    expect(html.indexOf("chat-img")).toBeLessThan(html.indexOf("chat-preview"));
+    expect(render({ row: messageRow(msg()) })).not.toContain("chat-preview");
+  });
+
   it("my uploading image shows its progress and the X, faded, with my name", () => {
     const image = { localUrl: "blob:nightjar/1", width: 300, height: 200, progress: 0.62 };
     const html = render({ row: pendingRow({ state: "uploading", body: "e esse", image }), author: me, mine: true });

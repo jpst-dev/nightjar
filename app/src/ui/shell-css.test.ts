@@ -85,6 +85,7 @@ const IN_THE_FLOW = [
   "chat-new",
   "chat-list",
   "chat-img",
+  "chat-preview",
   "chan",
   "dot",
   "chat-title",
@@ -309,6 +310,23 @@ describe("shell.css", () => {
     expect(decls(".chat-img-bar > i")).toContainEqual({ prop: "background", value: "var(--accent)" });
   });
 
+  it("link_preview_look", () => {
+    const rules = parse(shellCss);
+    const decls = (selector: string) =>
+      rules.filter((rule) => rule.selectors.includes(selector)).flatMap((rule) => rule.declarations);
+    expect(decls(".chat-preview")).toContainEqual({ prop: "background", value: "var(--raised)" });
+    // No border: only the button's reset.
+    expect(decls(".chat-preview").filter((d) => d.prop.startsWith("border-") && d.prop !== "border-radius")).toEqual([]);
+    expect(decls(".chat-preview").filter((d) => d.prop === "border").map((d) => d.value)).toEqual(["0"]);
+    // The title is a link: --chat-link passes the floor only with links always underlined.
+    expect(decls(".chat-preview-title")).toContainEqual({ prop: "color", value: "var(--chat-link)" });
+    expect(decls(".chat-preview-title")).toContainEqual({ prop: "text-decoration", value: "underline" });
+    expect(decls(".chat-preview-thumb")).toContainEqual({ prop: "width", value: "128px" });
+    expect(decls(".chat-preview-thumb")).toContainEqual({ prop: "height", value: "72px" });
+    expect(decls(".chat-preview-thumb > img")).toContainEqual({ prop: "object-fit", value: "cover" });
+    expect(decls(".chat-preview-desc")).toContainEqual({ prop: "-webkit-line-clamp", value: "2" });
+  });
+
   it("viewer_fits_the_image_to_the_window", () => {
     const decls = (selector: string) =>
       parse(shellCss)
@@ -344,6 +362,7 @@ describe("shell.css", () => {
       "./ChatImage.tsx",
       "./ChatImageViewer.tsx",
       "./ChatMessage.tsx",
+      "./ChatPreview.tsx",
       "./ChatView.tsx",
     ]);
     expect(files.filter((f) => f.startsWith("../chat/")).length).toBeGreaterThanOrEqual(5);

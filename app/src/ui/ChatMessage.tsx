@@ -8,6 +8,7 @@ import { copy } from "../copy";
 import { Avatar } from "./Avatar";
 import { charCount, composerKey, MAX_CHARS } from "./ChatComposer";
 import { ChatImage, imageSrc } from "./ChatImage";
+import { ChatPreview } from "./ChatPreview";
 import { Icon } from "./icons";
 import { useEscapeLayer } from "./layers";
 
@@ -303,6 +304,14 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
             tabIndex={inner}
             progress={pending.state === "uploading" ? pending.image.progress : undefined}
             onCancel={props.onCancel}
+          />
+        )}
+        {message?.preview && (
+          <ChatPreview
+            preview={message.preview}
+            serverUrl={props.serverUrl}
+            imagesHidden={props.imagesHidden}
+            tabIndex={inner}
           />
         )}
         {fail && (
