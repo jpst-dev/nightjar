@@ -1332,6 +1332,8 @@ button.pill:hover {
   place-items: center;
   z-index: 10;
   padding: 24px;
+  /* A dialog taller than the window starts below the title bar strip. */
+  padding-top: calc(var(--titlebar-h) + 8px);
 }
 .dialog {
   width: min(860px, 100%);

@@ -251,6 +251,14 @@ describe("shell.css", () => {
     expect(padding?.startsWith("calc(var(--titlebar-h) + ")).toBe(true);
   });
 
+  it("a_tall_dialog_starts_below_the_strip", () => {
+    // A dialog taller than the window fills the scrim's box: its top must clear the strip (drag region and controls).
+    const top = parse(shellCss)
+      .find((r) => r.selectors.includes(".scrim"))
+      ?.declarations.find((d) => d.prop === "padding-top")?.value;
+    expect(top?.startsWith("calc(var(--titlebar-h) + ")).toBe(true);
+  });
+
   it("the_close_button_reaches_the_corner", () => {
     const decl = (selector: string, prop: string) =>
       parse(shellCss)

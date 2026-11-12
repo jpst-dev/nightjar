@@ -109,7 +109,21 @@ The installer is for this check only, not for the group: the group's installer i
 5. Maximize: the middle control turns into Restaurar (two squares) and back; the screen's top-right corner hits Fechar.
 6. Display scale 100 / 125 / 150 %, and the window on the second monitor (maximize there too).
 7. Tray "Abrir" and a second launch of Nightjar both bring the window back.
-8. Screen share in full screen and detached ("Destacar"): the strip and controls stay usable and in place.
+8. Screen share in full screen: the video covers the strip (as the spec says) and Esc gives it back. Detached
+   ("Destacar"): the strip and controls stay usable and in place.
 9. Windows' share picker still lists the window as "Nightjar".
 10. Image viewer (4b): open an image in a room's chat; the X closes the image, and the window controls above it still
     work.
+
+## Final whole-branch review (2026-11-12)
+
+Reviewer verdict: "With fixes". No critical issues; the rebase resolution and every required constraint were checked.
+
+- Important, fixed: a click focused the window buttons (`tabIndex = -1` only keeps them out of the Tab order). So
+  Space/Enter repeated the last window action, a click on Maximizar took the focus out of the composer, and a
+  modal's focus escaped. Now `WinButton` cancels `mousedown`, so the focus stays where it was; the click still fires.
+  Test: `a_press_keeps_the_focus_where_it_was`.
+- Minor, fixed: a dialog taller than the window started at y = 24, under the strip. `.scrim` now has `padding-top`
+  of `--titlebar-h + 8px`. Test: `a_tall_dialog_starts_below_the_strip`.
+- Minor, fixed: M1 item 8 now says that in full screen the video covers the strip, as the spec says.
+- After the fixes: `npm run check` 1016 tests passed, `npm run build` exit 0. Rust unchanged.

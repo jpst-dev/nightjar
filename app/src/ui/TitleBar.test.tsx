@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { WindowControls } from "../lib/window-controls";
-import { IN_TAB_ORDER, TitleBar } from "./TitleBar";
+import { IN_TAB_ORDER, TitleBar, WinButton } from "./TitleBar";
+import { windowButtons } from "./titlebar-model";
 
 const fake: WindowControls = {
   minimize: () => {},
@@ -35,6 +36,21 @@ describe("TitleBar", () => {
     expect(h.match(/<span class="win-face">/g)).toHaveLength(3);
     // Buttons are never drag regions.
     expect(bs.join("")).not.toContain("data-tauri-drag-region");
+  });
+
+  it("a_press_keeps_the_focus_where_it_was", () => {
+    // Native caption buttons never take the focus: a click must not leave it on the button (Space/Enter would
+    // repeat the action, and a modal's focus would escape).
+    let pressed = 0;
+    const props = WinButton({ button: windowButtons(false)[0]!, onPress: () => pressed++ }).props as {
+      onMouseDown: (e: { preventDefault(): void }) => void;
+      onClick: () => void;
+    };
+    let prevented = false;
+    props.onMouseDown({ preventDefault: () => (prevented = true) });
+    expect(prevented).toBe(true);
+    props.onClick();
+    expect(pressed).toBe(1);
   });
 
   it("tab_order_follows_the_frame_check", () => {

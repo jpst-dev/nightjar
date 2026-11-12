@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { copy } from "../copy";
 import type { WindowControls } from "../lib/window-controls";
 import { Icon } from "./icons";
-import { windowButtons } from "./titlebar-model";
+import { windowButtons, type WindowButton } from "./titlebar-model";
 
 /**
  * Whether the window buttons are Tab stops. False: Alt+Space opens the system menu on the
@@ -24,21 +24,31 @@ export function TitleBar({ wide, controls }: { wide: boolean; controls: WindowCo
     <div className={wide ? "titlebar wide" : "titlebar"} data-tauri-drag-region="">
       <div className="win-ctl" role="group" aria-label={copy.window.group}>
         {windowButtons(maximized).map((b) => (
-          <button
-            key={b.action}
-            type="button"
-            className={b.close ? "win-btn close" : "win-btn"}
-            title={b.label}
-            aria-label={b.label}
-            tabIndex={IN_TAB_ORDER ? undefined : -1}
-            onClick={() => controls[b.action]()}
-          >
-            <span className="win-face">
-              <Icon name={b.icon} size={12} />
-            </span>
-          </button>
+          <WinButton key={b.action} button={b} onPress={() => controls[b.action]()} />
         ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * One window control. Like a native caption button it never takes the focus: a press leaves it where it was
+ * (the composer, an open dialog), so Space/Enter cannot repeat the window action.
+ */
+export function WinButton({ button: b, onPress }: { button: WindowButton; onPress: () => void }): ReactElement {
+  return (
+    <button
+      type="button"
+      className={b.close ? "win-btn close" : "win-btn"}
+      title={b.label}
+      aria-label={b.label}
+      tabIndex={IN_TAB_ORDER ? undefined : -1}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onPress}
+    >
+      <span className="win-face">
+        <Icon name={b.icon} size={12} />
+      </span>
+    </button>
   );
 }
