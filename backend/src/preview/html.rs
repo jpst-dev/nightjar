@@ -56,6 +56,8 @@ pub fn extract(html: &[u8], header_charset: Option<&str>) -> PageMeta {
             MAX_DESCRIPTION,
         ),
         image: meta(&["og:image", "twitter:image"]).and_then(|v| {
+            // Attribute values are entity-decoded by browsers; no other change beyond the trim.
+            let v = decode_entities(&v);
             let v = v.trim();
             (!v.is_empty()).then(|| v.to_owned())
         }),
@@ -391,6 +393,12 @@ mod tests {
         assert_eq!(m.title.as_deref(), Some("a &lt; é é &copy; b \"''"));
         let m = ex(r#"<meta property="og:title" content="x &#xD800; &#0; &#1114112; &">"#);
         assert_eq!(m.title.as_deref(), Some("x &#xD800; &#0; &#1114112; &"));
+    }
+
+    #[test]
+    fn extract_image_entities() {
+        let m = ex(r#"<meta property="og:image" content="https://a.com/i.png?w=1&amp;h=2">"#);
+        assert_eq!(m.image.as_deref(), Some("https://a.com/i.png?w=1&h=2"));
     }
 
     #[test]
