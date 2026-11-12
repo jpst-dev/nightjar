@@ -16,11 +16,17 @@ const message: Message = {
 };
 const jp: User = { id: 1, username: "jp", is_admin: false, disabled: false };
 
-const render = (author: User | undefined, m: Message = message, imagesHidden = false) =>
+const render = (
+  author: User | undefined,
+  m: Message = message,
+  imagesHidden = false,
+  deleteBody: string = copy.chat.confirmDelete.body,
+) =>
   renderToStaticMarkup(
     <ChatDeleteDialog
       message={m}
       author={author}
+      deleteBody={deleteBody}
       serverUrl="https://srv"
       imagesHidden={imagesHidden}
       onCancel={() => {}}
@@ -59,6 +65,17 @@ describe("ChatDeleteDialog", () => {
     expect(hidden).not.toContain("<img");
     expect(hidden).toContain('style="width:240px;aspect-ratio:240 / 135"');
     expect(render(jp)).not.toContain("chat-img");
+  });
+
+  it("delete_dialog_body_follows_the_chat", () => {
+    const { body, bodyText } = copy.chat.confirmDelete;
+    // A text channel says "no canal"; a room keeps "na sala".
+    const text = render(jp, message, false, bodyText);
+    expect(text).toContain(`<p>${bodyText}</p>`);
+    expect(text).not.toContain(body);
+    const room = render(jp, message, false, body);
+    expect(room).toContain(`<p>${body}</p>`);
+    expect(room).not.toContain(bodyText);
   });
 
   it("names an unknown author by id", () => {

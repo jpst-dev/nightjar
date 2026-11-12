@@ -57,6 +57,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { ShareDialog } from "./ShareDialog";
 import {
   callChannelName,
+  chatHeading,
   dockShare,
   joinAction,
   joinErrorText,
@@ -543,13 +544,16 @@ export function Shell(props: ShellProps) {
   const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
 
   // The chat on screen and where it goes: the stage (out of a call, or under my call's band) or the panel.
+  // Its heading follows the live channel (a rename shows at once) and its kind: a room or a text channel.
+  const heading = shownRoom !== null ? chatHeading(shownRoom) : null;
   const shownView =
-    shownId !== null && shownRoom !== null && state !== null ? (
+    shownId !== null && heading !== null && state !== null ? (
       <ChatView
         key={shownId}
         session={chat}
         snapshot={shownSnap}
-        place={shownRoom.name}
+        place={heading.place}
+        deleteBody={heading.deleteBody}
         users={state.users}
         me={me}
         onSeen={onChatSeen}
@@ -586,7 +590,49 @@ export function Shell(props: ShellProps) {
   const xLabel = esc === "minimize" ? copy.chat.minimize : copy.chat.close;
   let stageChat: StageProps["chat"] = null;
   let panel: StageProps["panel"] = null;
-  if (shownView !== null && shownRoom !== null && shownId !== null) {
+  if (shownView !== null && shownRoom !== null && shownId !== null && heading?.kind === "text") {
+    // A text channel: its own title row with the # (never my room's chat, so never `mineShown`). Out of a call the
+    // row also says "canal de texto" and shows the connection, since no band is above it.
+    if (layout === "stage") {
+      stageChat = {
+        label: heading.title,
+        band: (
+          <ChatTitle
+            variant="stage"
+            title={heading.title}
+            icon="hash"
+            kindLabel={copy.chat.textChannel}
+            status={callStatus}
+            xLabel={copy.chat.close}
+            onX={dismissChat}
+          />
+        ),
+        view: shownView,
+      };
+    } else if (layout === "stage-under-band") {
+      stageChat = {
+        label: heading.title,
+        band: callBand,
+        view: (
+          <>
+            <ChatTitle title={heading.title} variant="stage" icon="hash" xLabel={xLabel} onX={dismissChat} />
+            {shownView}
+          </>
+        ),
+      };
+    } else if (layout === "panel") {
+      panel = {
+        label: heading.title,
+        band: callBand,
+        view: (
+          <>
+            <ChatTitle title={heading.title} variant="panel" icon="hash" xLabel={xLabel} onX={dismissChat} />
+            {shownView}
+          </>
+        ),
+      };
+    }
+  } else if (shownView !== null && shownRoom !== null && shownId !== null) {
     if (layout === "stage") {
       stageChat = {
         label: shownRoom.name,

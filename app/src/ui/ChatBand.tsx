@@ -62,10 +62,7 @@ export function ChatBand(p: ChatBandProps) {
           ))}
         </ul>
       )}
-      <span role="status" className={`net ${p.status.tone}`}>
-        <i aria-hidden="true" />
-        {p.status.text}
-      </span>
+      <NetMark status={p.status} />
       {p.call ? (
         <CallControls c={p.call} />
       ) : (
@@ -88,6 +85,16 @@ export function ChatBand(p: ChatBandProps) {
         </div>
       )}
     </header>
+  );
+}
+
+/** The connection mark: the tone's dot and the text, as the stage head shows it. */
+function NetMark({ status }: { status: { text: string; tone: Tone } }) {
+  return (
+    <span role="status" className={`net ${status.tone}`}>
+      <i aria-hidden="true" />
+      {status.text}
+    </span>
   );
 }
 
@@ -153,17 +160,34 @@ export function CallChatButton(p: { place: "corner" | "band"; lit: boolean; dot:
   );
 }
 
+export type ChatTitleProps = {
+  title: string;
+  variant: "stage" | "panel";
+  /** The chat icon (a room's chat, the default) or the # (a text channel). */
+  icon?: "chat" | "hash";
+  /** "canal de texto", after the name: only on a text channel's row out of a call. */
+  kindLabel?: string;
+  /** The connection, as the band shows it: only on a text channel's row out of a call (no band above it). */
+  status?: { text: string; tone: Tone };
+  xLabel: string;
+  onX(): void;
+};
+
 /**
- * A chat's title row: another room's chat under my call's band (`stage`), or any chat in the side panel
- * (`panel`). The chat icon, the title and the X.
+ * A chat's title row: another room's chat or a text channel under my call's band (`stage`), any chat in the side
+ * panel (`panel`), or a text channel's chat out of a call (`stage`, with `kindLabel` and `status`; sketch frame 8).
+ * The icon, the title, the kind and the connection when given, and the X.
  */
-export function ChatTitle(p: { title: string; variant: "stage" | "panel"; xLabel: string; onX(): void }) {
+export function ChatTitle(p: ChatTitleProps) {
+  const size = p.variant === "panel" ? 16 : 18;
   return (
-    <div className={`chat-title ${p.variant}`}>
-      <Icon name="chat" size={p.variant === "panel" ? 16 : 18} />
+    <div className={`chat-title ${p.variant}${p.status ? " head" : ""}`}>
+      <Icon name={p.icon ?? "chat"} size={size} />
       <h2>{p.title}</h2>
+      {p.kindLabel !== undefined && <span className="kind">{p.kindLabel}</span>}
+      {p.status && <NetMark status={p.status} />}
       <button type="button" className="btn icon-btn chat-title-x" title={p.xLabel} aria-label={p.xLabel} onClick={p.onX}>
-        <Icon name="close" size={p.variant === "panel" ? 16 : 18} />
+        <Icon name="close" size={size} />
       </button>
     </div>
   );

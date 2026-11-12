@@ -1,10 +1,22 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import shellCss from "./shell.css?raw";
-import { CallChatButton, ChatBand, ChatTitle, type CallBandControls, type ChatBandProps } from "./ChatBand";
+import { copy } from "../copy";
+import {
+  CallChatButton,
+  ChatBand,
+  ChatTitle,
+  type CallBandControls,
+  type ChatBandProps,
+  type ChatTitleProps,
+} from "./ChatBand";
 import type { SidebarChannel, SidebarPerson } from "./shell-model";
 import { Sidebar, type SidebarProps } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
+
+// The drawings, as icons.tsx has them: the chat icon (a room's chat) and the # (a text channel).
+const CHAT_PATH = '<path d="M4 5h16v11H9l-5 4z"></path>';
+const HASH_PATH = '<path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"></path>';
 
 const person = (id: number, name: string, over: Partial<SidebarPerson> = {}): SidebarPerson => ({
   id,
@@ -305,6 +317,17 @@ describe("ChatBand in a call", () => {
     expect(html.indexOf('aria-label="Fechar chat"')).toBeGreaterThan(html.indexOf("<h2>"));
   });
 
+  it("room_title_unchanged", () => {
+    for (const variant of ["stage", "panel"] as const) {
+      const html = renderToStaticMarkup(<ChatTitle title="Jogatina" variant={variant} xLabel="Fechar chat" onX={() => {}} />);
+      // No icon given: the chat icon, as before; no kind and no connection mark.
+      expect(html).toContain(CHAT_PATH);
+      expect(html).not.toContain(HASH_PATH);
+      expect(html).not.toContain('class="kind"');
+      expect(html).not.toContain('role="status"');
+    }
+  });
+
   it("watching_a_share_puts_the_chat_in_the_panel_beside_the_video", () => {
     const watched = {
       id: 2,
@@ -337,6 +360,61 @@ describe("ChatBand in a call", () => {
     expect(min).not.toContain("chat-panel");
     expect(min).toContain("stage-head");
     expect(min).toContain('class="dock"');
+  });
+});
+
+describe("a text channel's title row", () => {
+  const textTitle = (over: Partial<ChatTitleProps> = {}) =>
+    renderToStaticMarkup(
+      <ChatTitle title="geral" variant="stage" icon="hash" xLabel={copy.chat.close} onX={() => {}} {...over} />,
+    );
+
+  it("text_title_out_of_call", () => {
+    const html = textTitle({ kindLabel: copy.chat.textChannel, status: { text: "Conectado", tone: "ok" } });
+    // The #, the name, "canal de texto", the connection mark, then the X (sketch frame 8).
+    const icon = html.indexOf(HASH_PATH);
+    const name = html.indexOf("<h2>geral</h2>");
+    const kind = html.indexOf('<span class="kind">canal de texto</span>');
+    const net = html.indexOf('<span role="status" class="net ok"><i aria-hidden="true"></i>Conectado</span>');
+    const x = html.indexOf('aria-label="Fechar chat"');
+    expect(icon).toBeGreaterThan(-1);
+    for (const [a, b] of [
+      [icon, name],
+      [name, kind],
+      [kind, net],
+      [net, x],
+    ]) {
+      expect(b).toBeGreaterThan(a!);
+    }
+    expect(html).not.toContain(CHAT_PATH);
+    // It heads the stage in the band's place.
+    expect(html).toContain('class="chat-title stage head"');
+    // The tone follows the connection, as on the band.
+    expect(textTitle({ kindLabel: copy.chat.textChannel, status: { text: "Sem conexão", tone: "danger" } })).toContain(
+      '<span role="status" class="net danger"><i aria-hidden="true"></i>Sem conexão</span>',
+    );
+    // A text channel has no call: no join and no people.
+    expect(html).not.toContain("Entrar na chamada");
+    expect(html).not.toContain("Entrar");
+    expect(html).not.toContain("na chamada");
+    expect(html).not.toContain("avatar");
+    expect(html).not.toContain("band-roost");
+  });
+
+  it("text_title_under_band_and_in_panel", () => {
+    for (const variant of ["stage", "panel"] as const) {
+      const html = textTitle({ variant });
+      expect(html).toContain(`class="chat-title ${variant}"`);
+      expect(html).toContain(HASH_PATH);
+      expect(html).not.toContain(CHAT_PATH);
+      expect(html).toContain("<h2>geral</h2>");
+      expect(html.indexOf('aria-label="Fechar chat"')).toBeGreaterThan(html.indexOf("<h2>geral</h2>"));
+      // The band above already shows the connection: no kind and no mark here.
+      expect(html).not.toContain('class="kind"');
+      expect(html).not.toContain("canal de texto");
+      expect(html).not.toContain('role="status"');
+      expect(html).not.toContain("net ");
+    }
   });
 });
 

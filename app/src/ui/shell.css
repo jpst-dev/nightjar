@@ -2766,8 +2766,8 @@ button.chat-img {
   }
 }
 
-/* A chat's title row: another room's chat under my call's band, or any chat in the side panel. Its X lands
-   where my room's chat button sits on the band above. */
+/* A chat's title row: another room's chat or a text channel under my call's band, or any chat in the side panel.
+   Its X lands where my room's chat button sits on the band above. */
 .chat-title {
   flex: none;
   display: flex;
@@ -2778,7 +2778,7 @@ button.chat-img {
   color: var(--faint);
 }
 .chat-title h2 {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
   font-size: var(--t-xl);
@@ -2790,6 +2790,7 @@ button.chat-img {
 }
 .chat-title-x {
   flex: none;
+  margin-left: auto;
   width: 40px;
   height: 40px;
   padding: 0;
@@ -2805,6 +2806,22 @@ button.chat-img {
 .chat-title.panel .chat-title-x {
   width: 32px;
   height: 32px;
+}
+/* A text channel's chat out of a call (sketch frame 8): the row heads the stage in the band's place, so its X sits
+   where the band's X does; after the name, "canal de texto" and the connection mark. */
+.chat-title.head {
+  padding: 10px 8px 6px 16px;
+}
+.chat-title .kind {
+  flex: none;
+  margin: 2px 8px 0 2px;
+  font-size: var(--t-xs);
+  color: var(--faint);
+  white-space: nowrap;
+}
+.chat-title .net {
+  flex: none;
+  margin-top: 2px;
 }
 
 /* ---------- watching a share: the chat in a 340 px side panel ---------- */

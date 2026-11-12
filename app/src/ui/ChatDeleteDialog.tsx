@@ -10,6 +10,8 @@ import { trapTab, useEscapeLayer } from "./layers";
 export type ChatDeleteDialogProps = {
   message: Message;
   author: User | undefined;
+  /** The text under the title: "na sala" for a room, "no canal" for a text channel (`chatHeading`). */
+  deleteBody: string;
   /** Prefixes the message image's path. */
   serverUrl: string;
   /** The window is minimized or in the tray: the image keeps its box but is not drawn. */
@@ -80,7 +82,7 @@ export function ChatDeleteDialog(props: ChatDeleteDialogProps) {
           <h2 id="chat-delete-title">{t.title}</h2>
         </header>
         <section>
-          <p>{t.body}</p>
+          <p>{props.deleteBody}</p>
           <div className="chat-quote">
             <Avatar id={message.author_id} name={name} />
             <div className="chat-body">

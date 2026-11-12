@@ -363,8 +363,10 @@ type ViewState = {
 export type ChatViewProps = {
   session: ChatSession;
   snapshot: ChatSnapshot;
-  /** The room's name. */
+  /** Where the chat is, for the composer: the room's name, or "#name" for a text channel (`chatHeading`). */
   place: string;
+  /** The delete dialog's text (`chatHeading`): "na sala" or "no canal". */
+  deleteBody: string;
   users: Map<number, User>;
   me: User;
   /** The newest loaded id, while `active` and at the end. */
@@ -394,7 +396,7 @@ const systemNow = () => new Date();
  */
 export function ChatView(props: ChatViewProps) {
   const { session, snapshot, place, users, me, onSeen, active, variant, now = systemNow, takeComposerFocus } = props;
-  const { serverUrl, windowHidden, onAtEnd } = props;
+  const { serverUrl, windowHidden, onAtEnd, deleteBody } = props;
   const { list, status, channelId } = snapshot;
   const ready = status === "ready" && list !== null;
 
@@ -757,6 +759,7 @@ export function ChatView(props: ChatViewProps) {
         <ChatDeleteDialog
           message={deleting}
           author={authorOf(deleting.author_id)}
+          deleteBody={deleteBody}
           serverUrl={serverUrl}
           imagesHidden={windowHidden}
           onCancel={cancelDelete}

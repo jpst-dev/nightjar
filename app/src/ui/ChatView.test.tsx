@@ -78,6 +78,7 @@ const render = (snapshot: ChatSnapshot, over: Partial<ChatViewProps> = {}) =>
       session={session}
       snapshot={snapshot}
       place="Sala principal"
+      deleteBody={copy.chat.confirmDelete.body}
       users={users}
       me={me}
       onSeen={() => {}}
@@ -114,6 +115,13 @@ describe("ChatView", () => {
       expect(html).toContain(`placeholder="${copy.chat.placeholder("Sala principal")}"`);
       expect(html).toContain(">rascunho</textarea>");
     }
+  });
+
+  it("placeholder_has_the_hash_in_a_text_channel", () => {
+    // Shell passes chatHeading(...).place: "#geral" for a text channel.
+    const html = render(snap({}), { place: "#geral" });
+    expect(html).toContain('placeholder="Mensagem em #geral"');
+    expect(render(snap({}))).toContain('placeholder="Mensagem em Sala principal"');
   });
 
   it("draws day pills, the unread line and grouped messages", () => {

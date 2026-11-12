@@ -87,6 +87,8 @@ const IN_THE_FLOW = [
   "chat-img",
   "chan",
   "dot",
+  "chat-title",
+  "kind",
 ];
 
 const flowBorderOffenders = (css: string) =>
@@ -178,6 +180,19 @@ describe("shell.css", () => {
     expect(decls(".chan.tx > .icon")).toContainEqual({ prop: "stroke", value: "var(--faint)" });
     // The open channel's # is the accent as a stroke, never as text.
     expect(decls(".chan.tx.here > .icon")).toContainEqual({ prop: "stroke", value: "var(--accent)" });
+  });
+
+  it("text_title_row_kind_and_mark", () => {
+    const decls = (selector: string) =>
+      parse(shellCss)
+        .filter((rule) => rule.selectors.includes(selector))
+        .flatMap((rule) => rule.declarations);
+    // "canal de texto" is the small faint label after the name (sketch frame 8).
+    expect(decls(".chat-title .kind")).toContainEqual({ prop: "font-size", value: "var(--t-xs)" });
+    expect(decls(".chat-title .kind")).toContainEqual({ prop: "color", value: "var(--faint)" });
+    // The name no longer fills the row (the kind and the mark follow it); the X keeps the right end.
+    expect(decls(".chat-title h2")).not.toContainEqual({ prop: "flex", value: "1" });
+    expect(decls(".chat-title-x")).toContainEqual({ prop: "margin-left", value: "auto" });
   });
 
   it("message_text_wraps_anywhere", () => {
