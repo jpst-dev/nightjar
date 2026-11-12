@@ -29,3 +29,19 @@ and the user brought Nightjar to the front for the second one.
 - **Tab order: `IN_TAB_ORDER = false`.** Alt+Space opens the system menu on the undecorated window, so the
   controls stay out of the Tab order, like native caption buttons.
 - Resize handles and the maximized size work as the spec assumes; no change.
+
+## Early look after Tasks 2–5 (2026-11-11, before 4b's merge)
+
+Branch at `27478a9`. One run of `npm run tauri dev` with a scratch WebView2 profile, login screen only (no account,
+no backend), with the user's ok; open before the run: Brave, Discord, IdleDeck, Settings, Windows Terminal; no
+`patio`, no anti-cheat. Captures by `GetWindowRect` + `CopyFromScreen` (deleted afterwards); no input sent.
+
+| Check | How | Result |
+|---|---|---|
+| Border colour | capture, pixel 1 px inside the top edge | `rgb(46, 52, 84)` = `--line` `#2e3454` (was `rgb(58, 58, 58)`); corners rounded |
+| Strip and controls | capture | three flat controls at the top right, app glyphs, maximize as a rounded square |
+| Maximized | user double-clicked the strip; capture | restore glyph shown; window rect `-11,-11,3851,2171` on a 3840 × 2160 screen (150 %), close glyph on screen rows 19–28 (centre 24 px = 16 CSS px): the strip starts at the screen's top, nothing cut |
+| Hover, pressed X, drag, double-click, corner hits X when maximized, restore, minimize, Tab skips the controls, X hides to the tray | user, by hand | all ok |
+
+Still open for Task 6 (after Task 0): the main screen (stage offset under the strip, sidebar head drag), the test-stack
+captures, the installer and the user's M1 list.
