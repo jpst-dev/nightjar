@@ -83,9 +83,7 @@ export function Sidebar(p: SidebarProps) {
                 className={`btn icon-btn chan-chat${ch.mentions > 0 ? " has-count" : ""}`}
                 title={copy.chat.open(ch.name)}
                 aria-label={
-                  ch.mentions > 0
-                    ? `${copy.chat.open(ch.name)}, ${copy.chat.mentions.count(ch.mentions)}`
-                    : copy.chat.open(ch.name)
+                  ch.mentions > 0 ? copy.chat.openWithMentions(ch.name, ch.mentions) : copy.chat.open(ch.name)
                 }
                 data-room-chat={ch.id}
                 onClick={() => p.onOpenChat(ch.id)}

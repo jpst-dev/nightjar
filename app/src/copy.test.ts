@@ -64,6 +64,12 @@ describe("copy", () => {
     expect(copy.chat.open("Sala principal")).toBe("Abrir chat de Sala principal");
   });
 
+  it("names_a_room_chat_button_with_its_mention_count", () => {
+    expect(copy.chat.openWithMentions("Jogatina", 1)).toBe("Abrir chat de Jogatina, 1 menção");
+    expect(copy.chat.openWithMentions("Jogatina", 3)).toBe("Abrir chat de Jogatina, 3 menções");
+    expect(copy.chat.openWithMentions("Jogatina", 150)).toBe("Abrir chat de Jogatina, 150 menções");
+  });
+
   it("maps the chat's error codes", () => {
     expect(copy.errors.byCode.empty_message).toBe("A mensagem está vazia.");
     expect(copy.errors.byCode.message_too_long).toBe("A mensagem passa de 4.000 caracteres.");
