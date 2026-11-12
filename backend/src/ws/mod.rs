@@ -21,6 +21,7 @@ use crate::channels;
 use crate::config::ShareConfig;
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::{mentions, mutes};
 
 const PING_INTERVAL: Duration = Duration::from_secs(20);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -185,8 +186,13 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                 Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
                     return close_unauthorized(&mut sink, &mut incoming, &cfg).await;
                 }
-                // A read position goes only to its owner's connections.
-                Ok(ServerMessage::ReadUpdated { user_id: owner, .. }) if owner != user_id => {}
+                // A read position, a mention count or a mute goes only to its owner's
+                // connections.
+                Ok(
+                    ServerMessage::ReadUpdated { user_id: owner, .. }
+                    | ServerMessage::MentionCount { user_id: owner, .. }
+                    | ServerMessage::MuteUpdated { user_id: owner, .. },
+                ) if owner != user_id => {}
                 Ok(msg) => {
                     if let Err(exit) =
                         send_bounded(&mut sink, text_frame(&msg), cfg.send_timeout).await
@@ -331,8 +337,12 @@ async fn handshake<S: WsSink>(
             channels: channels::list(&state.pool).await?,
             voice: state.read_presence(|p| p.snapshot()),
             share: share_settings(&state.config.screen_share),
+            // Fields are evaluated in this order: `read_positions` saves the missing
+            // positions before `counts` reads them.
             reads: channels::read_positions(&state.pool, user.id).await?,
             latest: channels::latest_messages(&state.pool).await?,
+            mentions: mentions::counts(&state.pool, user.id).await?,
+            muted: mutes::muted(&state.pool, user.id).await?,
         })
     }
     .await;
@@ -720,6 +730,73 @@ mod tests {
             );
             assert!(
                 matches!(&sent[1], Message::Text(t) if t.as_str().contains("channel_deleted")),
+                "{sent:?}"
+            );
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// `mention_count` and `mute_updated` go only to the owner's connections, like
+    /// `read_updated`.
+    #[tokio::test]
+    async fn mention_count_and_mute_updated_for_another_user_are_not_forwarded() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(8);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+                7,
+                AlwaysLive,
+            ));
+
+            hub.send(ServerMessage::MentionCount {
+                channel_id: 1,
+                count: 3,
+                user_id: 8,
+            });
+            hub.send(ServerMessage::MuteUpdated {
+                channel_id: 1,
+                muted: true,
+                user_id: 8,
+            });
+            hub.send(ServerMessage::MentionCount {
+                channel_id: 2,
+                count: 4,
+                user_id: 7,
+            });
+            hub.send(ServerMessage::MuteUpdated {
+                channel_id: 2,
+                muted: false,
+                user_id: 7,
+            });
+            hub.send(event(0));
+            // Events arrive in order: three frames sent means the first two were skipped.
+            while probe.sent().len() < 3 {
+                tokio::task::yield_now().await;
+            }
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
+            let sent = probe.sent();
+            assert_eq!(sent.len(), 3, "{sent:?}");
+            assert!(
+                matches!(&sent[0], Message::Text(t)
+                    if t.as_str() == r#"{"type":"mention_count","channel_id":2,"count":4}"#),
+                "{sent:?}"
+            );
+            assert!(
+                matches!(&sent[1], Message::Text(t)
+                    if t.as_str() == r#"{"type":"mute_updated","channel_id":2,"muted":false}"#),
+                "{sent:?}"
+            );
+            assert!(
+                matches!(&sent[2], Message::Text(t) if t.as_str().contains("channel_deleted")),
                 "{sent:?}"
             );
         })

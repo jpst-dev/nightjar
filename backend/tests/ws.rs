@@ -75,6 +75,8 @@ async fn hello_ok_contains_snapshot() {
         share,
         reads,
         latest,
+        mentions,
+        muted,
     } = reply
     else {
         panic!("expected hello_ok, got {reply:?}");
@@ -104,6 +106,8 @@ async fn hello_ok_contains_snapshot() {
         .collect();
     assert_eq!(read_pairs, vec![(voice, 0), (text, 0)]);
     assert!(latest.is_empty(), "no messages yet: {latest:?}");
+    assert!(mentions.is_empty(), "no mentions yet: {mentions:?}");
+    assert!(muted.is_empty(), "nothing muted yet: {muted:?}");
 }
 
 /// Inserts a message straight into the database; returns its id.

@@ -265,9 +265,14 @@ pub async fn create(
             .map_err(ApiError::internal)?;
     }
     let active = mentions::active_users(&mut tx).await?;
-    mentions::store(&mut tx, id, &mentions::find_mentions(body, &active)).await?;
+    let found = mentions::find_mentions(body, &active);
+    mentions::store(&mut tx, id, &found).await?;
     // Sending moves the author's read position: one's own messages never count as unread.
-    let moved = advance_read(&mut tx, user.id, channel_id, id).await?;
+    // That can lower the author's count of mentions they had not read yet.
+    let (moved, author_count) = advance_read_counted(&mut tx, user.id, channel_id, id).await?;
+    let mentioned = mentions::affected(None, Some(&found), &active, user.id);
+    let mut counts = mentions::count_events(&mut tx, channel_id, &mentioned).await?;
+    counts.extend(author_count);
     let row = fetch_row(&mut tx, id).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     let message = message_from_row(row);
@@ -280,6 +285,9 @@ pub async fn create(
             last_read_message_id,
             user_id: user.id,
         });
+    }
+    for event in counts {
+        state.hub.send(event);
     }
     Ok((StatusCode::CREATED, Json(message)))
 }
@@ -323,6 +331,27 @@ async fn advance_read(
     Ok((after > before.unwrap_or(0)).then_some(after))
 }
 
+/// [`advance_read`], plus the user's `mention_count` event when the move changed their
+/// count (a move past messages that do not mention them leaves it alone).
+async fn advance_read_counted(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    channel_id: i64,
+    message_id: i64,
+) -> Result<(Option<i64>, Option<ServerMessage>), ApiError> {
+    let before = mentions::count(conn, user_id, channel_id).await?;
+    let Some(moved) = advance_read(conn, user_id, channel_id, message_id).await? else {
+        return Ok((None, None));
+    };
+    let count = mentions::count(conn, user_id, channel_id).await?;
+    let event = (count != before).then_some(ServerMessage::MentionCount {
+        channel_id,
+        count,
+        user_id,
+    });
+    Ok((Some(moved), event))
+}
+
 pub async fn read(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -343,7 +372,7 @@ pub async fn read(
     if !exists {
         return Err(ApiError::not_found());
     }
-    let moved = advance_read(&mut tx, user.id, channel_id, req.message_id).await?;
+    let (moved, count) = advance_read_counted(&mut tx, user.id, channel_id, req.message_id).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     if let Some(last_read_message_id) = moved {
         state.hub.send(ServerMessage::ReadUpdated {
@@ -351,6 +380,9 @@ pub async fn read(
             last_read_message_id,
             user_id: user.id,
         });
+    }
+    if let Some(event) = count {
+        state.hub.send(event);
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -367,8 +399,8 @@ pub async fn update(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(ApiError::internal)?;
-    let found: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT m.author_id, EXISTS(SELECT 1 FROM uploads u
+    let found: Option<(i64, i64, bool)> = sqlx::query_as(
+        "SELECT m.channel_id, m.author_id, EXISTS(SELECT 1 FROM uploads u
                                     WHERE u.message_id = m.id AND u.purpose = 'attachment')
          FROM messages m WHERE m.id = ?",
     )
@@ -376,7 +408,7 @@ pub async fn update(
     .fetch_optional(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    let (author_id, has_image) = found.ok_or_else(ApiError::not_found)?;
+    let (channel_id, author_id, has_image) = found.ok_or_else(ApiError::not_found)?;
     // Only the author edits; an admin can delete but never edit.
     if author_id != user.id {
         return Err(ApiError::forbidden());
@@ -389,14 +421,22 @@ pub async fn update(
         .execute(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
+    let before = mentions::stored(&mut tx, id).await?;
     let active = mentions::active_users(&mut tx).await?;
-    mentions::store(&mut tx, id, &mentions::find_mentions(body, &active)).await?;
+    let after = mentions::find_mentions(body, &active);
+    mentions::store(&mut tx, id, &after).await?;
+    let affected = mentions::affected(Some(&before), Some(&after), &active, author_id);
+    let counts = mentions::count_events(&mut tx, channel_id, &affected).await?;
     let row = fetch_row(&mut tx, id).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     let message = message_from_row(row);
+    // Never a `message_created`: an edit does not notify.
     state.hub.send(ServerMessage::MessageUpdated {
         message: message.clone(),
     });
+    for event in counts {
+        state.hub.send(event);
+    }
     Ok(Json(message))
 }
 
@@ -427,6 +467,9 @@ pub async fn remove(
         .fetch_all(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
+    // The mentions the cascade removes with the message: their users' counts drop.
+    let before = mentions::stored(&mut tx, id).await?;
+    let active = mentions::active_users(&mut tx).await?;
     sqlx::query("DELETE FROM messages WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)
@@ -438,6 +481,8 @@ pub async fn remove(
             .fetch_one(&mut *tx)
             .await
             .map_err(ApiError::internal)?;
+    let affected = mentions::affected(Some(&before), None, &active, author_id);
+    let counts = mentions::count_events(&mut tx, channel_id, &affected).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     uploads::remove_files_async(&state.config.uploads.dir, names).await;
     state.hub.send(ServerMessage::MessageDeleted {
@@ -445,5 +490,8 @@ pub async fn remove(
         message_id: id,
         latest_message_id,
     });
+    for event in counts {
+        state.hub.send(event);
+    }
     Ok(StatusCode::NO_CONTENT)
 }

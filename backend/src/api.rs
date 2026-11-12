@@ -278,6 +278,22 @@ pub struct ChannelLatest {
     pub message_id: i64,
 }
 
+/// How many unread messages by others in a channel mention the user (directly or with
+/// `@todos`). Only channels with a count above 0 are listed.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct ChannelMentions {
+    #[ts(type = "number")]
+    pub channel_id: i64,
+    #[ts(type = "number")]
+    pub count: i64,
+}
+
+/// Body of `PUT /api/channels/{id}/mute`.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct SetMuteRequest {
+    pub muted: bool,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
@@ -298,6 +314,11 @@ pub enum ServerMessage {
         reads: Vec<ChannelRead>,
         // The newest message id, only for channels that have messages.
         latest: Vec<ChannelLatest>,
+        // The user's mention counts, only for channels with a count above 0.
+        mentions: Vec<ChannelMentions>,
+        // The ids of the channels the user muted.
+        #[ts(type = "Array<number>")]
+        muted: Vec<i64>,
     },
     VersionMismatch {
         server_min: u32,
@@ -372,6 +393,27 @@ pub enum ServerMessage {
         #[ts(skip)]
         user_id: i64,
     },
+    /// The user's new mention count in a channel. Sent only to the connections of
+    /// `user_id`, like `read_updated`.
+    MentionCount {
+        #[ts(type = "number")]
+        channel_id: i64,
+        #[ts(type = "number")]
+        count: i64,
+        #[serde(skip)]
+        #[ts(skip)]
+        user_id: i64,
+    },
+    /// The user muted or unmuted a channel. Sent only to the connections of `user_id`,
+    /// like `read_updated`.
+    MuteUpdated {
+        #[ts(type = "number")]
+        channel_id: i64,
+        muted: bool,
+        #[serde(skip)]
+        #[ts(skip)]
+        user_id: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -411,6 +453,8 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     MessagePage::export_all(&cfg).map_err(to_io)?;
     ChannelRead::export_all(&cfg).map_err(to_io)?;
     ChannelLatest::export_all(&cfg).map_err(to_io)?;
+    ChannelMentions::export_all(&cfg).map_err(to_io)?;
+    SetMuteRequest::export_all(&cfg).map_err(to_io)?;
     ClientMessage::export_all(&cfg).map_err(to_io)?;
     ServerMessage::export_all(&cfg).map_err(to_io)?;
     ErrorBody::export_all(&cfg).map_err(to_io)?;

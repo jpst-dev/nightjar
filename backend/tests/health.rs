@@ -32,6 +32,30 @@ async fn cors_allows_tauri_origin() {
     assert!(evil.headers().get("access-control-allow-origin").is_none());
 }
 
+/// `PUT /api/channels/{id}/mute` comes from the app's origin, so the preflight allows PUT.
+#[tokio::test]
+async fn cors_allows_put() {
+    let app = TestApp::spawn().await;
+    let res = app
+        .client
+        .request(reqwest::Method::OPTIONS, app.url("/api/channels/1/mute"))
+        .header("origin", "http://tauri.localhost")
+        .header("access-control-request-method", "PUT")
+        .header(
+            "access-control-request-headers",
+            "authorization,content-type",
+        )
+        .send()
+        .await
+        .unwrap();
+    let methods = res
+        .headers()
+        .get("access-control-allow-methods")
+        .map(|v| v.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    assert!(methods.split(',').any(|m| m.trim() == "PUT"), "{methods:?}");
+}
+
 #[tokio::test]
 async fn unknown_route_is_404_with_code() {
     let app = TestApp::spawn().await;
