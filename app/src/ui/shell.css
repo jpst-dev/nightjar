@@ -2095,8 +2095,12 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1;
 }
 /* Short windows (down to the 600 px minimum): tighter spacing, so the primary button shows in
-   every state; the tallest, Criar conta with the invite field and a three-line error, is 757 px. */
-@media (max-height: 760px) {
+   every state; the tallest, Criar conta with the invite field and a three-line error, was 757 px
+   and is now 789 px: the gate's top padding grew by the 32 px strip (--titlebar-h). A custom property
+   cannot go in a media query, so the breakpoint is the literal 760 + 32 = 792 px. At the 600 px
+   minimum the space left for the content is unchanged: the viewport grew by the 32 px the native
+   caption took, and the top padding grew by the same 32 px. */
+@media (max-height: 792px) {
   .gate {
     padding-block: 8px;
     padding-top: calc(var(--titlebar-h) + 8px);
