@@ -368,6 +368,10 @@
 .chan-row:hover > .chan {
   color: var(--text);
 }
+/* A muted row stays dimmed on hover: --muted, since --faint on --hover is below 4.5:1 (its dot keeps --faint). */
+.chan-row:hover > .chan.muted {
+  color: var(--muted);
+}
 .chan-row.open,
 .chan-row:has(> .chan.here) {
   background: var(--raised);

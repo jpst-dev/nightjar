@@ -207,6 +207,10 @@ describe("shell.css", () => {
     expect(decls(".chan.muted .name")).toContainEqual({ prop: "font-weight", value: "500" });
     expect(at(".chan.muted .name")).toBeGreaterThan(at(".chan.unread .name"));
     expect(at(".chan.muted")).toBeGreaterThan(at(".chan.unread"));
+    // Hovered, a muted row stays dimmed in --muted (--faint on --hover is 4.43:1); the row's hover rule would make it
+    // --text, so this rule comes after it.
+    expect(decls(".chan-row:hover > .chan.muted")).toContainEqual({ prop: "color", value: "var(--muted)" });
+    expect(at(".chan-row:hover > .chan.muted")).toBeGreaterThan(at(".chan-row:hover > .chan"));
     // The open row's accent stroke is its first icon only: the crossed bell keeps the row's color.
     expect(decls(".chan.here > .icon")).toContainEqual({ prop: "stroke", value: "var(--accent)" });
     expect(at(".chan.here .icon")).toBe(-1);

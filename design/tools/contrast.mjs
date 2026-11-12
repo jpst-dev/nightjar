@@ -25,7 +25,9 @@ const APP_CONTRAST_CHECKS = [
   { fg: "muted", bg: "chat-mention-row", over: "bg", min: 4.5, what: "Hora da mensagem que me menciona" },
   { fg: "text", bg: "chat-mention-me", over: ["chat-mention-row", "panel"], min: 4.5, what: "Minha menção na mensagem marcada, no painel" },
   { fg: "muted", bg: "chat-mention-row", over: "panel", min: 4.5, what: "Hora da mensagem que me menciona, no painel" },
-  { fg: "text", bg: "chat-mention", over: ["chat-mention-row", "bg"], min: 4.5, what: "Menção de outra pessoa na mensagem marcada" },];
+  { fg: "text", bg: "chat-mention", over: ["chat-mention-row", "bg"], min: 4.5, what: "Menção de outra pessoa na mensagem marcada" },
+  { fg: "muted", bg: "hover", min: 4.5, what: "Canal silenciado sob o ponteiro" },
+];
 
 const tokensFrom = (path) =>
   Object.fromEntries(
