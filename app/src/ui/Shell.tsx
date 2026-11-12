@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { isTauri } from "@tauri-apps/api/core";
 import type { ReadRequest, ServerMessage } from "@api/index";
 import { createChatReader, type ChatReader } from "../chat/chat-reader";
+import { createNotifier } from "../chat/notify";
 import { callChatBadge, countsAsRead, createReadPoster, readPosition } from "../chat/read-state";
 import { ChatSession, type ChatSnapshot } from "../chat/session";
 import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
+import { notifyMention, onNotificationOpen } from "../lib/notify";
 import { nativePttDeps } from "../lib/ptt-native";
 import { setCloseToTray, setTrayHandlers, setTrayState } from "../lib/tray";
-import { watchWindowHidden } from "../lib/window-visibility";
+import { watchWindowFocus, watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus, TimerLike } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
@@ -30,6 +32,7 @@ import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { Call } from "../voice/room";
 import { CallChatButton, ChatBand, ChatTitle, type CallBandControls } from "./ChatBand";
+import { authorName } from "./ChatMessage";
 import {
   callEndedPlace,
   chatActive,
@@ -251,6 +254,42 @@ export function Shell(props: ShellProps) {
   useEffect(() => onNoiseModeChange(settings, () => setNotice(dropNoiseFallback)), [settings]);
   // Minimized/hidden: watched share video is unsubscribed (WebView2 stays "visible").
   useEffect(() => watchWindowHidden((hidden) => call.setWindowHidden(hidden)), [call]);
+  // Mention toasts (D9): read when a message arrives, so they live in refs. The visible chat is set each render below.
+  const windowFocusedRef = useRef(true);
+  useEffect(
+    () =>
+      watchWindowFocus((focused) => {
+        windowFocusedRef.current = focused;
+      }),
+    [],
+  );
+  const visibleChatRef = useRef<number | null>(null);
+  // One notifier per login: it remembers the ids already seen (the overlap after a reconnect).
+  const notifier = useMemo(() => createNotifier(notifyMention), []);
+  useEffect(
+    () =>
+      onServerMessage((m) => {
+        if (m.type !== "message_created") return;
+        const s = serverStore.get();
+        const channel = s?.channels.get(m.message.channel_id);
+        // A channel the app does not know never notifies.
+        if (!s || !channel) return;
+        const author = authorName(s.users.get(m.message.author_id), m.message.author_id);
+        notifier.onMessage(
+          m.message,
+          {
+            meId: s.me.id,
+            muted: s.muted,
+            known: (id) => s.channels.has(id),
+            windowFocused: windowFocusedRef.current,
+            visibleChatId: visibleChatRef.current,
+          },
+          author,
+          channel,
+        );
+      }),
+    [notifier, onServerMessage, serverStore],
+  );
 
   const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
   const audioRef = useRef(audio);
@@ -396,6 +435,9 @@ export function Shell(props: ShellProps) {
     return () => document.removeEventListener("fullscreenchange", update);
   }, []);
   const chatIsActive = chatActive({ windowHidden, fullscreen });
+  // The chat a mention there does not toast for while the window has the focus: the one on screen, unless the
+  // window is hidden or a full-screen share covers it.
+  visibleChatRef.current = chatIsActive ? shownId : null;
   // Whether the shown chat's list is at its end (ChatView reports it), for the dot on a text channel on screen.
   // False again whenever another chat (or none) is shown, so a newly opened chat keeps its dot until the end is seen.
   const [shownEnd, setShownEnd] = useState<{ id: number | null; atEnd: boolean }>({ id: null, atEnd: false });
@@ -472,6 +514,13 @@ export function Shell(props: ShellProps) {
     setPage("stage");
     stepChat({ kind: "row", channelId });
   };
+  // A click on a mention toast (Rust brought the window up): that chat opens as from its row. A channel deleted
+  // since, or never known, is ignored.
+  const toastOpenRef = useRef<(channelId: number) => void>(noop);
+  toastOpenRef.current = (channelId) => {
+    if (serverStore.get()?.channels.has(channelId)) onOpenChat(channelId);
+  };
+  useEffect(() => onNotificationOpen((channelId) => toastOpenRef.current(channelId)), []);
 
   /** `fromChat`: the chat band's "Entrar na chamada", whose pointer click puts the cursor in the chat it lands in. */
   const join = (channelId: number, fromChat = false) => {

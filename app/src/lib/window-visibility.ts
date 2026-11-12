@@ -47,3 +47,44 @@ export function watchWindowHidden(cb: (hidden: boolean) => void): () => void {
     for (const u of unlisteners) void u.then((f) => f());
   };
 }
+
+/**
+ * Calls `cb(focused)` when the app window gains or loses the focus: Tauri's focus events, plus one answer at start
+ * (dropped if an event came first, since it is newer). Outside Tauri it follows the page's `focus` / `blur`, with no
+ * answer at start. Returns the unsubscribe.
+ */
+export function watchWindowFocus(cb: (focused: boolean) => void): () => void {
+  if (!isTauri()) {
+    const onFocus = () => cb(true);
+    const onBlur = () => cb(false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }
+  const win = getCurrentWindow();
+  let stopped = false;
+  let heard = false;
+  const unlisten = win
+    .onFocusChanged(({ payload }) => {
+      if (stopped) return;
+      heard = true;
+      cb(payload);
+    })
+    .catch((e: unknown) => {
+      console.warn("window: listen failed", e);
+      return () => {};
+    });
+  win.isFocused().then(
+    (focused) => {
+      if (!stopped && !heard) cb(focused);
+    },
+    (e: unknown) => console.warn("window: focus check failed", e),
+  );
+  return () => {
+    stopped = true;
+    void unlisten.then((f) => f());
+  };
+}

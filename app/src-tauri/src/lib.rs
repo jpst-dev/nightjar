@@ -1,3 +1,4 @@
+mod notify;
 mod open_url;
 mod ptt;
 mod ptt_keys;
@@ -52,12 +53,16 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main(app);
         }))
+        // Mention toasts, from Rust only (`notify.rs`): the page gets none of the plugin's
+        // permissions and calls our own `notify_mention`.
+        .plugin(tauri_plugin_notification::init())
         // The window library registers for raw keyboard input by default, and while a window of
         // a process registered like that has the focus, Windows does not call that process's own
         // low-level keyboard hook: push-to-talk would stop whenever Nightjar is in front.
         // `Always` filters the device events out (we use none), which removes the registration.
         .device_event_filter(DeviceEventFilter::Always)
         .invoke_handler(tauri::generate_handler![
+            notify::notify_mention,
             open_url::open_url,
             ptt::ptt_set_binding,
             ptt::ptt_capture_next,
@@ -71,6 +76,8 @@ pub fn run() {
         .setup(|app| {
             // Before the window: the X and the tray commands need it from the first moment.
             app.manage(tray::setup(app.handle()));
+            // Before any toast: a toast shown before the handler exists never reports its click.
+            notify::on_click(app.handle())?;
             // Managed before the window exists, so no command can run without it. This starts
             // only a parked thread: hooks are installed when the page sets a binding.
             let (handle, lost_handle) = (app.handle().clone(), app.handle().clone());
