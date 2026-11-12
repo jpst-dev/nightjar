@@ -9,11 +9,30 @@ use tokio::net::TcpStream;
 
 const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// `len` bytes starting with the PNG signature; the rest varies so ordering bugs show.
-fn png(len: usize) -> Vec<u8> {
+/// `len` bytes starting with the PNG signature and an IHDR of `width` × `height`; the
+/// rest varies so ordering bugs show.
+fn png_sized(len: usize, width: u32, height: u32) -> Vec<u8> {
     let mut v = PNG_SIG.to_vec();
-    v.extend((0..len.saturating_sub(PNG_SIG.len())).map(|i| (i % 251) as u8));
+    v.extend_from_slice(&[0, 0, 0, 13]);
+    v.extend_from_slice(b"IHDR");
+    v.extend_from_slice(&width.to_be_bytes());
+    v.extend_from_slice(&height.to_be_bytes());
+    let header = v.len();
+    v.extend((0..len.saturating_sub(header)).map(|i| (i % 251) as u8));
     v.truncate(len);
+    v
+}
+
+/// [`png_sized`] of 1 × 1.
+fn png(len: usize) -> Vec<u8> {
+    png_sized(len, 1, 1)
+}
+
+/// A JPEG marker segment: `FF marker`, the length (payload + 2), then the payload.
+fn jpeg_segment(marker: u8, payload_len: usize) -> Vec<u8> {
+    let mut v = vec![0xFF, marker];
+    v.extend_from_slice(&((payload_len + 2) as u16).to_be_bytes());
+    v.extend((0..payload_len).map(|i| (i % 251) as u8));
     v
 }
 
@@ -324,6 +343,111 @@ async fn upload_over_the_cap_is_413() {
     assert_eq!(status, 201, "{body}");
     assert_eq!(body["size"], 1000);
     assert_eq!(dir_entries(&app).len(), 2, "{:?}", dir_entries(&app));
+}
+
+#[tokio::test]
+async fn upload_over_50_megapixels_is_413_image_too_large() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    // The declared query is small: the header decides.
+    let (status, body) = upload(
+        &app,
+        Some(&token),
+        "?width=10&height=10",
+        "image/png",
+        png_sized(5000, 7072, 7072),
+    )
+    .await;
+    assert_eq!(status, 413, "{body}");
+    assert_eq!(body, json!({ "code": "image_too_large" }));
+    assert!(dir_entries(&app).is_empty(), "{:?}", dir_entries(&app));
+    assert_eq!(upload_rows(&app).await, 0);
+
+    let (status, body) = upload(
+        &app,
+        Some(&token),
+        "?width=7071&height=7071",
+        "image/png",
+        png_sized(5000, 7071, 7071),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(upload_rows(&app).await, 1);
+}
+
+#[tokio::test]
+async fn upload_without_readable_dimensions_is_415() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    let mut no_ihdr = png(100);
+    no_ihdr[12..16].copy_from_slice(b"IDAT");
+    // A zero width; and a body that ends before the IHDR's height.
+    for bytes in [no_ihdr, png_sized(100, 0, 10), png(20)] {
+        let (status, body) =
+            upload(&app, Some(&token), "?width=1&height=1", "image/png", bytes).await;
+        assert_eq!(status, 415, "{body}");
+        assert_eq!(body, json!({ "code": "unsupported_media_type" }));
+    }
+    assert!(dir_entries(&app).is_empty(), "{:?}", dir_entries(&app));
+    assert_eq!(upload_rows(&app).await, 0);
+}
+
+#[tokio::test]
+async fn upload_jpeg_with_300_kb_of_metadata_in_small_chunks() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    let mut jpeg = vec![0xFF, 0xD8];
+    for i in 0..5 {
+        jpeg.extend_from_slice(&jpeg_segment(if i % 2 == 0 { 0xE1 } else { 0xE2 }, 60_000));
+    }
+    // SOF0, 640 × 480, then the scan and EOI.
+    jpeg.extend_from_slice(&[0xFF, 0xC0, 0, 11, 8, 0x01, 0xE0, 0x02, 0x80, 1, 1, 0x11, 0]);
+    jpeg.extend_from_slice(&[0xFF, 0xDA, 0, 2, 1, 2, 3, 0xFF, 0xD9]);
+    assert!(jpeg.len() > 300_000);
+
+    // 300-byte chunks: the SOF is found across about a thousand of them.
+    let mut req = upload_head(&app, &token, "Transfer-Encoding: chunked");
+    req.extend_from_slice(&chunks(&jpeg));
+    req.extend_from_slice(LAST_CHUNK);
+    let (status, body) = raw_http(&app, &req).await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["content_type"], "image/jpeg");
+    assert_eq!(body["size"], jpeg.len());
+    let name = body["name"].as_str().unwrap();
+    let stored = std::fs::read(app.state.config.uploads.dir.join(name)).unwrap();
+    assert!(stored == jpeg, "stored bytes differ from the upload");
+}
+
+#[tokio::test]
+async fn upload_jpeg_without_a_sof_in_its_first_mib_is_415() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    const HEADER_LIMIT: usize = 1024 * 1024;
+    assert_eq!(backend::uploads::HEADER_LIMIT, HEADER_LIMIT);
+    // APP segments that end exactly at 1 MiB (so nothing before byte 1 MiB can decide),
+    // then more of them past it: about 1.1 MB with no SOF in the first MiB.
+    let mut jpeg = vec![0xFF, 0xD8];
+    for _ in 0..16 {
+        jpeg.extend_from_slice(&jpeg_segment(0xE1, 65_531));
+    }
+    jpeg.extend_from_slice(&jpeg_segment(0xE2, 6));
+    jpeg.extend_from_slice(&jpeg_segment(0xE1, 0));
+    assert_eq!(jpeg.len(), HEADER_LIMIT);
+    for _ in 0..2 {
+        jpeg.extend_from_slice(&jpeg_segment(0xE1, 30_000));
+    }
+    jpeg.extend_from_slice(&[0xFF, 0xC0, 0, 11, 8, 0, 10, 0, 10, 1, 1, 0x11, 0]);
+    assert!(jpeg.len() > 1_100_000);
+
+    // Only the first MiB is sent, the body left open: the server decides there,
+    // without waiting for the rest.
+    let mut req = upload_head(&app, &token, "Transfer-Encoding: chunked");
+    req.extend_from_slice(&chunks(&jpeg[..HEADER_LIMIT]));
+    let (status, body) = raw_http(&app, &req).await;
+    assert_eq!(status, 415, "{body}");
+    assert_eq!(body, json!({ "code": "unsupported_media_type" }));
+    assert!(dir_entries(&app).is_empty(), "{:?}", dir_entries(&app));
+    assert_eq!(upload_rows(&app).await, 0);
 }
 
 #[tokio::test]

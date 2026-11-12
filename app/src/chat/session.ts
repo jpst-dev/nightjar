@@ -9,7 +9,7 @@ import type { Api } from "../lib/api";
 import { messageFor, type AppError } from "../lib/errors";
 import type { TimerLike } from "../lib/ws";
 import { createStore, type Store } from "../state/store";
-import { checkImageFile, measureImage, sniffImageType } from "./image-file";
+import { MAX_IMAGE_PIXELS, checkImageFile, measureImage, readImageSize, sniffImageType } from "./image-file";
 import {
   addPending,
   applyEvent,
@@ -99,9 +99,10 @@ function asAppError(e: unknown): AppError {
 }
 
 /** A file refused before uploading: the server's early 413/415 can reach the app as a reset on Windows. */
-const REFUSED: Record<"type" | "size", AppError> = {
+const REFUSED: Record<"type" | "size" | "pixels", AppError> = {
   type: { kind: "api", status: 415, code: "unsupported_media_type" },
   size: { kind: "api", status: 413, code: "upload_too_large" },
+  pixels: { kind: "api", status: 413, code: "image_too_large" },
 };
 
 /** No answer, or the server failed: the same send may go again. A 4xx will fail again. */
@@ -461,7 +462,12 @@ export class ChatSession {
     try {
       // The type comes from the extension: the first bytes must say an image too, or the server's early 415
       // (a reset on Windows) would come back as a send that never succeeds.
-      if ((await sniffImageType(file)) === null) return { refusal: messageFor(REFUSED.type) };
+      const type = await sniffImageType(file);
+      if (type === null) return { refusal: messageFor(REFUSED.type) };
+      // From the header, before the full decode: a 16384 x 16384 PNG of under 1 MB takes over 1 GB to decode.
+      const size = await readImageSize(file, type);
+      if (size === null) return { refusal: copy.chat.image.unreadable };
+      if (size.width * size.height > MAX_IMAGE_PIXELS) return { refusal: messageFor(REFUSED.pixels) };
       return await this.measure(file);
     } catch {
       return { refusal: copy.chat.image.unreadable };

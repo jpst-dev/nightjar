@@ -93,6 +93,7 @@ describe("image copy (plan 4b, provisional)", () => {
   it("maps_the_upload_error_codes", () => {
     expect(copy.errors.byCode.unsupported_media_type).toBe("Só dá para mandar imagens PNG, JPEG, GIF ou WebP.");
     expect(copy.errors.byCode.upload_too_large).toBe("A imagem passa de 25 MB.");
+    expect(copy.errors.byCode.image_too_large).toBe("Imagem grande demais (máx. 50 megapixels).");
     expect(copy.errors.byCode.invalid_image).toBe("Não deu para anexar a imagem.");
   });
 });

@@ -373,6 +373,10 @@ async fn deleting_a_channel_deletes_its_messages_and_reads() {
 /// upload's name.
 async fn send_image(app: &TestApp, token: &str, channel: i64, client_id: &str) -> String {
     let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    png.extend_from_slice(&[0, 0, 0, 13]);
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&10u32.to_be_bytes());
+    png.extend_from_slice(&10u32.to_be_bytes());
     png.resize(100, 7);
     let res = app
         .client

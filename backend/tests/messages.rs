@@ -740,6 +740,10 @@ const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 /// Uploads a 100-byte PNG as `token` (640 × 480); returns its name.
 async fn upload_png(app: &TestApp, token: &str) -> String {
     let mut bytes = PNG_SIG.to_vec();
+    bytes.extend_from_slice(&[0, 0, 0, 13]);
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&640u32.to_be_bytes());
+    bytes.extend_from_slice(&480u32.to_be_bytes());
     bytes.resize(100, 7);
     let res = app
         .client

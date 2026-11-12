@@ -392,6 +392,7 @@ export const copy = {
       invalid_query: "Algo deu errado ao carregar as mensagens.", // provisional
       unsupported_media_type: "Só dá para mandar imagens PNG, JPEG, GIF ou WebP.", // provisional
       upload_too_large: "A imagem passa de 25 MB.", // provisional
+      image_too_large: "Imagem grande demais (máx. 50 megapixels).", // provisional
       invalid_image: "Não deu para anexar a imagem.", // provisional
     } as Readonly<Record<string, string>>,
     unknown: (code: string) => `Algo deu errado (código: ${code}).`,

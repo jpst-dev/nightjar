@@ -118,18 +118,37 @@ function fakeObjectUrls() {
   return { objectUrls, created, revoked };
 }
 
-/** The first bytes of each image type (the backend's signatures), padded to the 12 the sniff reads. */
-const SIGNATURES: Record<string, number[]> = {
-  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-  "image/jpeg": [0xff, 0xd8, 0xff],
-  "image/gif": [..."GIF89a"].map((c) => c.charCodeAt(0)),
-  "image/webp": [..."RIFF", 0, 0, 0, 0, ..."WEBP"].map((c) => (typeof c === "string" ? c.charCodeAt(0) : c)),
+const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
+const be16 = (n: number) => [(n >> 8) & 0xff, n & 0xff];
+const be32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, ...be16(n)];
+const le16 = (n: number) => [n & 0xff, (n >> 8) & 0xff];
+const le24 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff];
+
+/**
+ * The first bytes of each image type (the backend's signatures) with a header that says `w` x `h`: PNG IHDR, JPEG
+ * SOF0, GIF screen and first frame, WebP VP8X.
+ */
+const HEADERS: Record<string, (w: number, h: number) => number[]> = {
+  "image/png": (w, h) => [
+    ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13],
+    ...ascii("IHDR"),
+    ...be32(w),
+    ...be32(h),
+  ],
+  "image/jpeg": (w, h) => [0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, ...be16(h), ...be16(w), 1, 1, 0x11, 0],
+  // A logical screen of the image's size, and a first frame of the same size at 0, 0.
+  "image/gif": (w, h) => [
+    ...ascii("GIF89a"),
+    ...[...le16(w), ...le16(h), 0, 0, 0],
+    ...[0x2c, 0, 0, 0, 0, ...le16(w), ...le16(h), 0],
+  ],
+  "image/webp": (w, h) => [...ascii("RIFFxxxxWEBPVP8X"), 10, 0, 0, 0, 0, 0, 0, 0, ...le24(w - 1), ...le24(h - 1)],
 };
 
-/** A file whose first bytes match `type` (none for any other type). */
-function imageFile(name: string, type = "image/png"): File {
-  const head = new Uint8Array(12);
-  head.set(SIGNATURES[type] ?? []);
+/** A file whose first bytes match `type` and say `width` x `height` (none for any other type). */
+function imageFile(name: string, type = "image/png", width = 1, height = 1): File {
+  const head = new Uint8Array(30);
+  head.set(HEADERS[type]?.(width, height) ?? []);
   return new File([head, "x"], name, { type });
 }
 
@@ -165,7 +184,7 @@ function setup() {
   const list = () => snap().list!;
   const ids = () => list().messages.map((m) => m.id);
   const image = (name: string, width: number, height: number, type = "image/png"): File => {
-    const f = imageFile(name, type);
+    const f = imageFile(name, type, width, height);
     sizes.set(f, { width, height });
     return f;
   };
@@ -1170,6 +1189,59 @@ describe("ChatSession: images", () => {
     });
     expect(s.measured).toEqual([ok]);
     expect(s.list().pending).toMatchObject([{ clientId: "c1", body: "olha" }]);
+  });
+
+  it("image_over_50_megapixels_is_refused_before_decoding", async () => {
+    const s = setup();
+    await openReady(s);
+    // In `sizes`, so a decode would succeed: the header refuses it first.
+    const huge = s.image("huge.png", 7072, 7072);
+    const hugeGif = s.image("tiny-screen.gif", 8000, 8000, "image/gif");
+    expect(await s.session.sendImages([huge, hugeGif], "olha")).toEqual({
+      refusal: copy.errors.byCode.image_too_large,
+      sent: 0,
+    });
+    expect(copy.errors.byCode.image_too_large).toBe(
+      messageFor({ kind: "api", status: 413, code: "image_too_large" }),
+    );
+    expect(s.measured).toEqual([]);
+    expect(s.uploads).toEqual([]);
+    expect(s.list().pending).toEqual([]);
+
+    // Just under the limit, in each type: measured and sent.
+    const ok = ["image/png", "image/jpeg", "image/gif", "image/webp"].map((t) => s.image(`ok-${t}`, 7071, 7071, t));
+    expect(await s.session.sendImages(ok, "")).toEqual({ refusal: null, sent: 4 });
+    expect(s.measured).toEqual(ok);
+  });
+
+  it("image_whose_header_has_no_size_is_unreadable_before_decoding", async () => {
+    const s = setup();
+    await openReady(s);
+    const head = new Uint8Array(30);
+    head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, ...ascii("IDAT")]);
+    const noIhdr = new File([head], "sem-ihdr.png", { type: "image/png" });
+    const zero = imageFile("zero.jpg", "image/jpeg", 0, 10);
+    expect(await s.session.sendImages([noIhdr, zero], "olha")).toEqual({
+      refusal: copy.chat.image.unreadable,
+      sent: 0,
+    });
+    expect(s.measured).toEqual([]);
+    expect(s.uploads).toEqual([]);
+  });
+
+  it("upload_413_image_too_large_fails_with_its_reason", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30)], "");
+    s.uploads[0]!.reject({ kind: "api", status: 413, code: "image_too_large" } satisfies AppError);
+    await flush();
+    expect(s.list().pending).toMatchObject([
+      { clientId: "c1", state: "failed", error: copy.errors.byCode.image_too_large },
+    ]);
+    // Not retryable: a retry uploads nothing.
+    s.session.retry("c1");
+    expect(s.uploads).toHaveLength(1);
+    expect(posts(s)).toEqual([]);
   });
 
   it("images_measured_after_the_chat_closed_are_dropped", async () => {
