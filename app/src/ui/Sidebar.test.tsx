@@ -35,6 +35,17 @@ const rowTag = (h: string, id: number) => new RegExp(`<button[^>]*data-text-chan
 const row = (h: string, id: number) =>
   new RegExp(`<button[^>]*data-text-channel="${id}"[^>]*>.*?</button>`).exec(h)?.[0];
 
+type Node = { type?: unknown; props?: { children?: unknown } } | null | undefined | string | number | boolean;
+
+/** Every element of `type` in a returned element tree (no rendering: function components are not called). */
+function findAll(node: unknown, type: unknown): { props: unknown }[] {
+  if (Array.isArray(node)) return node.flatMap((n) => findAll(n, type));
+  if (node === null || typeof node !== "object") return [];
+  const el = node as Exclude<Node, string | number | boolean | null | undefined>;
+  const here = el.type === type ? [el as { props: unknown }] : [];
+  return [...here, ...findAll(el.props?.children, type)];
+}
+
 describe("Sidebar", () => {
   it("no_text_label_without_text_channels", () => {
     const h = html();
@@ -89,16 +100,23 @@ describe("Sidebar", () => {
   });
 
   it("text_row_click_opens_the_chat", () => {
+    // Through Sidebar itself, so its wiring of the row (onOpenChat, never onJoin) is what is checked.
     const opened: number[] = [];
     const joined: number[] = [];
-    const handlers = {
-      channel: tx({ id: 12 }),
-      onOpenChat: (id: number) => opened.push(id),
-      onJoin: (id: number) => joined.push(id),
+    const tree = Sidebar(
+      props({
+        textChannels: [tx({ id: 12 })],
+        onOpenChat: (id) => opened.push(id),
+        onJoin: (id) => joined.push(id),
+      }),
+    );
+    const rows = findAll(tree, TextChannelRow);
+    expect(rows).toHaveLength(1);
+    const button = TextChannelRow(rows[0]!.props as Parameters<typeof TextChannelRow>[0]) as {
+      props: { onClick: () => void; "data-text-channel": number };
     };
-    const el = TextChannelRow(handlers) as { props: { onClick: () => void; "data-text-channel": number } };
-    expect(el.props["data-text-channel"]).toBe(12);
-    el.props.onClick();
+    expect(button.props["data-text-channel"]).toBe(12);
+    button.props.onClick();
     expect(opened).toEqual([12]);
     expect(joined).toEqual([]);
   });
