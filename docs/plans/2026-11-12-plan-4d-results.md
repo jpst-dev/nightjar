@@ -13,8 +13,9 @@ Plan: `docs/plans/2026-11-12-plan-4d-mentions.md`.
 - **Done:** Tasks 1–6, the final review (ready to merge, 0 Critical, 0 Important), the fixes after it, the live
   check (Steps 2–3) and the toast probe with the user's clicks.
 - **Step 5 (user's ok, 2026-11-12):** `main` fast-forwarded to `d803c23` and pushed; migration `0005` deployed with the
-  backup below. The branch is kept until the user confirms its deletion.
-- **Step 6:** installer built from `main` `d803c23` (size below). **M1 with the group: pending.**
+  backup below. The branch `plan-4d/mentions` was deleted after the results commit (user's ok, 2026-11-12).
+- **Step 6:** installer built from `main` `d803c23` (size below). **M1 with the group: done, all ok (user, 2026-11-12,
+  installer from `d803c23`).**
 
 ## Feito
 
@@ -159,9 +160,18 @@ A's own `@todos` → none; `<b>&"x"</b>` → one line with only the channel id. 
 - **After `d803c23`:** minimized → the window came to the front with the focus and `#avisos` open; behind another
   window → the same (user: "sim agora esta certo"). No flash line, so Windows granted the request both times.
 - **Action Center:** a toast left to go there opened nothing in 120 s, but the user did not click it there; that
-  click is checked in M1.
+  click was checked in M1 (all ok, see below).
 - **Do Not Disturb + 20 `@todos`** (A minimized): `patio.exe` threads 28 before, 28 right after, 27 after 60 s. No
   growth, no errors in the log.
+
+## M1 with the group (user, 2026-11-12)
+
+Installer from `main` `d803c23` (sha256 `7e19b702…ce6f4`). The user reported "tudo ok" for the M1 list:
+- a real toast with the window in the tray, attributed to Nightjar, with sound;
+- the click brings the window to the front and opens that chat (or the taskbar button flashes);
+- a click on a toast already in the Action Center opens nothing;
+- a muted channel stays quiet (no count, no toast);
+- the counts agree across two PCs.
 
 ## Deploy (Step 5, 2026-11-12)
 

@@ -219,7 +219,8 @@ group on Windows. Success = voice calls and screen share that work well.
     after the friends update.
 - 4d (mentions, mute, notifications) is merged and deployed (2026-11-12; migration `0005`, backup
   `backend\data\main\app.db.2026-11-12-before-0005`). Results, rulings and known items:
-  `docs/plans/2026-11-12-plan-4d-results.md`. M1 with the group pending.
+  `docs/plans/2026-11-12-plan-4d-results.md`. M1 with the group done (user, 2026-11-12, installer from `d803c23`:
+  all ok).
   - The server computes mention counts (D2): `mention_count` only to that person's connections, only when it changed;
     `hello_ok.mentions` / `hello_ok.muted` are the truth after a reconnect. Mute is `POST /api/channels/{id}/mute`.
   - Notifications: `tauri-plugin-notification =2.8.1` from Rust only (no npm package, no capability, no CSP change).
