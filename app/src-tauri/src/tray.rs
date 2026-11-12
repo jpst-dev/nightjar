@@ -4,7 +4,6 @@
 //! others see Nightjar go now instead of after the backend's reconcile, then calls `quit_now`,
 //! which ends through `app.exit(0)` → `RunEvent::Exit` (where push-to-talk removes its hooks).
 
-use std::ffi::c_void;
 use std::io::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +11,12 @@ use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, Window, WindowEvent, Wry};
-use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, Wry};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow,
+    SetForegroundWindow,
+};
 
 use crate::tray_icon::{TrayState, tray_image, tray_size, tray_state};
 
@@ -201,11 +204,18 @@ pub fn show_main(app: &AppHandle) {
 }
 
 // toast-path:begin
-/// A click on a mention toast (`notify.rs`): shows and unminimizes the main window but never
-/// takes the focus. The focus call can make tao press a left Alt key through the input queue when
-/// Windows refuses the foreground change, and with a game in front that key goes to the game
-/// (user, 2026-11-12). When the window did not come to the front, its taskbar button flashes
-/// instead. The tray "Abrir" and a second launch keep `show_main`.
+/// A click on a mention toast (`notify.rs`): shows and unminimizes the main window, asks Windows to
+/// bring it to the front, and flashes its taskbar button when Windows refuses (user, 2026-11-12).
+///
+/// - Never tao's focus call: when Windows refuses the foreground change, tao presses a left Alt
+///   key through the input queue and retries, and with a game in front that key goes to the game.
+/// - A plain `SetForegroundWindow` is only a request: it injects no input, and Windows decides
+///   (it may grant it, since the user just clicked our toast, or refuse it).
+/// - The flash is `FlashWindowEx` called directly: tao's attention request returns early while the
+///   window is the thread's active window, which it is after the show even when it is not in the
+///   foreground, so it never flashed (the probe of 2026-11-12).
+///
+/// The tray "Abrir" and a second launch keep `show_main`.
 pub fn show_main_without_focus(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -215,31 +225,47 @@ pub fn show_main_without_focus(app: &AppHandle) {
             log(format_args!("main window {what} failed: {e}"));
         }
     }
-    // Queued after the show and the unminimize on the main thread, so the check sees their result.
+    // Queued after the show and the unminimize on the main thread, so it runs after them.
     let queued = app.run_on_main_thread(move || {
         let Ok(main) = window.hwnd() else {
             return;
         };
+        let hwnd: HWND = main.0;
+        // SAFETY: `hwnd` is the live main window; the call only asks for the foreground.
+        let granted = unsafe { SetForegroundWindow(hwnd) };
         // SAFETY: no arguments; it only reads which window is in the foreground (may be null).
         let foreground = unsafe { GetForegroundWindow() };
-        if needs_attention(foreground, main.0) {
+        if needs_attention(foreground, hwnd) {
             log(format_args!(
-                "notification click: window not in front, flashing the taskbar button"
+                "notification click: SetForegroundWindow returned {granted}; window not in front, \
+                 flashing the taskbar button"
             ));
-            if let Err(e) = window.request_user_attention(Some(UserAttentionType::Informational)) {
-                log(format_args!("main window attention request failed: {e}"));
-            }
+            let info = tray_flash(hwnd);
+            // SAFETY: `info` is a filled FLASHWINFO with its own size, alive for the call. The
+            // result is the window's previous state, not an error.
+            let _ = unsafe { FlashWindowEx(&info) };
         }
     });
     if let Err(e) = queued {
-        log(format_args!("main window front check not queued: {e}"));
+        log(format_args!("main window front request not queued: {e}"));
     }
     notify_visibility(app);
 }
 
 /// Whether the main window needs the taskbar flash: it is not the foreground window.
-fn needs_attention(foreground: *mut c_void, main: *mut c_void) -> bool {
+fn needs_attention(foreground: HWND, main: HWND) -> bool {
     foreground != main
+}
+
+/// The flash for `hwnd`: its taskbar button only, until the window comes to the foreground.
+fn tray_flash(hwnd: HWND) -> FLASHWINFO {
+    FLASHWINFO {
+        cbSize: size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+        uCount: 0,
+        dwTimeout: 0,
+    }
 }
 // toast-path:end
 
@@ -355,12 +381,25 @@ mod tests {
 
     #[test]
     fn needs_attention_unless_the_window_is_in_front() {
-        let main = std::ptr::without_provenance_mut::<c_void>(0x10);
-        let other = std::ptr::without_provenance_mut::<c_void>(0x20);
+        let main: HWND = std::ptr::without_provenance_mut(0x10);
+        let other: HWND = std::ptr::without_provenance_mut(0x20);
         assert!(!needs_attention(main, main));
         assert!(needs_attention(other, main));
         // No foreground window at all (e.g. while the desktop switches): not in front either.
         assert!(needs_attention(std::ptr::null_mut(), main));
+    }
+
+    #[test]
+    fn tray_flash_flashes_the_button_until_the_window_is_in_front() {
+        let main: HWND = std::ptr::without_provenance_mut(0x10);
+        let info = tray_flash(main);
+        assert_eq!(info.cbSize as usize, size_of::<FLASHWINFO>());
+        assert_eq!(info.hwnd, main);
+        // The taskbar button only (not the caption), until the window comes to the foreground.
+        assert_eq!(info.dwFlags, FLASHW_TRAY | FLASHW_TIMERNOFG);
+        assert_eq!(info.dwFlags, 0x2 | 0xC);
+        assert_eq!(info.uCount, 0);
+        assert_eq!(info.dwTimeout, 0);
     }
 
     #[test]

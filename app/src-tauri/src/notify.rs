@@ -116,16 +116,18 @@ mod tests {
             .expect("an ActionPerformed")
     }
 
-    /// What may never run on a toast click: the focus call (tao's can inject a left Alt key press
-    /// that reaches a game in front), the Win32 calls behind it, and the focusing `show_main`.
-    /// Built with `concat!` so this test's own source does not match.
+    /// What may never run on a toast click: tao's focus call (it can inject a left Alt key press
+    /// that reaches a game in front), the input tricks behind it, the focusing `show_main`, and
+    /// tao's attention request (it returns early while the window is the thread's active window,
+    /// so it never flashed). A plain foreground request and `FlashWindowEx` are allowed. Built
+    /// with `concat!` so this test's own source does not match.
     const FOCUS_CALLS: [&str; 6] = [
         concat!("set_", "focus"),
-        concat!("SetForeground", "Window"),
         concat!("Send", "Input"),
         concat!("keybd_", "event"),
         concat!("AttachThread", "Input"),
         concat!("show_", "main("),
+        concat!("request_user_", "attention"),
     ];
 
     #[test]
@@ -141,6 +143,8 @@ mod tests {
         assert!(start < stop);
         let toast_path = &tray[start..stop];
         assert!(toast_path.contains("fn show_main_without_focus("));
+        assert!(toast_path.contains("SetForegroundWindow(hwnd)"));
+        assert!(toast_path.contains("FlashWindowEx(&"));
         assert!(notify.contains("tray::show_main_without_focus(&handle)"));
         for call in FOCUS_CALLS {
             assert!(!notify.contains(call), "notify.rs contains {call}");
