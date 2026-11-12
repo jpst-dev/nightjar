@@ -1000,3 +1000,84 @@ async fn deleting_a_message_removes_its_upload_and_file() {
     );
     assert!(upload_exists(&app, &other).await && file_exists(&app, &other));
 }
+
+// ---- Text channels (plan 4c): the server already serves them ----
+
+#[tokio::test]
+async fn messages_work_in_a_text_channel() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob, _) = register_member(&app, &admin, "bob").await;
+    let text = create_channel(&app, &admin, "text", "geral").await;
+
+    let (status, msg) = post_msg(&app, &admin, text, "t1", "oi, canal").await;
+    assert_eq!(status, 201, "{msg}");
+    assert_eq!(msg["channel_id"], json!(text));
+    let id = msg["id"].as_i64().unwrap();
+
+    let (status, page) = get_page(&app, &bob, text, "").await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page, json!({ "messages": [msg], "has_more": false }));
+
+    let (status, body) = post_read(&app, &admin, text, id).await;
+    assert_eq!(status, 204, "{body}");
+
+    let (_ws, hello) = ws_hello(&app, &bob, 1).await;
+    let ServerMessage::HelloOk { latest, .. } = hello else {
+        panic!("expected hello_ok, got {hello:?}");
+    };
+    let pairs: Vec<(i64, i64)> = latest
+        .iter()
+        .map(|l| (l.channel_id, l.message_id))
+        .collect();
+    assert_eq!(pairs, vec![(text, id)]);
+}
+
+#[tokio::test]
+async fn image_message_in_a_text_channel() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let text = create_channel(&app, &admin, "text", "fotos").await;
+    let name = upload_png(&app, &admin).await;
+
+    let (status, sent) = post_img(&app, &admin, text, "i1", "olha", json!(name)).await;
+    assert_eq!(status, 201, "{sent}");
+    assert_eq!(sent["channel_id"], json!(text));
+    assert_eq!(sent["image"]["url"], json!(format!("/files/{name}")));
+    assert_eq!(attached_to(&app, &name).await, sent["id"].as_i64());
+}
+
+#[tokio::test]
+async fn deleting_a_text_channel_sends_channel_deleted_and_no_voice_events() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let text = create_channel(&app, &admin, "text", "geral").await;
+    let mut ws = connected(&app, &admin).await;
+
+    let res = app
+        .client
+        .delete(app.url(&format!("/api/channels/{text}")))
+        .bearer_auth(&admin)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+
+    let mut events = Vec::new();
+    while let Some(event) = ws_try_next(&mut ws, QUIET).await {
+        events.push(event);
+    }
+    assert!(
+        events.iter().any(
+            |e| matches!(e, ServerMessage::ChannelDeleted { channel_id } if *channel_id == text)
+        ),
+        "no channel_deleted in {events:?}"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            ServerMessage::VoiceLeft { .. } | ServerMessage::ScreenShareStopped { .. }
+        )),
+        "voice events for a text channel: {events:?}"
+    );
+}
