@@ -7,8 +7,8 @@ use serde::Deserialize;
 use sqlx::SqliteConnection;
 
 use crate::api::{
-    CreateMessageRequest, Message, MessageImage, MessagePage, ReadRequest, ServerMessage,
-    UpdateMessageRequest,
+    CreateMessageRequest, Message, MessageImage, MessagePage, MessagePreview, ReadRequest,
+    ServerMessage, UpdateMessageRequest,
 };
 use crate::auth::session::AuthUser;
 use crate::channels;
@@ -24,53 +24,60 @@ const MAX_CLIENT_ID_CHARS: usize = 64;
 const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 100;
 
-/// A message and its attachment's name, width, height and type (all NULL without one).
-type MessageRow = (
-    i64,
-    i64,
-    i64,
-    String,
-    String,
-    i64,
-    Option<i64>,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-    Option<String>,
-    bool,
-    Option<String>,
-);
+/// A message, its attachment's name, width, height and type, and its link preview with
+/// the preview image's name, width, height and type (each NULL without one).
+#[derive(sqlx::FromRow)]
+struct MessageRow {
+    id: i64,
+    channel_id: i64,
+    author_id: i64,
+    client_id: String,
+    body: String,
+    created_at: i64,
+    edited_at: Option<i64>,
+    name: Option<String>,
+    width: Option<i64>,
+    height: Option<i64>,
+    content_type: Option<String>,
+    mentions_everyone: bool,
+    mentions: Option<String>,
+    preview_url: Option<String>,
+    preview_site: Option<String>,
+    preview_title: Option<String>,
+    preview_description: Option<String>,
+    preview_image_name: Option<String>,
+    preview_image_width: Option<i64>,
+    preview_image_height: Option<i64>,
+    preview_image_content_type: Option<String>,
+}
 
 /// The `SELECT … FROM` of a [`MessageRow`], as a literal for `concat!`.
 macro_rules! select_message {
     () => {
         "SELECT m.id, m.channel_id, m.author_id, m.client_id, m.body, m.created_at, m.edited_at,
-                u.name, u.width, u.height, u.content_type, m.mentions_everyone,
+                u.name AS name, u.width AS width, u.height AS height,
+                u.content_type AS content_type, m.mentions_everyone,
                 (SELECT group_concat(mm.user_id) FROM message_mentions mm
-                 WHERE mm.message_id = m.id)
+                 WHERE mm.message_id = m.id) AS mentions,
+                lp.url AS preview_url, lp.site AS preview_site, lp.title AS preview_title,
+                lp.description AS preview_description, pu.name AS preview_image_name,
+                pu.width AS preview_image_width, pu.height AS preview_image_height,
+                pu.content_type AS preview_image_content_type
          FROM messages m
-         LEFT JOIN uploads u ON u.message_id = m.id AND u.purpose = 'attachment'"
+         LEFT JOIN uploads u ON u.message_id = m.id AND u.purpose = 'attachment'
+         LEFT JOIN link_previews lp ON lp.message_id = m.id
+         LEFT JOIN uploads pu ON pu.name = lp.image_name"
     };
 }
 
-fn message_from_row(
-    (
-        id,
-        channel_id,
-        author_id,
-        client_id,
-        body,
-        created_at,
-        edited_at,
-        name,
-        width,
-        height,
-        content_type,
-        mentions_everyone,
-        mentions,
-    ): MessageRow,
-) -> Message {
-    let image = match (name, width, height, content_type) {
+/// `/files/{name}` image, when all four columns are there.
+fn image_from(
+    name: Option<String>,
+    width: Option<i64>,
+    height: Option<i64>,
+    content_type: Option<String>,
+) -> Option<MessageImage> {
+    match (name, width, height, content_type) {
         (Some(name), Some(width), Some(height), Some(content_type)) => Some(MessageImage {
             url: format!("/files/{name}"),
             width,
@@ -78,22 +85,40 @@ fn message_from_row(
             content_type,
         }),
         _ => None,
-    };
-    let mut mentions: Vec<i64> = mentions
+    }
+}
+
+fn message_from_row(row: MessageRow) -> Message {
+    let image = image_from(row.name, row.width, row.height, row.content_type);
+    let preview = row.preview_url.map(|url| MessagePreview {
+        url,
+        site: row.preview_site,
+        title: row.preview_title,
+        description: row.preview_description,
+        image: image_from(
+            row.preview_image_name,
+            row.preview_image_width,
+            row.preview_image_height,
+            row.preview_image_content_type,
+        ),
+    });
+    let mut mentions: Vec<i64> = row
+        .mentions
         .map(|ids| ids.split(',').filter_map(|id| id.parse().ok()).collect())
         .unwrap_or_default();
     mentions.sort_unstable();
     Message {
-        id,
-        channel_id,
-        author_id,
-        client_id,
-        body,
-        created_at,
-        edited_at,
+        id: row.id,
+        channel_id: row.channel_id,
+        author_id: row.author_id,
+        client_id: row.client_id,
+        body: row.body,
+        created_at: row.created_at,
+        edited_at: row.edited_at,
         image,
+        preview,
         mentions,
-        mentions_everyone,
+        mentions_everyone: row.mentions_everyone,
     }
 }
 

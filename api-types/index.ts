@@ -16,6 +16,7 @@ export * from "./LoginRequest";
 export * from "./Message";
 export * from "./MessageImage";
 export * from "./MessagePage";
+export * from "./MessagePreview";
 export * from "./ReadRequest";
 export * from "./RegisterRequest";
 export * from "./ServerMessage";

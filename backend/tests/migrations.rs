@@ -296,3 +296,74 @@ async fn migration_0005_applies() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn migration_0006_applies() {
+    let app = common::TestApp::spawn().await;
+    let pool = &app.pool;
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('u', 'x', 0, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO channels (kind, name, position, created_at) VALUES ('text', 'Geral', 1, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO messages (channel_id, author_id, client_id, body, created_at) VALUES (1, 1, 'c1', 'x', 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let name = "0123456789abcdef0123456789abcdef";
+    sqlx::query(
+        "INSERT INTO uploads (name, uploader_id, message_id, purpose, content_type, size, width, height, created_at)
+         VALUES (?, 1, NULL, 'preview', 'image/png', 10, 2, 2, 1)",
+    )
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO link_previews (message_id, url, image_name, fetched_at) VALUES (1, 'https://example.com', ?, 1)",
+    )
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
+    // One preview per message.
+    assert!(
+        sqlx::query(
+            "INSERT INTO link_previews (message_id, url, fetched_at) VALUES (1, 'https://b.example', 1)"
+        )
+        .execute(pool)
+        .await
+        .is_err()
+    );
+    // Deleting the upload nulls the image name.
+    sqlx::query("DELETE FROM uploads WHERE name = ?")
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+    let image: Option<String> =
+        sqlx::query_scalar("SELECT image_name FROM link_previews WHERE message_id = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(image, None);
+    // Deleting the message removes the row.
+    sqlx::query("DELETE FROM messages WHERE id = 1")
+        .execute(pool)
+        .await
+        .unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM link_previews")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+}

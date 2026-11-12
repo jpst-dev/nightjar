@@ -192,6 +192,10 @@ pub struct Message {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub image: Option<MessageImage>,
+    /// The link preview of the first link in the text, once fetched.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub preview: Option<MessagePreview>,
     /// Ids of the active users the text mentions, sorted.
     #[serde(default)]
     #[ts(type = "Array<number>")]
@@ -211,6 +215,25 @@ pub struct MessageImage {
     #[ts(type = "number")]
     pub height: i64,
     pub content_type: String,
+}
+
+/// The preview card of the first link of a message. `image.url` is the path
+/// `/files/{name}`, like an attachment's.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct MessagePreview {
+    pub url: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub site: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub title: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub description: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub image: Option<MessageImage>,
 }
 
 /// Reply of `POST /api/uploads`: a stored image not yet attached to a message.
@@ -446,6 +469,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     ShareSettings::export_all(&cfg).map_err(to_io)?;
     Message::export_all(&cfg).map_err(to_io)?;
     MessageImage::export_all(&cfg).map_err(to_io)?;
+    MessagePreview::export_all(&cfg).map_err(to_io)?;
     Upload::export_all(&cfg).map_err(to_io)?;
     CreateMessageRequest::export_all(&cfg).map_err(to_io)?;
     UpdateMessageRequest::export_all(&cfg).map_err(to_io)?;
