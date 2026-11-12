@@ -106,5 +106,5 @@ export function splitMentions(text: string, stored: (name: string) => { me: bool
 
 /** Someone else's message that mentions me directly or with `@todos`. My own message never counts. */
 export function mentionsMe(m: Message, meId: number): boolean {
-  return m.author_id !== meId && (m.mentions_everyone || m.mentions.includes(meId));
+  return m.author_id !== meId && (m.mentions_everyone === true || (m.mentions ?? []).includes(meId));
 }

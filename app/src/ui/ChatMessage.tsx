@@ -43,8 +43,8 @@ export type StoredMention = (name: string) => { me: boolean } | null;
 export function storedMentions(m: Message, meId: number, nameOf: (id: number) => string | null): StoredMention {
   return (name) => {
     const n = name.toLowerCase();
-    if (n === "todos") return m.mentions_everyone ? { me: true } : null;
-    const id = m.mentions.find((id) => nameOf(id)?.toLowerCase() === n);
+    if (n === "todos") return m.mentions_everyone === true ? { me: true } : null;
+    const id = (m.mentions ?? []).find((id) => nameOf(id)?.toLowerCase() === n);
     return id === undefined ? null : { me: id === meId };
   };
 }

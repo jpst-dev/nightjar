@@ -104,8 +104,9 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     // No saved position (the server read channels and reads apart): read up to the newest message.
     for (const id of channels.keys()) if (!reads.has(id)) reads.set(id, latest.get(id) ?? 0);
     const mentions = new Map<number, number>();
-    for (const m of msg.mentions) if (channels.has(m.channel_id) && m.count > 0) mentions.set(m.channel_id, m.count);
-    const muted = new Set(msg.muted.filter((id) => channels.has(id)));
+    // A server rolled back to the pre-4d build omits `mentions` and `muted`.
+    for (const m of msg.mentions ?? []) if (channels.has(m.channel_id) && m.count > 0) mentions.set(m.channel_id, m.count);
+    const muted = new Set((msg.muted ?? []).filter((id) => channels.has(id)));
     return { me: msg.user, users, channels, presence, held, share: msg.share, reads, latest, mentions, muted };
   }
   if (!state) return null;

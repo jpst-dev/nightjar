@@ -93,4 +93,10 @@ describe("mentionsMe", () => {
     expect(mentionsMe(message({ author_id: 2, mentions: [3, 1] }), 1)).toBe(true);
     expect(mentionsMe(message({ author_id: 2, mentions: [3] }), 1)).toBe(false);
   });
+
+  it("message_without_mention_fields_mentions_nobody", () => {
+    // A server rolled back to the pre-4d build sends messages without the mention fields.
+    const old = { ...message({ author_id: 2 }), mentions: undefined, mentions_everyone: undefined } as unknown as Message;
+    expect(mentionsMe(old, 1)).toBe(false);
+  });
 });

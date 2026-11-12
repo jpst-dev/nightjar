@@ -377,6 +377,14 @@ describe("mentions and mute", () => {
     expect(again.muted.size).toBe(0);
   });
 
+  it("hello_ok_without_mention_fields_leaves_them_empty", () => {
+    // A server rolled back to the pre-4d build omits `mentions` and `muted`.
+    const old = { ...(hello([channel(1, "a")]) as Hello), mentions: undefined, muted: undefined } as unknown as ServerMessage;
+    const s = reduce(null, old)!;
+    expect(s.mentions.size).toBe(0);
+    expect(s.muted.size).toBe(0);
+  });
+
   it("mention_count_zero_removes_the_entry", () => {
     let s = start();
     s = reduce(s, { type: "mention_count", channel_id: 1, count: 2 } as ServerMessage)!;
