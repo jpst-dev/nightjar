@@ -6,7 +6,6 @@ import { callChatDot, countsAsRead, createReadPoster, readPosition } from "../ch
 import { ChatSession, type ChatSnapshot } from "../chat/session";
 import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
-import type { AppError } from "../lib/errors";
 import { nativePttDeps } from "../lib/ptt-native";
 import { setCloseToTray, setTrayHandlers, setTrayState } from "../lib/tray";
 import { watchWindowHidden } from "../lib/window-visibility";
@@ -87,6 +86,10 @@ const REAL_TIMERS: TimerLike = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
 };
+/** An upload failure that means the login ended (`uploadImage` rejects with `AppError` shapes). */
+function isUnauthorized(e: unknown): boolean {
+  return typeof e === "object" && e !== null && "kind" in e && e.kind === "unauthorized";
+}
 const OBJECT_URLS = {
   create: (b: Blob) => URL.createObjectURL(b),
   revoke: (url: string) => URL.revokeObjectURL(url),
@@ -198,7 +201,7 @@ export function Shell(props: ShellProps) {
           const u = uploadImage({ base: session.serverUrl, token: session.token, file, width, height, onProgress });
           // A lost login logs out, as `Api` does for every other request; the send fails with its reason.
           const done = u.done.catch((e: unknown) => {
-            if ((e as AppError).kind === "unauthorized") onUnauthorized();
+            if (isUnauthorized(e)) onUnauthorized();
             throw e;
           });
           return { done, abort: u.abort };

@@ -137,6 +137,9 @@ describe("timeline", () => {
     expect(setProgress(list, "txt", 0.7)).toBe(list);
     expect(setProgress(list, "nope", 0.7)).toBe(list);
     expect(setProgress(list, "img", 0.5)).toBe(list);
+    // Whole percents: a tick within the same percent is the same list.
+    expect(setProgress(list, "img", 0.504)).toBe(list);
+    expect(setProgress(list, "img", 0.4249).pending[0]!.image!.progress).toBe(0.42);
 
     list = setUploaded(list, "img", "a".repeat(32));
     expect(list.pending[0]).toEqual(

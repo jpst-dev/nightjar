@@ -171,11 +171,15 @@ function uploading(list: ChatList, clientId: string): Pending | undefined {
   return list.pending.find((p) => p.clientId === clientId && p.state === "uploading" && p.image);
 }
 
-/** The upload progress (0–1) of an image still uploading; anything else is left as it is. */
+/**
+ * The upload progress (0–1, kept in whole percents) of an image still uploading; anything else, or a tick
+ * within the same percent, is left as it is.
+ */
 export function setProgress(list: ChatList, clientId: string, progress: number): ChatList {
   const p = uploading(list, clientId);
-  if (!p?.image || p.image.progress === progress) return list;
-  const image = { ...p.image, progress };
+  const percent = Math.round(progress * 100) / 100;
+  if (!p?.image || p.image.progress === percent) return list;
+  const image = { ...p.image, progress: percent };
   return updatePending(list, clientId, (q) => ({ ...q, image }));
 }
 

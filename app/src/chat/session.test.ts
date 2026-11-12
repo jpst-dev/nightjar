@@ -125,6 +125,8 @@ function setup() {
   const urls = fakeObjectUrls();
   /** The size `measure` reports for each image file; a file not here cannot be decoded. */
   const sizes = new Map<Blob, { width: number; height: number }>();
+  /** A file here is measured only once its promise resolves. */
+  const gates = new Map<Blob, Promise<void>>();
   let n = 0;
   const session = new ChatSession({
     transport: t.transport,
@@ -135,6 +137,7 @@ function setup() {
     upload: up.upload,
     objectUrls: urls.objectUrls,
     measure: async (f) => {
+      await gates.get(f);
       const size = sizes.get(f);
       if (!size) throw new Error("undecodable");
       return size;
@@ -148,7 +151,7 @@ function setup() {
     sizes.set(f, { width, height });
     return f;
   };
-  return { ...t, ...up, ...urls, timers, session, snap, list, ids, image, clientIds: () => n };
+  return { ...t, ...up, ...urls, timers, session, snap, list, ids, image, gates, clientIds: () => n };
 }
 
 /** Opens `ROOM` with nothing unread and answers with `ids`. */
@@ -709,18 +712,19 @@ describe("ChatSession: images", () => {
     });
   const posts = (s: ReturnType<typeof setup>) => s.calls.filter((c) => c.method === "post");
   const tooLarge: AppError = { kind: "api", status: 413, code: "upload_too_large" };
+  const none = { refusal: null, sent: 0 };
 
   it("send_images_makes_one_pending_per_file_in_order_with_text_on_the_first", async () => {
     const s = setup();
     // No chat shown: nothing happens.
-    expect(await s.session.sendImages([s.image("x.png", 1, 1)], "oi")).toBeNull();
+    expect(await s.session.sendImages([s.image("x.png", 1, 1)], "oi")).toEqual(none);
     expect(s.uploads).toEqual([]);
     expect(s.created).toEqual([]);
 
     await openReady(s);
     const a = s.image("a.png", 40, 30);
     const b = s.image("b.webp", 10, 20, "image/webp");
-    expect(await s.session.sendImages([a, b], "olha")).toBeNull();
+    expect(await s.session.sendImages([a, b], "olha")).toEqual({ refusal: null, sent: 2 });
     expect(s.list().pending).toEqual([
       {
         clientId: "c1",
@@ -737,23 +741,83 @@ describe("ChatSession: images", () => {
         image: { localUrl: "blob:2", width: 10, height: 20, progress: 0 },
       },
     ]);
-    expect(s.uploads.map((u) => [u.file, u.width, u.height])).toEqual([
-      [a, 40, 30],
-      [b, 10, 20],
-    ]);
+    // One upload at a time: the second waits for the first.
+    expect(s.uploads.map((u) => [u.file, u.width, u.height])).toEqual([[a, 40, 30]]);
     // Nothing is posted before its upload.
     expect(posts(s)).toEqual([]);
+  });
+
+  it("uploads_run_one_at_a_time_and_post_in_order", async () => {
+    const s = setup();
+    await openReady(s);
+    const a = s.image("a.png", 40, 30);
+    const b = s.image("b.png", 40, 30);
+    await s.session.sendImages([a, b], "olha");
+    // The second (small) one cannot finish first: it has not started.
+    expect(s.uploads).toHaveLength(1);
+    s.uploads[0]!.progress(0.5);
+    expect(s.list().pending.map((p) => [p.state, p.image?.progress])).toEqual([
+      ["uploading", 0.5],
+      ["uploading", 0],
+    ]);
+    s.uploads[0]!.resolve(uploaded(NAME));
+    await flush();
+    expect(s.uploads.map((u) => u.file)).toEqual([a, b]);
+    s.uploads[1]!.resolve(uploaded(NAME2));
+    await flush();
+    expect(posts(s).map((c) => c.body)).toEqual([
+      { client_id: "c1", body: "olha", image: NAME },
+      { client_id: "c2", body: "", image: NAME2 },
+    ]);
+  });
+
+  it("sends_keep_call_order_when_measures_finish_in_reverse", async () => {
+    const s = setup();
+    await openReady(s);
+    const a = s.image("a.png", 40, 30);
+    const b = s.image("b.png", 40, 30);
+    let release!: () => void;
+    s.gates.set(a, new Promise<void>((r) => (release = r)));
+    const first = s.session.sendImages([a], "um");
+    const second = s.session.sendImages([b], "dois");
+    await flush();
+    // b is measured, but a's call came first: nothing is added yet.
+    expect(s.list().pending).toEqual([]);
+    expect(s.uploads).toEqual([]);
+    release();
+    expect(await first).toEqual({ refusal: null, sent: 1 });
+    expect(await second).toEqual({ refusal: null, sent: 1 });
+    expect(s.list().pending.map((p) => [p.clientId, p.body])).toEqual([
+      ["c1", "um"],
+      ["c2", "dois"],
+    ]);
+    expect(s.uploads.map((u) => u.file)).toEqual([a]);
   });
 
   it("progress_updates_the_pending", async () => {
     const s = setup();
     await openReady(s);
     await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "");
-    s.uploads[1]!.progress(0.25);
-    expect(s.list().pending.map((p) => p.image?.progress)).toEqual([0, 0.25]);
-    s.uploads[1]!.progress(0.75);
-    expect(s.list().pending.map((p) => p.image?.progress)).toEqual([0, 0.75]);
+    s.uploads[0]!.progress(0.25);
+    expect(s.list().pending.map((p) => p.image?.progress)).toEqual([0.25, 0]);
+    s.uploads[0]!.progress(0.75);
+    expect(s.list().pending.map((p) => p.image?.progress)).toEqual([0.75, 0]);
     expect(s.list().pending.map((p) => p.state)).toEqual(["uploading", "uploading"]);
+  });
+
+  it("progress_ticks_within_the_same_percent_change_nothing", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30)], "");
+    let changes = 0;
+    const off = s.session.store.subscribe(() => changes++);
+    s.uploads[0]!.progress(0.421);
+    s.uploads[0]!.progress(0.4249);
+    expect(changes).toBe(1);
+    expect(s.list().pending[0]!.image!.progress).toBe(0.42);
+    s.uploads[0]!.progress(0.43);
+    expect(changes).toBe(2);
+    off();
   });
 
   it("upload_then_post_with_the_name", async () => {
@@ -787,28 +851,36 @@ describe("ChatSession: images", () => {
     const s = setup();
     await openReady(s);
     const a = s.image("a.png", 40, 30);
-    await s.session.sendImages([a], "olha");
+    const b = s.image("b.png", 40, 30);
+    await s.session.sendImages([a, b], "olha");
     s.uploads[0]!.progress(0.6);
-    // The connection drops in the middle of the upload.
+    // The connection drops in the middle of the upload: the next one starts.
     s.uploads[0]!.reject(unreachable);
     await flush();
-    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", image: { localUrl: "blob:1" } }]);
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "failed", image: { localUrl: "blob:1" } }, {}]);
     expect(s.list().pending[0]!.error).toBeUndefined();
     expect(s.list().pending[0]!.image!.name).toBeUndefined();
     expect(posts(s)).toEqual([]);
     expect(s.revoked).toEqual([]);
+    expect(s.uploads.map((u) => u.file)).toEqual([a, b]);
 
-    // "Tentar de novo" uploads the same file again, then posts.
+    // "Tentar de novo" queues the same file again, after the one in flight.
     s.session.retry("c1");
-    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "uploading", image: { progress: 0 } }]);
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", state: "uploading", image: { progress: 0 } }, {}]);
     expect(s.uploads).toHaveLength(2);
-    expect(s.uploads[1]!.file).toBe(a);
-    expect(s.clientIds()).toBe(1);
-    // The first upload's late answer does nothing.
-    s.uploads[0]!.resolve(uploaded(NAME2));
-    s.uploads[1]!.resolve(uploaded(NAME));
+    s.uploads[1]!.resolve(uploaded(NAME2));
     await flush();
-    expect(posts(s).map((c) => c.body)).toEqual([{ client_id: "c1", body: "olha", image: NAME }]);
+    expect(s.uploads).toHaveLength(3);
+    expect(s.uploads[2]!.file).toBe(a);
+    expect(s.clientIds()).toBe(2);
+    // The first upload's late answer does nothing.
+    s.uploads[0]!.resolve(uploaded("f".repeat(32)));
+    s.uploads[2]!.resolve(uploaded(NAME));
+    await flush();
+    expect(posts(s).map((c) => c.body)).toEqual([
+      { client_id: "c2", body: "", image: NAME2 },
+      { client_id: "c1", body: "olha", image: NAME },
+    ]);
   });
 
   it("upload_413_fails_with_its_reason_discard_only", async () => {
@@ -816,6 +888,7 @@ describe("ChatSession: images", () => {
     await openReady(s);
     await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "");
     s.uploads[0]!.reject(tooLarge);
+    await flush();
     // A 401 on an upload: also a reason, no retry (the Shell's binding logs out).
     s.uploads[1]!.reject({ kind: "unauthorized" } satisfies AppError);
     await flush();
@@ -868,34 +941,42 @@ describe("ChatSession: images", () => {
   it("cancel_aborts_and_discards_and_revokes", async () => {
     const s = setup();
     await openReady(s);
-    await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "olha");
+    const [a, b, c] = [s.image("a.png", 40, 30), s.image("b.png", 40, 30), s.image("c.png", 40, 30)];
+    await s.session.sendImages([a, b, c], "olha");
     s.uploads[0]!.progress(0.4);
+    // Cancelling the one in flight starts the next.
     s.session.cancel("c1");
     expect(s.uploads[0]!.aborted).toBe(true);
+    expect(s.uploads.map((u) => u.file)).toEqual([a, b]);
     expect(s.uploads[1]!.aborted).toBe(false);
-    expect(s.list().pending.map((p) => p.clientId)).toEqual(["c2"]);
+    expect(s.list().pending.map((p) => p.clientId)).toEqual(["c2", "c3"]);
     expect(s.revoked).toEqual(["blob:1"]);
     // The aborted upload's rejection fails nothing and posts nothing.
     await flush();
-    expect(s.list().pending).toMatchObject([{ clientId: "c2", state: "uploading" }]);
+    expect(s.list().pending).toMatchObject([{ clientId: "c2", state: "uploading" }, { clientId: "c3" }]);
     expect(posts(s)).toEqual([]);
     // Cancelling again, or an unknown id: no second revoke.
     s.session.cancel("c1");
     s.session.cancel("nope");
     expect(s.revoked).toEqual(["blob:1"]);
+    // A queued one is only removed: it never uploads.
+    s.session.cancel("c3");
+    expect(s.revoked).toEqual(["blob:1", "blob:3"]);
+    expect(s.uploads).toHaveLength(2);
 
     // Cancelled while its POST is in flight: dropped and revoked; a late success still shows the message.
     s.uploads[1]!.resolve(uploaded(NAME2));
     await flush();
+    expect(s.uploads).toHaveLength(2);
     const post = posts(s).at(-1)!;
     s.session.cancel("c2");
     expect(s.list().pending).toEqual([]);
-    expect(s.revoked).toEqual(["blob:1", "blob:2"]);
+    expect(s.revoked).toEqual(["blob:1", "blob:3", "blob:2"]);
     expect(s.timers.delays()).toEqual([]);
     post.resolve(imageMsg(4, "c2", NAME2));
     await flush();
     expect(s.ids()).toEqual([1, 2, 3, 4]);
-    expect(s.revoked).toEqual(["blob:1", "blob:2"]);
+    expect(s.revoked).toEqual(["blob:1", "blob:3", "blob:2"]);
   });
 
   it("confirmed_or_discarded_image_revokes_its_local_url", async () => {
@@ -905,8 +986,10 @@ describe("ChatSession: images", () => {
       [s.image("a.png", 40, 30), s.image("b.png", 40, 30), s.image("c.png", 40, 30), s.image("d.png", 40, 30)],
       "",
     );
-    for (const [i, u] of s.uploads.entries()) u.resolve(uploaded(String(i).repeat(32)));
-    await flush();
+    for (let i = 0; i < 4; i++) {
+      s.uploads[i]!.resolve(uploaded(String(i).repeat(32)));
+      await flush();
+    }
     const [p1, p2, p3, p4] = posts(s);
 
     // Confirmed by the POST's answer.
@@ -956,46 +1039,63 @@ describe("ChatSession: images", () => {
     await openReady(s);
     await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "olha");
     s.session.close();
-    expect(s.uploads.map((u) => u.aborted)).toEqual([false, false]);
+    expect(s.uploads.map((u) => u.aborted)).toEqual([false]);
     expect(s.revoked).toEqual([]);
 
-    // While the chat is closed: one upload moves on, the other finishes and its POST fails.
-    s.uploads[0]!.progress(0.5);
-    s.uploads[1]!.resolve(uploaded(NAME2));
+    // While the chat is closed: the first finishes and its POST fails, the second starts and moves on.
+    s.uploads[0]!.resolve(uploaded(NAME));
     await flush();
-    expect(posts(s).map((c) => c.body)).toEqual([{ client_id: "c2", body: "", image: NAME2 }]);
+    expect(posts(s).map((c) => c.body)).toEqual([{ client_id: "c1", body: "olha", image: NAME }]);
     posts(s)[0]!.reject(unreachable);
+    s.uploads[1]!.progress(0.5);
     await flush();
 
     const reopened = s.session.open(ROOM, 3, 3);
     s.calls.at(-1)!.resolve(page([1, 2, 3]));
     await reopened;
     expect(s.list().pending).toMatchObject([
-      { clientId: "c1", body: "olha", state: "uploading", image: { localUrl: "blob:1", progress: 0.5 } },
-      { clientId: "c2", state: "failed", image: { localUrl: "blob:2", name: NAME2 } },
+      { clientId: "c1", body: "olha", state: "failed", image: { localUrl: "blob:1", name: NAME } },
+      { clientId: "c2", state: "uploading", image: { localUrl: "blob:2", progress: 0.5 } },
     ]);
-    s.session.retry("c2");
+    s.session.retry("c1");
     expect(s.uploads).toHaveLength(2);
-    expect(posts(s).at(-1)!.body).toEqual({ client_id: "c2", body: "", image: NAME2 });
+    expect(posts(s).at(-1)!.body).toEqual({ client_id: "c1", body: "olha", image: NAME });
 
     // The login ends: the upload is aborted and every local URL revoked, once.
     s.session.close();
     s.session.dispose();
-    expect(s.uploads[0]!.aborted).toBe(true);
+    expect(s.uploads[1]!.aborted).toBe(true);
     expect([...s.revoked].sort()).toEqual(["blob:1", "blob:2"]);
     await flush();
     expect(s.timers.delays()).toEqual([]);
     expect([...s.revoked].sort()).toEqual(["blob:1", "blob:2"]);
   });
 
+  it("dispose_with_a_queue_starts_nothing", async () => {
+    const s = setup();
+    await openReady(s);
+    await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "");
+    s.session.dispose();
+    expect(s.uploads).toHaveLength(1);
+    expect(s.uploads[0]!.aborted).toBe(true);
+    expect([...s.revoked].sort()).toEqual(["blob:1", "blob:2"]);
+    await flush();
+    expect(s.uploads).toHaveLength(1);
+    // The session stays usable: a new send uploads at once.
+    await openReady(s);
+    await s.session.sendImages([s.image("c.png", 40, 30)], "");
+    expect(s.uploads).toHaveLength(2);
+  });
+
   it("a_deleted_channel_aborts_its_kept_image_sends", async () => {
     const s = setup();
     await openReady(s);
-    await s.session.sendImages([s.image("a.png", 40, 30)], "");
+    await s.session.sendImages([s.image("a.png", 40, 30), s.image("b.png", 40, 30)], "");
     s.session.close();
     s.session.onServerMessage({ type: "channel_deleted", channel_id: ROOM });
+    expect(s.uploads).toHaveLength(1);
     expect(s.uploads[0]!.aborted).toBe(true);
-    expect(s.revoked).toEqual(["blob:1"]);
+    expect(s.revoked).toEqual(["blob:1", "blob:2"]);
   });
 
   it("refused_file_is_skipped_with_its_reason", async () => {
@@ -1006,17 +1106,25 @@ describe("ChatSession: images", () => {
     const broken = new File(["x"], "broken.png", { type: "image/png" }); // not in `sizes`: undecodable
     const ok = s.image("ok.png", 40, 30);
     // The first refused file's reason; the text goes with the first image sent.
-    expect(await s.session.sendImages([svg, big, broken, ok], "olha")).toBe(
-      copy.errors.byCode.unsupported_media_type,
-    );
+    expect(await s.session.sendImages([svg, big, broken, ok], "olha")).toEqual({
+      refusal: copy.errors.byCode.unsupported_media_type,
+      sent: 1,
+    });
     expect(s.list().pending).toMatchObject([{ clientId: "c1", body: "olha", image: { localUrl: "blob:1" } }]);
     expect(s.uploads.map((u) => u.file)).toEqual([ok]);
     expect(s.created).toEqual(["blob:1"]);
 
-    expect(await s.session.sendImages([broken, s.image("ok2.png", 1, 1)], "")).toBe(copy.chat.image.unreadable);
-    expect(await s.session.sendImages([big], "texto")).toBe(copy.errors.byCode.upload_too_large);
+    expect(await s.session.sendImages([broken, s.image("ok2.png", 1, 1)], "")).toEqual({
+      refusal: copy.chat.image.unreadable,
+      sent: 1,
+    });
+    // Every file refused: nothing sent, so the view keeps the draft.
+    expect(await s.session.sendImages([big], "texto")).toEqual({
+      refusal: copy.errors.byCode.upload_too_large,
+      sent: 0,
+    });
     expect(s.list().pending.map((p) => p.clientId)).toEqual(["c1", "c2"]);
-    expect(s.uploads).toHaveLength(2);
+    expect(s.created).toEqual(["blob:1", "blob:2"]);
   });
 
   it("images_measured_after_the_chat_closed_are_dropped", async () => {
@@ -1024,7 +1132,7 @@ describe("ChatSession: images", () => {
     await openReady(s);
     const sending = s.session.sendImages([s.image("a.png", 40, 30)], "olha");
     s.session.close();
-    expect(await sending).toBeNull();
+    expect(await sending).toEqual(none);
     expect(s.uploads).toEqual([]);
     expect(s.created).toEqual([]);
   });
