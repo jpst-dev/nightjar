@@ -482,10 +482,10 @@ pub async fn update(
     for event in counts {
         state.hub.send(event);
     }
-    uploads::remove_files_async(&state.config.uploads.dir, cleared).await;
     if let Some(url) = new_link.filter(|_| link_changed) {
-        preview::spawn(state, id, url);
+        preview::spawn(state.clone(), id, url);
     }
+    uploads::remove_files_async(&state.config.uploads.dir, cleared).await;
     Ok(Json(message))
 }
 

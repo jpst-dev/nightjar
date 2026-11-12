@@ -107,6 +107,21 @@ describe("timeline", () => {
     expect(confirm(list, mine)).toEqual(list);
   });
 
+  it("confirm_keeps_a_preview_that_arrived_first", () => {
+    const withCard = msg(5, {
+      author_id: ME,
+      client_id: "abc",
+      preview: { url: "https://a.com", site: "a.com", title: "T", description: null, image: null },
+    });
+    let list = addPending(loaded([msg(1)]), pending("abc"));
+    list = applyEvent(list, { type: "message_created", message: msg(5, { author_id: ME, client_id: "abc" }) }, ME);
+    list = addPending(list, pending("abc"));
+    list = applyEvent(list, { type: "message_updated", message: withCard }, ME);
+    list = confirm(list, msg(5, { author_id: ME, client_id: "abc", preview: null }));
+    expect(list.pending).toEqual([]);
+    expect(list.messages[1]).toEqual(withCard);
+  });
+
   it("event_with_my_client_id_confirms_the_pending", () => {
     let list = addPending(loaded([msg(1)]), pending("abc"));
     list = addPending(list, pending("def"));
@@ -223,9 +238,11 @@ describe("timeline", () => {
     expect(ids(confirmed)).toEqual([1, 2]);
     expect(confirmed.pending).toEqual([]);
     expect(confirmed.hasNewer).toBe(true);
-    // An already loaded copy is still replaced by id.
-    const edited = msg(2, { author_id: ME, client_id: "def", body: "x" });
-    expect(confirm(addPending(list, pending("def")), edited).messages[1]).toEqual(edited);
+    // An already loaded copy is kept (the reply may be older than the events); only the pending is dropped.
+    const reply = msg(2, { author_id: ME, client_id: "def", body: "x" });
+    const kept = confirm(addPending(list, pending("def")), reply);
+    expect(kept.messages[1]).toEqual(msg(2));
+    expect(kept.pending).toEqual([pending("abc")]);
   });
 
   it("reload_replaces_confirmed_and_keeps_pending", () => {

@@ -156,6 +156,10 @@ mod tests {
                 "(https://pt.wikipedia.org/wiki/A_(b))".into(),
                 Some("https://pt.wikipedia.org/wiki/A_(b)".into()),
             ),
+            (
+                "see https://a.example/x)".into(),
+                Some("https://a.example/x".into()),
+            ),
             ("HTTPS://A.com".into(), Some("HTTPS://A.com".into())),
             (
                 "ftp://a.com https://b.com".into(),

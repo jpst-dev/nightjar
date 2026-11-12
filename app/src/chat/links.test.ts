@@ -25,6 +25,7 @@ describe("splitLinks", () => {
       ["veja https://a.com/x.", "https://a.com/x"],
       ["www.a.com, e http://b.com", "https://www.a.com"],
       ["(https://pt.wikipedia.org/wiki/A_(b))", "https://pt.wikipedia.org/wiki/A_(b)"],
+      ["see https://a.example/x)", "https://a.example/x"],
       ["HTTPS://A.com", "HTTPS://A.com"],
       ["ftp://a.com https://b.com", "https://b.com"],
       ["`https://a.com`", "https://a.com"],

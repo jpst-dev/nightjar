@@ -135,6 +135,8 @@ export function addPending(list: ChatList, p: Pending): ChatList {
 export function confirm(list: ChatList, message: Message): ChatList {
   if (message.channel_id !== list.channelId) return list;
   const rest = withoutPending(list, message.client_id);
+  // The reply carries `preview: null` (fetched after it): a loaded copy may already have the card.
+  if (isLoaded(rest, message.id)) return rest;
   if (rest.hasNewer && !isLoaded(rest, message.id)) return rest;
   return { ...rest, messages: merge(rest.messages, [message]) };
 }
