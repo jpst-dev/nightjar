@@ -37,6 +37,8 @@ impl TestApp {
             .replace("api_secret = \"\"", "api_secret = \"test-secret\"");
         let mut config: Config = toml::from_str(&example).unwrap();
         config.server.data_dir = dir.path().to_path_buf();
+        config.uploads.dir = dir.path().join("uploads");
+        std::fs::create_dir_all(&config.uploads.dir).unwrap();
         tweak(&mut config);
 
         let pool = backend::db::open(&config.server.data_dir).await.unwrap();

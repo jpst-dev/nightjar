@@ -10,6 +10,7 @@ pub struct Config {
     pub auth: AuthConfig,
     pub livekit: LiveKitConfig,
     pub screen_share: ShareConfig,
+    pub uploads: UploadsConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -69,6 +70,13 @@ pub struct ShareConfig {
     pub bitrate_kbps_60: u32,
 }
 
+// Image uploads: one file per image under `dir`; `max_bytes` caps a single image.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UploadsConfig {
+    pub dir: PathBuf,
+    pub max_bytes: u64,
+}
+
 impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Config> {
         let text = std::fs::read_to_string(path)
@@ -80,6 +88,10 @@ impl Config {
         if config.server.data_dir.is_relative() {
             let base = path.parent().unwrap_or_else(|| Path::new(""));
             config.server.data_dir = base.join(&config.server.data_dir);
+        }
+        if config.uploads.dir.is_relative() {
+            let base = path.parent().unwrap_or_else(|| Path::new(""));
+            config.uploads.dir = base.join(&config.uploads.dir);
         }
         Ok(config)
     }
@@ -131,6 +143,9 @@ impl Config {
         }
         if s.bitrate_kbps_30 == 0 || s.bitrate_kbps_60 == 0 {
             return Err("screen_share bitrates must be > 0".into());
+        }
+        if self.uploads.max_bytes == 0 {
+            return Err("uploads.max_bytes must be > 0".into());
         }
         Ok(())
     }
@@ -214,6 +229,34 @@ mod tests {
         let abs = dir.path().join("abs.toml");
         std::fs::write(&abs, abs_text).unwrap();
         assert_eq!(Config::load(&abs).unwrap().server.data_dir, abs_dir);
+    }
+
+    #[test]
+    fn relative_uploads_dir_resolves_against_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = include_str!("../config.example.toml")
+            .replace("api_secret = \"\"", "api_secret = \"x\"");
+
+        let rel = dir.path().join("rel.toml");
+        std::fs::write(&rel, &text).unwrap();
+        let c = Config::load(&rel).unwrap();
+        assert_eq!(c.uploads.dir, dir.path().join("./uploads"));
+
+        let abs_dir = dir.path().join("abs-uploads");
+        let abs_text = text.replace(
+            "dir = \"./uploads\"",
+            &format!("dir = '{}'", abs_dir.display()),
+        );
+        let abs = dir.path().join("abs.toml");
+        std::fs::write(&abs, abs_text).unwrap();
+        assert_eq!(Config::load(&abs).unwrap().uploads.dir, abs_dir);
+    }
+
+    #[test]
+    fn uploads_max_bytes_must_be_positive() {
+        let mut c = example();
+        c.uploads.max_bytes = 0;
+        assert!(c.validate().is_err());
     }
 
     #[test]

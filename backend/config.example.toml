@@ -31,3 +31,7 @@ max_fps = 60
 max_height = 1080
 bitrate_kbps_30 = 5000
 bitrate_kbps_60 = 8000
+
+[uploads]
+dir = "./uploads"            # relative to this file's folder; one file per image, no listing
+max_bytes = 26214400         # 25 MiB per image

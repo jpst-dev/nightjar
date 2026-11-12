@@ -11,6 +11,7 @@ pub mod messages;
 pub mod presence;
 pub mod reconcile;
 pub mod state;
+pub mod uploads;
 pub mod users;
 pub mod webhook;
 pub mod ws;

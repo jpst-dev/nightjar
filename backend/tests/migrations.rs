@@ -171,3 +171,84 @@ async fn migration_0003_keeps_existing_channels() {
         .unwrap();
     assert_eq!(reads, 0);
 }
+
+#[tokio::test]
+async fn migration_0004_creates_uploads() {
+    let app = common::TestApp::spawn().await;
+    let pool = &app.pool;
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('u', 'x', 0, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let uid: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'u'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO channels (kind, name, position, created_at) VALUES ('text', 'Geral', 1, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let cid: i64 = sqlx::query_scalar("SELECT id FROM channels")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO messages (channel_id, author_id, client_id, body, created_at) VALUES (?, ?, 'c1', '', 1)",
+    )
+    .bind(cid)
+    .bind(uid)
+    .execute(pool)
+    .await
+    .unwrap();
+    let mid: i64 = sqlx::query_scalar("SELECT id FROM messages")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+
+    let insert = |name: &'static str,
+                  message_id: Option<i64>,
+                  purpose: &'static str,
+                  ct: &'static str| {
+        sqlx::query(
+            "INSERT INTO uploads (name, uploader_id, message_id, purpose, content_type, size, width, height, created_at)
+             VALUES (?, ?, ?, ?, ?, 10, 1, 1, 1)",
+        )
+        .bind(name)
+        .bind(uid)
+        .bind(message_id)
+        .bind(purpose)
+        .bind(ct)
+        .execute(pool)
+    };
+
+    assert!(insert("a", Some(mid), "other", "image/png").await.is_err());
+    assert!(
+        insert("b", Some(mid), "attachment", "text/html")
+            .await
+            .is_err()
+    );
+
+    insert("c", Some(mid), "attachment", "image/png")
+        .await
+        .unwrap();
+    assert!(
+        insert("d", Some(mid), "attachment", "image/gif")
+            .await
+            .is_err()
+    );
+
+    sqlx::query("DELETE FROM messages WHERE id = ?")
+        .bind(mid)
+        .execute(pool)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM uploads")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "deleting the message must delete its upload row");
+}
