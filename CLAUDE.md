@@ -186,3 +186,14 @@ group on Windows. Success = voice calls and screen share that work well.
     (user, 2026-11-11).
   - Agent checks that click a chat link in the Tauri app run with `NIGHTJAR_OPEN_URL_DRY_RUN=1`; `open_url` then
     only logs `open_url (dry run): {url}` (user, 2026-11-11).
+- 4b (images) is merged and deployed (2026-11-12; migration `0004`, backup
+  `backend\data\main\app.db.2026-11-12-before-0004`; `[uploads]` dir `./data/main/uploads`, the test stack
+  `./data/e2e/uploads`, never shared). Results, rulings and known items: `docs/plans/2026-11-11-plan-4b-results.md`.
+  - Pending: the pixel-limit measurement (just below/above 50 MP, four 49 MP PNGs visible together, a 48 MP JPEG),
+    deferred by the user until after the test with a friend; if the four together blow up, back to the user. M1 with
+    a friend (installer) is pending too.
+  - The installer is built only after the title-bar branch is merged (user, 2026-11-12).
+  - Images over 50 MP are `413 image_too_large`, read from the header in the app and the server (user, 2026-11-12);
+    `MAX_PIXELS` (backend) and `MAX_IMAGE_PIXELS` (app) stay equal, like `max_bytes` and `MAX_IMAGE_BYTES`.
+  - The main window navigates only within the app (`on_navigation`); `"dragDropEnabled": false` must stay (Tauri's
+    native drop handler swallows HTML5 drops on Windows).

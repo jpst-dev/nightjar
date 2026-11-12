@@ -1064,6 +1064,12 @@ WebSocket (server → client):
   `415 unsupported_media_type`. **At most 25 MB** (config `uploads.max_bytes`); more is
   `413 upload_too_large`, and the app checks the size before sending. **One image per message**, with
   optional text; pasting or dropping several sends one message each, in order (Claude's call).
+- **At most 50 megapixels** (amended 2026-11-12, user, after a flat 16384 × 16384 PNG of 818 KB took the app to
+  2 GB): width × height above 50 000 000 is `413 image_too_large`. Both the app and the server read the size from
+  the file's header, never by decoding: PNG IHDR; GIF logical screen grown to the first frame; WebP VP8, VP8L and
+  VP8X; JPEG by following each segment's length to any SOF marker (C0–CF except C4, C8, CC, so progressive too),
+  within the first 1 MiB. A size the server cannot read there is `415 unsupported_media_type`. The app checks
+  first and never decodes an image over the limit ("Imagem grande demais (máx. 50 megapixels).", provisional).
 - Upload: `POST /api/uploads?width=&height=` with the raw bytes as the body (no multipart, so no new
   dependency). The app measures width and height by decoding the image first; the server clamps them to
   1–16384 and uses them only for layout. The reply is `{name, url, content_type, size, width, height}`;
