@@ -29,8 +29,15 @@ controls in a 32 px strip of sky, so the window reads as one object.
 Mockups were scratch files and are not kept; the spec text is the source.
 
 **Base and timing:** written on branch `titlebar/design` from `main` at `1f11c7f` (4b's plan committed, 4b not
-built). **Execution starts only after plan 4b is merged into `main`**, because 4b also changes `app/src/ui/Shell.tsx`,
-`app/src/ui/shell.css` and the top of the stage. Task 0 re-bases and re-checks the anchors.
+built).
+- **Tasks 1–5 run now on this branch** (user, 2026-11-11), in parallel with plan 4b.
+- **Overlap with 4b:** `app/src/ui/shell.css`, `app/src/copy.ts`, `app/src-tauri/tauri.conf.json` (4b changes the
+  CSP, this plan the window object) and possibly `app/src-tauri/Cargo.toml`. All are different lines, so the
+  conflicts are textual.
+- **This plan does not touch `Shell.tsx`.**
+- **Task 0 runs after 4b is merged and before Task 6:** it re-bases this branch and re-checks the anchors.
+- **Shared resources:** the Tauri app is single instance and only one backend runs at a time. Before any app start
+  (Task 1, Task 6), make sure the 4b session has no app or stack check running; ask the user.
 
 ## Global Constraints
 
@@ -85,21 +92,21 @@ Failure modes that no single feature test exercises on its own, each pinned by a
 
 ---
 
-### Task 0: Re-base after 4b and re-check the anchors
+### Task 0: Re-base after 4b and re-check the anchors (after Task 5, before Task 6)
 
 **Files:** none changed unless an anchor moved.
 
 - [ ] **Step 1:** Confirm 4b is merged: `git log --oneline main -20` shows the plan-4b merge.
   - If it is not merged, stop and tell the user.
-  - Otherwise, rebase this branch onto `main`: `git rebase main` on `titlebar/design`, or a new branch
-    `plan-title-bar` from `main` with the spec and this plan cherry-picked. Ask the user which one first,
-    since rebasing rewrites the branch.
-- [ ] **Step 2:** Re-read on the rebased tree and fix this plan's references if 4b moved them:
-  - `.shell`, `.stage`, `.gate` and `.scrim` in `app/src/ui/shell.css`;
-  - `Sidebar`'s `.side-head` in `app/src/ui/Sidebar.tsx`;
-  - the three return branches of `App` in `app/src/App.tsx`.
-
-  Commit any plan fix as `docs(plan-title-bar): re-anchor after 4b`.
+  - Otherwise, bring this branch onto `main` with `git rebase main` on `titlebar/design`, or by merging `main`
+    into it. Ask the user which one first, since rebasing rewrites the branch.
+- [ ] **Step 2:** Resolve the conflicts, which are expected only in `shell.css`, `copy.ts`, `tauri.conf.json`
+  and maybe `Cargo.toml`: keep both sides.
+- [ ] **Step 3:** Re-check the anchors against 4b's changes:
+  - the offsets of `.stage`, `.page` and `.gate`;
+  - `.scrim`'s z-index;
+  - that 4b's image viewer (a dialog) sits under the strip like the other dialogs.
+- [ ] **Step 4:** Run `npm run check` and `cargo test`. Commit the merge or re-anchor fixes.
 
 ### Task 1: Verify the frameless window (spike; the results decide Tasks 3 and 5)
 
