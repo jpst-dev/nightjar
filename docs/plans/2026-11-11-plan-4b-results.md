@@ -15,10 +15,9 @@ Plan: `docs/plans/2026-11-11-plan-4b-images.md`.
 - **Done:** Tasks 1–7, the final review and its fixes, the two pre-Step-4 fixes and the 50 MP limit, all reviewed.
 - **Task 8 Steps 1–4 ran on 2026-11-11/12:** checks, live check, RAM and the windowed check.
 - **Step 5:** `main` was fast-forwarded to `424cc97`, and the definitive server runs migration `0004` (backup below).
-- **Pending:**
-  - **The measurement of the pixel limit**, deferred by the user until after the test with a friend;
-  - **M1 with a friend** (installer);
-  - **the installer**, which comes after the title-bar branch is merged (user, 2026-11-12).
+- **Closed after the deploy (2026-11-12):**
+  - the measurement of the pixel limit, run after the title-bar M1 (see "The 50 MP limit, measured");
+  - **M1 with a friend: done** (user, 2026-11-12): the test with a friend included images in the chat.
 
 ## Feito
 
@@ -156,14 +155,37 @@ All passed:
 
 The 16384² peak led to the 50 MP limit above.
 
-**Pending (user, 2026-11-12): the limit's measurement**, deferred until after the test with a friend. It covers:
-- just below and just above the limit (`flat-7071.png` passes, `flat-7072.png` is refused);
-- **four 49 MP PNGs visible together** in the chat;
-- **a 48 MP JPEG** (8000 × 6000).
+### The 50 MP limit, measured (2026-11-12)
 
-If the four together blow up, the numbers go to the user before anything else changes. The generator scripts and
-files stay in the session scratchpad. A real progressive JPEG could not be made here, because System.Drawing writes
-only baseline; progressive is covered by unit tests on constructed bytes.
+**Setup.**
+- **Build:** release `patio.exe` built from `main` `2fb9fdb` (4b plus the title bar), on the test stack through the
+  tailnet URL, test account. Run after the title-bar M1 (user, 2026-11-12).
+- **Sampling:** private working set of the whole process tree, sampled about every 0.35 s, so a shorter spike can
+  be missed: the peaks are lower bounds.
+- **Window:** 1280 × 800 CSS px at DPR 1.5.
+
+| Case | Result | Private MB |
+|---|---|---|
+| idle, chat open | — | 115 |
+| `flat-7071.png` (7071², 49 999 041 px) | sent; 300 × 300 inline | peak 246.1 (one sample), settles 118–127 |
+| `flat-7072.png` (7072², 50 013 184 px), empty chat | refused before upload: "Imagem grande demais (máx. 50 megapixels)." | 121.8 → 130.1, no spike |
+| the same, with the 7071² image on screen | refused | peak 309.8 (one sample), back to 131.5 at once |
+| **four 49 MP PNGs (7000², flat) visible together** | 4 sent, 4 × 300 × 300, all in the viewport | **peak 323.4** (3 samples over 0.8 s, the measure decodes during the send), settles 123–136; 164 after a full-viewport screenshot |
+| **48 MP JPEG** (8000 × 6000, baseline, 852 KB) | sent; 400 × 300 inline | peak 151.2, settles 135 |
+| the 48 MP JPEG in the viewer | shown at 894 × 671 | peak 146.2; 135.7 after closing |
+
+- **Why the refused file showed 310 MB once:** the 310 MB sample was not the refused file. In an empty chat the same
+  refusal adds 8 MB. With the 7071² image on screen, the notice line shifts the list and WebView2 decodes that image
+  again for a moment.
+- **How the four were made visible together:** the chat area is 614 px tall at this window size, too short for four
+  300 px rows. They were shown through a CDP viewport override (1280 × 1700 at the same DPR, page only, no OS
+  input). The screenshot confirms all four on screen.
+- **Verdict:** the four together do not blow up. Against the 16384² PNG before the limit (peaks of 1191 MB on send
+  and 2044 MB inline), every case stays under about 325 MB at its peak and settles near idle.
+- **Progressive JPEG:** a real one could not be made here, because System.Drawing writes only baseline. Progressive
+  is covered by unit tests on constructed bytes.
+- **Scripts:** the generators and the driver (`make-flat-png-wh.mjs`, `make-48mp-jpeg.ps1`, `peak-sample.ps1`,
+  `measure-drv.mjs`) stay in the session scratchpad.
 
 ## Windowed check (Step 4: `tauri dev` client A, Edge client B with a temporary profile)
 

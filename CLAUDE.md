@@ -200,9 +200,9 @@ group on Windows. Success = voice calls and screen share that work well.
 - 4b (images) is merged and deployed (2026-11-12; migration `0004`, backup
   `backend\data\main\app.db.2026-11-12-before-0004`; `[uploads]` dir `./data/main/uploads`, the test stack
   `./data/e2e/uploads`, never shared). Results, rulings and known items: `docs/plans/2026-11-11-plan-4b-results.md`.
-  - Pending: the pixel-limit measurement (just below/above 50 MP, four 49 MP PNGs visible together, a 48 MP JPEG),
-    deferred by the user until after the test with a friend; if the four together blow up, back to the user. M1 with
-    a friend (installer) is pending too.
+  - Pixel-limit measurement done (2026-11-12, release build of `main` `2fb9fdb`): four 49 MP PNGs visible together
+    peak at ~323 MB and settle at ~123–136 MB; a 48 MP JPEG peaks at ~151 MB; an over-limit file is refused without a
+    spike. M1 with a friend done (user, 2026-11-12: the test included images in the chat).
   - The installer is built only after the title-bar branch is merged (user, 2026-11-12).
   - Images over 50 MP are `413 image_too_large`, read from the header in the app and the server (user, 2026-11-12);
     `MAX_PIXELS` (backend) and `MAX_IMAGE_PIXELS` (app) stay equal, like `max_bytes` and `MAX_IMAGE_BYTES`.
