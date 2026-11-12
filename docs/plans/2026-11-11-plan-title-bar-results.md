@@ -65,3 +65,51 @@ captures, the installer and the user's M1 list.
   - `cargo test`: 98 tests passed.
   - `cargo clippy --all-targets -- -D warnings`: exit 0.
   - Contrast gate: exit 0.
+
+## Task 6: contrast row, checks and the windowed look (2026-11-12)
+
+- Contrast row `{ fg: "text", bg: "danger", min: 3, what: "Ícone do fechar pressionado" }`: `ok    3.06  (min 3)  text on danger`;
+  `CONTRAST EXIT 0`.
+- Checks (after the rebase and the viewer fix):
+  - `npm run check`: `Test Files  64 passed (64)`, `Tests  1014 passed (1014)`.
+  - `npm run build`: exit 0, with Vite's 500 kB chunk-size warning.
+  - `cargo test`: `test result: ok. 98 passed; 0 failed`.
+  - `cargo clippy --all-targets -- -D warnings`: exit 0.
+- Windowed look. One run with the user's ok. Open before the run: Steam client (no game), Discord, Brave, IdleDeck,
+  Windows Settings, Windows Terminal (LiveKit); no anti-cheat, no `patio`.
+  - Setup: definitive stack stopped, test stack started (`./data/e2e`). `npm run tauri dev` in the worktree, with a
+    scratch WebView2 profile and CDP 9222. Logged in as `e2e-admin`; the form was filled in the page over CDP (no OS
+    input), with the password read from `backend/e2e-password.local.txt` and never printed.
+  - Captures by `GetWindowRect` + `CopyFromScreen`, with Nightjar as the foreground window each time. They are
+    not kept in the repo; they were sent to the user in chat.
+
+| Capture | Window rect | Result |
+|---|---|---|
+| Login | `38,38,1980,1251`, not zoomed | Strip full width, controls only; border `rgb(46, 52, 84)` (`--line`); card centered |
+| Main, out of a call | same | Sidebar from the top; strip over the stage column only; stage header at 32 px; border `rgb(46, 52, 84)` |
+| Main, maximized (user pressed Win+↑) | `-11,-11,3851,2171`, zoomed | Viewport 2560 × 1440 CSS at 1.5 (the whole 3840 × 2160 screen, nothing cut); `.win-ctl` `x 2436..2560, y 0..32` (Fechar reaches the corner); the middle control reads "Restaurar"; `.stage-head` top 32 |
+
+  - Quit through the app's own path (`quit-requested` over CDP), the test stack stopped, and the definitive stack
+    started again (`config.local.toml`, ports 3100 and 7880).
+- Not checked on screen: the image viewer with the fix (its geometry is pinned by
+  `the_image_viewer_top_row_starts_below_the_strip`); it goes in M1.
+
+- Installer: `npm run tauri build -- --bundles nsis` exit 0, `Nightjar_0.1.0_x64-setup.exe` (1.88 MiB) in
+  `app/src-tauri/target/release/bundle/nsis/` of the worktree.
+
+## M1 checklist (user, with the branch's installer)
+
+The installer is for this check only, not for the group: the group's installer is built after the merge.
+
+1. Drag the window by the strip and by the sidebar head; double-click both to maximize and restore. Do it on login,
+   main and (if reachable) update-required. The admin button in the sidebar head still opens administration.
+2. Resize on the 4 edges and 4 corners.
+3. Win+←/→/↑/↓, Win+Z (layouts from the keyboard), Alt+Space (system menu), Alt+F4.
+4. Fechar with "Fechar para a bandeja" on (hides to the tray, the call stays) and off (quits).
+5. Maximize: the middle control turns into Restaurar (two squares) and back; the screen's top-right corner hits Fechar.
+6. Display scale 100 / 125 / 150 %, and the window on the second monitor (maximize there too).
+7. Tray "Abrir" and a second launch of Nightjar both bring the window back.
+8. Screen share in full screen and detached ("Destacar"): the strip and controls stay usable and in place.
+9. Windows' share picker still lists the window as "Nightjar".
+10. Image viewer (4b): open an image in a room's chat; the X closes the image, and the window controls above it still
+    work.

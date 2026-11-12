@@ -15,6 +15,7 @@ const APP_CONTRAST_CHECKS = [
   { fg: "text", bg: "chat-row-hover", over: "bg", min: 4.5, what: "Mensagem sob o ponteiro" },
   { fg: "faint", bg: "chat-row-hover", over: "bg", min: 4.5, what: "Hora da mensagem sob o ponteiro" },
   { fg: "danger", bg: "bg", min: 4.5, what: "Não foi enviada" },
+  { fg: "text", bg: "danger", min: 3, what: "Ícone do fechar pressionado" },
 ];
 
 const tokensFrom = (path) =>
