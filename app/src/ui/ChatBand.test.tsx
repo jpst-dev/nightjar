@@ -90,6 +90,12 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
   );
 
 describe("Sidebar room rows", () => {
+  it("sidebar_head_drags_the_window_and_admin_stays_a_button", () => {
+    expect(sidebar()).toContain('<div class="side-head" data-tauri-drag-region="deep">');
+    const html = sidebar({ me: { id: 1, name: "jp", isAdmin: true } });
+    expect(html).toMatch(/<button type="button" class="btn icon-btn"[^>]*aria-label="Administração"/);
+  });
+
   it("room_row_has_a_chat_button_after_the_room_button", () => {
     const html = sidebar();
     for (const name of ["Sala principal", "Jogatina"]) {

@@ -18,6 +18,98 @@
   line-height: 1.45;
 }
 
+/* ---------- window frame ---------- */
+/* A layout constant, not a color token. */
+:root {
+  --titlebar-h: 32px;
+}
+/* The strip is the sky: no background. On the main screen it covers only the stage column
+   (shell padding 10 + sidebar 256 + gap 10, the numbers .shell uses); `.wide` spans the window. */
+.titlebar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: calc(10px + 256px + 10px);
+  height: var(--titlebar-h);
+  z-index: 20;
+}
+.titlebar.wide {
+  left: 0;
+}
+.win-ctl {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+}
+/* The hit box fills the strip's height; the drawn shape (.win-face) is 36 x 26, so the shapes sit
+   4 px apart, 3 px from the top, and the last 6 px from the window edge (close: 44 wide, face 2 px in). */
+.win-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: var(--titlebar-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: default;
+}
+.win-btn.close {
+  width: 44px;
+  justify-content: flex-start;
+  padding-left: 2px;
+}
+.win-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+.win-btn .icon {
+  stroke-width: 3;
+}
+.win-btn:hover .win-face {
+  background: var(--hover);
+  color: var(--text);
+}
+.win-btn:active .win-face {
+  background: var(--raised);
+  color: var(--text);
+}
+.win-btn.close:hover .win-face {
+  background: var(--danger-hover);
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.win-btn.close:active .win-face {
+  background: var(--danger);
+  color: var(--text);
+}
+.win-btn:focus-visible {
+  outline: none;
+}
+.win-btn:focus-visible .win-face {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .win-face {
+    transition: none;
+  }
+}
+/* The sidebar keeps the shell's 10 px; the stage and admin columns start under the strip. */
+.stage,
+.page {
+  margin-top: calc(var(--titlebar-h) - 10px);
+}
+
 /* ---------- sky ---------- */
 /* First child of a positioned element; below its content without the content having to be positioned. */
 .stars {
@@ -1903,6 +1995,7 @@ input[type="range"]::-webkit-slider-thumb {
   display: grid;
   place-items: center;
   padding: 16px;
+  padding-top: calc(var(--titlebar-h) + 16px);
   line-height: 1.45;
 }
 .gate-col {
@@ -2006,6 +2099,7 @@ input[type="range"]::-webkit-slider-thumb {
 @media (max-height: 760px) {
   .gate {
     padding-block: 8px;
+    padding-top: calc(var(--titlebar-h) + 8px);
   }
   .gate-col {
     gap: 12px;

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import type { ServerMessage } from "@api/index";
 import { APP_API_VERSION, decideStartup, versionScreenText } from "./boot";
 import { copy } from "./copy";
 import { Api } from "./lib/api";
+import { nativeWindowControls } from "./lib/window-controls";
 import { installTray, setCloseToTray } from "./lib/tray";
 import { connectEvents, type ConnectionStatus } from "./lib/ws";
 import {
@@ -20,8 +21,11 @@ import { installDropGuard } from "./ui/file-drag";
 import { Gate } from "./ui/Gate";
 import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
+import { TitleBar } from "./ui/TitleBar";
 
 const storage = window.localStorage;
+// Null outside Tauri (browser checks): the title bar then renders nothing.
+const windowControls = nativeWindowControls();
 // Before initialScreen() first reads the storage; runs on every start (it finishes over two).
 migrateToServerStorage(storage);
 const serverStore = createStore<ServerState | null>(null);
@@ -96,8 +100,9 @@ export function App() {
     return ws.close;
   }, [session, onUnauthorized]);
 
+  let content: ReactElement;
   if (screen.name === "update-required") {
-    return (
+    content = (
       <Gate>
         <p className="gate-text">{screen.text}</p>
         <div className="gate-actions">
@@ -118,10 +123,8 @@ export function App() {
         </div>
       </Gate>
     );
-  }
-
-  if (screen.name === "login") {
-    return (
+  } else if (screen.name === "login") {
+    content = (
       <LoginScreen
         initialServerUrl={loadSettings(storage).serverUrl}
         notice={screen.notice}
@@ -133,23 +136,31 @@ export function App() {
         }}
       />
     );
+  } else {
+    content = (
+      <Shell
+        key={screen.session.token}
+        session={screen.session}
+        username={screen.username}
+        status={status}
+        serverStore={serverStore}
+        onServerMessage={onServerMessage}
+        onUnauthorized={onUnauthorized}
+        onLogout={() => {
+          const api = new Api(screen.session.serverUrl, screen.session.token, () => {});
+          // Local-first: leave immediately; the server call is best effort.
+          toLogin(null);
+          void api.post("/api/auth/logout").catch(() => {});
+        }}
+      />
+    );
   }
 
+  // Last in the DOM, so a tabbable strip would come at the end of the Tab order.
   return (
-    <Shell
-      key={screen.session.token}
-      session={screen.session}
-      username={screen.username}
-      status={status}
-      serverStore={serverStore}
-      onServerMessage={onServerMessage}
-      onUnauthorized={onUnauthorized}
-      onLogout={() => {
-        const api = new Api(screen.session.serverUrl, screen.session.token, () => {});
-        // Local-first: leave immediately; the server call is best effort.
-        toLogin(null);
-        void api.post("/api/auth/logout").catch(() => {});
-      }}
-    />
+    <>
+      {content}
+      <TitleBar wide={screen.name !== "main"} controls={windowControls} />
+    </>
   );
 }

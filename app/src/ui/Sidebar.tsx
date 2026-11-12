@@ -23,7 +23,7 @@ export type SidebarProps = {
 export function Sidebar(p: SidebarProps) {
   return (
     <aside className="side" aria-label={copy.shell.voiceChannels}>
-      <div className="side-head">
+      <div className="side-head" data-tauri-drag-region="deep">
         <Logo variant="tile" size={30} />
         <h2>{copy.appName}</h2>
         {p.me.isAdmin && (

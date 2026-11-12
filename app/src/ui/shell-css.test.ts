@@ -230,4 +230,41 @@ describe("shell.css", () => {
     expect(parse(steps!).flatMap((step) => step.declarations).length).toBeGreaterThan(0);
     expect(offenders(steps!, (_, d) => d.prop !== "transform" && d.prop !== "opacity")).toEqual([]);
   });
+
+  it("the_title_bar_sits_above_the_dialogs", () => {
+    const z = (selector: string) => {
+      const d = parse(shellCss)
+        .find((r) => r.selectors.includes(selector))
+        ?.declarations.find((x) => x.prop === "z-index");
+      return Number(d?.value);
+    };
+    expect(z(".titlebar")).toBeGreaterThan(z(".scrim"));
+  });
+
+  it("the_close_button_reaches_the_corner", () => {
+    const decl = (selector: string, prop: string) =>
+      parse(shellCss)
+        .find((r) => r.selectors.includes(selector) && r.declarations.some((x) => x.prop === prop))
+        ?.declarations.find((x) => x.prop === prop)?.value;
+    expect(decl(".win-ctl", "top")).toBe("0");
+    expect(decl(".win-ctl", "right")).toBe("0");
+    expect(decl(".win-btn", "height")).toBe("var(--titlebar-h)");
+  });
+
+  it("window_controls_stop_moving_with_reduced_motion", () => {
+    const blocks = [...shellCss.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{/g)].map((m) => {
+      let depth = 1;
+      let i = m.index! + m[0].length;
+      const start = i;
+      for (; i < shellCss.length && depth > 0; i++) depth += shellCss[i] === "{" ? 1 : shellCss[i] === "}" ? -1 : 0;
+      return shellCss.slice(start, i - 1);
+    });
+    const rules = blocks.flatMap((b) => parse(b));
+    expect(
+      rules.some(
+        (r) =>
+          r.selectors.includes(".win-face") && r.declarations.some((d) => d.prop === "transition" && d.value === "none"),
+      ),
+    ).toBe(true);
+  });
 });
