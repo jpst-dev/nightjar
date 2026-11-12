@@ -29,7 +29,7 @@ export async function sniffImageType(b: Blob): Promise<ImageType | null> {
   return null;
 }
 
-type Decoded ={ width: number; height: number; close(): void };
+type Decoded = { width: number; height: number; close(): void };
 
 /**
  * The size the image appears at: the default decode honours the EXIF orientation, so a JPEG stored
