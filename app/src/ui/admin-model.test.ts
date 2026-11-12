@@ -178,10 +178,14 @@ function fakeTransport(responses: Record<string, unknown> = {}) {
 }
 
 describe("AdminApi", () => {
-  it("creates a voice channel with the trimmed name", async () => {
+  it("create_channel_sends_the_kind", async () => {
     const { t, calls } = fakeTransport();
-    await new AdminApi(t).createChannel("  Geral ");
-    expect(calls).toEqual([["POST", "/api/channels", { kind: "voice", name: "Geral" }]]);
+    await new AdminApi(t).createChannel("text", "  geral ");
+    await new AdminApi(t).createChannel("voice", "  Geral ");
+    expect(calls).toEqual([
+      ["POST", "/api/channels", { kind: "text", name: "geral" }],
+      ["POST", "/api/channels", { kind: "voice", name: "Geral" }],
+    ]);
   });
 
   it("renames and deletes channels by id", async () => {

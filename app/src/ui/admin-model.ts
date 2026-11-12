@@ -108,8 +108,8 @@ function isNotFound(e: unknown): boolean {
 export class AdminApi {
   constructor(private readonly api: AdminTransport) {}
 
-  createChannel(name: string): Promise<Channel> {
-    return this.api.post<Channel>("/api/channels", { kind: "voice", name: name.trim() });
+  createChannel(kind: "voice" | "text", name: string): Promise<Channel> {
+    return this.api.post<Channel>("/api/channels", { kind, name: name.trim() });
   }
 
   renameChannel(id: number, name: string): Promise<Channel> {

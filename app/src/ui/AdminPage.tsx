@@ -21,8 +21,9 @@ import { Icon } from "./icons";
 
 export type AdminPageProps = {
   api: Api;
-  /** Voice channels from the store (WS events keep them current). */
-  channels: Channel[];
+  /** Text and voice channels from the store (WS events keep them current). */
+  textChannels: Channel[];
+  voiceChannels: Channel[];
   /** Every user from the store, disabled included. */
   users: User[];
   inCall: boolean;
@@ -44,7 +45,8 @@ export function AdminPage(p: AdminPageProps) {
             {p.inCall ? copy.admin.backToCall : copy.admin.close}
           </button>
         </header>
-        <ChannelsCard admin={admin} channels={p.channels} />
+        <ChannelsCard admin={admin} kind="text" channels={p.textChannels} />
+        <ChannelsCard admin={admin} kind="voice" channels={p.voiceChannels} />
         <InvitesCard admin={admin} />
         <UsersCard admin={admin} users={p.users} />
       </div>
@@ -73,12 +75,15 @@ function useAction() {
   return { busy, error, setError, run };
 }
 
-function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[] }) {
+function ChannelsCard({ admin, kind, channels }: { admin: AdminApi; kind: "voice" | "text"; channels: Channel[] }) {
   const { busy, error, setError, run } = useAction();
   const [editing, setEditing] = useState<{ id: number; name: string } | null>(null);
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const [newName, setNewName] = useState("");
-  const t = copy.admin.channels;
+  // Shared keys (rename, save, ...) live in `copy.admin.channels`; text overrides the kind-specific ones.
+  const t = kind === "text" ? { ...copy.admin.channels, ...copy.admin.textChannels } : copy.admin.channels;
+  const icon = kind === "text" ? "hash" : "speaker";
+  const headingId = `admin-channels-${kind}`;
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -92,7 +97,7 @@ function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[
     e.preventDefault();
     const bad = channelNameError(newName);
     if (bad) return setError(bad);
-    if (await run(() => admin.createChannel(newName))) setNewName("");
+    if (await run(() => admin.createChannel(kind, newName))) setNewName("");
   }
 
   async function remove(id: number) {
@@ -100,9 +105,9 @@ function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[
   }
 
   return (
-    <section className="card" aria-labelledby="admin-channels">
+    <section className="card" aria-labelledby={headingId}>
       <div className="card-head">
-        <h2 id="admin-channels">{t.title}</h2>
+        <h2 id={headingId}>{t.title}</h2>
       </div>
       <ul className="rows">
         {channels.length === 0 && <li className="r empty-row">{t.empty}</li>}
@@ -111,7 +116,7 @@ function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[
             <li key={ch.id} className="r">
               <form className="r-form" onSubmit={save}>
                 <div className="main">
-                  <Icon name="speaker" />
+                  <Icon name={icon} />
                   <input
                     className="input"
                     aria-label={t.nameOf(ch.name)}
@@ -153,7 +158,7 @@ function ChannelsCard({ admin, channels }: { admin: AdminApi; channels: Channel[
           ) : (
             <li key={ch.id} className="r">
               <div className="main">
-                <Icon name="speaker" />
+                <Icon name={icon} />
                 <span className="nm">{ch.name}</span>
               </div>
               <div className="acts">

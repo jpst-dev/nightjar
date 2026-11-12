@@ -1,0 +1,63 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { Channel } from "@api/index";
+import { copy } from "../copy";
+import type { Api } from "../lib/api";
+import { AdminPage } from "./AdminPage";
+import { Icon } from "./icons";
+
+const HASH = renderToStaticMarkup(<Icon name="hash" />).replace(/^.*?>(<path.*?)<\/svg>$/, "$1");
+const SPEAKER = renderToStaticMarkup(<Icon name="speaker" />).replace(/^.*?>(<path.*?)<\/svg>$/, "$1");
+
+const ch = (id: number, kind: "text" | "voice", name: string): Channel =>
+  ({ id, kind, name, position: id }) as Channel;
+
+const html = (textChannels: Channel[], voiceChannels: Channel[]) =>
+  renderToStaticMarkup(
+    <AdminPage
+      api={{} as Api}
+      textChannels={textChannels}
+      voiceChannels={voiceChannels}
+      users={[]}
+      inCall={false}
+      onClose={() => {}}
+    />,
+  );
+
+/** The markup of the card whose heading id is `id`. */
+const card = (h: string, id: string) => new RegExp(`<section[^>]*aria-labelledby="${id}".*?</section>`).exec(h)?.[0] ?? "";
+
+describe("AdminPage channel cards", () => {
+  it("text_card_above_voice_card", () => {
+    const h = html([], []);
+    expect(h.indexOf("Canais de texto")).toBeGreaterThan(-1);
+    expect(h.indexOf("Canais de texto")).toBeLessThan(h.indexOf("Canais de voz"));
+  });
+
+  it("text_card_empty_text", () => {
+    const text = card(html([], [ch(2, "voice", "Sala")]), "admin-channels-text");
+    expect(text).toContain("Nenhum canal de texto ainda.");
+    expect(text).toContain("Novo canal de texto");
+  });
+
+  it("each card lists only its kind, with its own icon", () => {
+    const h = html([ch(1, "text", "geral")], [ch(2, "voice", "Sala")]);
+    const text = card(h, "admin-channels-text");
+    const voice = card(h, "admin-channels-voice");
+    expect(text).toContain("geral");
+    expect(text).not.toContain("Sala");
+    expect(text).toContain(HASH);
+    expect(text).not.toContain(SPEAKER);
+    expect(voice).toContain("Sala");
+    expect(voice).not.toContain("geral");
+    expect(voice).toContain(SPEAKER);
+    expect(voice).not.toContain(HASH);
+    expect(voice).toContain("Novo canal de voz");
+  });
+
+  it("text_delete_confirm_text", () => {
+    expect(copy.admin.textChannels.confirmDelete("geral")).toBe(
+      "Apagar #geral? O histórico do chat será apagado junto.",
+    );
+  });
+});

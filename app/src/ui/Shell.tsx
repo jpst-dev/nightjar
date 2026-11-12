@@ -22,7 +22,7 @@ import {
   saveSharePrefs,
   type SharePrefs,
 } from "../share/options";
-import { voiceChannels, type ServerState } from "../state/reducer";
+import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
@@ -698,7 +698,8 @@ export function Shell(props: ShellProps) {
       {showAdmin ? (
         <AdminPage
           api={api}
-          channels={state ? voiceChannels(state) : []}
+          textChannels={state ? textChannels(state) : []}
+          voiceChannels={state ? voiceChannels(state) : []}
           users={state ? [...state.users.values()] : []}
           inCall={inCall}
           onClose={() => setPage("stage")}
