@@ -121,11 +121,13 @@ mod tests {
         check("@jpx", &[], false);
         check("joao@jp.com", &[], false);
         check("ação@jp", &[], false);
+        check("é@jp", &[], false);
         check("https://x.com/@jp", &[], false);
         check("@@jp", &[], false);
         check("(@jp)", &[1], false);
         check("\"\n@bia", &[3], false);
         check("@jp @JP @bia", &[1, 3], false);
+        check("@bia @jp", &[1, 3], false);
         check("@todos", &[], true);
         check("@Todos!", &[], true);
         check("@todosx", &[], false);
