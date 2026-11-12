@@ -6,7 +6,7 @@ use std::collections::HashMap;
 /// Most bytes read from a page.
 const MAX_BYTES: usize = 1024 * 1024;
 /// Limits in Unicode scalar values, a final `…` counted inside.
-const MAX_SITE: usize = 100;
+pub(super) const MAX_SITE: usize = 100;
 const MAX_TITLE: usize = 200;
 const MAX_DESCRIPTION: usize = 300;
 
@@ -306,7 +306,7 @@ fn entity(name: &str) -> Option<char> {
 
 /// Decodes entities, collapses whitespace, drops control characters and cuts to `limit` scalar
 /// values with a final `…` counted inside. `None` when nothing is left.
-fn clean(raw: &str, limit: usize) -> Option<String> {
+pub(super) fn clean(raw: &str, limit: usize) -> Option<String> {
     let mut text = String::new();
     let mut gap = false;
     for c in decode_entities(raw).chars() {
