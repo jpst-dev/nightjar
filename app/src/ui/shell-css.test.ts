@@ -84,6 +84,7 @@ const IN_THE_FLOW = [
   "chat-day",
   "chat-new",
   "chat-list",
+  "chat-img",
 ];
 
 const flowBorderOffenders = (css: string) =>
@@ -140,6 +141,7 @@ describe("the checkers", () => {
     expect(flowBorderOffenders(".chat-view.panel .chat-composer { border-top: 1px solid; }")).toHaveLength(1);
     expect(flowBorderOffenders(".chat-day, .chat-new, .chat-list { border: 1px solid; }")).toHaveLength(1);
     expect(flowBorderOffenders(".chat-msg .chat-acts { border: 1px solid; }")).toEqual([]);
+    expect(flowBorderOffenders(".chat-img.uploading { border: 1px solid; }")).toHaveLength(1);
   });
 });
 
@@ -167,6 +169,19 @@ describe("shell.css", () => {
     expect(decls).toContainEqual({ prop: "white-space", value: "pre-line" });
   });
 
+  it("inline_image_look", () => {
+    const decls = (selector: string) =>
+      parse(shellCss)
+        .filter((rule) => rule.selectors.includes(selector))
+        .flatMap((rule) => rule.declarations);
+    expect(decls(".chat-img")).toContainEqual({ prop: "border-radius", value: "var(--radius-md)" });
+    // The reserved box shows --screen until the image has loaded (and while the window is hidden).
+    expect(decls(".chat-img")).toContainEqual({ prop: "background", value: "var(--screen)" });
+    expect(decls(".chat-img.uploading > img")).toContainEqual({ prop: "opacity", value: "0.4" });
+    // The progress fill is the accent as a background, never as text.
+    expect(decls(".chat-img-bar > i")).toContainEqual({ prop: "background", value: "var(--accent)" });
+  });
+
   it("no_rule_overrides_image_orientation", () => {
     // <img> keeps the engine default (from-image), so a rotated JPEG draws as measured.
     const props = parse(shellCss).flatMap((rule) => rule.declarations.map((d) => d.prop));
@@ -180,6 +195,7 @@ describe("shell.css", () => {
       "./ChatBand.tsx",
       "./ChatComposer.tsx",
       "./ChatDeleteDialog.tsx",
+      "./ChatImage.tsx",
       "./ChatMessage.tsx",
       "./ChatView.tsx",
     ]);

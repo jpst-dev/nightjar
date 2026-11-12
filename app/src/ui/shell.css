@@ -2331,6 +2331,87 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--muted);
 }
 
+/* An image in its own ratio, up to 400 x 300 (sketch chat-mensagens.html, "Imagem na conversa e envio em
+   andamento"). The box (inline width and ratio) is reserved before the image loads, on --screen until then and
+   while the window is hidden; a narrower column scales it down with the same shape. */
+.chat-img {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  margin: 6px 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--screen);
+}
+button.chat-img {
+  cursor: pointer;
+}
+.chat-img > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* Mine, on its way or failed: faded, like its text. */
+.chat-img.uploading > img,
+.chat-msg.sending .chat-img > img,
+.chat-msg.failed .chat-img > img {
+  opacity: 0.4;
+}
+.chat-msg.uploading .chat-text {
+  color: var(--muted);
+}
+/* "Enviando… 62 %", the bar and the X: a pill at the bottom of my uploading image. */
+.chat-img-up {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  color: var(--text);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.chat-img-bar {
+  flex: 1;
+  min-width: 24px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  overflow: hidden;
+}
+/* The fill is the accent as a background (never text); its width is the progress. */
+.chat-img-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.chat-img-x {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-img-x:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 /* ---------- chat on the stage, out of a call ---------- */
 /* The room on a band above its chat (sketch chat-mensagens.html, frame 3): flat items, like the dock's.
    A container, so "Entrar na chamada" gives way to "Entrar" when the stage is narrow. */
@@ -2734,6 +2815,34 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .chat-counter.over {
   color: var(--danger);
+}
+/* The + at the field's left: opens the image picker. Negative margins keep the composer at one line's height. */
+.chat-plus {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -4px 0 -4px -6px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-plus:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.chat-plus:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+/* A refused image's reason, above the field. */
+.chat-notice {
+  display: flex;
+  margin: 0 2px 6px;
 }
 
 /* ---------- chat delete dialog ---------- */

@@ -3,12 +3,17 @@ import { useEffect, useRef, useState } from "react";
 import { dayLabel, timeLabel } from "../chat/timeline";
 import { copy } from "../copy";
 import { Avatar } from "./Avatar";
+import { ChatImage, imageSrc } from "./ChatImage";
 import { authorName } from "./ChatMessage";
 import { trapTab, useEscapeLayer } from "./layers";
 
 export type ChatDeleteDialogProps = {
   message: Message;
   author: User | undefined;
+  /** Prefixes the message image's path. */
+  serverUrl: string;
+  /** The window is minimized or in the tray: the image keeps its box but is not drawn. */
+  imagesHidden: boolean;
   /** Must be stable (it is the dialog's Escape layer). */
   onCancel(): void;
   /** Resolves to an error text, or null once deleted. */
@@ -17,11 +22,15 @@ export type ChatDeleteDialogProps = {
   now?: Date;
 };
 
+/** The quote's image: smaller than the list's. */
+const QUOTE_BOX = { width: 240, height: 180 };
+
 /**
- * "Apagar mensagem?" with the message quoted. Same modal behaviour as the other dialogs, except the focus on
- * close: the opener ("Apagar" in the row's action bar) is hidden by then, so ChatView puts the focus back.
+ * "Apagar mensagem?" with the message quoted (its image too). Same modal behaviour as the other dialogs, except the
+ * focus on close: the opener ("Apagar" in the row's action bar) is hidden by then, so ChatView puts the focus back.
  */
-export function ChatDeleteDialog({ message, author, onCancel, onConfirm, now }: ChatDeleteDialogProps) {
+export function ChatDeleteDialog(props: ChatDeleteDialogProps) {
+  const { message, author, onCancel, onConfirm, now } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -79,7 +88,17 @@ export function ChatDeleteDialog({ message, author, onCancel, onConfirm, now }: 
                 <span className="chat-who">{name}</span>
                 <time dateTime={at.toISOString()}>{copy.chat.at(dayLabel(at, now ?? new Date()), timeLabel(at))}</time>
               </div>
-              <div className="chat-text">{message.body}</div>
+              {message.body !== "" && <div className="chat-text">{message.body}</div>}
+              {message.image && (
+                <ChatImage
+                  src={imageSrc(props.serverUrl, message.image)}
+                  width={message.image.width}
+                  height={message.image.height}
+                  alt={copy.chat.image.alt(name)}
+                  hidden={props.imagesHidden}
+                  fit={QUOTE_BOX}
+                />
+              )}
             </div>
           </div>
           {error && (

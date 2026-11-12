@@ -13,7 +13,7 @@ import type { ChatSession, ChatSnapshot } from "../chat/session";
 import { rows, type ChatList, type Row } from "../chat/timeline";
 import { copy } from "../copy";
 import { messageFor } from "../lib/errors";
-import { ChatComposer } from "./ChatComposer";
+import { charCount, ChatComposer, MAX_CHARS } from "./ChatComposer";
 import { ChatDeleteDialog } from "./ChatDeleteDialog";
 import { ChatMessage, type ChatMessageProps } from "./ChatMessage";
 
@@ -154,18 +154,47 @@ export function seenId(list: ChatList, active: boolean, atBottom: boolean): numb
   return active && atBottom && last ? last.id : null;
 }
 
+export type DragLike = {
+  dataTransfer: { types: readonly string[]; files: ArrayLike<File>; dropEffect: string } | null;
+  preventDefault(): void;
+};
+
+const draggingFiles = (e: DragLike) => e.dataTransfer?.types.includes("Files") === true;
+
+/** Dragging files over the chat allows the drop (as a copy); other drags (text, a link) are left alone. */
+export function allowFileDrag(e: DragLike): void {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer!.dropEffect = "copy";
+}
+
+/** Files dropped on the chat are sent (the session refuses the ones that are not images, with the reason). */
+export function dropImages(e: DragLike, onImages: (files: File[]) => void): void {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  const files = Array.from(e.dataTransfer!.files);
+  if (files.length > 0) onImages(files);
+}
+
+/** The text that goes with the first image (D2): the trimmed draft; null when it is over the limit (it stays). */
+export function draftForImages(draft: string): string | null {
+  return charCount(draft) > MAX_CHARS ? null : draft.trim();
+}
+
 /** What a row's buttons do, by message id or client id: ChatView's latest handlers. */
 export type RowHandlers = {
   edit(id: number): void;
   saveEdit(id: number, text: string): Promise<string | null>;
   endEdit(id: number): void;
   openDelete(id: number): void;
+  openImage(id: number): void;
   retry(clientId: string): void;
   discard(clientId: string): void;
+  cancel(clientId: string): void;
 };
 export type RowCallbacks = Pick<
   ChatMessageProps,
-  "onEdit" | "onEditSave" | "onEditCancel" | "onDelete" | "onRetry" | "onDiscard"
+  "onEdit" | "onEditSave" | "onEditCancel" | "onDelete" | "onOpenImage" | "onRetry" | "onDiscard" | "onCancel"
 >;
 type MessageOrPending = Extract<Row, { kind: "message" | "pending" }>;
 
@@ -190,8 +219,10 @@ export function createRowCallbacks(handlers: () => RowHandlers): {
         onEditSave: (text) => handlers().saveEdit(id, text),
         onEditCancel: () => handlers().endEdit(id),
         onDelete: () => handlers().openDelete(id),
+        onOpenImage: () => handlers().openImage(id),
         onRetry: noop,
         onDiscard: noop,
+        onCancel: noop,
       };
     }
     const clientId = row.pending.clientId;
@@ -200,8 +231,10 @@ export function createRowCallbacks(handlers: () => RowHandlers): {
       onEditSave: noSave,
       onEditCancel: noop,
       onDelete: noop,
+      onOpenImage: noop,
       onRetry: () => handlers().retry(clientId),
       onDiscard: () => handlers().discard(clientId),
+      onCancel: () => handlers().cancel(clientId),
     };
   };
   return {
@@ -269,6 +302,10 @@ export type ChatViewProps = {
   onSeen(id: number): void;
   active: boolean;
   variant: "stage" | "panel";
+  /** Prefixes the path of a message's image. */
+  serverUrl: string;
+  /** The window is minimized or in the tray (the signal `chatActive` uses): no image is drawn meanwhile. */
+  windowHidden: boolean;
   /** The clock for the day labels; pass a stable function (the rows are memoized on it). */
   now?: () => Date;
   /**
@@ -280,9 +317,13 @@ export type ChatViewProps = {
 
 const systemNow = () => new Date();
 
-/** A room's chat: the message list with its scrolling, the composer and the delete dialog. */
+/**
+ * A room's chat: the message list with its scrolling, the composer and the delete dialog. Files dropped anywhere on
+ * it are sent as images.
+ */
 export function ChatView(props: ChatViewProps) {
   const { session, snapshot, place, users, me, onSeen, active, variant, now = systemNow, takeComposerFocus } = props;
+  const { serverUrl, windowHidden } = props;
   const { list, status, channelId } = snapshot;
   const ready = status === "ready" && list !== null;
 
@@ -294,6 +335,8 @@ export function ChatView(props: ChatViewProps) {
     draftState.channelId === channelId ? draftState.text : channelId === null ? "" : session.draft(channelId);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  /** The last refused image's reason, until the next send or keystroke. */
+  const [notice, setNotice] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -408,8 +451,22 @@ export function ChatView(props: ChatViewProps) {
   const send = (text: string) => {
     if (!ready) return;
     view.current.wantEnd = true;
+    setNotice(null);
     session.send(text);
     setDraft("");
+  };
+  // Picked, pasted or dropped: one message per image, the draft with the first (D2). The draft clears once
+  // something was sent, unless it changed meanwhile.
+  const sendImages = async (files: File[]) => {
+    if (!ready || channelId === null) return;
+    setNotice(null);
+    const taken = draft;
+    const text = draftForImages(taken);
+    view.current.wantEnd = true;
+    const result = await session.sendImages(files, text ?? "");
+    if (result.sent === 0) view.current.wantEnd = false;
+    if (result.sent > 0 && text !== null && session.draft(channelId) === taken) setDraft("");
+    if (result.refusal) setNotice(result.refusal);
   };
   const endEdit = (id: number) => {
     const target = editCloseFocus(editingRef.current, id, focusKeys);
@@ -458,8 +515,11 @@ export function ChatView(props: ChatViewProps) {
     saveEdit,
     endEdit,
     openDelete,
+    // The in-app viewer opens from here; it is not built yet.
+    openImage: noop,
     retry: (clientId) => session.retry(clientId),
     discard: (clientId) => session.discard(clientId),
+    cancel: (clientId) => session.cancel(clientId),
   };
   const [rowCallbacks] = useState(() => createRowCallbacks(() => handlersRef.current!));
   useEffect(() => rowCallbacks.keep(rowList.map((r) => r.key)), [rowCallbacks, rowList]);
@@ -500,7 +560,13 @@ export function ChatView(props: ChatViewProps) {
   });
 
   return (
-    <div ref={rootRef} className={`chat-view ${variant}`}>
+    <div
+      ref={rootRef}
+      className={`chat-view ${variant}`}
+      onDragEnter={allowFileDrag}
+      onDragOver={allowFileDrag}
+      onDrop={(e) => dropImages(e, (files) => void sendImages(files))}
+    >
       {ready ? (
         <div className="chat-scroll" ref={scrollRef} onScroll={settle}>
           <div className="chat-list" ref={listRef} onFocus={onRowFocus} onKeyDown={onRowKey}>
@@ -532,6 +598,8 @@ export function ChatView(props: ChatViewProps) {
                       canDelete={mine || me.is_admin}
                       editing={editingId === m.id}
                       tabStop={row.key === stopKey}
+                      serverUrl={serverUrl}
+                      imagesHidden={windowHidden}
                       {...rowCallbacks.get(row)}
                     />
                   );
@@ -546,6 +614,8 @@ export function ChatView(props: ChatViewProps) {
                       canDelete={false}
                       editing={false}
                       tabStop={row.key === stopKey}
+                      serverUrl={serverUrl}
+                      imagesHidden={windowHidden}
                       {...rowCallbacks.get(row)}
                     />
                   );
@@ -570,8 +640,13 @@ export function ChatView(props: ChatViewProps) {
       <ChatComposer
         place={place}
         draft={draft}
-        onDraft={setDraft}
+        onDraft={(text) => {
+          setNotice(null);
+          setDraft(text);
+        }}
         onSend={send}
+        onImages={(files) => void sendImages(files)}
+        notice={notice}
         disabled={!ready}
         inputRef={composerRef}
       />
@@ -579,6 +654,8 @@ export function ChatView(props: ChatViewProps) {
         <ChatDeleteDialog
           message={deleting}
           author={authorOf(deleting.author_id)}
+          serverUrl={serverUrl}
+          imagesHidden={windowHidden}
           onCancel={cancelDelete}
           onConfirm={() => confirmDelete(deleting.id)}
         />

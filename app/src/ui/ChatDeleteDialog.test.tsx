@@ -16,9 +16,17 @@ const message: Message = {
 };
 const jp: User = { id: 1, username: "jp", is_admin: false, disabled: false };
 
-const render = (author: User | undefined) =>
+const render = (author: User | undefined, m: Message = message, imagesHidden = false) =>
   renderToStaticMarkup(
-    <ChatDeleteDialog message={message} author={author} onCancel={() => {}} onConfirm={async () => null} now={now} />,
+    <ChatDeleteDialog
+      message={m}
+      author={author}
+      serverUrl="https://srv"
+      imagesHidden={imagesHidden}
+      onCancel={() => {}}
+      onConfirm={async () => null}
+      now={now}
+    />,
   );
 
 describe("ChatDeleteDialog", () => {
@@ -33,6 +41,24 @@ describe("ChatDeleteDialog", () => {
     expect(html).toContain("quem não tiver a DLC &lt;nova&gt; me avisa");
     expect(html).toContain(`>${copy.chat.confirmDelete.cancel}</button>`);
     expect(html).toMatch(new RegExp(`class="btn btn-danger-solid"[^>]*>${copy.chat.confirmDelete.confirm}</button>`));
+  });
+
+  it("delete_dialog_shows_the_image", () => {
+    const image = { url: "/files/abc", width: 1600, height: 900, content_type: "image/jpeg" };
+    const html = render(jp, { ...message, body: "", image });
+    expect(html).toContain('class="chat-img"');
+    expect(html).toContain('src="https://srv/files/abc"');
+    expect(html).toContain(`alt="${copy.chat.image.alt("jp")}"`);
+    // A smaller box than the list's, and not a button: the dialog only quotes it.
+    expect(html).toContain('style="width:240px;aspect-ratio:240 / 135"');
+    expect(html).not.toMatch(/<button[^>]*class="chat-img[" ]/);
+    // No empty text block for an image without text.
+    expect(html).not.toContain('class="chat-text"');
+    // Not drawn while the window is hidden; the box stays.
+    const hidden = render(jp, { ...message, image }, true);
+    expect(hidden).not.toContain("<img");
+    expect(hidden).toContain('style="width:240px;aspect-ratio:240 / 135"');
+    expect(render(jp)).not.toContain("chat-img");
   });
 
   it("names an unknown author by id", () => {

@@ -537,6 +537,8 @@ export function Shell(props: ShellProps) {
         onSeen={onChatSeen}
         active={chatIsActive}
         variant={layout === "panel" ? "panel" : "stage"}
+        serverUrl={session.serverUrl}
+        windowHidden={windowHidden}
         takeComposerFocus={takeComposerFocus}
       />
     ) : null;

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Pending, Row } from "../chat/timeline";
 import { copy } from "../copy";
+import { composerKey } from "./ChatComposer";
 import { ChatMessage, editDecision, failActions, sameMessageProps, type ChatMessageProps } from "./ChatMessage";
 import shellCss from "./shell.css?raw";
 
@@ -42,12 +43,16 @@ const render = (over: Partial<ChatMessageProps> & Pick<ChatMessageProps, "row">)
       canDelete={false}
       editing={false}
       tabStop
+      serverUrl="https://srv"
+      imagesHidden={false}
       onEdit={noop}
       onEditSave={async () => null}
       onEditCancel={noop}
       onDelete={noop}
       onRetry={noop}
       onDiscard={noop}
+      onCancel={noop}
+      onOpenImage={noop}
       {...over}
     />,
   );
@@ -68,12 +73,16 @@ describe("ChatMessage memo", () => {
     canDelete: false,
     editing: false,
     tabStop: false,
+    serverUrl: "https://srv",
+    imagesHidden: false,
     onEdit: noop,
     onEditSave: async () => null,
     onEditCancel: noop,
     onDelete: noop,
     onRetry: noop,
     onDiscard: noop,
+    onCancel: noop,
+    onOpenImage: noop,
   };
 
   it("same_row_content_and_handlers_skip_the_render", () => {
@@ -94,6 +103,7 @@ describe("ChatMessage memo", () => {
     expect(sameMessageProps(base, { ...base, tabStop: true })).toBe(false);
     expect(sameMessageProps(base, { ...base, author: { ...ana } })).toBe(false);
     expect(sameMessageProps(base, { ...base, onDelete: () => {} })).toBe(false);
+    expect(sameMessageProps(base, { ...base, imagesHidden: true })).toBe(false);
   });
 });
 
@@ -229,6 +239,56 @@ describe("ChatMessage", () => {
     expect(html).toContain(`>${copy.chat.editHint.save}</button>`);
     expect(html).toContain(`>${copy.chat.editHint.cancel}</button>`);
     expect(html).not.toContain('class="chat-text"');
+  });
+
+  it("an image message draws the image under its text, as a button that opens the viewer", () => {
+    const image = { url: "/files/abc", width: 800, height: 600, content_type: "image/png" };
+    const html = render({ row: messageRow(msg({ body: "achei o print!", image })) });
+    expect(html).toContain('<div class="chat-text">achei o print!</div>');
+    const label = copy.chat.image.alt("ana");
+    expect(html).toMatch(
+      new RegExp(`<button type="button" class="chat-img" aria-label="${label}"[^>]*style="width:400px;aspect-ratio:400 / 300"`),
+    );
+    expect(html).toContain('src="https://srv/files/abc"');
+    expect(html.indexOf("chat-text")).toBeLessThan(html.indexOf("chat-img"));
+    // The image's button follows the row's tab stop, like its links.
+    const notStop = render({ row: messageRow(msg({ image })), tabStop: false });
+    expect(notStop).toMatch(/<button type="button" class="chat-img"[^>]*tabindex="-1"/);
+    // Empty text with an image: no empty text block.
+    expect(render({ row: messageRow(msg({ body: "", image })) })).not.toContain("chat-text");
+    // A text-only message has no image.
+    expect(render({ row: messageRow(msg()) })).not.toContain("chat-img");
+  });
+
+  it("my uploading image shows its progress and the X, faded, with my name", () => {
+    const image = { localUrl: "blob:nightjar/1", width: 300, height: 200, progress: 0.62 };
+    const html = render({ row: pendingRow({ state: "uploading", body: "e esse", image }), author: me, mine: true });
+    expect(html).toContain("chat-msg first uploading");
+    expect(html).toContain('class="chat-img uploading"');
+    expect(html).toContain('src="blob:nightjar/1"');
+    expect(html).toContain(`alt="${copy.chat.image.alt("jp")}"`);
+    expect(html).toContain(copy.chat.image.sending(62));
+    expect(html).toContain(`aria-label="${copy.chat.image.cancel}"`);
+    // Once uploaded (its message being posted) or failed: the picture stays, without the progress.
+    for (const state of ["sending", "failed"] as const) {
+      const row = pendingRow({ state, image: { ...image, progress: 1, name: "n" } });
+      const after = render({ row, author: me, mine: true });
+      expect(after).toContain('class="chat-img"');
+      expect(after).not.toContain(copy.chat.image.cancel);
+    }
+  });
+
+  it("edit_of_image_message_may_be_empty", () => {
+    expect(editDecision("   ", "achei o print!", true)).toBe("save");
+    expect(editDecision("", "", true)).toBe("cancel");
+    expect(editDecision("x".repeat(4001), "velho", true)).toBe("none");
+    expect(editDecision("   ", "velho", false)).toBe("none");
+    expect(editDecision("   ", "velho")).toBe("none");
+    // Enter in the edit field saves an empty text only for an image message.
+    const enter = { key: "Enter", shiftKey: false, isComposing: false };
+    expect(composerKey(enter, "  ", false, true)).toBe("send");
+    expect(composerKey(enter, "  ", false)).toBe("block");
+    expect(composerKey(enter, "  ", true, true)).toBe("block");
   });
 
   it("edit_saves_changed_text_cancels_unchanged_and_ignores_empty", () => {

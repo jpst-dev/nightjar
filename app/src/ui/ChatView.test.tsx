@@ -6,7 +6,10 @@ import { emptyList, type ChatList } from "../chat/timeline";
 import { copy } from "../copy";
 import {
   ChatView,
+  allowFileDrag,
   createRowCallbacks,
+  draftForImages,
+  dropImages,
   edgeLoads,
   editCloseFocus,
   focusAfterClose,
@@ -20,6 +23,7 @@ import {
   seenId,
   tabStopKey,
   type ChatViewProps,
+  type DragLike,
 } from "./ChatView";
 
 const me: User = { id: 1, username: "jp", is_admin: false, disabled: false };
@@ -74,6 +78,8 @@ const render = (snapshot: ChatSnapshot, over: Partial<ChatViewProps> = {}) =>
       onSeen={() => {}}
       active
       variant="stage"
+      serverUrl="https://srv"
+      windowHidden={false}
       now={() => NOW}
       {...over}
     />,
@@ -166,9 +172,83 @@ describe("ChatView", () => {
     expect(html).toContain('<a class="chat-link" href="https://www.example.com" rel="noreferrer" tabindex="-1">');
   });
 
+  it("images_are_not_drawn_while_the_window_is_hidden", () => {
+    const image = { url: "/files/abc", width: 800, height: 450, content_type: "image/png" };
+    const snapshot = snap({
+      list: list({
+        messages: [{ ...msg(1, 2, "achei o print!", today(21, 20)), image }],
+        pending: [
+          {
+            clientId: "c-9",
+            body: "",
+            state: "uploading",
+            createdAt: today(21, 22),
+            image: { localUrl: "blob:x/1", width: 300, height: 200, progress: 0.62 },
+          },
+        ],
+      }),
+    });
+    const hidden = render(snapshot, { windowHidden: true });
+    expect(hidden).not.toContain("<img");
+    // Both boxes keep their size while hidden.
+    expect(hidden).toContain('style="width:400px;aspect-ratio:400 / 225"');
+    expect(hidden).toContain('style="width:300px;aspect-ratio:300 / 200"');
+    // The window shows again: both are drawn.
+    const shown = render(snapshot, { windowHidden: false });
+    expect(shown.match(/<img /g)).toHaveLength(2);
+    expect(shown).toContain('src="https://srv/files/abc"');
+    expect(shown).toContain('src="blob:x/1"');
+  });
+
   it("the panel variant is marked for its spacing", () => {
     expect(render(snap({}), { variant: "panel" })).toContain('class="chat-view panel"');
     expect(render(snap({}))).toContain('class="chat-view stage"');
+  });
+});
+
+describe("images from the chat", () => {
+  const file = (name: string, type: string) => new File(["x"], name, { type });
+  function drag(types: string[], files: File[] = []) {
+    const log: string[] = [];
+    const e: DragLike = {
+      dataTransfer: { types, files, dropEffect: "none" },
+      preventDefault: () => log.push("prevented"),
+    };
+    return { e, log };
+  }
+
+  it("drop_on_the_chat_sends_images", () => {
+    // Dragging files over the chat allows the drop, as a copy.
+    const over = drag(["Files"]);
+    allowFileDrag(over.e);
+    expect(over.log).toEqual(["prevented"]);
+    expect(over.e.dataTransfer!.dropEffect).toBe("copy");
+    // Dragged text (or a link): the drop is not taken; the field handles a text drop itself.
+    const text = drag(["text/plain", "text/html"]);
+    allowFileDrag(text.e);
+    expect(text.log).toEqual([]);
+    expect(text.e.dataTransfer!.dropEffect).toBe("none");
+
+    const sent: File[][] = [];
+    const png = file("a.png", "image/png");
+    const webp = file("b.webp", "image/webp");
+    const dropped = drag(["Files"], [png, webp]);
+    dropImages(dropped.e, (f) => sent.push(f));
+    expect(sent).toEqual([[png, webp]]);
+    expect(dropped.log).toEqual(["prevented"]);
+
+    const droppedText = drag(["text/plain"]);
+    dropImages(droppedText.e, (f) => sent.push(f));
+    expect(droppedText.log).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("the draft goes with the first image unless it is over the limit", () => {
+    expect(draftForImages("  olha isso  ")).toBe("olha isso");
+    expect(draftForImages(" \n\t ")).toBe("");
+    expect(draftForImages("x".repeat(4000))).toBe("x".repeat(4000));
+    // Over the limit: the images go without it and the draft stays.
+    expect(draftForImages("x".repeat(4001))).toBeNull();
   });
 });
 
@@ -333,6 +413,8 @@ describe("scrolling", () => {
       openDelete: (id: number) => calls.push([tag, "delete", id]),
       retry: (clientId: string) => calls.push([tag, "retry", clientId]),
       discard: (clientId: string) => calls.push([tag, "discard", clientId]),
+      cancel: (clientId: string) => calls.push([tag, "cancel", clientId]),
+      openImage: (id: number) => calls.push([tag, "open", id]),
     });
     let current = handlers("first");
     const cache = createRowCallbacks(() => current);
@@ -355,22 +437,28 @@ describe("scrolling", () => {
     void forM.onEditSave("novo");
     forM.onEditCancel();
     forM.onDelete();
+    forM.onOpenImage();
     forP.onRetry();
     forP.onDiscard();
+    forP.onCancel();
     expect(calls).toEqual([
       ["latest", "edit", 7],
       ["latest", "save", 7, "novo"],
       ["latest", "end", 7],
       ["latest", "delete", 7],
+      ["latest", "open", 7],
       ["latest", "retry", "c9"],
       ["latest", "discard", "c9"],
+      ["latest", "cancel", "c9"],
     ]);
-    // A message row has no retry or discard; a pending row has no edit or delete.
+    // A message row has no retry, discard or cancel; a pending row has no edit, delete or viewer.
     forM.onRetry();
     forM.onDiscard();
+    forM.onCancel();
     forP.onEdit();
     forP.onDelete();
-    expect(calls).toHaveLength(6);
+    forP.onOpenImage();
+    expect(calls).toHaveLength(8);
 
     // Rows no longer listed are forgotten.
     cache.keep(["m:7"]);

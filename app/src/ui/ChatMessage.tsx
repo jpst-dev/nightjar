@@ -6,6 +6,7 @@ import { timeLabel, type Pending, type Row } from "../chat/timeline";
 import { copy } from "../copy";
 import { Avatar } from "./Avatar";
 import { charCount, composerKey, MAX_CHARS } from "./ChatComposer";
+import { ChatImage, imageSrc } from "./ChatImage";
 import { Icon } from "./icons";
 import { useEscapeLayer } from "./layers";
 
@@ -22,10 +23,13 @@ export function failActions(p: Pending): { reason: string; retry: boolean } {
   return p.error === undefined ? { reason: copy.chat.failed, retry: true } : { reason: p.error, retry: false };
 }
 
-/** What saving an edit does: nothing when blank or too long, cancel when unchanged, else save. */
-export function editDecision(text: string, original: string): "save" | "cancel" | "none" {
+/**
+ * What saving an edit does: nothing when too long or blank (blank is fine for a message with an image, D4),
+ * cancel when unchanged, else save.
+ */
+export function editDecision(text: string, original: string, hasImage = false): "save" | "cancel" | "none" {
   const count = charCount(text);
-  if (count === 0 || count > MAX_CHARS) return "none";
+  if ((count === 0 && !hasImage) || count > MAX_CHARS) return "none";
   return text.trim() === original.trim() ? "cancel" : "save";
 }
 
@@ -62,10 +66,12 @@ export function MessageText({ text, tabIndex }: { text: string; tabIndex?: numbe
 
 function EditBox({
   original,
+  hasImage,
   onSave,
   onCancel,
 }: {
   original: string;
+  hasImage: boolean;
   /** Resolves to an error text, or null once saved. */
   onSave(text: string): Promise<string | null>;
   onCancel(): void;
@@ -80,7 +86,7 @@ function EditBox({
 
   const save = async () => {
     if (busy) return;
-    const decision = editDecision(text, original);
+    const decision = editDecision(text, original, hasImage);
     if (decision === "cancel") onCancel();
     if (decision !== "save") return;
     setBusy(true);
@@ -108,6 +114,7 @@ function EditBox({
             { key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing },
             text,
             busy,
+            hasImage,
           );
           if (action === "default") return;
           e.preventDefault();
@@ -143,6 +150,10 @@ export type ChatMessageProps = {
   editing: boolean;
   /** The list's one Tab stop (ChatView picks it); other rows, with their links and buttons, are out of the tab order. */
   tabStop: boolean;
+  /** Prefixes a message image's path. */
+  serverUrl: string;
+  /** The window is minimized or in the tray: images keep their box but are not drawn. */
+  imagesHidden: boolean;
   onEdit(): void;
   /** Resolves to an error text, or null once saved. */
   onEditSave(text: string): Promise<string | null>;
@@ -150,6 +161,10 @@ export type ChatMessageProps = {
   onDelete(): void;
   onRetry(): void;
   onDiscard(): void;
+  /** The X on my image still uploading. */
+  onCancel(): void;
+  /** A click on a message's image: the viewer. */
+  onOpenImage(): void;
 };
 
 function sameRow(a: MessageRow | PendingRow, b: MessageRow | PendingRow): boolean {
@@ -185,6 +200,8 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
   const at = new Date((message ? message.created_at : pending!.createdAt) * 1000);
   const time = <time dateTime={at.toISOString()}>{timeLabel(at)}</time>;
   const body = message ? message.body : pending!.body;
+  const edited = message?.edited_at != null;
+  const sending = pending?.state === "sending";
   const fail = pending?.state === "failed" ? failActions(pending) : null;
   const disabled = author?.disabled === true;
   const actions = message !== null && !editing && (mine || canDelete);
@@ -203,13 +220,43 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
           </div>
         )}
         {editing && message ? (
-          <EditBox original={message.body} onSave={props.onEditSave} onCancel={props.onEditCancel} />
+          <EditBox
+            original={message.body}
+            hasImage={message.image != null}
+            onSave={props.onEditSave}
+            onCancel={props.onEditCancel}
+          />
         ) : (
-          <div className="chat-text">
-            <MessageText text={body} tabIndex={inner} />
-            {message?.edited_at != null && <span className="chat-edited">{copy.chat.edited}</span>}
-            {pending?.state === "sending" && <span className="chat-sending">{copy.chat.sending}</span>}
-          </div>
+          (body !== "" || edited || sending) && (
+            <div className="chat-text">
+              <MessageText text={body} tabIndex={inner} />
+              {edited && <span className="chat-edited">{copy.chat.edited}</span>}
+              {sending && <span className="chat-sending">{copy.chat.sending}</span>}
+            </div>
+          )
+        )}
+        {message?.image && (
+          <ChatImage
+            src={imageSrc(props.serverUrl, message.image)}
+            width={message.image.width}
+            height={message.image.height}
+            alt={copy.chat.image.alt(name)}
+            hidden={props.imagesHidden}
+            tabIndex={inner}
+            onOpen={props.onOpenImage}
+          />
+        )}
+        {pending?.image && (
+          <ChatImage
+            src={pending.image.localUrl}
+            width={pending.image.width}
+            height={pending.image.height}
+            alt={copy.chat.image.alt(name)}
+            hidden={props.imagesHidden}
+            tabIndex={inner}
+            progress={pending.state === "uploading" ? pending.image.progress : undefined}
+            onCancel={props.onCancel}
+          />
         )}
         {fail && (
           <div className="chat-fail">
