@@ -13,8 +13,10 @@ Plan: `docs/plans/2026-11-12-plan-4c-text-channels.md`.
 **State at this writing (2026-11-12).**
 - **Done:** Tasks 1–5 and the final review, all approved. Task 6 Steps 1–3 ran on 2026-11-12: the checks, the headless
   look and the live check (headless clients, plus a `tauri dev` run for the hidden window).
-- **Waiting for the user:** Step 4 (merge into `main` and push), Step 5 (installer and M1). No server deploy: the
-  backend code is unchanged.
+- **Step 4 (user's ok, 2026-11-12):** `main` fast-forwarded to `393e929`, then the docs commit `6afc010` (CLAUDE.md and
+  roadmap), pushed; the branch deleted with `git branch -d`. No server deploy: the backend code is unchanged.
+- **Step 5:** installer built from `main` `6afc010` (`Nightjar_0.1.0_x64-setup.exe`, 1,976,236 bytes). **M1 with the
+  group: done, all ok** (user, 2026-11-12).
 
 ## Feito
 

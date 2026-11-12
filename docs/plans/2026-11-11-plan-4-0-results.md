@@ -7,7 +7,8 @@ review report). Executed in away mode (reviewer: Auxiliar) from 2026-11-11.
 
 **State at this writing.** Tasks 1–3 are done and reviewed; the final whole-branch review (Opus 5.5, effort high)
 says ready to merge, with two test tightenings applied before merge. **The live check (Step 2) passed; the volume check on the
-installed build (Step 3) waits for the user** (see "Pending, for the user").
+installed build (Step 3) passed** (user, 2026-11-12, group test with the installer from `main` `6afc010`; see "Pending, for
+the user").
 
 ## Feito
 
@@ -152,7 +153,8 @@ a LiveKit room (`livekit delete_room: ... not_found`).
 
 1. **Task 4 Step 2 — live check on the test stack.** Done (above).
 2. **Task 4 Step 3 — the user's volumes survive.** After merge: installer build, install, check volumes, quit from
-   the tray, open again, check once more. Result: pending.
+   the tray, open again, check once more. Result: **ok** (user, 2026-11-12, in the group test with the installer
+   built from `main` `6afc010`).
 3. **Task 4 Step 4 — deploy the backend fix.** Done 2026-11-11, in the same no-call window as Step 2 (user's ok
    above): `main` fast-forwarded to `679aeef`, `cargo build` into `backend\target\debug`, `deploy\stop-local.ps1`,
    then `deploy\start-local.ps1` (definitive database, `backend\config.local.toml`); `/health` ok at 14:03:42. The

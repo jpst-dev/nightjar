@@ -8,8 +8,8 @@ review and its fix report).
 
 **State at this writing.** Tasks 1–11 are done and reviewed; the final review's fixes are in and re-reviewed. Task 12
 Steps 1–5 ran on 2026-11-11 (checks, live check, RAM, windowed check, merge and deploy). `main` was fast-forwarded to
-`c372f56`, and the definitive server runs migration `0003` (backup below). **M1 (Step 7) with the group waits for the
-user**, along with the installer for it.
+`c372f56`, and the definitive server runs migration `0003` (backup below). **M1 (Step 7) with the group: done, all ok**
+(user, 2026-11-12, with the installer built from `main` `6afc010`).
 
 ## Feito
 
@@ -339,6 +339,9 @@ The sketch has none of these:
    - the friends install it and use the room chats in a real call;
    - check the provisional strings and the real link opening;
    - findings go here.
-2. 4.0 Step 3 (volumes after two starts of the installed build) can ride on the same installer.
+
+   **Done** (user, 2026-11-12): group test with the installer built from `main` `6afc010`, all ok.
+2. 4.0 Step 3 (volumes after two starts of the installed build) can ride on the same installer. **Done** in the same
+   test (user, 2026-11-12): ok.
 3. Delete `C:\JOOTEI~1`.
 4. Push and branch deletion only on the user's word.

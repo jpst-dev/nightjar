@@ -191,7 +191,8 @@ group on Windows. Success = voice calls and screen share that work well.
   with links always underlined. From 4a, links open in the system browser through a Rust command (http/https only).
 - 4a (voice-room chat) is merged and deployed (2026-11-11; migration `0003`, backup
   `backend\data\main\app.db.2026-11-11-before-0003`). Results, rulings and known items:
-  `docs/plans/2026-11-11-plan-4a-results.md`; M1 with the group (installer) is pending.
+  `docs/plans/2026-11-11-plan-4a-results.md`. M1 with the group done (user, 2026-11-12, installer from `6afc010`,
+  together with 4.0 Step 3, the volumes, and the 4c M1: all ok).
   - `message_deleted` carries `latest_message_id`; the plan's "leaves both alone" was wrong (the dot stayed lit).
   - The message list is one Tab stop (roving tabindex; arrows/Home/End; the focused row shows Editar/Apagar)
     (user, 2026-11-11).
@@ -209,7 +210,8 @@ group on Windows. Success = voice calls and screen share that work well.
   - The main window navigates only within the app (`on_navigation`); `"dragDropEnabled": false` must stay (Tauri's
     native drop handler swallows HTML5 drops on Windows).
 - 4c (text channels) is merged (2026-11-12; app only: no backend change, no migration, no server deploy). Results,
-  rulings and known items: `docs/plans/2026-11-12-plan-4c-results.md`; M1 with the group (installer) is pending.
+  rulings and known items: `docs/plans/2026-11-12-plan-4c-results.md`. M1 with the group done (user, 2026-11-12,
+  installer from `6afc010`).
   - The dot on the text channel on screen follows `countsAsRead` (user, 2026-11-12): at the end with the window
     visible, no dot (no blink before the read is posted); scrolled up, window hidden or full screen, a dot.
     `ChatView` reports `onAtEnd`; Shell builds `ShownRead` for `sidebarTextChannels`.
