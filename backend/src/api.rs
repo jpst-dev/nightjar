@@ -190,6 +190,21 @@ pub struct Message {
     pub edited_at: Option<i64>,
 }
 
+/// Reply of `POST /api/uploads`: a stored image not yet attached to a message.
+/// `url` is the path `/files/{name}`; the app prefixes its server URL.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct Upload {
+    pub name: String,
+    pub url: String,
+    pub content_type: String,
+    #[ts(type = "number")]
+    pub size: i64,
+    #[ts(type = "number")]
+    pub width: i64,
+    #[ts(type = "number")]
+    pub height: i64,
+}
+
 /// Body of `POST /api/channels/{id}/messages`.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct CreateMessageRequest {
@@ -361,6 +376,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     ShareCodec::export_all(&cfg).map_err(to_io)?;
     ShareSettings::export_all(&cfg).map_err(to_io)?;
     Message::export_all(&cfg).map_err(to_io)?;
+    Upload::export_all(&cfg).map_err(to_io)?;
     CreateMessageRequest::export_all(&cfg).map_err(to_io)?;
     UpdateMessageRequest::export_all(&cfg).map_err(to_io)?;
     ReadRequest::export_all(&cfg).map_err(to_io)?;

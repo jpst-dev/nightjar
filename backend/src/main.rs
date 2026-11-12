@@ -54,6 +54,11 @@ async fn main() -> anyhow::Result<()> {
         println!("temporary password for {username}: {temp}");
         return Ok(());
     }
+    let uploads_dir = &config.uploads.dir;
+    if let Err(e) = std::fs::create_dir_all(uploads_dir) {
+        error!("cannot create uploads dir {}: {e}", uploads_dir.display());
+        anyhow::bail!("creating uploads dir {}: {e}", uploads_dir.display());
+    }
     backend::auth::password::warm_dummy().await;
     let media = Arc::new(LiveKitMedia::new(&config.livekit)?);
     let bind = config.server.bind.clone();

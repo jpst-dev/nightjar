@@ -17,6 +17,7 @@ pub mod webhook;
 pub mod ws;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::routing::{delete, get, patch, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -82,6 +83,13 @@ pub fn build_app(state: AppState) -> Router {
             "/api/messages/{id}",
             patch(messages::update).delete(messages::remove),
         )
+        // The only route without axum's 2 MB body limit: `uploads::create` streams the
+        // body to disk and counts the bytes against `uploads.max_bytes` itself.
+        .route(
+            "/api/uploads",
+            post(uploads::create).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/files/{name}", get(uploads::serve))
         .route("/ws", get(ws::ws_handler))
         .route("/livekit/webhook", post(webhook::livekit_webhook))
         .fallback(|| async { ApiError::not_found() })

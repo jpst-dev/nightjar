@@ -22,6 +22,7 @@ export * from "./ShareCodec";
 export * from "./ShareSettings";
 export * from "./UpdateChannelRequest";
 export * from "./UpdateMessageRequest";
+export * from "./Upload";
 export * from "./User";
 export * from "./VoiceChannelPresence";
 export * from "./VoiceParticipant";
