@@ -2997,11 +2997,12 @@ button.chat-img {
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--chat-viewer-scrim);
 }
+/* Starts below the title bar strip: the close button sits under the window controls. */
 .viewer-top {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 14px 10px 20px;
+  padding: calc(var(--titlebar-h) + 6px) 14px 10px 20px;
   font-size: var(--t-sm);
 }
 .viewer-when {

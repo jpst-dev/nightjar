@@ -45,3 +45,23 @@ no backend), with the user's ok; open before the run: Brave, Discord, IdleDeck, 
 
 Still open for Task 6 (after Task 0): the main screen (stage offset under the strip, sidebar head drag), the test-stack
 captures, the installer and the user's M1 list.
+
+## Task 0: onto `main` after 4b (2026-11-12)
+
+- `git rebase main` (4b at `6a49aa1`), as the user asked. Conflicts:
+  - `tauri.conf.json`: kept 4b's `"dragDropEnabled": false` and CSP, plus `"decorations": false` and `"theme": "Dark"`.
+  - `lib.rs`: kept 4b's `dev_url` and `on_navigation`, plus `let window = …` and `window_border::apply(&window)`.
+  - `App.tsx`, `shell.css` and `shell-css.test.ts` merged on their own.
+- Re-checks:
+  - 4b changed none of the offsets of `.stage`, `.page` or `.gate`.
+  - `.scrim` is still at `z-index: 10`, under the strip at 20.
+  - 4b's image viewer (`.viewer`, fixed, `z-index: 10`) sits under the strip like the other dialogs. Its close
+    button (40 × 40, 14 px from the top and the right) reached y 14–54, under Maximizar/Fechar (y 0–32), so a
+    click on its upper part would hit the window controls. Fix: `.viewer-top` starts at `--titlebar-h + 6px`
+    (test `the_image_viewer_top_row_starts_below_the_strip`, plus the viewer in `the_title_bar_sits_above_the_dialogs`).
+- Checks:
+  - `npm run check`: 1014 tests passed.
+  - `npm run build`: exit 0.
+  - `cargo test`: 98 tests passed.
+  - `cargo clippy --all-targets -- -D warnings`: exit 0.
+  - Contrast gate: exit 0.

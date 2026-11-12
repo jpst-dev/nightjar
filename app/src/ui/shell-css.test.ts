@@ -239,6 +239,16 @@ describe("shell.css", () => {
       return Number(d?.value);
     };
     expect(z(".titlebar")).toBeGreaterThan(z(".scrim"));
+    expect(z(".titlebar")).toBeGreaterThan(z(".viewer"));
+  });
+
+  it("the_image_viewer_top_row_starts_below_the_strip", () => {
+    // The viewer's close button sits at the top right, under the window controls: its row starts below the strip,
+    // so no click meant for it reaches Maximizar or Fechar.
+    const padding = parse(shellCss)
+      .find((r) => r.selectors.includes(".viewer-top"))
+      ?.declarations.find((d) => d.prop === "padding")?.value;
+    expect(padding?.startsWith("calc(var(--titlebar-h) + ")).toBe(true);
   });
 
   it("the_close_button_reaches_the_corner", () => {
