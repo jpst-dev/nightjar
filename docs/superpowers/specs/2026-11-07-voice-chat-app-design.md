@@ -204,7 +204,8 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
 - **Lines:** controls (buttons, inputs, segmented controls) keep a 1 px inset line.
   Exception (user, 2026-11-11): the dock's items are flat, as in the review page, with
   no background or line of their own; the bar carries the line, and the hover
-  background and the focus ring stay clearly visible. Floating surfaces (dialogs, popovers, menus, the dock, the on-video bar, the login
+  background and the focus ring stay clearly visible. A second exception (user,
+  2026-11-11): the window controls are flat too (see "Window frame"). Floating surfaces (dialogs, popovers, menus, the dock, the on-video bar, the login
   card) carry a line and a shadow. The sidebar keeps a faint hairline. Everything in the
   flow (stage, cards, rows, video frame, strips) has no border and separates by tone.
 - **Motion:** short transitions (at most 200 ms) when dialogs, popovers and menus open,
@@ -340,6 +341,84 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
     controls; their structure does not change (user, 2026-11-10).
   - Styling stays in `ui/shell.css`, class-based on the tokens; the login screen and the
     banners move from inline styles to classes.
+
+#### Window frame (custom title bar; user-approved 2026-11-11)
+The native Windows frame is removed and the app draws its own controls (the user's "option B",
+2026-11-11: the white native bar over the dark app "looks like a website inside a browser"). Designed
+in a brainstorming session with mockups (scratch files, not kept); this subsection is the source of
+truth. Built after plan 4b merges (both touch `Shell.tsx`, `shell.css` and the top of the stage).
+- **Goal:** the window reads as one object: the sky runs to every edge, there is no "bar", only the
+  floating sidebar and the controls in the corner. Nothing in daily use gets worse than with the native
+  frame, except the snap-layouts flyout (below).
+- **Window:** `decorations: false` and `theme: "Dark"` on the "main" window; the shadow stays on (Tauri's
+  default), which on Windows 11 gives the system's rounded corners and the resize handles outside the
+  window (Tauri's own undecorated resizing). The OS title stays "Nightjar" (taskbar, Alt+Tab, the share
+  window picker); the app draws no title text. Minimum size stays 960 × 600.
+  - **Border:** the system draws a 1 px border around an undecorated window with a shadow, which Tauri
+    documents as white. `theme: "Dark"` is tried first; if the border still reads light against the sky,
+    the app sets it to `--line` (`#2e3454`) through `DWMWA_BORDER_COLOR`. The `windows-sys` feature
+    `Win32_Graphics_Dwm` that this needs is approved by the user as that fallback (2026-11-11). A failed
+    call (e.g. Windows 10) is logged and changes nothing.
+- **Snap layouts are given up** (user, 2026-11-11, option A of three). Windows shows the flyout only to a
+  window that answers `WM_NCHITTEST` with `HTMAXBUTTON`, and in Tauri the WebView2 child window gets that
+  hit test; WebView2's own non-client regions exist only in its composition mode, which Tauri does not use.
+  Rejected: a native overlay window over the maximize button (fragile: it must forward hover and clicks,
+  follow the button, the display scale and the maximized state) and third-party plugins doing the same
+  (new dependencies). What stays: Win+Z opens the layouts from the keyboard, dragging to the screen edges
+  snaps (the drag is the system's move loop), double-click maximizes.
+- **Layout (option C of three, user):** the sidebar floats from the top of the window (the shell's 10 px
+  margin) and its head (logo and name) is a drag region. Over the stage column, a 32 px strip (the height
+  of the native caption at 100 %) holds the controls at its right end and is otherwise a drag region; it
+  has no background and no line, it is the sky. The stage moves down by the difference (22 px), so the
+  stage header sits where it is today. On the login and update-required screens the strip spans the whole
+  width and holds only the controls; the card stays centered.
+  - The strip shows no logo, name or call state: the brand stays in the sidebar head (where "Where the
+    logo shows" puts it) and the call state in the stage header and the own-user bar, so nothing repeats.
+  - The stage's top-right chat button, the chat band and the chat panel stay below the strip, unchanged.
+  - Drag regions use `data-tauri-drag-region` (Tauri's script: double-click toggles maximize, buttons
+    inside keep working); the sidebar head uses the `"deep"` value so its logo and name drag too, while the
+    admin button stays a button.
+  - The strip exists only inside Tauri (like the tray); in a plain browser (`npm run dev`, headless shots)
+    it is not rendered.
+- **Controls (variant 2 of two, user):** Minimizar, Maximizar/Restaurar, Fechar, in the app's style.
+  - Each control is drawn as a 36 × 26 px shape with the small radius (`--radius-sm`), 4 px apart, 3 px from
+    the top and 6 px from the right edge. The hit areas are larger than the drawing: they fill the strip's
+    32 px height, and the close button's reaches the window's right edge, so with the window maximized the
+    screen's top-right corner hits Fechar.
+  - Glyphs: 12 px, 1.5 px stroke with round caps, drawn for the app (dash; rounded square; two squares for
+    Restaurar; X), in `icons.tsx`. The maximize glyph and label follow the real window state.
+  - Flat, with no line of their own (the second exception in "Lines"). States:
+    - minimize and maximize: normal no background, glyph `--muted`; hover `--hover` background, glyph
+      `--text`; pressed `--raised` background, glyph `--text`.
+    - close: normal as above; hover `--danger-hover` background, glyph `--danger` and a 1 px inset line in
+      translucent `--danger`; pressed `--danger` fill, glyph `--text`.
+  - Focus: the app's focus ring, on `:focus-visible` only. Motion: background and color change in 120 ms;
+    none with reduced motion. No new color token; the accent shows only as the focus ring.
+  - Contrast (graphics, ≥ 3:1; rows added to `design/tools/contrast.mjs`): glyph `--muted` on the sky's top
+    color; `--danger` on `--danger-hover`; glyph `--text` on `--danger` (pressed close), computed by hand at
+    about 3.06:1: it passes, by a small margin, and is accepted because the state lasts only the click
+    (Claude's call; `--danger-ink`, 5.2:1, was the alternative).
+  - Text (pt-BR): "Minimizar", "Maximizar" / "Restaurar", "Fechar", as `title` and `aria-label`; the group
+    is labelled "Janela". The X says "Fechar" whatever it does, as the native X did.
+- **Behaviour:** Fechar asks the window to close, which reaches the existing `CloseRequested` handler: it
+  hides to the tray with `closeToTray` on and quits through the page (leave the call, then `quit_now`) with
+  it off. Alt+F4 takes the same path. Tray, single instance, the watched-share unsubscription while
+  minimized or hidden, full-screen share (the full-screen video covers the strip) and the detached share
+  (the browser's picture-in-picture window) are unchanged.
+- **Keyboard and screen readers:** Win+arrows, Win+Z and Alt+F4 stay with the system. If Alt+Space still
+  opens the system menu on the undecorated window, the three controls stay out of the Tab order, like
+  native caption buttons; if it does not, they join the Tab order at the end of the page. The plan checks
+  this first. Screen readers reach them by their labels either way.
+- **Permissions:** the main window's capability adds `core:window:allow-close`,
+  `core:window:allow-toggle-maximize` and `core:window:allow-start-dragging` (reading the maximized state
+  and the drag region's double-click are already in `core:default`). Tauri calls stay behind a small module
+  (`lib/window-controls.ts`), as for the tray.
+- **Checks:** the plan's first task opens the app with the new frame on the test stack and answers the
+  border colour, Alt+Space and the resize handles before the rest is built (opening the app needs the
+  user's ok for each run, see the project notes). Afterwards the user checks with the installer: drag and
+  double-click on every screen; resize on all edges and corners; Win+arrows, Win+Z, Alt+Space, Alt+F4; the
+  X with close-to-tray on and off; the restore glyph; 100 / 125 / 150 % scale and a second monitor; tray
+  "Abrir" and a second launch; full-screen and detached share; the share picker listing "Nightjar".
 
 ### Backend (Rust)
 - Single binary + one config file + SQLite database + uploads directory, listening
