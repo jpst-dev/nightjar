@@ -126,7 +126,10 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         return is_public_v4(v4);
     }
     let s = ip.segments();
-    let refused = (s[0] & 0xfe00) == 0xfc00 // fc00::/7 (Tailscale's fd7a:115c:a1e0::/48 inside)
+    // ::/8 after the embedded check, so mapped and compatible public IPv4 stay public; it also
+    // refuses SIIT (::ffff:0:a.b.c.d) and the rest of the reserved block.
+    let refused = (s[0] & 0xff00) == 0 // ::/8, reserved
+        || (s[0] & 0xfe00) == 0xfc00 // fc00::/7 (Tailscale's fd7a:115c:a1e0::/48 inside)
         || (s[0] & 0xffc0) == 0xfe80 // fe80::/10, link-local
         || (s[0] & 0xffc0) == 0xfec0 // fec0::/10, site-local
         || (s[0] & 0xff00) == 0xff00 // ff00::/8, multicast
@@ -298,6 +301,10 @@ mod tests {
             "2001::1",
             "100::1",
             "64:ff9b:1::808:808",
+            "::1:0:0:0",
+            "::ffff:0:7f00:1",
+            // Outside 64:ff9b::/96 and 64:ff9b:1::/48, but inside ::/8.
+            "64:ff9b:2::808:808",
             // IPv4 embedded in IPv6, judged as the IPv4 address.
             "::ffff:127.0.0.1",
             "::ffff:10.0.0.1",
@@ -341,7 +348,6 @@ mod tests {
             "2001:db9::1",
             "2001:1::1",
             "100:0:0:1::1",
-            "64:ff9b:2::808:808",
             "64:ff9b::808:808",
             "2002:808:808::",
         ] {
