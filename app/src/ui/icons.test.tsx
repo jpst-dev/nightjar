@@ -19,6 +19,9 @@ const redesignIcons: IconName[] = [
   "chat",
   "edit",
   "trash",
+  "winMin",
+  "winMax",
+  "winRestore",
 ];
 
 describe("Icon", () => {

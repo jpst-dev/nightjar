@@ -39,6 +39,13 @@ export const copy = {
       offline: "Sem conexão com o servidor. Tentando de novo...",
     },
   },
+  window: {
+    group: "Janela",
+    minimize: "Minimizar",
+    maximize: "Maximizar",
+    restore: "Restaurar",
+    close: "Fechar",
+  },
   shell: {
     voiceChannels: "Canais de voz",
     admin: "Administração",

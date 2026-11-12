@@ -26,7 +26,10 @@ export type IconName =
   | "alert"
   | "chat"
   | "edit"
-  | "trash";
+  | "trash"
+  | "winMin"
+  | "winMax"
+  | "winRestore";
 
 /** Icons that need per-instance ids (SVG masks) are functions of a unique id. */
 const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
@@ -92,6 +95,15 @@ const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
   chat: <path d="M4 5h16v11H9l-5 4z" />,
   edit: <path d="M4 20l1.2-4.6L15.6 5a2.1 2.1 0 0 1 3 3L8.2 18.4zM13.5 7l3.5 3.5" />,
   trash: <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5" />,
+  // Window controls: drawn for the app, shown at 12 px.
+  winMin: <path d="M5 12h14" />,
+  winMax: <path d="M8 5h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z" />,
+  winRestore: (
+    <>
+      <path d="M7.5 9h5a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 5 16.5v-5A2.5 2.5 0 0 1 7.5 9z" />
+      <path d="M9 5h7a3 3 0 0 1 3 3v7" />
+    </>
+  ),
 };
 
 function headOff(maskId: string): ReactNode {
