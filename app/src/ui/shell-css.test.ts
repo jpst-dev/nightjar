@@ -325,6 +325,14 @@ describe("shell.css", () => {
     expect(decls(".chat-preview-thumb")).toContainEqual({ prop: "height", value: "72px" });
     expect(decls(".chat-preview-thumb > img")).toContainEqual({ prop: "object-fit", value: "cover" });
     expect(decls(".chat-preview-desc")).toContainEqual({ prop: "-webkit-line-clamp", value: "2" });
+    // A long title stays at two lines too (the narrow side panel leaves the text ~94 px).
+    expect(decls(".chat-preview-title")).toContainEqual({ prop: "-webkit-line-clamp", value: "2" });
+    expect(decls(".chat-preview-title")).toContainEqual({ prop: "overflow", value: "hidden" });
+    // Without a thumbnail the card has one column: no empty second column and no gap after the text.
+    expect(decls(".chat-preview:not(:has(.chat-preview-thumb))")).toContainEqual({
+      prop: "grid-template-columns",
+      value: "minmax(0, 1fr)",
+    });
   });
 
   it("viewer_fits_the_image_to_the_window", () => {

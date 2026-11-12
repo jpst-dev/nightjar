@@ -2605,6 +2605,10 @@ button.chat-img {
   text-align: left;
   cursor: pointer;
 }
+/* Without a thumbnail: one column, so the text reaches the padding (no empty column and gap after it). */
+.chat-preview:not(:has(.chat-preview-thumb)) {
+  grid-template-columns: minmax(0, 1fr);
+}
 .chat-preview:hover {
   background: var(--hover);
 }
@@ -2630,6 +2634,10 @@ button.chat-img {
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .chat-preview-desc {
   margin-top: 2px;
