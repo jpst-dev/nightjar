@@ -273,7 +273,8 @@
   color: var(--text);
   background: var(--raised);
 }
-.chan.here .icon {
+/* The room's speaker or the channel's #, not the crossed bell after the name. */
+.chan.here > .icon {
   stroke: var(--accent);
 }
 .chan .name {
@@ -311,43 +312,111 @@
   background: var(--text);
   flex: none;
 }
-/* A room's row: the room button, then its chat button over the row's right end. The chat button shows on
-   hover and on keyboard focus inside the row (opacity, not visibility, so Tab still reaches it from either side);
-   a mouse click leaves no visible focus, so the button does not stay shown after it. While its chat is open the
-   row is marked, not the button. */
+/* A muted channel (plan 4d): the row in --faint, its dot too, the name never bold, the crossed bell after it. */
+.chan.muted {
+  color: var(--faint);
+}
+.chan.muted .name {
+  font-weight: 500;
+}
+.chan.muted .dot {
+  background: var(--faint);
+}
+.chan-mute {
+  display: flex;
+  flex: none;
+}
+/* My mention count: the accent as a fill, its ink as the text (sketch .pill); "99+" above 99. Relative, so its
+   .sr-only text is placed inside it. */
+.mention-count {
+  position: relative;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+/* A row: the channel's button, then its tools in the flow: a room's chat button and the ⋯ menu (a text channel has
+   only the ⋯). The row carries the hover and open looks, so they run under the tools too. The tools take no width
+   and no opacity until the row is hovered or holds the keyboard focus (not display or visibility, so Tab still
+   reaches them from either side); a mouse click leaves no visible focus, so they do not stay shown after it. While
+   a row menu is open they stay, so the menu does not move. A room's chat button with a mention count always shows.
+   While a room's chat is open the row is marked, not the button. */
 .chan-row {
   position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
 }
-/* The row keeps its hover while the pointer is on the chat button. */
-.chan-row:hover .chan:not(.here) {
+.chan-row > .chan {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  background: transparent;
+}
+.chan-row:hover {
   background: var(--hover);
+}
+.chan-row:hover > .chan {
   color: var(--text);
 }
-.chan-row.open .chan:not(.here) {
+.chan-row.open,
+.chan-row:has(> .chan.here) {
   background: var(--raised);
+}
+.chan-row.open > .chan {
   color: var(--text);
 }
-.chan-row:hover .chan,
-.chan-row:has(:focus-visible) .chan {
-  padding-right: 42px;
-}
-.chan-chat {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  translate: 0 -50%;
-  width: 28px;
+.chan-chat,
+.chan-more {
+  flex: none;
+  width: 0;
   height: 28px;
   padding: 0;
+  overflow: hidden;
   justify-content: center;
   opacity: 0;
 }
 .chan-row:hover .chan-chat,
-.chan-row:has(:focus-visible) .chan-chat {
+.chan-row:hover .chan-more,
+.chan-row:has(:focus-visible) .chan-chat,
+.chan-row:has(:focus-visible) .chan-more,
+.chan-row:has([aria-expanded="true"]) .chan-chat,
+.chan-row:has([aria-expanded="true"]) .chan-more {
+  width: 28px;
   opacity: 1;
 }
-.chan-chat:hover {
+.chan-row .chan-chat.has-count {
+  width: auto;
+  padding: 0 4px 0 6px;
+  gap: 4px;
+  opacity: 1;
+}
+.chan-row:hover,
+.chan-row:has(:focus-visible),
+.chan-row:has([aria-expanded="true"]),
+.chan-row:has(.has-count) {
+  padding-right: 6px;
+}
+.chan-chat:hover,
+.chan-more:hover {
   background: var(--line);
+}
+/* The row menu opens below its ⋯ at the row's right end: above, the first row's menu would be cut by the list. */
+.chan-row .menu {
+  top: calc(100% + 4px);
+  bottom: auto;
+  left: auto;
+  right: 0;
+  min-width: 168px;
 }
 .people {
   list-style: none;

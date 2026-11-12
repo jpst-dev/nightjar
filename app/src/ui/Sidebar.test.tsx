@@ -1,7 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SidebarChannel, SidebarTextChannel } from "./shell-model";
+import { MenuButton } from "./Menu";
 import { Sidebar, TextChannelRow, type SidebarProps } from "./Sidebar";
+
+// The drawings, as icons.tsx has them: the crossed bell (muted) and the ⋯ (the row menu).
+const BELL_OFF_PATH = '<path d="M8.5 5.2A6 6 0 0 1 18 10v4l1.5 2.5M6 9.5V14l-1.5 2.5h10M10 20h4M3 3l18 18"></path>';
+const MORE_SVG =
+  '<circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle>';
 
 const room: SidebarChannel = { id: 1, name: "Geral", here: false, people: [], mentions: 0, muted: false };
 const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChannel => ({
@@ -26,6 +32,7 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onToggleDeafen: () => {},
   onOpenSettings: () => {},
   onOpenAdmin: () => {},
+  onSetMute: () => {},
   ...over,
 });
 
@@ -114,13 +121,127 @@ describe("Sidebar", () => {
     );
     const rows = findAll(tree, TextChannelRow);
     expect(rows).toHaveLength(1);
-    const button = TextChannelRow(rows[0]!.props as Parameters<typeof TextChannelRow>[0]) as {
+    const rowTree = TextChannelRow(rows[0]!.props as Parameters<typeof TextChannelRow>[0]);
+    // The row's first button (the ⋯ menu after it is a MenuButton, not a plain button).
+    const button = findAll(rowTree, "button")[0] as {
       props: { onClick: () => void; "data-text-channel": number };
     };
     expect(button.props["data-text-channel"]).toBe(12);
     button.props.onClick();
     expect(opened).toEqual([12]);
     expect(joined).toEqual([]);
+  });
+
+  it("text_row_count_replaces_the_dot", () => {
+    const h = html({ textChannels: [tx({ id: 5, unread: true, mentions: 2 }), tx({ id: 6, unread: true, mentions: 150 })] });
+    const r = row(h, 5)!;
+    expect(r).toContain('<span class="mention-count"><span aria-hidden="true">2</span>');
+    expect(r).toContain('<span class="sr-only">2 menções</span>');
+    expect(r).not.toContain('class="dot"');
+    expect(r).not.toContain("mensagens não lidas");
+    // Above 99 the pill reads "99+"; the screen reader still hears the number.
+    const big = row(h, 6)!;
+    expect(big).toContain('<span aria-hidden="true">99+</span>');
+    expect(big).toContain('<span class="sr-only">150 menções</span>');
+    // One mention reads in the singular.
+    expect(row(html({ textChannels: [tx({ id: 7, mentions: 1 })] }), 7)).toContain(
+      '<span class="sr-only">1 menção</span>',
+    );
+  });
+
+  it("muted_text_row", () => {
+    const h = html({
+      textChannels: [tx({ id: 3, name: "memes", muted: true, unread: true }), tx({ id: 4, muted: true })],
+    });
+    const r = row(h, 3)!;
+    const classes = /class="([^"]*)"/.exec(r)![1]!.split(" ");
+    expect(classes).toContain("muted");
+    // The crossed bell, labelled for a screen reader, after the name; the dot while unread, never a count.
+    expect(r).toContain('aria-label="silenciado"');
+    expect(r).toContain(BELL_OFF_PATH);
+    expect(r.indexOf(BELL_OFF_PATH)).toBeGreaterThan(r.indexOf('<span class="name">memes</span>'));
+    expect(r).toContain('class="dot"');
+    expect(r).not.toContain("mention-count");
+    // Read and muted: the bell, no dot.
+    const read = row(h, 4)!;
+    expect(read).toContain(BELL_OFF_PATH);
+    expect(read).not.toContain('class="dot"');
+    // Not muted: no bell.
+    expect(row(html({ textChannels: [tx({ id: 8 })] }), 8)).not.toContain("silenciado");
+  });
+
+  it("room_chat_button_shows_the_count", () => {
+    const h = html({ channels: [{ ...room, mentions: 3 }, { ...room, id: 2, name: "Jogatina" }] });
+    const chat = (id: number) =>
+      new RegExp(`<button[^>]*data-room-chat="${id}"[^>]*>.*?</button>`).exec(h)?.[0] ?? "";
+    const lit = chat(1);
+    expect(/class="([^"]*)"/.exec(lit)![1]!.split(" ")).toContain("has-count");
+    expect(lit).toContain('<span class="mention-count"><span aria-hidden="true">3</span>');
+    // The button's name says it too (its aria-label replaces the content's text).
+    expect(lit).toContain('aria-label="Abrir chat de Geral, 3 menções"');
+    const plain = chat(2);
+    expect(plain).not.toContain("has-count");
+    expect(plain).not.toContain("mention-count");
+    expect(plain).toContain('aria-label="Abrir chat de Jogatina"');
+  });
+
+  it("muted_room_row_shows_the_bell", () => {
+    const h = html({ channels: [{ ...room, muted: true }] });
+    const roomButton = /<button[^>]*data-room="1"[^>]*>.*?<\/button>/.exec(h)![0];
+    expect(roomButton).toContain(BELL_OFF_PATH);
+    expect(roomButton).toContain('aria-label="silenciado"');
+    expect(h).not.toContain("has-count");
+  });
+
+  it("row_menu_items", () => {
+    const calls: [number, boolean][] = [];
+    const onSetMute = (id: number, muted: boolean) => calls.push([id, muted]);
+    const tree = Sidebar(
+      props({
+        channels: [{ ...room, id: 2, name: "Sala" }, { ...room, id: 3, name: "Quieta", muted: true }],
+        textChannels: [tx({ id: 9, name: "geral" }), tx({ id: 10, name: "memes", muted: true })],
+        onSetMute,
+      }),
+    );
+    type Menu = { label: string; items: { id: string; label: string; icon: string }[]; onSelect(id: string): void };
+    // Text rows: through TextChannelRow, as Sidebar wires it.
+    const textMenus = findAll(tree, TextChannelRow).map(
+      (r) => findAll(TextChannelRow(r.props as Parameters<typeof TextChannelRow>[0]), MenuButton)[0]!.props as Menu,
+    );
+    // Room rows: the menus in Sidebar's own tree.
+    const roomMenus = findAll(tree, MenuButton).map((m) => m.props as Menu);
+    expect(textMenus.map((m) => m.label)).toEqual(["Opções de geral", "Opções de memes"]);
+    expect(roomMenus.map((m) => m.label)).toEqual(["Opções de Sala", "Opções de Quieta"]);
+    for (const [menus, ids] of [
+      [textMenus, [9, 10]],
+      [roomMenus, [2, 3]],
+    ] as const) {
+      expect(menus[0]!.items.map((i) => [i.label, i.icon])).toEqual([["Silenciar", "bellOff"]]);
+      expect(menus[1]!.items.map((i) => [i.label, i.icon])).toEqual([["Reativar", "bell"]]);
+      calls.length = 0;
+      menus[0]!.onSelect(menus[0]!.items[0]!.id);
+      menus[1]!.onSelect(menus[1]!.items[0]!.id);
+      expect(calls).toEqual([
+        [ids[0], true],
+        [ids[1], false],
+      ]);
+    }
+  });
+
+  it("row_menu_button_is_an_icon_with_its_label", () => {
+    const h = html({ textChannels: [tx({ id: 9, name: "geral" })] });
+    const more = /<button[^>]*data-row-menu="9"[^>]*>.*?<\/button>/.exec(h)?.[0] ?? "";
+    expect(more).toContain('aria-label="Opções de geral"');
+    expect(more).toContain('title="Opções de geral"');
+    expect(more).toContain('aria-haspopup="menu"');
+    // Only the ⋯: no text and no chevron.
+    expect(more).toContain(MORE_SVG);
+    expect(more).not.toContain("Opções de geral</");
+    expect(more).not.toContain("M6 9l6 6 6-6");
+    // After the row button, inside the row; the room's after its chat button.
+    expect(h.indexOf('data-row-menu="9"')).toBeGreaterThan(h.indexOf('data-text-channel="9"'));
+    expect(h.indexOf('data-row-menu="1"')).toBeGreaterThan(h.indexOf('data-room-chat="1"'));
+    expect(h).toMatch(/<div class="chan-row"><button type="button" class="chan tx"[^>]*data-text-channel="9"/);
   });
 
   it("sidebar_is_labelled_channels", () => {

@@ -100,6 +100,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
       onToggleDeafen={() => {}}
       onOpenSettings={() => {}}
       onOpenAdmin={() => {}}
+      onSetMute={() => {}}
       {...over}
     />,
   );
@@ -219,6 +220,7 @@ const callBand = (over: Partial<CallBandControls> = {}) =>
         onLeave: () => {},
         chatLit: true,
         chatDot: false,
+        chatCount: 0,
         onChat: () => {},
         ...over,
       }}
@@ -286,7 +288,7 @@ describe("ChatBand in a call", () => {
       stage(null, {
         inCall: true,
         channelName: "Sala principal",
-        corner: <CallChatButton place="corner" lit={false} dot={dot} onClick={() => {}} />,
+        corner: <CallChatButton place="corner" lit={false} dot={dot} count={0} onClick={() => {}} />,
       });
     const html = corner(true);
     // In the stage's head, after `.grow`: the top-right corner, with the perch screen and the dock as today.
@@ -297,6 +299,31 @@ describe("ChatBand in a call", () => {
     expect(html).toContain('class="dock"');
     expect(html).toContain('class="call-area"');
     expect(chatButton(corner(false))).not.toContain("chat-dot");
+  });
+
+  it("call_button_count", () => {
+    const button = (count: number, dot: boolean, place: "band" | "corner" = "corner") =>
+      chatButton(
+        renderToStaticMarkup(<CallChatButton place={place} lit={false} dot={dot} count={count} onClick={() => {}} />),
+      );
+    // The count replaces the dot (callChatBadge never asks for both; the pill wins if it did).
+    for (const dot of [false, true]) {
+      const html = button(4, dot);
+      expect(html).toContain('<span class="mention-count"><span aria-hidden="true">4</span>');
+      expect(html).toContain('<span class="sr-only">4 menções</span>');
+      expect(html).not.toContain("chat-dot");
+      // Its name: the room's chat, then the count.
+      expect(html.indexOf("Chat da sala")).toBeLessThan(html.indexOf("4 menções"));
+    }
+    expect(button(120, false)).toContain('<span aria-hidden="true">99+</span>');
+    // No count: the 4a dot, as before.
+    const dot = button(0, true);
+    expect(dot).toContain('class="chat-dot"');
+    expect(dot).not.toContain("mention-count");
+    // On the band too, through its controls.
+    const band = chatButton(callBand({ chatLit: false, chatDot: false, chatCount: 2 }));
+    expect(band).toContain('<span aria-hidden="true">2</span>');
+    expect(band).not.toContain("chat-dot");
   });
 
   it("in_call_chat_takes_the_stage_under_the_band_and_hides_the_dock", () => {

@@ -4,7 +4,7 @@ import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { MenuButton } from "./Menu";
 import type { DockShare, SidebarPerson, Tone } from "./shell-model";
-import { DeafenButton, MicButton } from "./Sidebar";
+import { DeafenButton, MentionPill, MicButton } from "./Sidebar";
 import { SHARE_MENU } from "./Stage";
 
 /** My call's controls on the band, in place of "Entrar na chamada" and the X. */
@@ -17,8 +17,10 @@ export type CallBandControls = {
   onLeave(): void;
   /** My room's chat is the one on screen: the chat button is lit and a click minimizes it. */
   chatLit: boolean;
-  /** Unread in my room's chat while it is not the one on screen (`callChatDot`). */
+  /** Unread in my room's chat while it is not the one on screen, with no mention count (`callChatBadge`). */
   chatDot: boolean;
+  /** My mentions in my room's chat while it is not the one on screen (`callChatBadge`): the pill when above 0. */
+  chatCount: number;
   onChat(): void;
 };
 
@@ -129,17 +131,23 @@ function CallControls({ c }: { c: CallBandControls }) {
         <span className="band-leave-label">{copy.stage.dock.leave}</span>
       </button>
       <span className="band-sep" aria-hidden="true" />
-      <CallChatButton place="band" lit={c.chatLit} dot={c.chatDot} onClick={c.onChat} />
+      <CallChatButton place="band" lit={c.chatLit} dot={c.chatDot} count={c.chatCount} onClick={c.onChat} />
     </div>
   );
 }
 
 /**
  * My room's chat button in a call: in the stage's top-right corner while the chat is minimized, the band's last
- * item while a chat is open, in the same spot. Lit only while my room's chat is open; the dot (no number) marks
- * unread in my room's chat while it is not on screen.
+ * item while a chat is open, in the same spot. Lit only while my room's chat is open. While it is not on screen, my
+ * mentions there show as the pill; with none, the dot (no number) marks unread.
  */
-export function CallChatButton(p: { place: "corner" | "band"; lit: boolean; dot: boolean; onClick(): void }) {
+export function CallChatButton(p: {
+  place: "corner" | "band";
+  lit: boolean;
+  dot: boolean;
+  count: number;
+  onClick(): void;
+}) {
   return (
     <button
       type="button"
@@ -151,10 +159,14 @@ export function CallChatButton(p: { place: "corner" | "band"; lit: boolean; dot:
     >
       <Icon name="chat" size={20} />
       <span className="sr-only">{copy.chat.roomChat}</span>
-      {p.dot && (
-        <i className="chat-dot">
-          <span className="sr-only">{copy.chat.newMessages}</span>
-        </i>
+      {p.count > 0 ? (
+        <MentionPill count={p.count} />
+      ) : (
+        p.dot && (
+          <i className="chat-dot">
+            <span className="sr-only">{copy.chat.newMessages}</span>
+          </i>
+        )
       )}
     </button>
   );

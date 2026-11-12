@@ -99,7 +99,14 @@ The app's stroke icons (`app/src/ui/icons.tsx`) include drawings derived from Fe
   the 24-unit grid. Derived by construction, not compared byte for byte;
 - `at` (`at-sign`): the `@` of the mention list's "todos" row, from the chat messages sketch
   (frame "Menções"): Feather's `at-sign` scaled down (inner circle radius 3.6, the outer arc
-  radius 8.4). Feather-derived, by construction, not compared byte for byte.
+  radius 8.4). Feather-derived, by construction, not compared byte for byte;
+- `bell` (`bell`): "Reativar" in a channel row's menu; Feather's drawing, with the same geometry;
+- `more` (`more-horizontal`): a channel row's menu button; Feather's three dots (radius 1 at x 5,
+  12 and 19), with the same geometry.
+
+`bellOff` (the crossed bell of a muted channel and of "Silenciar") is not Feather's `bell-off`: it
+is the chat messages sketch's own drawing (frame 8), drawn for Nightjar on 2026-11-11, so it needs
+no third-party credit.
 
 Feather icons — Copyright (c) 2013-2023 Cole Bemis — MIT License. The full text is in
 `licenses/Feather-LICENSE.txt`.

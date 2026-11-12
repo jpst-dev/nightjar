@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { isTauri } from "@tauri-apps/api/core";
 import type { ReadRequest, ServerMessage } from "@api/index";
 import { createChatReader, type ChatReader } from "../chat/chat-reader";
-import { callChatDot, countsAsRead, createReadPoster, readPosition } from "../chat/read-state";
+import { callChatBadge, countsAsRead, createReadPoster, readPosition } from "../chat/read-state";
 import { ChatSession, type ChatSnapshot } from "../chat/session";
 import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
@@ -367,8 +367,9 @@ export function Shell(props: ShellProps) {
   const shownId = !showAdmin && layout !== "none" ? shownChat(placeView) : null;
   const shownRoom = shownId !== null ? (state?.channels.get(shownId) ?? null) : null;
   const mineShown = shownId !== null && myChatShown(placeView);
-  // My room's chat button (corner or band): a dot for unread there while it is not on screen.
-  const chatDot = state !== null && callChatDot(state, myRoomId, mineShown);
+  // My room's chat button (corner or band), while my room's chat is not on screen: my mention count there, or with
+  // none a dot for unread.
+  const chatBadge = state !== null ? callChatBadge(state, myRoomId, mineShown) : { count: 0, dot: false };
 
   useEffect(() => {
     if (shownId === null) return;
@@ -538,7 +539,8 @@ export function Shell(props: ShellProps) {
     void call.leave();
   };
 
-  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }) : null;
+  // One ShownRead for both lists: the chat on screen (a text channel or a room) shows no count while it counts as read.
+  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }, shownRead) : null;
   const textRows = state ? sidebarTextChannels(state, shownRead) : [];
   const callStatus = stageStatus(props.status, view.status);
   const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
@@ -574,7 +576,8 @@ export function Shell(props: ShellProps) {
     onShareAction,
     onLeave: leave,
     chatLit: mineShown,
-    chatDot,
+    chatDot: chatBadge.dot,
+    chatCount: chatBadge.count,
     onChat: onMyChat,
   };
   // In a call with a chat open, the call shrinks to this band (no head, no dock).
@@ -678,7 +681,9 @@ export function Shell(props: ShellProps) {
   }
   // Minimized in a call: my room's chat button in the stage's top-right corner.
   const corner =
-    inCall && shownId === null ? <CallChatButton place="corner" lit={false} dot={chatDot} onClick={onMyChat} /> : null;
+    inCall && shownId === null ? (
+      <CallChatButton place="corner" lit={false} dot={chatBadge.dot} count={chatBadge.count} onClick={onMyChat} />
+    ) : null;
 
   return (
     <div className="shell">
@@ -695,6 +700,9 @@ export function Shell(props: ShellProps) {
         onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
+        onSetMute={(channelId, muted) =>
+          api.setMute(channelId, muted).catch((e: unknown) => console.warn("mute: set failed", e))
+        }
       />
       {showAdmin ? (
         <AdminPage

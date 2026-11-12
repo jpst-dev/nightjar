@@ -85,6 +85,29 @@ describe("Api", () => {
     expect(f.mock.calls[1][1].headers["Content-Type"]).toBeUndefined();
   });
 
+  it("set_mute_posts_the_flag", async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", f);
+    const api = new Api("https://x.ts.net", "tok", () => {});
+    await expect(api.setMute(12, true)).resolves.toBeUndefined();
+    await expect(api.setMute(12, false)).resolves.toBeUndefined();
+    const [url, init] = f.mock.calls[0];
+    expect(url).toBe("https://x.ts.net/api/channels/12/mute");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe('{"muted":true}');
+    expect(init.headers["Content-Type"]).toBe("application/json");
+    expect(f.mock.calls[1][1].body).toBe('{"muted":false}');
+  });
+
+  it("set_mute_failure_rejects_with_the_api_error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(404, { code: "not_found" })));
+    const api = new Api("https://x.ts.net", "tok", () => {});
+    await expect(api.setMute(99, true)).rejects.toEqual({ kind: "api", status: 404, code: "not_found" });
+  });
+
   it("non-JSON error body falls back to an unknown code", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("oops", { status: 502 })));
     const api = new Api("https://x.ts.net", "t", () => {});

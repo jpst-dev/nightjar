@@ -1,3 +1,4 @@
+import type { SetMuteRequest } from "@api/index";
 import type { AppError } from "./errors";
 
 export class Api {
@@ -25,6 +26,11 @@ export class Api {
 
   async del(path: string): Promise<void> {
     await this.request<void>("DELETE", path);
+  }
+
+  /** Mutes or unmutes a channel for me (`204`). The state follows the server's `mute_updated`, not this call. */
+  async setMute(channelId: number, muted: boolean): Promise<void> {
+    await this.request<void>("POST", `/api/channels/${channelId}/mute`, { muted } satisfies SetMuteRequest);
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {

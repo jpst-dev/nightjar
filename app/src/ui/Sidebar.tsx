@@ -1,8 +1,10 @@
+import { countLabel } from "../chat/read-state";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
+import { MenuButton, type MenuItem } from "./Menu";
 import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
 
 export type SidebarProps = {
@@ -20,6 +22,8 @@ export type SidebarProps = {
   onToggleDeafen(): void;
   onOpenSettings(): void;
   onOpenAdmin(): void;
+  /** From a row's menu ("Silenciar" / "Reativar"); the row follows the server's `mute_updated`, not this call. */
+  onSetMute(channelId: number, muted: boolean): void;
 };
 
 export function Sidebar(p: SidebarProps) {
@@ -46,15 +50,16 @@ export function Sidebar(p: SidebarProps) {
           <>
             <h3 className="side-label">{copy.shell.textChannels}</h3>
             {p.textChannels.map((ch) => (
-              <TextChannelRow key={ch.id} channel={ch} onOpenChat={p.onOpenChat} />
+              <TextChannelRow key={ch.id} channel={ch} onOpenChat={p.onOpenChat} onSetMute={p.onSetMute} />
             ))}
           </>
         )}
         <h3 className="side-label">{copy.shell.voiceChannels}</h3>
         {p.channels.map((ch) => (
           <div key={ch.id}>
-            {/* The room button joins the call; the chat button after it shows on hover and on keyboard focus in the row.
-                The data attributes are where Shell puts the focus back when that room's chat closes. */}
+            {/* The room button joins the call; the chat button and the ⋯ menu after it show on hover and on keyboard
+                focus in the row (the chat button also while it carries a mention count). The data attributes are where
+                Shell puts the focus back when that room's chat closes. */}
             <div className={`chan-row${p.openChatId === ch.id ? " open" : ""}`}>
               <button
                 type="button"
@@ -66,6 +71,7 @@ export function Sidebar(p: SidebarProps) {
               >
                 <Icon name="speaker" />
                 <span className="name">{ch.name}</span>
+                {ch.muted && <MuteMark />}
                 {ch.people.length > 0 && (
                   <span className="count" aria-label={`${ch.people.length} ${copy.shell.inVoice}`}>
                     {ch.people.length}
@@ -74,14 +80,20 @@ export function Sidebar(p: SidebarProps) {
               </button>
               <button
                 type="button"
-                className="btn icon-btn chan-chat"
+                className={`btn icon-btn chan-chat${ch.mentions > 0 ? " has-count" : ""}`}
                 title={copy.chat.open(ch.name)}
-                aria-label={copy.chat.open(ch.name)}
+                aria-label={
+                  ch.mentions > 0
+                    ? `${copy.chat.open(ch.name)}, ${copy.chat.mentions.count(ch.mentions)}`
+                    : copy.chat.open(ch.name)
+                }
                 data-room-chat={ch.id}
                 onClick={() => p.onOpenChat(ch.id)}
               >
                 <Icon name="chat" size={16} />
+                {ch.mentions > 0 && <MentionPill count={ch.mentions} />}
               </button>
+              {rowMenu(ch, p.onSetMute)}
             </div>
             {ch.people.length > 0 && (
               <ul className="people">
@@ -130,27 +142,78 @@ export function Sidebar(p: SidebarProps) {
 }
 
 /**
- * A text channel's row: one button that opens its chat (never a call, and not a toggle). The data attribute is where
- * Shell puts the focus back when that chat closes.
+ * A text channel's row: the button that opens its chat (never a call, and not a toggle), then its ⋯ menu. The data
+ * attribute is where Shell puts the focus back when that chat closes. The mention count replaces the unread dot; a
+ * muted channel shows no count (`mentionCount`), keeps its dot and adds the crossed bell.
  */
-export function TextChannelRow(p: { channel: SidebarTextChannel; onOpenChat(channelId: number): void }) {
+export function TextChannelRow(p: {
+  channel: SidebarTextChannel;
+  onOpenChat(channelId: number): void;
+  onSetMute(channelId: number, muted: boolean): void;
+}) {
   const ch = p.channel;
   return (
-    <button
-      type="button"
-      className={`chan tx${ch.open ? " here" : ""}${ch.unread ? " unread" : ""}`}
-      aria-current={ch.open ? "true" : undefined}
-      data-text-channel={ch.id}
-      onClick={() => p.onOpenChat(ch.id)}
-    >
-      <Icon name="hash" />
-      <span className="name">{ch.name}</span>
-      {ch.unread && (
-        <i className="dot">
-          <span className="sr-only">{copy.shell.unread}</span>
-        </i>
-      )}
-    </button>
+    <div className="chan-row">
+      <button
+        type="button"
+        className={`chan tx${ch.open ? " here" : ""}${ch.unread ? " unread" : ""}${ch.muted ? " muted" : ""}`}
+        aria-current={ch.open ? "true" : undefined}
+        data-text-channel={ch.id}
+        onClick={() => p.onOpenChat(ch.id)}
+      >
+        <Icon name="hash" />
+        <span className="name">{ch.name}</span>
+        {ch.mentions > 0 ? (
+          <MentionPill count={ch.mentions} />
+        ) : (
+          ch.unread && (
+            <i className="dot">
+              <span className="sr-only">{copy.shell.unread}</span>
+            </i>
+          )
+        )}
+        {ch.muted && <MuteMark />}
+      </button>
+      {rowMenu(ch, p.onSetMute)}
+    </div>
+  );
+}
+
+/** My mention count: the accent pill ("99+" above 99), read out as "{n} menções". */
+export function MentionPill({ count }: { count: number }) {
+  return (
+    <span className="mention-count">
+      <span aria-hidden="true">{countLabel(count)}</span>
+      <span className="sr-only">{copy.chat.mentions.count(count)}</span>
+    </span>
+  );
+}
+
+/** The crossed bell after a muted channel's name. */
+function MuteMark() {
+  return (
+    <span className="chan-mute">
+      <Icon name="bellOff" size={15} label={copy.shell.mute.muted} />
+    </span>
+  );
+}
+
+type MuteAction = "mute" | "unmute";
+const MUTE: MenuItem<MuteAction>[] = [{ id: "mute", label: copy.shell.mute.mute, icon: "bellOff" }];
+const UNMUTE: MenuItem<MuteAction>[] = [{ id: "unmute", label: copy.shell.mute.unmute, icon: "bell" }];
+
+/** A row's ⋯ menu: one item, "Silenciar" or "Reativar". A plain call (not a component), so it sits in the row's tree. */
+function rowMenu(ch: { id: number; name: string; muted: boolean }, onSetMute: (channelId: number, muted: boolean) => void) {
+  return (
+    <MenuButton
+      label={copy.shell.mute.options(ch.name)}
+      icon="more"
+      className="btn icon-btn chan-more"
+      iconOnly
+      data={{ "data-row-menu": ch.id }}
+      items={ch.muted ? UNMUTE : MUTE}
+      onSelect={(action) => onSetMute(ch.id, action === "mute")}
+    />
   );
 }
 

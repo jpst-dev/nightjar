@@ -6,7 +6,8 @@ import { SKINS, SKY, CONTRAST_CHECKS, DISTANCE_CHECKS, contrast, distance } from
 const SKY_TEXT_MIN = 4.5;
 const DISTANCE_MIN = 14.8;
 // Pairs of the app's own tokens, which palettes.mjs does not have: checked with --css only.
-// `over`: the surface under a translucent `bg` (a color-mix with transparent), composited before measuring.
+// `over`: the surface under a translucent `bg` (a color-mix with transparent), composited before measuring. A list
+// stacks translucent surfaces: `over: ["chat-mention-row", "bg"]` is the mention row's tint over the background.
 const APP_CONTRAST_CHECKS = [
   { fg: "danger", bg: "danger-hover", min: 4.5, what: "Texto de perigo sob o ponteiro" },
   { fg: "chat-link", bg: "bg", min: 4.5, what: "Link do chat no fundo" },
@@ -16,6 +17,12 @@ const APP_CONTRAST_CHECKS = [
   { fg: "faint", bg: "chat-row-hover", over: "bg", min: 4.5, what: "Hora da mensagem sob o ponteiro" },
   { fg: "danger", bg: "bg", min: 4.5, what: "Não foi enviada" },
   { fg: "text", bg: "danger", min: 3, what: "Ícone do fechar pressionado" },
+  { fg: "accent-ink", bg: "accent", min: 4.5, what: "Contagem de menções (pílula)" },
+  { fg: "text", bg: "chat-mention", over: "bg", min: 4.5, what: "Menção de outra pessoa no fundo" },
+  { fg: "text", bg: "chat-mention", over: "panel", min: 4.5, what: "Menção de outra pessoa no painel" },
+  { fg: "text", bg: "chat-mention-me", over: ["chat-mention-row", "bg"], min: 4.5, what: "Minha menção na mensagem marcada" },
+  { fg: "text", bg: "chat-mention-me", over: "panel", min: 4.5, what: "Minha menção no painel" },
+  { fg: "muted", bg: "chat-mention-row", over: "bg", min: 4.5, what: "Hora da mensagem que me menciona" },
 ];
 
 const tokensFrom = (path) =>
@@ -24,15 +31,17 @@ const tokensFrom = (path) =>
   );
 
 /** A token as an opaque hex: follows `var(--x)` and composites `color-mix(in srgb, var(--x) N%, transparent)`
- *  over the token `over` (sRGB, as the browser blends). Anything else must already be `#rrggbb`. */
+ *  over the token `over` (sRGB, as the browser blends). `over` may be a list, top first: each surface is composited
+ *  over the rest. Anything else must already be `#rrggbb`. */
 function solid(t, name, over) {
   const value = t[name];
   const ref = value?.match(/^var\(--([\w-]+)\)$/);
   if (ref) return solid(t, ref[1], over);
   const mix = value?.match(/^color-mix\(in srgb, var\(--([\w-]+)\) (\d+(?:\.\d+)?)%, transparent\)$/);
   if (mix) {
-    if (!over) throw new Error(`--${name} is translucent: its row needs \`over\``);
-    const [fg, bg, alpha] = [solid(t, mix[1]), solid(t, over), Number(mix[2]) / 100];
+    const [under, ...rest] = [over ?? []].flat();
+    if (!under) throw new Error(`--${name} is translucent: its row needs \`over\``);
+    const [fg, bg, alpha] = [solid(t, mix[1]), solid(t, under, rest.length ? rest : undefined), Number(mix[2]) / 100];
     const at = (hex, k) => parseInt(hex.slice(k, k + 2), 16);
     const channels = [1, 3, 5].map((k) => Math.round(alpha * at(fg, k) + (1 - alpha) * at(bg, k)));
     return "#" + channels.map((v) => v.toString(16).padStart(2, "0")).join("");
@@ -72,7 +81,7 @@ const row = (value, digits, min, what) => {
 console.log(`== ${css ?? SKINS.b.label} ==`);
 for (const c of CONTRAST_CHECKS) row(contrast(t[c.fg], t[c.bg]), 2, c.min, `${c.fg} on ${c.bg}`);
 for (const c of APP_CONTRAST_CHECKS) {
-  const pair = `${c.fg} on ${c.bg}${c.over ? ` over ${c.over}` : ""}`;
+  const pair = `${c.fg} on ${c.bg}${c.over ? ` over ${[c.over].flat().join(" over ")}` : ""}`;
   if (css) row(contrast(solid(t, c.fg), solid(t, c.bg, c.over)), 2, c.min, pair);
   else console.log(`      (--css only)  ${pair}`);
 }

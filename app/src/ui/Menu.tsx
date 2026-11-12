@@ -10,6 +10,10 @@ export type MenuButtonProps<Id extends string> = {
   className: string;
   items: MenuItem<Id>[];
   onSelect(id: Id): void;
+  /** Only the icon shows: the label is the button's name and tooltip, with no chevron (a row's ⋯). */
+  iconOnly?: boolean;
+  /** `data-*` attributes on the button, e.g. where Shell finds it again. */
+  data?: Record<`data-${string}`, string | number>;
 };
 
 /** Mounted only while open, so its Escape layer exists only then. `onClose` must be stable. */
@@ -103,12 +107,19 @@ export function MenuButton<Id extends string>(p: MenuButtonProps<Id>) {
         className={p.className}
         aria-haspopup="menu"
         aria-expanded={open}
+        title={p.iconOnly ? p.label : undefined}
+        aria-label={p.iconOnly ? p.label : undefined}
+        {...p.data}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={onButtonKey}
       >
         <Icon name={p.icon} />
-        {p.label}
-        <Icon name="chev" size={14} />
+        {!p.iconOnly && (
+          <>
+            {p.label}
+            <Icon name="chev" size={14} />
+          </>
+        )}
       </button>
       {open && (
         <MenuList

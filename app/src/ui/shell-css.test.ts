@@ -94,6 +94,11 @@ const IN_THE_FLOW = [
   "mention-picker-label",
   "mention-picker-sep",
   "mention-picker-foot",
+  "chan-row",
+  "chan-chat",
+  "chan-more",
+  "chan-mute",
+  "mention-count",
 ];
 
 const flowBorderOffenders = (css: string) =>
@@ -185,6 +190,39 @@ describe("shell.css", () => {
     expect(decls(".chan.tx > .icon")).toContainEqual({ prop: "stroke", value: "var(--faint)" });
     // The open channel's # is the accent as a stroke, never as text.
     expect(decls(".chan.tx.here > .icon")).toContainEqual({ prop: "stroke", value: "var(--accent)" });
+  });
+
+  it("mention_counts_and_muted_rows", () => {
+    const rules = parse(shellCss);
+    const decls = (selector: string) =>
+      rules.filter((rule) => rule.selectors.includes(selector)).flatMap((rule) => rule.declarations);
+    const at = (selector: string) => rules.findIndex((rule) => rule.selectors.includes(selector));
+    // The pill: the accent as a background, its ink as the text (never the accent as text).
+    expect(decls(".mention-count")).toContainEqual({ prop: "background", value: "var(--accent)" });
+    expect(decls(".mention-count")).toContainEqual({ prop: "color", value: "var(--accent-ink)" });
+    expect(decls(".mention-count")).toContainEqual({ prop: "font-size", value: "var(--t-xs)" });
+    // A muted row in --faint, its dot too, and its name not bold even while unread (the rule comes later).
+    expect(decls(".chan.muted")).toContainEqual({ prop: "color", value: "var(--faint)" });
+    expect(decls(".chan.muted .dot")).toContainEqual({ prop: "background", value: "var(--faint)" });
+    expect(decls(".chan.muted .name")).toContainEqual({ prop: "font-weight", value: "500" });
+    expect(at(".chan.muted .name")).toBeGreaterThan(at(".chan.unread .name"));
+    expect(at(".chan.muted")).toBeGreaterThan(at(".chan.unread"));
+    // The open row's accent stroke is its first icon only: the crossed bell keeps the row's color.
+    expect(decls(".chan.here > .icon")).toContainEqual({ prop: "stroke", value: "var(--accent)" });
+    expect(at(".chan.here .icon")).toBe(-1);
+    // The tools show on hover and keyboard focus; a room's chat button with a count shows with no hover,
+    // and its rule wins over the 28 px of the hover rules (it comes later, with the same weight).
+    for (const shown of [".chan-row:hover .chan-chat", ".chan-row:has(:focus-visible) .chan-more"]) {
+      expect(decls(shown)).toContainEqual({ prop: "opacity", value: "1" });
+    }
+    expect(decls(".chan-chat")).toContainEqual({ prop: "opacity", value: "0" });
+    expect(decls(".chan-more")).toContainEqual({ prop: "opacity", value: "0" });
+    const count = ".chan-row .chan-chat.has-count";
+    expect(decls(count)).toContainEqual({ prop: "opacity", value: "1" });
+    expect(decls(count)).toContainEqual({ prop: "width", value: "auto" });
+    expect(at(count)).toBeGreaterThan(at(".chan-row:hover .chan-chat"));
+    // While a row menu is open its ⋯ stays, so the menu does not move when the pointer leaves the row.
+    expect(decls('.chan-row:has([aria-expanded="true"]) .chan-more')).toContainEqual({ prop: "opacity", value: "1" });
   });
 
   it("text_title_row_kind_and_mark", () => {

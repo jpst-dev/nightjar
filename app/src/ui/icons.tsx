@@ -29,6 +29,9 @@ export type IconName =
   | "trash"
   | "hash"
   | "at"
+  | "bell"
+  | "bellOff"
+  | "more"
   | "winMin"
   | "winMax"
   | "winRestore";
@@ -103,6 +106,18 @@ const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="3.6" />
       <path d="M15.6 9v4.4a2.4 2.4 0 0 0 4.8 0V12a8.4 8.4 0 1 0-3.3 6.7" />
+    </>
+  ),
+  // Feather's `bell`: "Reativar" in a row's menu.
+  bell: <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" />,
+  // The crossed bell of a muted row and of "Silenciar": the chat messages sketch's own drawing (not Feather's).
+  bellOff: <path d="M8.5 5.2A6 6 0 0 1 18 10v4l1.5 2.5M6 9.5V14l-1.5 2.5h10M10 20h4M3 3l18 18" />,
+  // Feather's `more-horizontal`: a row's menu button.
+  more: (
+    <>
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+      <circle cx="5" cy="12" r="1" />
     </>
   ),
   // Window controls: drawn for the app, shown at 12 px.
