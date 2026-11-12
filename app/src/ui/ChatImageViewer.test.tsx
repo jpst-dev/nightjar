@@ -46,9 +46,10 @@ describe("ChatImageViewer", () => {
     expect(html).toContain('class="viewer-img"');
   });
 
-  it("the image carries the message's ratio the message's ratio, extreme ones included", () => {
-    expect(render({ width: 16000, height: 40 })).toContain("aspect-ratio:16000 / 40");
-    expect(render({ width: 1, height: 5000 })).toContain("aspect-ratio:1 / 5000");
+  it("sets no inline size on the image: its natural size is the CSS's job", () => {
+    const img = /<img[^>]*>/.exec(render({ width: 16000, height: 40 }))?.[0];
+    expect(img).toBeDefined();
+    expect(img).not.toContain("style=");
   });
 
   it("tab_stays_inside_the_viewer: the close button is the only tab stop", () => {

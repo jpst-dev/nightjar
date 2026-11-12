@@ -192,6 +192,11 @@ describe("shell.css", () => {
     expect(decls(".viewer-img > img")).toContainEqual({ prop: "object-fit", value: "contain" });
     expect(decls(".viewer-img > img")).toContainEqual({ prop: "max-width", value: "100%" });
     expect(decls(".viewer-img > img")).toContainEqual({ prop: "max-height", value: "100%" });
+    // Natural size, never upscaled: no rule stretches the image to the box.
+    expect(decls(".viewer-img > img")).toContainEqual({ prop: "width", value: "auto" });
+    expect(decls(".viewer-img > img")).toContainEqual({ prop: "height", value: "auto" });
+    expect(decls(".viewer-img")).toContainEqual({ prop: "place-items", value: "center" });
+    expect(decls(".viewer-img > img")).toContainEqual({ prop: "border-radius", value: "var(--radius-sm)" });
   });
 
   it("no_rule_overrides_image_orientation", () => {

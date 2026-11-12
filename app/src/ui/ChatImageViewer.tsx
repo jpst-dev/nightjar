@@ -9,7 +9,7 @@ import { trapTab, useEscapeLayer } from "./layers";
 
 export type ChatImageViewerProps = {
   src: string;
-  /** The image's own size: its ratio is known before the pixels arrive. */
+  /** The image's own size (the message's); the image itself draws at its natural size, capped by the CSS. */
   width: number;
   height: number;
   author: User | undefined;
@@ -43,7 +43,7 @@ export function viewerOpenFor<M extends Pick<Message, "id" | "image">>(
  * the Escape first, Tab stays on the X. ChatView puts the focus back on the message's row when it closes.
  */
 export function ChatImageViewer(props: ChatImageViewerProps) {
-  const { src, width, height, author, authorId, at, onClose, hidden, now } = props;
+  const { src, author, authorId, at, onClose, hidden, now } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useEscapeLayer(onClose);
@@ -88,7 +88,6 @@ export function ChatImageViewer(props: ChatImageViewerProps) {
             <img
               src={src}
               alt={copy.chat.image.alt(name)}
-              style={{ aspectRatio: `${width} / ${height}` }}
               draggable={false}
               decoding="async"
             />
