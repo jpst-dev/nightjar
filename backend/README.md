@@ -107,6 +107,14 @@ LiveKit server that holds rooms you want to keep.
 Only entries named like an upload (32 lowercase hex characters, optionally `.part`) are touched.
 Deleting a message or a channel removes its image files right after the commit.
 
+**Two backends never share `uploads.dir`** (e.g. the definitive and the test database): the sweep
+removes upload-named files that have no row in its own database, so each one deletes the other's
+images.
+
+**The app's `MAX_IMAGE_BYTES`** (`app/src/chat/image-file.ts`) must match `max_bytes`. With a lower
+server value the app lets the larger images through, and the server's early `413` can reach it as
+a network error (a reset on Windows) instead of the "too large" message.
+
 **Files are served without login** at `/files/{name}` (the name is 128 random bits; there is
 no listing). At home only the tailnet reaches them. **On a VPS anyone with the link can reach
 them from the internet**: this is reviewed when the move to a VPS happens.

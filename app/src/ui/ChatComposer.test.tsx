@@ -17,10 +17,11 @@ const render = (draft: string, disabled = false, notice: string | null = null) =
   );
 
 const file = (name: string, type: string) => new File(["x"], name, { type });
-/** A paste carrying `files` (and, on a real clipboard, maybe text too), recording what the handler did. */
-function paste(files: File[]) {
+/** A paste carrying `files` and `text` (its `text/plain`), recording what the handler did. */
+function paste(files: File[], text = "") {
   const log: string[] = [];
-  const e: PasteLike = { clipboardData: { files }, preventDefault: () => log.push("prevented") };
+  const getData = (type: string) => (type === "text/plain" ? text : "");
+  const e: PasteLike = { clipboardData: { files, getData }, preventDefault: () => log.push("prevented") };
   return { e, log };
 }
 
@@ -85,12 +86,31 @@ describe("ChatComposer", () => {
     pasteImages(text.e, (f) => sent.push(f));
     expect(text.log).toEqual([]);
     expect(sent).toHaveLength(1);
+    const typed = paste([], "oi");
+    pasteImages(typed.e, (f) => sent.push(f));
+    expect(typed.log).toEqual([]);
+    expect(sent).toHaveLength(1);
+
+    // Files with blank text (a screenshot, "Copiar imagem"): still images.
+    const blank = paste([png], " \n\t");
+    pasteImages(blank.e, (f) => sent.push(f));
+    expect(sent).toEqual([[png, gif], [png]]);
+    expect(blank.log).toEqual(["prevented"]);
 
     // No clipboard data at all: nothing happens either.
     const log: string[] = [];
     pasteImages({ clipboardData: null, preventDefault: () => log.push("prevented") }, (f) => sent.push(f));
     expect(log).toEqual([]);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("paste_with_plain_text_stays_text: Excel's cells are not sent as a picture", () => {
+    const sent: File[][] = [];
+    // Office puts a bitmap next to the text; Chromium turns it into an image/png file of the paste.
+    const cells = paste([file("image.png", "image/png")], "Nome\tPontos\nbia\t12\n");
+    pasteImages(cells.e, (f) => sent.push(f));
+    expect(sent).toEqual([]);
+    expect(cells.log).toEqual([]);
   });
 
   it("shows a refused image's reason above the field", () => {

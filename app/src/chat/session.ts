@@ -9,7 +9,7 @@ import type { Api } from "../lib/api";
 import { messageFor, type AppError } from "../lib/errors";
 import type { TimerLike } from "../lib/ws";
 import { createStore, type Store } from "../state/store";
-import { checkImageFile, measureImage } from "./image-file";
+import { checkImageFile, measureImage, sniffImageType } from "./image-file";
 import {
   addPending,
   applyEvent,
@@ -459,6 +459,9 @@ export class ChatSession {
     const refused = checkImageFile(file);
     if (refused) return { refusal: messageFor(REFUSED[refused]) };
     try {
+      // The type comes from the extension: the first bytes must say an image too, or the server's early 415
+      // (a reset on Windows) would come back as a send that never succeeds.
+      if ((await sniffImageType(file)) === null) return { refusal: messageFor(REFUSED.type) };
       return await this.measure(file);
     } catch {
       return { refusal: copy.chat.image.unreadable };

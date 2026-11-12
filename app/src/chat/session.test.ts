@@ -118,6 +118,21 @@ function fakeObjectUrls() {
   return { objectUrls, created, revoked };
 }
 
+/** The first bytes of each image type (the backend's signatures), padded to the 12 the sniff reads. */
+const SIGNATURES: Record<string, number[]> = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/jpeg": [0xff, 0xd8, 0xff],
+  "image/gif": [..."GIF89a"].map((c) => c.charCodeAt(0)),
+  "image/webp": [..."RIFF", 0, 0, 0, 0, ..."WEBP"].map((c) => (typeof c === "string" ? c.charCodeAt(0) : c)),
+};
+
+/** A file whose first bytes match `type` (none for any other type). */
+function imageFile(name: string, type = "image/png"): File {
+  const head = new Uint8Array(12);
+  head.set(SIGNATURES[type] ?? []);
+  return new File([head, "x"], name, { type });
+}
+
 function setup() {
   const t = fakeTransport();
   const timers = fakeTimers();
@@ -127,6 +142,8 @@ function setup() {
   const sizes = new Map<Blob, { width: number; height: number }>();
   /** A file here is measured only once its promise resolves. */
   const gates = new Map<Blob, Promise<void>>();
+  /** Every file `measure` was asked about, in order. */
+  const measured: Blob[] = [];
   let n = 0;
   const session = new ChatSession({
     transport: t.transport,
@@ -137,6 +154,7 @@ function setup() {
     upload: up.upload,
     objectUrls: urls.objectUrls,
     measure: async (f) => {
+      measured.push(f);
       await gates.get(f);
       const size = sizes.get(f);
       if (!size) throw new Error("undecodable");
@@ -147,11 +165,11 @@ function setup() {
   const list = () => snap().list!;
   const ids = () => list().messages.map((m) => m.id);
   const image = (name: string, width: number, height: number, type = "image/png"): File => {
-    const f = new File(["x"], name, { type });
+    const f = imageFile(name, type);
     sizes.set(f, { width, height });
     return f;
   };
-  return { ...t, ...up, ...urls, timers, session, snap, list, ids, image, gates, clientIds: () => n };
+  return { ...t, ...up, ...urls, timers, session, snap, list, ids, image, gates, measured, clientIds: () => n };
 }
 
 /** Opens `ROOM` with nothing unread and answers with `ids`. */
@@ -1103,7 +1121,7 @@ describe("ChatSession: images", () => {
     await openReady(s);
     const svg = new File(["<svg/>"], "x.svg", { type: "image/svg+xml" });
     const big = { name: "big.png", type: "image/png", size: MAX_IMAGE_BYTES + 1 } as unknown as File;
-    const broken = new File(["x"], "broken.png", { type: "image/png" }); // not in `sizes`: undecodable
+    const broken = imageFile("broken.png"); // a PNG's first bytes, but not in `sizes`: undecodable
     const ok = s.image("ok.png", 40, 30);
     // The first refused file's reason; the text goes with the first image sent.
     expect(await s.session.sendImages([svg, big, broken, ok], "olha")).toEqual({
@@ -1125,6 +1143,33 @@ describe("ChatSession: images", () => {
     });
     expect(s.list().pending.map((p) => p.clientId)).toEqual(["c1", "c2"]);
     expect(s.created).toEqual(["blob:1", "blob:2"]);
+  });
+
+  it("file_whose_bytes_are_not_an_image_is_refused_before_measuring", async () => {
+    const s = setup();
+    await openReady(s);
+    // A BMP renamed .png, an AVIF renamed .jpg: the type says image, the first bytes do not.
+    const bmp = new File([new Uint8Array([0x42, 0x4d, ...new Array(30).fill(0)])], "print.png", { type: "image/png" });
+    const avif = new File([new Uint8Array([0, 0, 0, 0x1c]), "ftypavif", new Uint8Array(4)], "foto.jpg", {
+      type: "image/jpeg",
+    });
+    const short = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "curto.png", { type: "image/png" });
+    expect(await s.session.sendImages([bmp, avif, short], "olha")).toEqual({
+      refusal: copy.errors.byCode.unsupported_media_type,
+      sent: 0,
+    });
+    expect(s.measured).toEqual([]);
+    expect(s.uploads).toEqual([]);
+    expect(s.list().pending).toEqual([]);
+
+    // Next to a real image: that one still goes, with the text.
+    const ok = s.image("ok.png", 40, 30);
+    expect(await s.session.sendImages([bmp, ok], "olha")).toEqual({
+      refusal: copy.errors.byCode.unsupported_media_type,
+      sent: 1,
+    });
+    expect(s.measured).toEqual([ok]);
+    expect(s.list().pending).toMatchObject([{ clientId: "c1", body: "olha" }]);
   });
 
   it("images_measured_after_the_chat_closed_are_dropped", async () => {

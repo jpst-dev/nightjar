@@ -42,15 +42,22 @@ export function composerKey(
   return disabled || (count === 0 && !allowEmpty) || count > MAX_CHARS ? "block" : "send";
 }
 
-export type PasteLike = { clipboardData: { files: ArrayLike<File> } | null; preventDefault(): void };
+export type PasteLike = {
+  clipboardData: { files: ArrayLike<File>; getData(format: string): string } | null;
+  preventDefault(): void;
+};
 
 /**
- * A paste that carries files sends them (the session refuses the ones that are not images, with the reason) and
- * is not pasted into the field; a paste without files is left to the field as text.
+ * A paste that carries files and no text sends them (the session refuses the ones that are not images, with the
+ * reason) and is not pasted into the field: a screenshot, "Copiar imagem". A paste with text is left to the field
+ * as text, even with files: Chromium adds an `image/png` file for any bitmap on the clipboard, and Excel/Office
+ * put a picture of the cells next to their text.
  */
 export function pasteImages(e: PasteLike, onImages: (files: File[]) => void): void {
-  const files = Array.from(e.clipboardData?.files ?? []);
-  if (files.length === 0) return;
+  const data = e.clipboardData;
+  if (!data) return;
+  const files = Array.from(data.files);
+  if (files.length === 0 || data.getData("text/plain").trim() !== "") return;
   e.preventDefault();
   onImages(files);
 }

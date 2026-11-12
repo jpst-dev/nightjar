@@ -46,9 +46,11 @@ describe("ChatImageViewer", () => {
     expect(html).toContain('class="viewer-img"');
   });
 
-  it("sets no inline size on the image: its natural size is the CSS's job", () => {
+  it("gives the image its size as attributes only: the ratio before decode, the CSS caps the drawn size", () => {
     const img = /<img[^>]*>/.exec(render({ width: 16000, height: 40 }))?.[0];
     expect(img).toBeDefined();
+    expect(img).toContain('width="16000"');
+    expect(img).toContain('height="40"');
     expect(img).not.toContain("style=");
   });
 

@@ -16,7 +16,7 @@ import {
 import { migrateToServerStorage } from "./settings/server-storage";
 import { createStore } from "./state/store";
 import { reduce, type ServerState } from "./state/reducer";
-import { installFileDragGuard } from "./ui/file-drag";
+import { installDropGuard } from "./ui/file-drag";
 import { Gate } from "./ui/Gate";
 import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
@@ -57,8 +57,8 @@ export function App() {
     return installTray();
   }, []);
 
-  // A file dropped outside the chat (any screen) is never opened by the webview.
-  useEffect(() => installFileDragGuard(window), []);
+  // A drop the page did not take (any screen) never opens a file or follows a link in the webview.
+  useEffect(() => installDropGuard(window), []);
 
   const toLogin = useCallback((notice: string | null) => {
     clearSession(storage);
