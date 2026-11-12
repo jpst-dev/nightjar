@@ -208,3 +208,10 @@ group on Windows. Success = voice calls and screen share that work well.
     `MAX_PIXELS` (backend) and `MAX_IMAGE_PIXELS` (app) stay equal, like `max_bytes` and `MAX_IMAGE_BYTES`.
   - The main window navigates only within the app (`on_navigation`); `"dragDropEnabled": false` must stay (Tauri's
     native drop handler swallows HTML5 drops on Windows).
+- 4c (text channels) is merged (2026-11-12; app only: no backend change, no migration, no server deploy). Results,
+  rulings and known items: `docs/plans/2026-11-12-plan-4c-results.md`; M1 with the group (installer) is pending.
+  - The dot on the text channel on screen follows `countsAsRead` (user, 2026-11-12): at the end with the window
+    visible, no dot (no blink before the read is posted); scrolled up, window hidden or full screen, a dot.
+    `ChatView` reports `onAtEnd`; Shell builds `ShownRead` for `sidebarTextChannels`.
+  - Apps from 4b and older list only voice and ignore text channels: the user creates the first real text channel
+    after the friends update.
