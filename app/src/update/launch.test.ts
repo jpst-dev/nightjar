@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   autoInstallAllowed,
   CHECK_LIMIT_MS,
@@ -71,6 +71,17 @@ describe("runLaunch", () => {
     const t = setup({ status: async () => ({ enabled: false, version: "0.2.0" }) });
     const r = await runLaunch(t.deps);
     expect(r).toEqual({ enabled: false, version: "0.2.0", offer: null });
+    expect(t.calls).toEqual([]);
+    expect(t.phases).toEqual([]);
+  });
+
+  it("a failing status goes on disabled", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = setup({ status: () => Promise.reject(new Error("no command")) });
+    const r = await runLaunch(t.deps);
+    expect(r).toEqual({ enabled: false, version: "", offer: null });
+    expect(warn).toHaveBeenCalledWith("update: status failed", expect.any(Error));
+    warn.mockRestore();
     expect(t.calls).toEqual([]);
     expect(t.phases).toEqual([]);
   });

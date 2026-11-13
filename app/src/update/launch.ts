@@ -50,7 +50,15 @@ function raceLimit<T>(p: Promise<T>, ms: number, sleep: (ms: number) => Promise<
 export async function runLaunch(
   deps: LaunchDeps,
 ): Promise<{ enabled: boolean; version: string; offer: Offer | null }> {
-  const { enabled, version } = await deps.status();
+  let status: { enabled: boolean; version: string };
+  try {
+    status = await deps.status();
+  } catch (e) {
+    // Never stuck on the launch screen: no answer means no updater.
+    console.warn("update: status failed", e);
+    return { enabled: false, version: "", offer: null };
+  }
+  const { enabled, version } = status;
   if (!enabled) return { enabled, version, offer: null };
   const done = (offer: Offer | null) => ({ enabled, version, offer });
 

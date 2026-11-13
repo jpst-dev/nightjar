@@ -63,6 +63,22 @@ describe("notice", () => {
     expect(noticeView(r.state)).toMatchObject({ kind: "ready", download: true });
   });
 
+  it("failed shows the notice again after Depois", () => {
+    const later = reduceNotice(shown, { type: "later" }).state;
+    const r = reduceNotice(later, { type: "failed" });
+    expect(r.install).toBe(false);
+    expect(noticeView(r.state)).toEqual({ kind: "ready", text: "O Nightjar 0.3.0 está pronto.", download: true });
+  });
+
+  it("confirm with no question does nothing", () => {
+    expect(reduceNotice(shown, { type: "confirm" })).toEqual({ state: shown, install: false });
+    expect(reduceNotice(NOTICE_IDLE, { type: "confirm" })).toEqual({ state: NOTICE_IDLE, install: false });
+  });
+
+  it("failed with no offer does nothing", () => {
+    expect(reduceNotice(NOTICE_IDLE, { type: "failed" })).toEqual({ state: NOTICE_IDLE, install: false });
+  });
+
   it("install with no offer does nothing", () => {
     expect(reduceNotice(NOTICE_IDLE, { type: "install", inCall: false })).toEqual({
       state: NOTICE_IDLE,
