@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defaultSettings, type Settings } from "../settings/settings";
+import { defaultSettings, type CallSoundKind, type Settings } from "../settings/settings";
 import type { CallSound } from "./call-sounds";
 import { createCallSoundPlayer, IDLE_CLOSE_MS, REPEAT_MS, type SoundOut } from "./call-sound-player";
 
@@ -13,7 +13,7 @@ const SOUND_S = 1;
 function setup(over: Partial<Settings> = {}, dryRun: Promise<boolean> = Promise.resolve(false)) {
   let settings: Settings = { ...defaultSettings, callSounds: true, callSoundsVolume: 50, ...over };
   const log: string[] = [];
-  const played: { sound: CallSound; t0: number; volume: number }[] = [];
+  const played: { sound: CallSound; t0: number; volume: number; kind: CallSoundKind }[] = [];
   let opened = 0;
   const open = (): SoundOut => {
     opened++;
@@ -35,10 +35,12 @@ function setup(over: Partial<Settings> = {}, dryRun: Promise<boolean> = Promise.
       },
     };
   };
-  const schedule = vi.fn((_ctx: BaseAudioContext, _dest: AudioNode, sound: CallSound, t0: number, volume: number) => {
-    played.push({ sound, t0, volume });
-    return t0 + SOUND_S;
-  });
+  const schedule = vi.fn(
+    (_ctx: BaseAudioContext, _dest: AudioNode, sound: CallSound, t0: number, volume: number, kind: CallSoundKind) => {
+      played.push({ sound, t0, volume, kind });
+      return t0 + SOUND_S;
+    },
+  );
   const player = createCallSoundPlayer({
     settings: () => settings,
     dryRun,
@@ -116,6 +118,27 @@ describe("createCallSoundPlayer", () => {
     expect(t.played).toHaveLength(1);
     expect(t.played[0].t0).toBeCloseTo(2.02, 10);
     expect(t.played[0].volume).toBe(73);
+  });
+
+  it("plays the saved sound kind, madeira by default", async () => {
+    const t = setup();
+    t.player.play("mute");
+    await flush();
+    t.set({ callSoundsKind: "poleiro" });
+    t.player.play("unmute");
+    await flush();
+    expect(t.played.map((p) => [p.sound, p.kind])).toEqual([
+      ["mute", "madeira"],
+      ["unmute", "poleiro"],
+    ]);
+  });
+
+  it("preview plays the kind chosen just before", async () => {
+    const t = setup();
+    t.set({ callSoundsKind: "poleiro" });
+    t.player.preview();
+    await flush();
+    expect(t.played.map((p) => [p.sound, p.kind])).toEqual([["otherJoin", "poleiro"]]);
   });
 
   it("dry run logs and never opens", async () => {

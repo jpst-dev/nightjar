@@ -1,7 +1,9 @@
-// "Poleiro", the call sounds (spec "Call sounds"): a wooden marimba note per step of the
-// pattern, a short bird chirp after the last one, and a small room. Generated with Web Audio
-// when it plays; no asset. The numbers are the approved column of the listening spike
-// (`spikes/call-sounds/index.html`), reimplemented here; they may be retuned by ear after M1.
+// The call sounds (spec "Call sounds"): a wooden marimba note per step of the pattern and a
+// small room; the type "Poleiro" adds a short bird chirp after the last note, "Madeira" does
+// not. Generated with Web Audio when it plays; no asset. The numbers are the approved column of
+// the listening spike (`spikes/call-sounds/index.html`), reimplemented here; they may be retuned
+// by ear after M1.
+import type { CallSoundKind } from "../settings/settings";
 import type { CallSound } from "./call-sounds";
 
 /** The spike's first marimba (587.33 Hz) lowered 5 semitones. */
@@ -219,13 +221,14 @@ function whistle(
   return stop;
 }
 
-/** Schedules the notes, the chirp and the room on `dest`; returns the time the sound has died out. */
+/** Schedules the notes, the chirp ("poleiro" only) and the room on `dest`; returns when it has died out. */
 export function schedulePoleiro(
   ctx: BaseAudioContext,
   dest: AudioNode,
   sound: CallSound,
   t0: number,
   volumePct: number,
+  kind: CallSoundKind,
 ): number {
   const master = ctx.createGain();
   master.gain.value = levelFor(volumePct);
@@ -246,6 +249,12 @@ export function schedulePoleiro(
   const notes = notesFor(sound).map((n) => ({ f: n.freq, t: t0 + n.at, v: n.velocity }));
   let end = t0;
   for (const n of notes) end = Math.max(end, wood(ctx, out, n.f, n.t, n.v));
+  if (kind === "poleiro") end = Math.max(end, chirpAfter(ctx, out, notes));
+  return end + IMPULSE_S;
+}
+
+/** The chirp after the last note, gliding up into it when the pattern rises, down when it falls. */
+function chirpAfter(ctx: BaseAudioContext, out: AudioNode, notes: Glide[]): number {
   const last = notes[notes.length - 1];
   const rises = notes.length > 1 && last.f > notes[0].f;
   const f = last.f * CHIRP_RATIO;
@@ -254,6 +263,5 @@ export function schedulePoleiro(
     { f: rises ? f * 0.9 : f * 1.1, t: at, v: 0.5 },
     { f, t: at + 0.05, v: 0.35 },
   ];
-  end = Math.max(end, whistle(ctx, out, chirp, at, CHIRP_LEVEL, CHIRP_HARMONIC));
-  return end + IMPULSE_S;
+  return whistle(ctx, out, chirp, at, CHIRP_LEVEL, CHIRP_HARMONIC);
 }

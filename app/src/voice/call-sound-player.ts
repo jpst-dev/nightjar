@@ -1,7 +1,7 @@
 // Plays the call sounds (spec "Call sounds"): gates them on the settings, the repeat window and
 // the dry run, and keeps an audio output only while sounds play, plus an idle grace (like the
 // speaking detector). The output, the synthesis and the clock are injected for the tests.
-import type { Settings } from "../settings/settings";
+import type { CallSoundKind, Settings } from "../settings/settings";
 import type { CallSound } from "./call-sounds";
 import { schedulePoleiro } from "./poleiro";
 
@@ -78,7 +78,7 @@ export function createCallSoundPlayer(deps: {
     idleTimer = setTimeout(close, tailMs + IDLE_CLOSE_MS);
   };
 
-  const start = (sound: CallSound, volume: number) => {
+  const start = (sound: CallSound, volume: number, kind: CallSoundKind) => {
     cancelIdle();
     if (!out) {
       try {
@@ -102,7 +102,7 @@ export function createCallSoundPlayer(deps: {
       pending--;
       if (out !== o) return; // closed (disposed) meanwhile
       try {
-        endsAt = Math.max(endsAt, schedule(o.ctx, o.input, sound, o.ctx.currentTime + LEAD_S, volume));
+        endsAt = Math.max(endsAt, schedule(o.ctx, o.input, sound, o.ctx.currentTime + LEAD_S, volume, kind));
       } catch (e) {
         console.warn("call sound: failed to play", e);
       }
@@ -110,7 +110,8 @@ export function createCallSoundPlayer(deps: {
     });
   };
 
-  const emit = (sound: CallSound, volume: number) => {
+  // Volume and kind are read when the sound is asked for, so a choice made just before counts.
+  const emit = (sound: CallSound, volume: number, kind: CallSoundKind) => {
     pending++;
     void dryRun.then((dry) => {
       pending--;
@@ -119,7 +120,7 @@ export function createCallSoundPlayer(deps: {
         console.info(`call sound (dry run): ${sound}`);
         return;
       }
-      start(sound, volume);
+      start(sound, volume, kind);
     });
   };
 
@@ -132,13 +133,13 @@ export function createCallSoundPlayer(deps: {
       const last = lastPlayed.get(sound);
       if (last !== undefined && t - last < REPEAT_MS) return;
       lastPlayed.set(sound, t);
-      emit(sound, s.callSoundsVolume);
+      emit(sound, s.callSoundsVolume, s.callSoundsKind);
     },
     preview() {
       if (disposed) return;
-      const volume = deps.settings().callSoundsVolume;
-      if (volume <= 0) return;
-      emit("otherJoin", volume);
+      const s = deps.settings();
+      if (s.callSoundsVolume <= 0) return;
+      emit("otherJoin", s.callSoundsVolume, s.callSoundsKind);
     },
     dispose() {
       disposed = true;

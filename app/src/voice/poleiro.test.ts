@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CallSound } from "./call-sounds";
-import { levelFor, notesFor, ROOT_HZ } from "./poleiro";
+import { levelFor, notesFor, ROOT_HZ, schedulePoleiro } from "./poleiro";
 
 const ALL: CallSound[] = [
   "selfJoin",
@@ -39,6 +39,63 @@ describe("notesFor", () => {
       const n = notesFor(s).length;
       expect(n === 2 || n === 3, `${s} has ${n} notes`).toBe(true);
     }
+  });
+});
+
+/** A context that builds inert nodes and counts the oscillators `schedulePoleiro` creates. */
+function fakeContext() {
+  let oscillators = 0;
+  const param = () => ({
+    value: 0,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+  });
+  const node = () => ({
+    gain: param(),
+    frequency: param(),
+    Q: param(),
+    type: "",
+    buffer: null as unknown,
+    connect: (next: unknown) => next,
+    start() {},
+    stop() {},
+  });
+  const ctx = {
+    sampleRate: 48000,
+    currentTime: 0,
+    createGain: node,
+    createBiquadFilter: node,
+    createConvolver: node,
+    createBufferSource: node,
+    createOscillator: () => {
+      oscillators++;
+      return node();
+    },
+    createBuffer: (channels: number, length: number) => {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return { getChannelData: (c: number) => data[c] };
+    },
+  };
+  return { ctx: ctx as unknown as BaseAudioContext, oscillators: () => oscillators };
+}
+
+describe("schedulePoleiro", () => {
+  // Three sine partials per marimba note; the chirp adds its own oscillators.
+  const PARTIALS_PER_NOTE = 3;
+
+  it('"madeira" has no chirp', () => {
+    const f = fakeContext();
+    const end = schedulePoleiro(f.ctx, {} as AudioNode, "otherJoin", 1, 50, "madeira");
+    expect(f.oscillators()).toBe(PARTIALS_PER_NOTE * 2);
+    expect(Number.isFinite(end) && end > 1).toBe(true);
+  });
+
+  it('"poleiro" adds the chirp', () => {
+    const f = fakeContext();
+    const end = schedulePoleiro(f.ctx, {} as AudioNode, "otherJoin", 1, 50, "poleiro");
+    expect(f.oscillators()).toBeGreaterThan(PARTIALS_PER_NOTE * 2);
+    expect(Number.isFinite(end) && end > 1).toBe(true);
   });
 });
 
