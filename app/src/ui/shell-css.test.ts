@@ -664,3 +664,42 @@ describe("the narrow people column leaves the call dock clear", () => {
     expect(rules.filter((r) => r.selectors.some((s) => s.endsWith(".btn-label")))).toEqual([label]);
   });
 });
+
+/** The right side of a `padding` shorthand (1 to 4 values). */
+function padRight(v: string): number {
+  const parts = v.split(/\s+/).map(px);
+  return parts[1] ?? parts[0]!;
+}
+
+// The bug left over from 0.2.2 (results, "Pending"): the share cards and the perch's right side were under the column.
+describe("the narrow people column leaves the call area clear", () => {
+  const rules = parse(shellCss);
+  const narrow = narrowRules(shellCss);
+  const reservesCall = (r: Rule) => r.selectors.some((s) => /^\.shell\.with-people \.call-(split|area)/.test(s));
+
+  it("below_1096px_the_call_split_reserves_the_column_with_a_gap", () => {
+    const margin = px(ownDecl(narrow, ".shell.with-people .call-split", "margin-right"));
+    const col = ".shell > .people-col";
+    // The split sits in the stage body, inside its side padding, so the column covers that much less of it.
+    const covered =
+      px(ownDecl(rules, ".people-col", "width")) +
+      px(ownDecl(narrow, col, "right")) -
+      px(ownDecl(rules, ".shell", "padding")) -
+      padRight(ownDecl(rules, ".stage-body", "padding"));
+    expect(margin - covered).toBeGreaterThanOrEqual(8);
+  });
+
+  it("below_1096px_the_share_cards_go_under_the_perch_in_a_wrapping_row", () => {
+    expect(ownDecl(narrow, ".shell.with-people .call-area.railed", "grid-template-columns")).toBe("minmax(0, 1fr)");
+    const grid = ".shell.with-people .call-area.railed .share-grid";
+    expect(ownDecl(narrow, grid, "grid-area")).toBe("2 / 1");
+    expect(ownDecl(narrow, grid, "position")).toBe("relative");
+    const flow = ".shell.with-people .call-area.railed .share-flow";
+    expect(ownDecl(narrow, flow, "flex-direction")).toBe("row");
+    expect(ownDecl(narrow, flow, "flex-wrap")).toBe("wrap");
+  });
+
+  it("at_1096px_and_wider_the_call_area_is_untouched", () => {
+    expect(rules.filter(reservesCall)).toEqual(narrow.filter(reservesCall));
+  });
+});
