@@ -2,3 +2,4 @@
 
 pub mod db_copy;
 pub mod names;
+pub mod uploads;
