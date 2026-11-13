@@ -508,18 +508,49 @@ describe("the people column in a narrow window (user, 2026-11-13, after the 960 
   });
 });
 
+/**
+ * How far the narrow overlay's top is from the real elements' bottom edge, in px: the overlay's own offset less
+ * the strip, the call band (min-height and margin-bottom) and the chat title row under it (top padding and the
+ * X's height), all read from their own rules. Negative = the overlay would cover the X.
+ */
+function narrowClearance(css: string): number {
+  const rules = parse(css);
+  const own = (sel: string, prop: string, from = rules): string => {
+    for (const r of from) {
+      if (r.selectors.length === 1 && r.selectors[0] === sel) {
+        const v = r.declarations.find((d) => d.prop === prop)?.value;
+        if (v !== undefined) return v;
+      }
+    }
+    throw new Error(`${sel} { ${prop} } not found`);
+  };
+  const px = (v: string) => Number(v.replace("px", ""));
+  const overlay = narrowRules(css);
+  const col = ".shell > .people-col";
+  const top = own(col, "top", overlay);
+  const parts = ["--band-h", "--band-gap", "--title-row", "--clear"];
+  for (const part of parts) expect(top).toContain(`var(${part})`);
+  expect(top).toContain("var(--titlebar-h)");
+  const offset = px(own(":root", "--titlebar-h")) + parts.reduce((sum, p) => sum + px(own(col, p, overlay)), 0);
+  const titleTop = px(own(".chat-title", "padding").split(/\s+/)[0]!);
+  const below =
+    px(own(":root", "--titlebar-h")) +
+    px(own(".chat-band", "min-height")) +
+    px(own(".chat-band", "margin-bottom")) +
+    titleTop +
+    px(own(".chat-title-x", "height"));
+  return offset - below;
+}
+
 describe("the narrow people column clears every header row", () => {
   it("starts_below_the_strip_the_band_its_margin_and_the_chat_title_row_with_its_X", () => {
-    const rule = narrowRules(shellCss).find((r) => r.selectors.length === 1 && r.selectors[0] === ".shell > .people-col");
-    const px = (name: string) => Number(rule?.declarations.find((d) => d.prop === name)?.value.replace("px", ""));
-    const top = rule?.declarations.find((d) => d.prop === "top")?.value ?? "";
-    // The offset is spelled out in named parts.
-    for (const part of ["--band-h", "--band-gap", "--title-row", "--clear"]) expect(top).toContain(`var(${part})`);
-    // Strip 32 + band 60 + margin 10, then the title row (2 padding + the 40 px X): the X ends 144 from the top.
-    expect(px("--band-h")).toBeGreaterThanOrEqual(60);
-    expect(px("--band-gap")).toBeGreaterThanOrEqual(10);
-    expect(px("--title-row")).toBeGreaterThanOrEqual(42);
-    expect(32 + px("--band-h") + px("--band-gap") + px("--title-row")).toBeGreaterThanOrEqual(144);
-    expect(px("--clear")).toBeGreaterThan(0);
+    // The real rules: a taller band, margin, title padding or X moves `below`; this fails until the parts follow.
+    expect(narrowClearance(shellCss)).toBeGreaterThan(0);
+  });
+
+  it("fails_when_the_band_grows_without_the_overlay_following", () => {
+    const grown = shellCss.replace(/(\.chat-band \{[^}]*min-height: )60px/, "$170px");
+    expect(grown).not.toBe(shellCss);
+    expect(narrowClearance(grown)).toBeLessThan(0);
   });
 });
