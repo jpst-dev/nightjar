@@ -7,6 +7,7 @@ import { callChatBadge, countsAsRead, createReadPoster, readPosition } from "../
 import { ChatSession, type ChatSnapshot } from "../chat/session";
 import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
+import { createIdleReporter, pollInputIdle } from "../lib/input-idle";
 import { notifyMention, onNotificationOpen } from "../lib/notify";
 import { nativePttDeps } from "../lib/ptt-native";
 import { soundsDryRun } from "../lib/sounds-dry-run";
@@ -155,6 +156,8 @@ export type ShellProps = {
   /** Every server message, after `serverStore` has it; returns the unsubscribe. */
   onServerMessage(fn: (m: ServerMessage) => void): () => void;
   onUnauthorized(): void;
+  /** The PC went idle (true) or active again (false); the app forwards it to the connection. */
+  onIdle(idle: boolean): void;
   onLogout(): void;
 };
 
@@ -308,6 +311,7 @@ export function Shell(props: ShellProps) {
             known: (id) => s.channels.has(id),
             windowFocused: windowFocusedRef.current,
             visibleChatId: visibleChatRef.current,
+            dnd: s.myStatus === "dnd",
           },
           author,
           channel,
@@ -405,6 +409,15 @@ export function Shell(props: ShellProps) {
     disabled: false,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
+  // Automatic "Ausente": one reporter per Shell; a call never counts as idle.
+  const onIdleRef = useRef(props.onIdle);
+  onIdleRef.current = props.onIdle;
+  const idleReporter = useMemo(
+    () => createIdleReporter({ poll: pollInputIdle, onIdle: (v) => onIdleRef.current(v) }),
+    [],
+  );
+  useEffect(() => () => idleReporter.stop(), [idleReporter]);
+  useEffect(() => idleReporter.setInCall(inCall), [idleReporter, inCall]);
   useEffect(() => setTrayState(inCall, audio.micMuted), [inCall, audio.micMuted]);
   useEffect(() => () => setTrayState(false, false), []);
   useEffect(() => setCloseToTray(settingsValue.closeToTray), [settingsValue.closeToTray]);
