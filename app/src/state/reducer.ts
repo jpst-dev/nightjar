@@ -1,4 +1,5 @@
-import type { Channel, PresenceState, ServerMessage, ShareSettings, User, UserStatus } from "@api/index";
+import { shownName } from "./people";
+import type { Channel, PresenceState, ServerIdentity, ServerMessage, ShareSettings, User, UserStatus } from "@api/index";
 
 export type PresenceInfo = { screenSharing: boolean };
 
@@ -29,6 +30,10 @@ export type ServerState = {
   online: Map<number, PresenceState>;
   /** my chosen status; null = the server sent none (a server from before online presence) */
   myStatus: UserStatus | null;
+  /** The server's name and icon; both null from a server that has none (or is older). */
+  server: ServerIdentity;
+  /** Ids of the people watching my share; empty when I do not share (or the server is older). */
+  shareViewers: number[];
 };
 
 function isVisibleUser(s: { users: Map<number, User> }, userId: number): boolean {
@@ -115,7 +120,25 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     const online = new Map<number, PresenceState>();
     for (const p of msg.presence ?? []) if (p.state !== "offline") online.set(p.user_id, p.state);
     const myStatus = msg.status ?? null;
-    return { me: msg.user, users, channels, presence, held, share: msg.share, reads, latest, mentions, muted, online, myStatus };
+    // A server from before profiles omits `server` and `share_viewers`.
+    const server = msg.server ?? { name: null, icon: null };
+    const shareViewers = msg.share_viewers ?? [];
+    return {
+      me: msg.user,
+      users,
+      channels,
+      presence,
+      held,
+      share: msg.share,
+      reads,
+      latest,
+      mentions,
+      muted,
+      online,
+      myStatus,
+      server,
+      shareViewers,
+    };
   }
   if (!state) return null;
 
@@ -180,12 +203,16 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       const s = { ...state, users };
       return msg.user.disabled ? moveUser(s, msg.user.id, "presence") : moveUser(s, msg.user.id, "held");
     }
-    case "user_updated":
-      return state; // Task 5
+    case "user_updated": {
+      // Replaces the user (or adds an unknown one); presence stays where it is.
+      const users = new Map(state.users);
+      users.set(msg.user.id, msg.user);
+      return { ...state, users, me: msg.user.id === state.me.id ? msg.user : state.me };
+    }
     case "server_updated":
-      return state; // Task 5
+      return { ...state, server: msg.server };
     case "share_viewers":
-      return state; // Task 5
+      return { ...state, shareViewers: msg.user_ids };
     case "user_disabled": {
       const existing = state.users.get(msg.user_id);
       const users = new Map(state.users);
@@ -262,7 +289,7 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
 export function visibleUsers(s: ServerState): User[] {
   return [...s.users.values()]
     .filter((u) => !u.disabled)
-    .sort((a, b) => a.username.localeCompare(b.username));
+    .sort((a, b) => shownName(a).localeCompare(shownName(b)));
 }
 
 export function voiceChannels(s: ServerState): Channel[] {

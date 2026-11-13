@@ -19,6 +19,7 @@ const html = (textChannels: Channel[], voiceChannels: Channel[]) =>
       textChannels={textChannels}
       voiceChannels={voiceChannels}
       users={[]}
+      serverUrl=""
       inCall={false}
       onClose={() => {}}
     />,

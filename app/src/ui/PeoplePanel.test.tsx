@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 
 const rows = {
-  online: [{ id: 2, name: "Ana", shown: "away" as const, line: "na Geral" }],
+  online: [{ id: 2, name: "Ana", login: "ana", photo: null, shown: "away" as const, line: "na Geral" }],
   offline: [
-    { id: 3, name: "Bia", shown: "offline" as const, line: null },
-    { id: 4, name: "Caio", shown: "offline" as const, line: null },
+    { id: 3, name: "Bia", login: "bia", photo: null, shown: "offline" as const, line: null },
+    { id: 4, name: "Caio", login: "caio", photo: null, shown: "offline" as const, line: null },
   ],
 };
 

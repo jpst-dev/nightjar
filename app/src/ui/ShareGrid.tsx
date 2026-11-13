@@ -58,6 +58,7 @@ export function ShareGrid(p: ShareGridProps) {
       <SharePlayer
         userId={c.id}
         name={c.name}
+        photo={c.photo}
         track={p.tracks.get(c.id) ?? null}
         compact={compact}
         audio={c.audio}
@@ -91,7 +92,7 @@ function ShareTeaser({ card, onWatch }: { card: ShareCard; onWatch(): void }) {
   return (
     <div className="share-card teaser">
       <div className="teaser-row">
-        <Avatar id={card.id} name={card.name} size="sm" />
+        <Avatar id={card.id} name={card.name} size="sm" photo={card.photo} />
         <span className="nm">{card.name}</span>
         <span className="live-mark">
           <Icon name="screen" size={13} />

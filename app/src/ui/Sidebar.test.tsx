@@ -22,7 +22,7 @@ const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChan
 const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   channels: [room],
   textChannels: [],
-  me: { id: 7, name: "jp", isAdmin: false, status: null, chosen: "online" },
+  me: { id: 7, name: "jp", photo: null, isAdmin: false, status: null, chosen: "online" },
   location: { text: "Fora de chamada", inCall: false },
   audio: { micMuted: false, deafened: false, mutedBeforeDeafen: false },
   openChatId: null,
@@ -257,7 +257,7 @@ describe("Sidebar", () => {
       onSelect(id: string): void;
     };
     const withStatus = (over: Partial<SidebarProps> = {}) =>
-      props({ me: { id: 7, name: "jp", isAdmin: false, status: "away", chosen: "away" }, ...over });
+      props({ me: { id: 7, name: "jp", photo: null, isAdmin: false, status: "away", chosen: "away" }, ...over });
     const menuOf = (p: SidebarProps) =>
       findAll(Sidebar(p), MenuButton)
         .map((m) => m.props as StatusMenu)
@@ -279,7 +279,7 @@ describe("Sidebar", () => {
 
     it("checked_follows_the_chosen_status_not_the_shown_one", () => {
       // Automatic away: shown "away", chosen "online".
-      const m = menuOf(withStatus({ me: { id: 7, name: "jp", isAdmin: false, status: "away", chosen: "online" } }));
+      const m = menuOf(withStatus({ me: { id: 7, name: "jp", photo: null, isAdmin: false, status: "away", chosen: "online" } }));
       expect(m.items.filter((i) => i.checked).map((i) => i.id)).toEqual(["online"]);
     });
 

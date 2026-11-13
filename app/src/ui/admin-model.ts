@@ -2,6 +2,7 @@
 import type { Channel, CreateInviteRequest, Invite, User } from "@api/index";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
+import { shownName } from "../state/people";
 import { messageFor, type AppError } from "../lib/errors";
 
 export type AdminTransport = Pick<Api, "get" | "post" | "patch" | "del">;
@@ -11,7 +12,7 @@ export const MAX_CHANNEL_NAME = 40;
 export const INVITE_USES = { min: 1, max: 50 } as const;
 export const INVITE_HOURS = { min: 1, max: 720 } as const;
 
-const byName = (a: User, b: User) => a.username.localeCompare(b.username);
+const byName = (a: User, b: User) => shownName(a).localeCompare(shownName(b));
 
 /** Active users (admins first, then by name) and the "Desativados" list (by name). */
 export function splitUsers(users: Iterable<User>): { active: User[]; disabled: User[] } {

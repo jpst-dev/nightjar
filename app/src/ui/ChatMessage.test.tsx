@@ -381,3 +381,12 @@ describe("mentions in a message", () => {
     expect(html).toContain("@jp oi");
   });
 });
+
+describe("ChatMessage profile", () => {
+  it("shows the display name with the login as a tooltip, and the photo", () => {
+    const named: User = { ...ana, display_name: "Ana Souza", avatar: "a.webp" };
+    const html = render({ row: messageRow(msg()), author: named });
+    expect(html).toContain('<span class="chat-who" title="@ana">Ana Souza</span>');
+    expect(html).toContain('src="https://srv/files/a.webp"');
+  });
+});

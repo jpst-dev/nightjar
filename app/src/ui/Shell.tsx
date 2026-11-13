@@ -26,6 +26,7 @@ import {
   saveSharePrefs,
   type SharePrefs,
 } from "../share/options";
+import { photoUrl, shownName } from "../state/people";
 import { channelOf, textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
 import type { UpdateController } from "../update/controller";
@@ -173,6 +174,12 @@ export type ShellProps = {
 };
 
 /** Main screen. Mount it keyed by the session: it owns that session's Call. */
+/** A person's shown name for the diagnostics panel: `#id` for someone this client does not know. */
+function personName(state: ServerState | null, id: number): string {
+  const u = state?.users.get(id);
+  return u ? shownName(u) : `#${id}`;
+}
+
 export function Shell(props: ShellProps) {
   const { session, onUnauthorized, serverStore, onServerMessage } = props;
   const state = useStore(props.serverStore);
@@ -461,7 +468,7 @@ export function Shell(props: ShellProps) {
   );
   if (place !== chatPlace) setChatPlace(place);
   const myRoomId = inCall ? view.channelId : null;
-  const cards = state ? shareCards(state, view, me.id) : [];
+  const cards = state ? shareCards(state, view, me.id, session.serverUrl) : [];
   const placeView = { inCall, myRoomId, openChatId: place.open, inCallOpen: place.inCallOpen };
   const layout = chatLayout({ ...placeView, watching: cards.some((c) => c.watched) });
   const showAdmin = page === "admin" && me.is_admin;
@@ -604,7 +611,7 @@ export function Shell(props: ShellProps) {
   };
   const peopleButton =
     peopleAvailable && !showAdmin ? <PeopleToggle open={shownPeople !== "none"} onClick={onPeopleToggle} /> : null;
-  const peopleRows = state !== null && shownPeople !== "none" ? peopleColumn(state) : null;
+  const peopleRows = state !== null && shownPeople !== "none" ? peopleColumn(state, session.serverUrl) : null;
   const peopleBeside = peopleRows !== null && shownPeople === "beside" && !showAdmin;
   const onOpenChat = (channelId: number) => {
     setPage("stage");
@@ -689,7 +696,7 @@ export function Shell(props: ShellProps) {
   };
 
   // One ShownRead for both lists: the chat on screen (a text channel or a room) shows no count while it counts as read.
-  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }, shownRead) : null;
+  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }, shownRead, session.serverUrl) : null;
   const textRows = state ? sidebarTextChannels(state, shownRead) : [];
   const callStatus = stageStatus(props.status, view.status);
   const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
@@ -844,7 +851,8 @@ export function Shell(props: ShellProps) {
         textChannels={textRows}
         me={{
           id: me.id,
-          name: me.username,
+          name: shownName(me),
+          photo: photoUrl(session.serverUrl, me.avatar),
           isAdmin: me.is_admin,
           status: state !== null && state.myStatus !== null ? myShown(state) : null,
           chosen: state?.myStatus ?? "online",
@@ -873,6 +881,7 @@ export function Shell(props: ShellProps) {
           textChannels={state ? textChannels(state) : []}
           voiceChannels={state ? voiceChannels(state) : []}
           users={state ? [...state.users.values()] : []}
+          serverUrl={session.serverUrl}
           inCall={inCall}
           onClose={() => setPage("stage")}
         />
@@ -881,7 +890,7 @@ export function Shell(props: ShellProps) {
           inCall={inCall}
           channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
           status={callStatus}
-          tiles={state ? stageTiles(state, shown, me.id, audio.deafened) : []}
+          tiles={state ? stageTiles(state, shown, me.id, audio.deafened, session.serverUrl) : []}
           error={error}
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
@@ -937,7 +946,7 @@ export function Shell(props: ShellProps) {
         <DiagnosticsPanel
           key={statsFor}
           role={statsFor === "me" ? "sharer" : "viewer"}
-          person={statsFor === "me" ? me.username : (state?.users.get(statsFor)?.username ?? `#${statsFor}`)}
+          person={statsFor === "me" ? shownName(me) : personName(state, statsFor)}
           getReport={() => call.shareStats(statsFor === "me" ? null : statsFor)}
           getLog={() => call.shareLog.lines()}
           onClose={closeStats}

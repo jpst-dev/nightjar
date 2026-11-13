@@ -6,6 +6,7 @@ import type { Tile } from "./shell-model";
 const tile = (over: Partial<Tile>): Tile => ({
   id: 2,
   name: "Ana",
+  photo: null,
   isMe: false,
   speaking: false,
   micMuted: false,

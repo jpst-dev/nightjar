@@ -16,6 +16,7 @@ import { messageFor } from "../lib/errors";
 import { charCount, ChatComposer, MAX_CHARS } from "./ChatComposer";
 import { ChatDeleteDialog } from "./ChatDeleteDialog";
 import { imageSrc } from "./ChatImage";
+import { photoUrl } from "../state/people";
 import { ChatImageViewer, viewerOpenFor } from "./ChatImageViewer";
 import { ChatMessage, type ChatMessageProps } from "./ChatMessage";
 import { draggingFiles, type DragLike } from "./file-drag";
@@ -791,6 +792,7 @@ export function ChatView(props: ChatViewProps) {
           height={viewing.image.height}
           author={authorOf(viewing.author_id)}
           authorId={viewing.author_id}
+          photo={photoUrl(serverUrl, authorOf(viewing.author_id)?.avatar)}
           at={viewing.created_at}
           hidden={windowHidden}
           onClose={closeViewer}

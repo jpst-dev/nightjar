@@ -3,7 +3,7 @@ import { copy } from "../copy";
 import type { ConnectionStatus } from "../lib/ws";
 import type { SidebarChannel } from "./shell-model";
 
-export type HomeRoom = { id: number; name: string; people: { id: number; name: string }[] };
+export type HomeRoom = { id: number; name: string; people: { id: number; name: string; photo: string | null }[] };
 export type HomeView =
   | { kind: "loading" }
   | { kind: "no-rooms"; isAdmin: boolean }
@@ -38,7 +38,7 @@ export function homeView(channels: SidebarChannel[] | null, isAdmin: boolean): H
   const rooms: HomeRoom[] = channels.map((ch) => ({
     id: ch.id,
     name: ch.name,
-    people: ch.people.map((p) => ({ id: p.id, name: p.name })),
+    people: ch.people.map((p) => ({ id: p.id, name: p.name, photo: p.photo })),
   }));
   const [first] = rooms;
   if (!first) return { kind: "no-rooms", isAdmin };

@@ -17,7 +17,7 @@ export type SidebarProps = {
    * `status` is what shows on my avatar (null on a server without online presence: the plain bar);
    * `chosen` is the status I picked, which the menu checks (automatic away shows "away" while `chosen` stays "online").
    */
-  me: { id: number; name: string; isAdmin: boolean; status: ShownState | null; chosen: UserStatus };
+  me: { id: number; name: string; photo: string | null; isAdmin: boolean; status: ShownState | null; chosen: UserStatus };
   location: { text: string; inCall: boolean };
   audio: Audio;
   /** The room whose chat is on screen: its row is marked (its chat button is not kept lit). */
@@ -133,7 +133,7 @@ export function Sidebar(p: SidebarProps) {
               <ul className="people">
                 {ch.people.map((person) => (
                   <li key={person.id} className="person">
-                    <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} />
+                    <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} photo={person.photo} />
                     <span className="nm">{person.name}</span>
                     {person.screenSharing && (
                       <span className="icon-live">
@@ -154,7 +154,7 @@ export function Sidebar(p: SidebarProps) {
       </nav>
 
       <div className="me-bar">
-        <Avatar id={p.me.id} name={p.me.name} status={p.me.status ?? undefined} />
+        <Avatar id={p.me.id} name={p.me.name} status={p.me.status ?? undefined} photo={p.me.photo} />
         {p.me.status === null ? (
           <div className="who">{who}</div>
         ) : (

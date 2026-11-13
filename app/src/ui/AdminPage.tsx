@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Channel, Invite, User } from "@api/index";
 import { copy } from "../copy";
+import { photoUrl, shownName } from "../state/people";
 import type { Api } from "../lib/api";
 import {
   AdminApi,
@@ -26,6 +27,8 @@ export type AdminPageProps = {
   voiceChannels: Channel[];
   /** Every user from the store, disabled included. */
   users: User[];
+  /** Prefixes the profile photos' file names. */
+  serverUrl: string;
   inCall: boolean;
   onClose(): void;
 };
@@ -48,7 +51,7 @@ export function AdminPage(p: AdminPageProps) {
         <ChannelsCard admin={admin} kind="text" channels={p.textChannels} />
         <ChannelsCard admin={admin} kind="voice" channels={p.voiceChannels} />
         <InvitesCard admin={admin} />
-        <UsersCard admin={admin} users={p.users} />
+        <UsersCard admin={admin} users={p.users} serverUrl={p.serverUrl} />
       </div>
     </main>
   );
@@ -336,7 +339,7 @@ function InvitesCard({ admin }: { admin: AdminApi }) {
   );
 }
 
-function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
+function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]; serverUrl: string }) {
   const { busy, error, setError, run } = useAction();
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const { active, disabled } = useMemo(() => splitUsers(users), [users]);
@@ -357,7 +360,7 @@ function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
           confirmId === u.id ? (
             <li key={u.id} className="r confirm">
               <div className="main">
-                <span>{t.confirmDisable(u.username)}</span>
+                <span>{t.confirmDisable(shownName(u))}</span>
               </div>
               <div className="acts">
                 <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={() => disable(u.id)}>
@@ -371,8 +374,9 @@ function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
           ) : (
             <li key={u.id} className="r">
               <div className="main">
-                <Avatar id={u.id} name={u.username} size="sm" />
-                <span className="nm">{u.username}</span>
+                <Avatar id={u.id} name={shownName(u)} size="sm" photo={photoUrl(serverUrl, u.avatar)} />
+                <span className="nm">{shownName(u)}</span>
+                {u.display_name && <span className="login">@{u.username}</span>}
                 {u.is_admin && <span className="tag admin">{t.admin}</span>}
               </div>
               <div className="acts">
@@ -406,8 +410,9 @@ function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
             {disabled.map((u) => (
               <li key={u.id} className="r disabled-user">
                 <div className="main">
-                  <Avatar id={u.id} name={u.username} size="sm" />
-                  <span className="nm">{u.username}</span>
+                  <Avatar id={u.id} name={shownName(u)} size="sm" photo={photoUrl(serverUrl, u.avatar)} />
+                  <span className="nm">{shownName(u)}</span>
+                  {u.display_name && <span className="login">@{u.username}</span>}
                 </div>
                 <div className="acts">
                   <button type="button" className="btn" disabled={busy} onClick={() => run(() => admin.enableUser(u.id))}>

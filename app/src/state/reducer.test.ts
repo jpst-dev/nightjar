@@ -491,4 +491,57 @@ describe("online presence", () => {
     expect(s.myStatus).toBe("invisible");
     expect(reduce(s, { type: "status_updated", status: "invisible" } as ServerMessage)).toBe(s);
   });
+
+  it("hello_ok from an older server", () => {
+    const old = {
+      ...(hello([channel(1, "a")]) as object),
+      users: [{ id: 1, username: "ana", is_admin: false, disabled: false }],
+    } as Record<string, unknown>;
+    delete old.server;
+    delete old.share_viewers;
+    const s = reduce(null, old as unknown as ServerMessage)!;
+    expect(s.server).toEqual({ name: null, icon: null });
+    expect(s.shareViewers).toEqual([]);
+    expect(s.users.get(1)?.username).toBe("ana");
+  });
+
+  it("user_updated replaces the user", () => {
+    let s = start();
+    const u = { ...user(2, "bia"), display_name: "Bia", avatar: "x.webp" };
+    s = reduce(s, { type: "user_updated", user: u } as ServerMessage)!;
+    expect(s.users.get(2)).toEqual(u);
+    expect(s.users.size).toBe(3);
+  });
+
+  it("user_updated for the signed-in user updates me", () => {
+    let s = start();
+    const u = { ...user(1, "ana"), display_name: "Ana" };
+    s = reduce(s, { type: "user_updated", user: u } as ServerMessage)!;
+    expect(s.me.display_name).toBe("Ana");
+  });
+
+  it("user_updated for an unknown user adds it", () => {
+    let s = start();
+    s = reduce(s, { type: "user_updated", user: user(9, "dani") } as ServerMessage)!;
+    expect(s.users.get(9)?.username).toBe("dani");
+  });
+
+  it("server_updated sets the identity", () => {
+    let s = start();
+    s = reduce(s, { type: "server_updated", server: { name: "Casa", icon: "i.webp" } } as ServerMessage)!;
+    expect(s.server).toEqual({ name: "Casa", icon: "i.webp" });
+  });
+
+  it("share_viewers sets the list", () => {
+    let s = start();
+    s = reduce(s, { type: "share_viewers", user_ids: [2, 3], quiet: false } as ServerMessage)!;
+    expect(s.shareViewers).toEqual([2, 3]);
+    s = reduce(s, { type: "share_viewers", user_ids: [], quiet: true } as ServerMessage)!;
+    expect(s.shareViewers).toEqual([]);
+  });
+
+  it("hello_ok keeps share_viewers", () => {
+    const msg = { ...(hello([channel(1, "a")]) as object), share_viewers: [3] } as unknown as ServerMessage;
+    expect(reduce(null, msg)!.shareViewers).toEqual([3]);
+  });
 });

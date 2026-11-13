@@ -78,6 +78,8 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
     muted: new Set(),
     online: new Map(),
     myStatus: null,
+    server: { name: null, icon: null },
+    shareViewers: [],
   };
 }
 
@@ -335,9 +337,9 @@ describe("stageTiles", () => {
       1: { speaking: false, micMuted: false },
     });
     expect(stageTiles(state(), call, 1)).toEqual([
-      { id: 1, name: "ana", isMe: true, speaking: false, micMuted: false, deafened: false, sharing: false },
-      { id: 2, name: "bia", isMe: false, speaking: true, micMuted: false, deafened: false, sharing: false },
-      { id: 3, name: "caio", isMe: false, speaking: false, micMuted: true, deafened: false, sharing: false },
+      { id: 1, name: "ana", photo: null, isMe: true, speaking: false, micMuted: false, deafened: false, sharing: false },
+      { id: 2, name: "bia", photo: null, isMe: false, speaking: true, micMuted: false, deafened: false, sharing: false },
+      { id: 3, name: "caio", photo: null, isMe: false, speaking: false, micMuted: true, deafened: false, sharing: false },
     ]);
   });
 
@@ -630,9 +632,9 @@ describe("shareCards", () => {
       2,
     );
     expect(shareCards(state(), call, 1)).toEqual([
-      { id: 2, name: "bia", watched: true, focused: true, isMe: false, sharing: true, audio: true },
-      { id: 7, name: "#7", watched: false, focused: false, isMe: false, sharing: true, audio: false },
-      { id: 1, name: "ana", watched: false, focused: false, isMe: true, sharing: true, audio: false },
+      { id: 2, name: "bia", photo: null, watched: true, focused: true, isMe: false, sharing: true, audio: true },
+      { id: 7, name: "#7", photo: null, watched: false, focused: false, isMe: false, sharing: true, audio: false },
+      { id: 1, name: "ana", photo: null, watched: false, focused: false, isMe: true, sharing: true, audio: false },
     ]);
   });
 
@@ -652,8 +654,8 @@ describe("shareCards", () => {
   it("watched_non_sharer_shows_placeholder", () => {
     const call = withWatch(inCall(10, { 2: { ...quiet }, 3: { ...quiet, sharing: true } }), [2], 2);
     expect(shareCards(state(), call, 1)).toEqual([
-      { id: 2, name: "bia", watched: true, focused: true, isMe: false, sharing: false, audio: false },
-      { id: 3, name: "caio", watched: false, focused: false, isMe: false, sharing: true, audio: false },
+      { id: 2, name: "bia", photo: null, watched: true, focused: true, isMe: false, sharing: false, audio: false },
+      { id: 3, name: "caio", photo: null, watched: false, focused: false, isMe: false, sharing: true, audio: false },
     ]);
   });
 
@@ -666,6 +668,7 @@ describe("pipPhase", () => {
   const card = (o: Partial<ShareCard> = {}): ShareCard => ({
     id: 2,
     name: "ana",
+    photo: null,
     watched: true,
     focused: true,
     isMe: false,
@@ -695,6 +698,7 @@ describe("shareLayout", () => {
   const card = (id: number, name: string, o: Partial<ShareCard> = {}): ShareCard => ({
     id,
     name,
+    photo: null,
     watched: false,
     focused: false,
     isMe: false,
@@ -842,5 +846,23 @@ describe("stageMeta", () => {
   it("counts the live screens while watching", () => {
     expect(stageMeta(4, 1, true)).toBe("1 tela ao vivo");
     expect(stageMeta(4, 3, true)).toBe("3 telas ao vivo");
+  });
+});
+
+describe("shown names and photos", () => {
+  it("views use the display name, order by it and carry the photo", () => {
+    const s = state({ 10: { 1: off, 2: off } });
+    s.users.set(1, { ...user(1, "ana"), display_name: "Zeca", avatar: "z.webp" });
+    s.users.set(2, { ...user(2, "bia"), display_name: "Ana" });
+    const people = sidebarChannels(s, idle, null, null, "http://h")[0]!.people;
+    expect(people.map((p) => [p.name, p.photo])).toEqual([
+      ["Ana", null],
+      ["Zeca", "http://h/files/z.webp"],
+    ]);
+    const call = inCall(10, { 1: { speaking: false, micMuted: false }, 2: { speaking: false, micMuted: false } });
+    expect(stageTiles(s, call, 1, false, "http://h").map((t) => [t.name, t.photo])).toEqual([
+      ["Zeca", "http://h/files/z.webp"],
+      ["Ana", null],
+    ]);
   });
 });

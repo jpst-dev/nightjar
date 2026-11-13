@@ -9,6 +9,7 @@ const room = (id: number, name: string, people: string[] = []): SidebarChannel =
   people: people.map((person, i) => ({
     id: id * 100 + i,
     name: person,
+    photo: null,
     screenSharing: false,
     speaking: false,
     micMuted: false,
@@ -98,7 +99,7 @@ describe("homeView", () => {
 
   it("a room carries only who is in it", () => {
     const view = rooms(homeView([room(1, "Geral", ["ana"])], false));
-    expect(view.primary).toEqual({ id: 1, name: "Geral", people: [{ id: 100, name: "ana" }] });
+    expect(view.primary).toEqual({ id: 1, name: "Geral", people: [{ id: 100, name: "ana", photo: null }] });
   });
 });
 

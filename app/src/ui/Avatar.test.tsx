@@ -13,4 +13,15 @@ describe("Avatar", () => {
     expect(html).not.toContain("st-");
     expect(html).not.toContain('class="st');
   });
+
+  it("avatar renders the photo", () => {
+    const html = renderToStaticMarkup(<Avatar id={1} name="Ana" photo="http://h/files/a.webp" />);
+    expect(html).toContain('<img src="http://h/files/a.webp" alt="" draggable="false"/>');
+    expect(html).not.toContain(">A<");
+  });
+
+  it("avatar falls back to initials", () => {
+    expect(renderToStaticMarkup(<Avatar id={1} name="Ana" />)).toContain(">A<");
+    expect(renderToStaticMarkup(<Avatar id={1} name="Ana" photo={null} />)).not.toContain("<img");
+  });
 });
