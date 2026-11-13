@@ -142,79 +142,79 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
     void run(() => api.updateServer(trimmed === "" ? null : trimmed));
   }
 
-  if (bitmap) {
-    return (
-      <CropEditor
-        bitmap={bitmap}
-        mask="rounded"
-        busy={busy}
-        error={error}
-        onCancel={closeCrop}
-        onSave={(blob) => void run(() => api.putImage("/api/server/icon", blob), closeCrop)}
-      />
-    );
-  }
-
+  // The editor opens over the card (its scrim), never in its place: the cards below stay where they are.
   return (
-    <section className="card" aria-labelledby="admin-server">
-      <div className="card-head">
-        <h2 id="admin-server">{t.title}</h2>
-      </div>
-      <div className="server-body">
-        <div className="server-icon-row">
-          <ServerIcon src={icon} className="server-icon" fallback={<Logo variant="tile" size={48} />} />
-          <div className="server-icon-acts">
-            <button type="button" className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
-              {t.changeIcon}
-            </button>
-            {server.icon && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={busy}
-                onClick={() => void run(() => api.deleteServerIcon())}
-              >
-                {t.removeIcon}
-              </button>
-            )}
-            <input
-              ref={fileRef}
-              type="file"
-              className="profile-file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                void onFile(f);
-              }}
-            />
-          </div>
+    <>
+      <section className="card" aria-labelledby="admin-server">
+        <div className="card-head">
+          <h2 id="admin-server">{t.title}</h2>
         </div>
-        <form className="server-name" onSubmit={saveName}>
-          <label className="field">
-            <span>{t.nameLabel}</span>
-            <input
-              type="text"
-              value={name}
-              maxLength={MAX_SERVER_NAME}
-              autoComplete="off"
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <button type="submit" className="btn" disabled={busy}>
-            {t.save}
-          </button>
-        </form>
-        <p className="hint">{t.nameHint}</p>
-        {error && (
-          <p className="profile-error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    </section>
+        <div className="server-body">
+          <div className="server-icon-row">
+            <ServerIcon src={icon} className="server-icon" fallback={<Logo variant="tile" size={48} />} />
+            <div className="server-icon-acts">
+              <button type="button" className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
+                {t.changeIcon}
+              </button>
+              {server.icon && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={busy}
+                  onClick={() => void run(() => api.deleteServerIcon())}
+                >
+                  {t.removeIcon}
+                </button>
+              )}
+              <input
+                ref={fileRef}
+                type="file"
+                className="profile-file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  void onFile(f);
+                }}
+              />
+            </div>
+          </div>
+          <form className="server-name" onSubmit={saveName}>
+            <label className="field">
+              <span>{t.nameLabel}</span>
+              <input
+                type="text"
+                value={name}
+                maxLength={MAX_SERVER_NAME}
+                autoComplete="off"
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <button type="submit" className="btn" disabled={busy}>
+              {t.save}
+            </button>
+          </form>
+          <p className="hint">{t.nameHint}</p>
+          {error && !bitmap && (
+            <p className="profile-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      </section>
+      {bitmap && (
+        <CropEditor
+          bitmap={bitmap}
+          mask="rounded"
+          busy={busy}
+          error={error}
+          onCancel={closeCrop}
+          onSave={(blob) => void run(() => api.putImage("/api/server/icon", blob), closeCrop)}
+        />
+      )}
+    </>
   );
 }
 
