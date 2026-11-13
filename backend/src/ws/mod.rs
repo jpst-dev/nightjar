@@ -20,7 +20,9 @@ use crate::auth::{self, session};
 use crate::channels;
 use crate::config::ShareConfig;
 use crate::error::ApiError;
-use crate::state::AppState;
+use crate::online::ConnId;
+use crate::state::{AppState, OnlineGuard};
+use crate::status;
 use crate::{mentions, mutes};
 
 const PING_INTERVAL: Duration = Duration::from_secs(20);
@@ -162,6 +164,7 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
     cfg: LoopConfig,
     user_id: i64,
     mut session: C,
+    mut on_client: impl FnMut(ClientMessage),
 ) -> LoopExit {
     // Checked once before the loop: a disable or password change that committed between
     // the hello's lookup and the hub subscription would otherwise go unseen until the
@@ -186,12 +189,13 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                 Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
                     return close_unauthorized(&mut sink, &mut incoming, &cfg).await;
                 }
-                // A read position, a mention count or a mute goes only to its owner's
-                // connections.
+                // A read position, a mention count, a mute or a status goes only to its
+                // owner's connections.
                 Ok(
                     ServerMessage::ReadUpdated { user_id: owner, .. }
                     | ServerMessage::MentionCount { user_id: owner, .. }
-                    | ServerMessage::MuteUpdated { user_id: owner, .. },
+                    | ServerMessage::MuteUpdated { user_id: owner, .. }
+                    | ServerMessage::StatusUpdated { user_id: owner, .. },
                 ) if owner != user_id => {}
                 Ok(msg) => {
                     if let Err(exit) =
@@ -218,7 +222,15 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                 None | Some(Message::Close(_)) => return LoopExit::ClientClosed,
                 Some(other) => {
                     idle.as_mut().reset(Instant::now() + cfg.idle_timeout);
-                    debug!("ignoring client frame after hello: {other:?}");
+                    match other {
+                        Message::Text(text) => {
+                            match serde_json::from_str::<ClientMessage>(text.as_str()) {
+                                Ok(msg @ ClientMessage::Idle { .. }) => on_client(msg),
+                                _ => debug!("ignoring client text frame after hello"),
+                            }
+                        }
+                        other => debug!("ignoring client frame after hello: {other:?}"),
+                    }
                 }
             },
             _ = ping.tick() => {
@@ -264,18 +276,24 @@ pub async fn ws_handler(State(state): State<AppState>, ws: WebSocketUpgrade) -> 
         .on_upgrade(move |socket| handle_socket(state, socket))
 }
 
-/// Reads the first frame and answers it. `Some((user_id, token_hash, hub_rx, hello_ok))` when
-/// the client is authenticated; otherwise the reply and close frame were already sent.
+/// What a successful handshake hands to `handle_socket`.
+struct Handshake {
+    user_id: i64,
+    token_hash: Vec<u8>,
+    hub_rx: broadcast::Receiver<ServerMessage>,
+    hello_ok: ServerMessage,
+    /// Unregisters the connection from the online registry when dropped.
+    online_guard: OnlineGuard,
+    conn: ConnId,
+}
+
+/// Reads the first frame and answers it. `Some(handshake)` when the client is
+/// authenticated; otherwise the reply and close frame were already sent.
 async fn handshake<S: WsSink>(
     state: &AppState,
     sink: &mut S,
     stream: &mut SplitStream<WebSocket>,
-) -> Option<(
-    i64,
-    Vec<u8>,
-    broadcast::Receiver<ServerMessage>,
-    ServerMessage,
-)> {
+) -> Option<Handshake> {
     let server = &state.config.server;
     let send_timeout = Duration::from_millis(server.ws_send_timeout_ms);
     let hello_timeout = Duration::from_millis(server.ws_hello_timeout_ms);
@@ -329,6 +347,23 @@ async fn handshake<S: WsSink>(
     // Subscribe BEFORE reading the snapshot: an event between the two is then seen
     // twice at worst (clients apply events idempotently), never lost.
     let hub_rx = state.hub.subscribe();
+    let db_status = match status::load(&state.pool, user.id).await {
+        Ok(status) => status,
+        Err(e) => {
+            warn!("ws hello: loading the status failed ({})", e.code);
+            let _ = send_bounded(sink, close_frame(CLOSE_INTERNAL), send_timeout).await;
+            return None;
+        }
+    };
+    // Registered before the snapshot is built, so the snapshot lists this connection;
+    // the guard unregisters it on every path out of here that does not return it.
+    let mut conn = 0;
+    state.update_online(|o| {
+        let (c, events) = o.connect(user.id, db_status);
+        conn = c;
+        events
+    });
+    let online_guard = OnlineGuard::new(state.clone(), user.id, conn);
     let snapshot = async {
         Ok::<_, crate::error::ApiError>(ServerMessage::HelloOk {
             api_version: API_VERSION_MAX,
@@ -343,11 +378,22 @@ async fn handshake<S: WsSink>(
             latest: channels::latest_messages(&state.pool).await?,
             mentions: mentions::counts(&state.pool, user.id).await?,
             muted: mutes::muted(&state.pool, user.id).await?,
+            status: state
+                .read_online(|o| o.status_of(user.id))
+                .unwrap_or(db_status),
+            presence: state.read_online(|o| o.snapshot()),
         })
     }
     .await;
     match snapshot {
-        Ok(hello_ok) => Some((user.id, session::hash_token(&token), hub_rx, hello_ok)),
+        Ok(hello_ok) => Some(Handshake {
+            user_id: user.id,
+            token_hash: session::hash_token(&token),
+            hub_rx,
+            hello_ok,
+            online_guard,
+            conn,
+        }),
         Err(e) => {
             warn!("ws hello: building snapshot failed ({})", e.code);
             let _ = send_bounded(sink, close_frame(CLOSE_INTERNAL), send_timeout).await;
@@ -382,8 +428,14 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
         session_check_interval: PING_INTERVAL,
         close_grace: CLOSE_GRACE,
     };
-    let Some((user_id, token_hash, hub_rx, hello_ok)) =
-        handshake(&state, &mut sink, &mut stream).await
+    let Some(Handshake {
+        user_id,
+        token_hash,
+        hub_rx,
+        hello_ok,
+        online_guard,
+        conn,
+    }) = handshake(&state, &mut sink, &mut stream).await
     else {
         return;
     };
@@ -408,7 +460,14 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
         pool: state.pool.clone(),
         token_hash,
     };
-    let exit = client_loop(sink, hub_rx, incoming, cfg, user_id, check).await;
+    let on_client = |msg: ClientMessage| {
+        // Hello after hello is ignored.
+        if let ClientMessage::Idle { idle } = msg {
+            state.update_online(|o| o.set_idle(user_id, conn, idle));
+        }
+    };
+    let exit = client_loop(sink, hub_rx, incoming, cfg, user_id, check, on_client).await;
+    drop(online_guard);
     reader.abort();
     debug!("ws client done: {exit:?}");
 }
@@ -578,6 +637,7 @@ mod tests {
                 cfg(Duration::from_secs(5)),
                 1,
                 AlwaysLive,
+                |_| {},
             ));
 
             hub.send(event(0));
@@ -611,6 +671,7 @@ mod tests {
                 cfg(Duration::from_millis(100)),
                 1,
                 AlwaysLive,
+                |_| {},
             ));
 
             hub.send(event(0));
@@ -636,6 +697,7 @@ mod tests {
                 cfg(Duration::from_secs(5)),
                 7,
                 AlwaysLive,
+                |_| {},
             ));
 
             hub.send(ServerMessage::UserDisabled { user_id: 7 });
@@ -666,6 +728,7 @@ mod tests {
                 cfg(Duration::from_secs(5)),
                 7,
                 AlwaysLive,
+                |_| {},
             ));
 
             hub.send(ServerMessage::UserDisabled { user_id: 8 });
@@ -681,6 +744,44 @@ mod tests {
                 matches!(&sent[0], Message::Text(t) if t.as_str().contains("user_disabled")),
                 "{sent:?}"
             );
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// A text `idle` frame reaches `on_client`; other frames do not.
+    #[tokio::test]
+    async fn idle_frame_reaches_on_client() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            sink.release();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let got = Arc::new(Mutex::new(Vec::<bool>::new()));
+            let seen = got.clone();
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+                1,
+                AlwaysLive,
+                move |msg| match msg {
+                    ClientMessage::Idle { idle } => seen.lock().unwrap().push(idle),
+                    other => panic!("unexpected {other:?}"),
+                },
+            ));
+
+            for text in [
+                r#"{"type":"nope"}"#,
+                "garbage",
+                r#"{"type":"idle","idle":true}"#,
+            ] {
+                incoming_tx.send(Message::Text(text.into())).await.unwrap();
+            }
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
+            assert_eq!(*got.lock().unwrap(), vec![true]);
         })
         .await
         .expect("test hung");
@@ -702,6 +803,7 @@ mod tests {
                 cfg(Duration::from_secs(5)),
                 7,
                 AlwaysLive,
+                |_| {},
             ));
 
             hub.send(ServerMessage::ReadUpdated {
@@ -754,6 +856,7 @@ mod tests {
                 cfg(Duration::from_secs(5)),
                 7,
                 AlwaysLive,
+                |_| {},
             ));
 
             hub.send(ServerMessage::MentionCount {
@@ -823,6 +926,7 @@ mod tests {
                 cfg(Duration::from_secs(5)),
                 7,
                 FakeCheck::new([Ok(false)]),
+                |_| {},
             ));
 
             assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
@@ -850,6 +954,7 @@ mod tests {
                 cfg_checking_every(Duration::from_millis(50)),
                 7,
                 FakeCheck::new([Ok(true), Ok(false)]),
+                |_| {},
             ));
 
             assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);
@@ -877,6 +982,7 @@ mod tests {
                 cfg_checking_every(Duration::from_millis(20)),
                 7,
                 check,
+                |_| {},
             ));
 
             // The start check plus at least two failed periodic checks.
@@ -915,6 +1021,7 @@ mod tests {
                 },
                 7,
                 FakeCheck::new([Ok(false)]),
+                |_| {},
             ));
 
             while probe.sent().is_empty() {
@@ -957,6 +1064,7 @@ mod tests {
                 },
                 7,
                 FakeCheck::new([Ok(false)]),
+                |_| {},
             ));
 
             assert_eq!(task.await.unwrap(), LoopExit::Unauthorized);

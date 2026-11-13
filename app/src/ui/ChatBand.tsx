@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
@@ -33,8 +34,10 @@ type BandRoom = {
   status: { text: string; tone: Tone };
 };
 
-export type ChatBandProps = BandRoom &
-  ({ call?: undefined; onJoin(): void; onClose(): void } | { call: CallBandControls });
+export type ChatBandProps = BandRoom & {
+  /** The "Pessoas" button: before the chat button in a call, before "Entrar na chamada" out of one. */
+  peopleToggle?: ReactNode;
+} & ({ call?: undefined; onJoin(): void; onClose(): void } | { call: CallBandControls });
 
 /**
  * The room on a band above its chat (sketch chat-mensagens.html): who is there and the connection. Out of a call
@@ -66,9 +69,10 @@ export function ChatBand(p: ChatBandProps) {
       )}
       <NetMark status={p.status} />
       {p.call ? (
-        <CallControls c={p.call} />
+        <CallControls c={p.call} peopleToggle={p.peopleToggle} />
       ) : (
         <div className="band-ctl">
+          {p.peopleToggle}
           <button type="button" className="btn btn-primary band-join" onClick={p.onJoin}>
             <Icon name="speaker" />
             <span className="band-long">{copy.chat.joinCall}</span>
@@ -101,7 +105,7 @@ function NetMark({ status }: { status: { text: string; tone: Tone } }) {
 }
 
 /** Flat items like the dock's; "Sair" loses its label at the minimum width. */
-function CallControls({ c }: { c: CallBandControls }) {
+function CallControls({ c, peopleToggle }: { c: CallBandControls; peopleToggle?: ReactNode }) {
   return (
     <div className="band-ctl">
       <MicButton audio={c.audio} onClick={c.onToggleMute} className="btn icon-btn band-cb" />
@@ -131,6 +135,7 @@ function CallControls({ c }: { c: CallBandControls }) {
         <span className="band-leave-label">{copy.stage.dock.leave}</span>
       </button>
       <span className="band-sep" aria-hidden="true" />
+      {peopleToggle}
       <CallChatButton place="band" lit={c.chatLit} dot={c.chatDot} count={c.chatCount} onClick={c.onChat} />
     </div>
   );
@@ -181,6 +186,8 @@ export type ChatTitleProps = {
   kindLabel?: string;
   /** The connection, as the band shows it: only on a text channel's row out of a call (no band above it). */
   status?: { text: string; tone: Tone };
+  /** The "Pessoas" button, before the X: only with `status` (a text channel's head out of a call). */
+  peopleToggle?: ReactNode;
   xLabel: string;
   onX(): void;
 };
@@ -198,6 +205,7 @@ export function ChatTitle(p: ChatTitleProps) {
       <h2>{p.title}</h2>
       {p.kindLabel !== undefined && <span className="kind">{p.kindLabel}</span>}
       {p.status && <NetMark status={p.status} />}
+      {p.status && p.peopleToggle}
       <button type="button" className="btn icon-btn chat-title-x" title={p.xLabel} aria-label={p.xLabel} onClick={p.onX}>
         <Icon name="close" size={size} />
       </button>

@@ -74,6 +74,8 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
     latest: new Map(),
     mentions: new Map(),
     muted: new Set(),
+    online: new Map(),
+    myStatus: null,
   };
 }
 

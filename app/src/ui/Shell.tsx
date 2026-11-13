@@ -7,6 +7,7 @@ import { callChatBadge, countsAsRead, createReadPoster, readPosition } from "../
 import { ChatSession, type ChatSnapshot } from "../chat/session";
 import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
+import { createIdleReporter, pollInputIdle } from "../lib/input-idle";
 import { notifyMention, onNotificationOpen } from "../lib/notify";
 import { nativePttDeps } from "../lib/ptt-native";
 import { soundsDryRun } from "../lib/sounds-dry-run";
@@ -82,6 +83,9 @@ import {
 import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { useEscapeLayer } from "./layers";
+import { myShown, peopleColumn } from "./people-model";
+import { peopleToggle, peopleView, watchOpenAfter } from "./people-place";
+import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 import { Sidebar } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
 
@@ -124,8 +128,12 @@ function chatEscapeYields(): boolean {
  * to its row button. A closed room's chat button shows only on hover or keyboard focus: when the focus there would
  * not show it (a mouse close), the room button takes the focus instead.
  */
-function applyChatFocus(target: ChatFocus): void {
+function applyChatFocus(target: ChatFocus | { kind: "people" }): void {
   if (target === null) return;
+  if (target.kind === "people") {
+    document.querySelector<HTMLElement>("[data-people-toggle]")?.focus();
+    return;
+  }
   if (target.kind !== "room") {
     document.querySelector<HTMLElement>(`[data-call-chat="${target.kind}"]`)?.focus();
     return;
@@ -155,6 +163,8 @@ export type ShellProps = {
   /** Every server message, after `serverStore` has it; returns the unsubscribe. */
   onServerMessage(fn: (m: ServerMessage) => void): () => void;
   onUnauthorized(): void;
+  /** The PC went idle (true) or active again (false); the app forwards it to the connection. */
+  onIdle(idle: boolean): void;
   onLogout(): void;
 };
 
@@ -308,6 +318,7 @@ export function Shell(props: ShellProps) {
             known: (id) => s.channels.has(id),
             windowFocused: windowFocusedRef.current,
             visibleChatId: visibleChatRef.current,
+            dnd: s.myStatus === "dnd",
           },
           author,
           channel,
@@ -405,6 +416,25 @@ export function Shell(props: ShellProps) {
     disabled: false,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
+  // Automatic "Ausente": one reporter per Shell; a call never counts as idle.
+  const onIdleRef = useRef(props.onIdle);
+  onIdleRef.current = props.onIdle;
+  // An effect, so StrictMode's second mount gets its own reporter (the first one is stopped).
+  const inCallRef = useRef(false);
+  const idleReporterRef = useRef<ReturnType<typeof createIdleReporter> | null>(null);
+  useEffect(() => {
+    const reporter = createIdleReporter({ poll: pollInputIdle, onIdle: (v) => onIdleRef.current(v) });
+    idleReporterRef.current = reporter;
+    reporter.setInCall(inCallRef.current);
+    return () => {
+      reporter.stop();
+      if (idleReporterRef.current === reporter) idleReporterRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    inCallRef.current = inCall;
+    idleReporterRef.current?.setInCall(inCall);
+  }, [inCall]);
   useEffect(() => setTrayState(inCall, audio.micMuted), [inCall, audio.micMuted]);
   useEffect(() => () => setTrayState(false, false), []);
   useEffect(() => setCloseToTray(settingsValue.closeToTray), [settingsValue.closeToTray]);
@@ -485,7 +515,7 @@ export function Shell(props: ShellProps) {
   };
 
   // Where the focus goes after the render that moves the chat (the target may exist only then).
-  const chatFocusRef = useRef<ChatFocus>(null);
+  const chatFocusRef = useRef<ChatFocus | { kind: "people" }>(null);
   useEffect(() => {
     const target = chatFocusRef.current;
     chatFocusRef.current = null;
@@ -538,6 +568,38 @@ export function Shell(props: ShellProps) {
   const escRef = useRef<() => void>(noop);
   escRef.current = dismissChat;
   const onChatEscape = useCallback(() => escRef.current(), []);
+
+  // The people column. A server without online presence (no `myStatus`) has no column and no button. While
+  // watching a share the column starts closed and its own open/closed choice lives here, never in the settings.
+  const watching = cards.some((c) => c.watched);
+  const peopleAvailable = state !== null && state.myStatus !== null;
+  const [peopleWatch, setPeopleWatch] = useState({ watching: false, open: false });
+  const watchOpen = watchOpenAfter({
+    wasWatching: peopleWatch.watching,
+    watching,
+    watchOpen: peopleWatch.open,
+    chatLayout: layout,
+  });
+  if (peopleWatch.watching !== watching || peopleWatch.open !== watchOpen) {
+    setPeopleWatch({ watching, open: watchOpen });
+  }
+  const shownPeople = peopleAvailable
+    ? peopleView({ saved: settingsValue.peopleOpen, watching, watchOpen, fullscreen })
+    : "none";
+  const onPeopleToggle = () => {
+    const t = peopleToggle({ saved: settingsValue.peopleOpen, watching, watchOpen });
+    if (t.saved !== settingsValue.peopleOpen) settings.save({ ...settings.get(), peopleOpen: t.saved });
+    setPeopleWatch({ watching, open: t.watchOpen });
+    // Opening beside a chat panel closes the panel as its own X would (a minimize saves the chat's choice).
+    if (t.closeChatPanel && layout === "panel") {
+      dismissChat();
+      chatFocusRef.current = { kind: "people" };
+    }
+  };
+  const peopleButton =
+    peopleAvailable && !showAdmin ? <PeopleToggle open={shownPeople !== "none"} onClick={onPeopleToggle} /> : null;
+  const peopleRows = state !== null && shownPeople !== "none" ? peopleColumn(state) : null;
+  const peopleBeside = peopleRows !== null && shownPeople === "beside" && !showAdmin;
   const onOpenChat = (channelId: number) => {
     setPage("stage");
     stepChat({ kind: "row", channelId });
@@ -668,6 +730,7 @@ export function Shell(props: ShellProps) {
         name={callChannelName(state, view, channelMemo.current) ?? ""}
         people={channels?.find((c) => c.id === myRoomId)?.people ?? []}
         status={callStatus}
+        peopleToggle={peopleButton}
         call={callControls}
       />
     ) : null;
@@ -688,6 +751,7 @@ export function Shell(props: ShellProps) {
             icon="hash"
             kindLabel={copy.chat.textChannel}
             status={callStatus}
+            peopleToggle={peopleButton}
             xLabel={copy.chat.close}
             onX={dismissChat}
           />
@@ -726,6 +790,7 @@ export function Shell(props: ShellProps) {
             name={shownRoom.name}
             people={channels?.find((c) => c.id === shownId)?.people ?? []}
             status={callStatus}
+            peopleToggle={peopleButton}
             onJoin={() => join(shownId, true)}
             onClose={dismissChat}
           />
@@ -767,12 +832,22 @@ export function Shell(props: ShellProps) {
     ) : null;
 
   return (
-    <div className="shell">
+    <div className={`shell${peopleBeside ? " with-people" : ""}`}>
       <Sidebar
         channels={channels ?? []}
         textChannels={textRows}
-        me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
-        location={meLocation(state, view, channelMemo.current)}
+        me={{
+          id: me.id,
+          name: me.username,
+          isAdmin: me.is_admin,
+          status: state !== null && state.myStatus !== null ? myShown(state) : null,
+          chosen: state?.myStatus ?? "online",
+        }}
+        location={
+          !inCall && state !== null && state.myStatus !== null
+            ? { text: copy.status[myShown(state)], inCall: false }
+            : meLocation(state, view, channelMemo.current)
+        }
         audio={audio}
         openChatId={shownId}
         onJoin={join}
@@ -781,6 +856,7 @@ export function Shell(props: ShellProps) {
         onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
+        onSetStatus={(s) => api.setStatus(s).catch((e: unknown) => console.warn("status: set failed", e))}
         onSetMute={(channelId, muted) =>
           api.setMute(channelId, muted).catch((e: unknown) => console.warn("mute: set failed", e))
         }
@@ -832,8 +908,13 @@ export function Shell(props: ShellProps) {
           chat={stageChat}
           panel={panel}
           corner={corner}
+          peopleToggle={peopleButton}
+          peopleSplit={
+            peopleRows !== null && shownPeople === "split" ? <PeoplePanel rows={peopleRows} className="in-split" /> : null
+          }
         />
       )}
+      {peopleBeside && peopleRows !== null && <PeoplePanel rows={peopleRows} />}
       {shownId !== null && esc !== null && <ChatEscape onEscape={onChatEscape} />}
       {shareDialogOpen && shareSettings && (
         <ShareDialog

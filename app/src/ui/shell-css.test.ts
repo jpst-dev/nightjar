@@ -44,6 +44,9 @@ const sizeOffenders = (css: string) =>
 const ACCENT_TEXT = /var\(--(?:accent|chat-mention-me|chat-mention-row)\)/;
 const accentTextOffenders = (css: string) => offenders(css, (_, d) => d.prop === "color" && ACCENT_TEXT.test(d.value));
 
+// --away (amber, a user exception to the distance floor) is a graphic only, never a text color.
+const awayTextOffenders = (css: string) => offenders(css, (_, d) => d.prop === "color" && /var\(--away\)/.test(d.value));
+
 const MAX_MOTION_MS = 200;
 // The canto's @keyframes name: the one animation allowed to run longer.
 const namesCanto = (s: string) => /(^|\s)canto(\s|$)/.test(s);
@@ -123,6 +126,11 @@ describe("the checkers", () => {
     expect(sizeOffenders("@media print { .a { font-size: 13px; } }")).toHaveLength(1);
   });
 
+  it("away: only the color property", () => {
+    expect(awayTextOffenders(".a { background: var(--away); border-color: var(--away); }")).toEqual([]);
+    expect(awayTextOffenders(".a { color: var(--away); }")).toHaveLength(1);
+  });
+
   it("accent: only the color property, only the accent itself", () => {
     expect(accentTextOffenders(".a { accent-color: var(--accent); border-color: var(--accent); }")).toEqual([]);
     expect(accentTextOffenders(".a { color: var(--accent-ink); }")).toEqual([]);
@@ -163,6 +171,18 @@ describe("the checkers", () => {
 describe("shell.css", () => {
   it("font sizes come from the scale", () => {
     expect(sizeOffenders(shellCss)).toEqual([]);
+  });
+
+  it("the avatar's status mark rules are scoped under .avatar, never a bare .st (the Perch's text is a .st)", () => {
+    const lines = shellCss.split("\n");
+    expect(lines.filter((l) => /^\.st\b/.test(l))).toEqual([]);
+    const marks = lines.filter((l) => /\.st-(online|away|dnd|offline|invisible)\b/.test(l));
+    expect(marks.length).toBeGreaterThan(0);
+    for (const l of marks) expect(l).toMatch(/^\.avatar > \.st/);
+  });
+
+  it("--away is never text", () => {
+    expect(awayTextOffenders(shellCss)).toEqual([]);
   });
 
   it("the accent is never a text color", () => {
@@ -438,5 +458,196 @@ describe("shell.css", () => {
           r.selectors.includes(".win-face") && r.declarations.some((d) => d.prop === "transition" && d.value === "none"),
       ),
     ).toBe(true);
+  });
+});
+
+/** The rules inside every `@media (max-width: 1095px) { ... }` block (the people column's breakpoint). */
+function narrowRules(css: string): Rule[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out: Rule[] = [];
+  for (const m of text.matchAll(/@media \(max-width: 1095px\) \{/g)) {
+    let depth = 1;
+    let i = m.index! + m[0].length;
+    const start = i;
+    while (depth > 0 && i < text.length) {
+      if (text[i] === "{") depth++;
+      else if (text[i] === "}") depth--;
+      i++;
+    }
+    out.push(...parse(text.slice(start, i - 1)));
+  }
+  return out;
+}
+
+describe("the people column in a narrow window (user, 2026-11-13, after the 960 px check)", () => {
+  const narrow = narrowRules(shellCss);
+  const decl = (rule: Rule | undefined, prop: string) => rule?.declarations.find((d) => d.prop === prop)?.value;
+
+  it("below_1096px_the_shell_keeps_two_columns", () => {
+    const rule = narrow.find((r) => r.selectors.includes(".shell.with-people"));
+    expect(decl(rule, "grid-template-columns")).toBe("256px minmax(0, 1fr)");
+  });
+
+  it("below_1096px_the_column_is_a_layer_over_the_stage_under_the_head_and_the_strip", () => {
+    const rule = narrow.find((r) => r.selectors.length === 1 && r.selectors[0] === ".shell > .people-col");
+    expect(decl(rule, "position")).toBe("fixed");
+    // Starts below the title strip and the head / band (the toggle and the chat button stay reachable).
+    expect(decl(rule, "top")).toMatch(/var\(--titlebar-h\)/);
+    expect(decl(rule, "right")).toBe("10px");
+    expect(decl(rule, "bottom")).toBe("10px");
+    expect(decl(rule, "margin-top")).toBe("0");
+    // Below the strip's 20.
+    expect(Number(decl(rule, "z-index"))).toBeLessThan(20);
+    expect(Number(decl(rule, "z-index"))).toBeGreaterThan(0);
+  });
+
+  it("the_over_look_is_shared_with_the_in_split_column", () => {
+    const rule = narrow.find((r) => r.selectors.includes(".people-col.in-split"));
+    expect(rule?.selectors).toContain(".shell > .people-col");
+    expect(decl(rule, "box-shadow")).toContain("0 16px 40px #0008");
+  });
+});
+
+/** A declaration on a rule whose selector is exactly `sel` (the last one wins, as in the cascade). */
+function ownDecl(rules: Rule[], sel: string, prop: string): string {
+  let found: string | undefined;
+  for (const r of rules) {
+    if (r.selectors.length === 1 && r.selectors[0] === sel) {
+      const v = r.declarations.find((d) => d.prop === prop)?.value;
+      if (v !== undefined) found = v;
+    }
+  }
+  if (found === undefined) throw new Error(`${sel} { ${prop} } not found`);
+  return found;
+}
+
+/** A declaration on a rule whose selector list includes `sel` (the last one wins). */
+function listedDecl(rules: Rule[], sel: string, prop: string): string {
+  let found: string | undefined;
+  for (const r of rules) {
+    if (r.selectors.includes(sel)) {
+      const v = r.declarations.find((d) => d.prop === prop)?.value;
+      if (v !== undefined) found = v;
+    }
+  }
+  if (found === undefined) throw new Error(`${sel} { ${prop} } not found`);
+  return found;
+}
+
+const px = (v: string) => {
+  const n = Number(v.replace(/px$/, ""));
+  if (Number.isNaN(n)) throw new Error(`not a px length: ${v}`);
+  return n;
+};
+
+/** The top and bottom of a `padding` shorthand (1 to 4 values). */
+function padTopBottom(v: string): [number, number] {
+  const parts = v.split(/\s+/).map(px);
+  return [parts[0]!, parts[2] ?? parts[0]!];
+}
+
+/** `calc(var(--titlebar-h) ± Npx)`, the only calc the stage's top margin uses. */
+function stripCalc(v: string, strip: number): number {
+  const m = /^calc\(var\(--titlebar-h\) ([+-]) (\d+(?:\.\d+)?)px\)$/.exec(v);
+  if (!m) throw new Error(`unexpected calc: ${v}`);
+  return m[1] === "+" ? strip + Number(m[2]) : strip - Number(m[2]);
+}
+
+/**
+ * The narrow overlay's top less the bottom of the X on the chat title row under my call's band (another room's chat
+ * or a text channel while in a call), in px, all read from their own rules. Negative = the overlay covers the X.
+ *
+ * The X's bottom, from the window's top: the strip (the stage starts there: the shell's 10 px padding plus the
+ * stage's `calc(var(--titlebar-h) - 10px)` top margin); the band's rendered height (border-box, so its min-height or
+ * its padding plus its tallest item: the roost with its padding and a 34 px avatar, or a 40 px control); the band's
+ * margin-bottom; the stage body's top padding with a chat; the title row's own top margin (it carries the class
+ * `stage`, so `.stage, .page` gives it the strip's margin too); its top padding; and the X's height.
+ */
+function narrowClearance(css: string): number {
+  const rules = parse(css);
+  const own = (sel: string, prop: string) => ownDecl(rules, sel, prop);
+  const strip = px(own(":root", "--titlebar-h"));
+
+  const overlay = narrowRules(css);
+  const col = ".shell > .people-col";
+  const top = ownDecl(overlay, col, "top");
+  // A plain sum of named parts: calc(var(--a) + var(--b) + ...), each part declared on the rule (or the strip).
+  const terms = /^calc\((.*)\)$/.exec(top)?.[1]?.split(" + ") ?? [];
+  expect(terms.length).toBeGreaterThan(1);
+  const offset = terms.reduce((sum, term) => {
+    const name = /^var\((--[\w-]+)\)$/.exec(term)?.[1];
+    if (!name) throw new Error(`not a var(): ${term}`);
+    return sum + (name === "--titlebar-h" ? strip : px(ownDecl(overlay, col, name)));
+  }, 0);
+
+  const [bandPadTop, bandPadBottom] = padTopBottom(own(".chat-band", "padding"));
+  const [roostPadTop, roostPadBottom] = padTopBottom(own(".band-roost", "padding"));
+  const roost = roostPadTop + px(own(".band-bird .avatar", "height")) + roostPadBottom;
+  const control = Math.max(
+    px(own(".band-cb", "height")),
+    px(own(".call-chat", "height")),
+    px(own(".people-toggle", "height")),
+  );
+  const band = Math.max(px(own(".chat-band", "min-height")), bandPadTop + Math.max(roost, control) + bandPadBottom);
+
+  const xBottom =
+    strip +
+    band +
+    px(own(".chat-band", "margin-bottom")) +
+    padTopBottom(own(".stage-body.with-chat", "padding"))[0] +
+    stripCalc(listedDecl(rules, ".stage", "margin-top"), strip) +
+    padTopBottom(own(".chat-title", "padding"))[0] +
+    px(own(".chat-title-x", "height"));
+  return offset - xBottom;
+}
+
+describe("the narrow people column clears every header row", () => {
+  it("starts_below_the_strip_the_band_its_margin_and_the_chat_title_row_with_its_X_with_a_gap", () => {
+    // 32 + 63 + 10 + 0 + 22 + 2 + 40 = 169 (the re-shoot measured the X at 129-169 at 960x600).
+    expect(narrowClearance(shellCss)).toBeGreaterThanOrEqual(4);
+  });
+
+  // Each row grows one contributing property by 10 px (the band's min-height by 20, past its 63 px content) and
+  // leaves the overlay alone: the X must then come out covered, so no part of the sum is skipped.
+  it.each([
+    ["the strip", /(:root \{\s*--titlebar-h: )32px/, "$142px"],
+    ["the band's min-height", /(\.chat-band \{[^}]*min-height: )60px/, "$180px"],
+    ["the band's padding", /(\.chat-band \{[^}]*padding: )8px 8px 8px 16px/, "$113px 8px 13px 16px"],
+    ["the roost's padding", /(\.band-roost \{[^}]*padding: )5px 14px 8px/, "$115px 14px 8px"],
+    ["the band's avatar", /(\.band-bird \.avatar \{[^}]*height: )34px/, "$144px"],
+    ["the band's margin", /(\.chat-band \{[^}]*margin-bottom: )10px/, "$120px"],
+    ["the stage body's padding with a chat", /(\.stage-body\.with-chat \{\s*padding: )0/, "$110px 0 0"],
+    ["the title row's stage margin", /(\.stage,\s*\.page \{\s*margin-top: calc\(var\(--titlebar-h\) )- 10px/, "$1+ 0px"],
+    ["the title row's padding", /(\.chat-title \{[^}]*padding: )2px 8px 0 16px/, "$112px 8px 0 16px"],
+    ["the X", /(\.chat-title-x \{[^}]*height: )40px/, "$150px"],
+  ] as const)("fails_when_%s_grows_without_the_overlay_following", (_, pattern, replacement) => {
+    const grown = shellCss.replace(pattern, replacement);
+    expect(grown).not.toBe(shellCss);
+    expect(narrowClearance(grown)).toBeLessThan(0);
+  });
+});
+
+describe("the narrow people column leaves the call dock clear", () => {
+  const rules = parse(shellCss);
+  const narrow = narrowRules(shellCss);
+  const decl = (rule: Rule | undefined, prop: string) => rule?.declarations.find((d) => d.prop === prop)?.value;
+  const reservesDock = (r: Rule) => r.selectors.some((s) => /with-people/.test(s) && /\.dock$/.test(s));
+
+  it("below_1096px_the_dock_reserves_the_column_and_centres_in_the_rest", () => {
+    const dock = narrow.find((r) => r.selectors.includes(".shell.with-people .dock"));
+    const col = narrow.find((r) => r.selectors.length === 1 && r.selectors[0] === ".shell > .people-col");
+    const margin = decl(dock, "margin-right");
+    expect(margin).toBeDefined();
+    // The dock's margin box fits the stage, so its right edge is at most the stage's right edge less the margin.
+    expect(decl(dock, "max-width")).toBe(`calc(100% - ${margin})`);
+    // The stage ends at the shell's padding; the column ends `right` from the window and is `width` wide, so it
+    // covers the stage's right `width + right - padding` px, at any window width below 1096 px.
+    const shellPad = px(ownDecl(rules, ".shell", "padding"));
+    const covered = px(ownDecl(rules, ".people-col", "width")) + px(decl(col, "right")!) - shellPad;
+    expect(px(margin!) - covered).toBeGreaterThanOrEqual(8);
+  });
+
+  it("at_1096px_and_wider_the_dock_is_untouched", () => {
+    expect(rules.filter(reservesDock)).toEqual(narrow.filter(reservesDock));
   });
 });

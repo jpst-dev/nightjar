@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { menuMove, useEscapeLayer } from "./layers";
 
-export type MenuItem<Id extends string> = { id: Id; label: string; icon: IconName; danger?: boolean };
+export type MenuItem<Id extends string> = {
+  id: Id;
+  label: string;
+  danger?: boolean;
+  /** A second, muted line under the label. */
+  hint?: string;
+  /** Set (true or false) makes it a `menuitemradio`; true also shows a check mark. */
+  checked?: boolean;
+} & ({ icon: IconName; mark?: ReactNode } | { icon?: undefined; mark: ReactNode });
 
 export type MenuButtonProps<Id extends string> = {
   label: string;
   icon: IconName;
+  /** Replaces the icon, the label and the chevron inside the button; the label stays its tooltip. */
+  content?: ReactNode;
   className: string;
   items: MenuItem<Id>[];
   onSelect(id: Id): void;
@@ -60,20 +70,42 @@ function MenuList<Id extends string>(p: {
 
   return (
     <div ref={listRef} className="menu" role="menu" aria-label={p.label} onKeyDown={onKeyDown}>
+      <MenuItems items={p.items} onChoose={p.onChoose} />
+    </div>
+  );
+}
+
+/** The item buttons of an open menu. */
+export function MenuItems<Id extends string>(p: { items: MenuItem<Id>[]; onChoose(id: Id): void }) {
+  return (
+    <>
       {p.items.map((item) => (
         <button
           key={item.id}
           type="button"
-          role="menuitem"
+          role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+          aria-checked={item.checked}
           tabIndex={-1}
           className={item.danger ? "danger" : undefined}
           onClick={() => p.onChoose(item.id)}
         >
-          <Icon name={item.icon} />
-          {item.label}
+          {item.mark ?? (item.icon && <Icon name={item.icon} />)}
+          {item.hint === undefined ? (
+            item.label
+          ) : (
+            <span className="menu-text">
+              <span>{item.label}</span>
+              <span className="menu-hint">{item.hint}</span>
+            </span>
+          )}
+          {item.checked && (
+            <span className="menu-check">
+              <Icon name="check" size={16} />
+            </span>
+          )}
         </button>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -107,17 +139,21 @@ export function MenuButton<Id extends string>(p: MenuButtonProps<Id>) {
         className={p.className}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={p.iconOnly ? p.label : undefined}
+        title={p.iconOnly || p.content ? p.label : undefined}
         aria-label={p.iconOnly ? p.label : undefined}
         {...p.data}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={onButtonKey}
       >
-        <Icon name={p.icon} />
-        {!p.iconOnly && (
+        {p.content ?? (
           <>
-            {p.label}
-            <Icon name="chev" size={14} />
+            <Icon name={p.icon} />
+            {!p.iconOnly && (
+              <>
+                {p.label}
+                <Icon name="chev" size={14} />
+              </>
+            )}
           </>
         )}
       </button>

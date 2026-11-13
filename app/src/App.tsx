@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { ServerMessage } from "@api/index";
 import { APP_API_VERSION, decideStartup, versionScreenText } from "./boot";
 import { copy } from "./copy";
@@ -76,6 +76,9 @@ export function App() {
     toLogin(d.screen === "login" ? d.notice : null);
   }, [session, toLogin]);
 
+  // The live connection, so the Shell can report idle without owning it.
+  const wsRef = useRef<ReturnType<typeof connectEvents> | null>(null);
+
   useEffect(() => {
     if (!session) return;
     const ws = connectEvents({
@@ -97,7 +100,11 @@ export function App() {
       },
       onStatus: setStatus,
     });
-    return ws.close;
+    wsRef.current = ws;
+    return () => {
+      if (wsRef.current === ws) wsRef.current = null;
+      ws.close();
+    };
   }, [session, onUnauthorized]);
 
   let content: ReactElement;
@@ -146,6 +153,7 @@ export function App() {
         serverStore={serverStore}
         onServerMessage={onServerMessage}
         onUnauthorized={onUnauthorized}
+        onIdle={(idle) => wsRef.current?.setIdle(idle)}
         onLogout={() => {
           const api = new Api(screen.session.serverUrl, screen.session.token, () => {});
           // Local-first: leave immediately; the server call is best effort.

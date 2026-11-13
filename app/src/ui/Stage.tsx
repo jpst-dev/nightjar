@@ -70,6 +70,10 @@ export type StageProps = {
   panel: { label: string; band: ReactNode; view: ReactNode } | null;
   /** In a call with the chat minimized: my room's chat button, in the head's top-right corner. */
   corner: ReactNode | null;
+  /** The "Pessoas" button, before the corner in the head; null/absent = none (a server without presence). */
+  peopleToggle?: ReactNode;
+  /** The people column in the call's split (while watching a share), after the chat panel's slot. */
+  peopleSplit?: ReactNode;
   onJoin(channelId: number): void;
   onOpenAdmin(): void;
 };
@@ -102,6 +106,7 @@ export function Stage(p: StageProps) {
             {p.status.text}
           </span>
           <span className="grow" />
+          {p.peopleToggle}
           {p.inCall && p.corner}
         </header>
       )}
@@ -141,7 +146,7 @@ export function Stage(p: StageProps) {
           <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} />
         ) : (
           // The split is there in every in-call state, so the panel opening or closing never remounts a player.
-          <div className={`call-split${watching ? " watching" : ""}${p.panel !== null ? " with-panel" : ""}`}>
+          <div className={`call-split${watching ? " watching" : ""}${p.panel !== null ? " with-panel" : ""}${p.peopleSplit ? " with-people" : ""}`}>
             <div className={`call-area${watching ? " watching" : p.shareCards.length > 0 ? " railed" : ""}`}>
               <ShareGrid
                 cards={p.shareCards}
@@ -175,6 +180,7 @@ export function Stage(p: StageProps) {
                 {p.panel.view}
               </aside>
             )}
+            {p.peopleSplit}
           </div>
         )}
       </div>

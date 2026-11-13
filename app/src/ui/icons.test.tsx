@@ -27,6 +27,8 @@ const redesignIcons: IconName[] = [
   "bell",
   "bellOff",
   "more",
+  "check",
+  "people",
 ];
 
 describe("Icon", () => {
@@ -44,6 +46,14 @@ describe("Icon", () => {
     );
     expect(renderToStaticMarkup(<Icon name="more" />)).toContain(
       '<circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle>',
+    );
+  });
+
+  it("people_drawing_is_the_credited_one", () => {
+    // design/README.md, "Third-party drawings": Feather's users, with the same geometry.
+    expect(renderToStaticMarkup(<Icon name="people" />)).toContain(
+      '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle>' +
+        '<path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>',
     );
   });
 

@@ -1,4 +1,4 @@
-import type { Channel, ServerMessage, ShareSettings, User } from "@api/index";
+import type { Channel, PresenceState, ServerMessage, ShareSettings, User, UserStatus } from "@api/index";
 
 export type PresenceInfo = { screenSharing: boolean };
 
@@ -25,6 +25,10 @@ export type ServerState = {
   mentions: Map<number, number>;
   /** ids of the channels I muted, from the server only; known channels only */
   muted: Set<number>;
+  /** user id -> shown presence; absent = offline; kept for unknown users, filtered at display */
+  online: Map<number, PresenceState>;
+  /** my chosen status; null = the server sent none (a server from before online presence) */
+  myStatus: UserStatus | null;
 };
 
 function isVisibleUser(s: { users: Map<number, User> }, userId: number): boolean {
@@ -107,7 +111,11 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     // A server rolled back to the pre-4d build omits `mentions` and `muted`.
     for (const m of msg.mentions ?? []) if (channels.has(m.channel_id) && m.count > 0) mentions.set(m.channel_id, m.count);
     const muted = new Set((msg.muted ?? []).filter((id) => channels.has(id)));
-    return { me: msg.user, users, channels, presence, held, share: msg.share, reads, latest, mentions, muted };
+    // A server from before online presence omits `presence` and `status`.
+    const online = new Map<number, PresenceState>();
+    for (const p of msg.presence ?? []) if (p.state !== "offline") online.set(p.user_id, p.state);
+    const myStatus = msg.status ?? null;
+    return { me: msg.user, users, channels, presence, held, share: msg.share, reads, latest, mentions, muted, online, myStatus };
   }
   if (!state) return null;
 
@@ -205,6 +213,21 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       else muted.delete(msg.channel_id);
       return { ...state, muted };
     }
+    case "presence_updated": {
+      // Also sent for me (a duplicate of what I know): idempotent. Unknown users are kept.
+      if (msg.state === "offline") {
+        if (!state.online.has(msg.user_id)) return state;
+        const online = new Map(state.online);
+        online.delete(msg.user_id);
+        return { ...state, online };
+      }
+      if (state.online.get(msg.user_id) === msg.state) return state;
+      const online = new Map(state.online);
+      online.set(msg.user_id, msg.state);
+      return { ...state, online };
+    }
+    case "status_updated":
+      return state.myStatus === msg.status ? state : { ...state, myStatus: msg.status };
     case "read_updated":
       return raise(state, "reads", msg.channel_id, msg.last_read_message_id);
     case "message_deleted": {

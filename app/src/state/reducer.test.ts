@@ -38,6 +38,8 @@ function hello(channels: Channel[], voice: Hello["voice"] = []): ServerMessage {
     latest: [],
     mentions: [],
     muted: [],
+    status: "online",
+    presence: [],
   } as ServerMessage;
 }
 
@@ -419,5 +421,70 @@ describe("mentions and mute", () => {
     const s = start();
     expect(reduce(s, { type: "mention_count", channel_id: 99, count: 2 } as ServerMessage)).toBe(s);
     expect(reduce(s, { type: "mute_updated", channel_id: 99, muted: true } as ServerMessage)).toBe(s);
+  });
+});
+
+describe("online presence", () => {
+  const helloWith = (over: Partial<Hello>): ServerMessage =>
+    ({ ...(hello([channel(1, "a")]) as Hello), ...over }) as ServerMessage;
+
+  it("hello_ok with presence and status", () => {
+    const s = reduce(
+      null,
+      helloWith({
+        status: "dnd",
+        presence: [
+          { user_id: 1, state: "dnd" },
+          { user_id: 2, state: "away" },
+        ],
+      }),
+    )!;
+    expect(s.online.get(1)).toBe("dnd");
+    expect(s.online.get(2)).toBe("away");
+    expect(s.online.size).toBe(2);
+    expect(s.myStatus).toBe("dnd");
+  });
+
+  it("hello_ok_without_presence_fields", () => {
+    const old = { ...(hello([channel(1, "a")]) as Hello), presence: undefined, status: undefined } as unknown as ServerMessage;
+    const s = reduce(null, old)!;
+    expect(s.online.size).toBe(0);
+    expect(s.myStatus).toBeNull();
+  });
+
+  it("hello_ok replaces the online map", () => {
+    let s = reduce(null, helloWith({ presence: [{ user_id: 2, state: "online" }] }))!;
+    s = reduce(s, helloWith({ presence: [{ user_id: 3, state: "away" }] }))!;
+    expect([...s.online.keys()]).toEqual([3]);
+  });
+
+  it("presence_updated sets and offline deletes", () => {
+    let s = reduce(null, helloWith({ presence: [] }))!;
+    s = reduce(s, { type: "presence_updated", user_id: 2, state: "online" } as ServerMessage)!;
+    expect(s.online.get(2)).toBe("online");
+    s = reduce(s, { type: "presence_updated", user_id: 2, state: "away" } as ServerMessage)!;
+    expect(s.online.get(2)).toBe("away");
+    s = reduce(s, { type: "presence_updated", user_id: 2, state: "offline" } as ServerMessage)!;
+    expect(s.online.has(2)).toBe(false);
+  });
+
+  it("presence_updated is idempotent", () => {
+    const s = reduce(null, helloWith({ presence: [{ user_id: 2, state: "online" }] }))!;
+    expect(reduce(s, { type: "presence_updated", user_id: 2, state: "online" } as ServerMessage)).toBe(s);
+    expect(reduce(s, { type: "presence_updated", user_id: 9, state: "offline" } as ServerMessage)).toBe(s);
+  });
+
+  it("presence_updated for an unknown user is kept", () => {
+    let s = reduce(null, helloWith({ presence: [] }))!;
+    s = reduce(s, { type: "presence_updated", user_id: 77, state: "online" } as ServerMessage)!;
+    expect(s.users.has(77)).toBe(false);
+    expect(s.online.get(77)).toBe("online");
+  });
+
+  it("status_updated sets myStatus", () => {
+    let s = reduce(null, helloWith({ status: "online" }))!;
+    s = reduce(s, { type: "status_updated", status: "invisible" } as ServerMessage)!;
+    expect(s.myStatus).toBe("invisible");
+    expect(reduce(s, { type: "status_updated", status: "invisible" } as ServerMessage)).toBe(s);
   });
 });

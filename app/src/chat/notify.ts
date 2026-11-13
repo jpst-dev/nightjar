@@ -13,6 +13,8 @@ export type NotifyContext = {
   windowFocused: boolean;
   /** The chat visible on screen (stage, band or panel; not hidden or covered), or null. */
   visibleChatId: number | null;
+  /** My status is "Não perturbe": no toasts. */
+  dnd: boolean;
 };
 
 const BODY_MAX_CHARS = 140;
@@ -20,9 +22,10 @@ const REMEMBERED_IDS = 200;
 
 /**
  * A new message notifies when someone else mentions me (directly or with `@todos`) in a known channel that is
- * not muted, and the window has no focus or that chat is not the visible one.
+ * not muted, while my status is not "Não perturbe", and the window has no focus or that chat is not the visible one.
  */
 export function shouldNotify(m: Message, ctx: NotifyContext): boolean {
+  if (ctx.dnd) return false;
   if (!ctx.known(m.channel_id) || ctx.muted.has(m.channel_id)) return false;
   if (!mentionsMe(m, ctx.meId)) return false;
   return !ctx.windowFocused || ctx.visibleChatId !== m.channel_id;

@@ -1,5 +1,5 @@
 //! WebSocket test helpers. Included only by `tests/ws.rs`, `tests/users.rs`,
-//! `tests/ws_sessions.rs` and `tests/messages.rs` (`#[path]`), so the other test
+//! `tests/ws_sessions.rs`, `tests/messages.rs` and the like (`#[path]`), so the other test
 //! binaries do not depend on `futures-util` / `tokio-tungstenite`.
 
 #![allow(dead_code)] // each including test binary uses a subset
@@ -46,8 +46,22 @@ pub async fn ws_next(ws: &mut WsStream) -> ServerMessage {
         .expect("no websocket message within the timeout")
 }
 
-/// Like [`ws_next`], but `None` when nothing arrives within `wait`.
+/// Like [`ws_next`], but `None` when nothing arrives within `wait`. Online-presence
+/// events (`presence_updated`) are skipped: every connect and close sends one, and the
+/// tests that care about them use [`ws_try_next_raw`].
 pub async fn ws_try_next(ws: &mut WsStream, wait: Duration) -> Option<ServerMessage> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match ws_try_next_raw(ws, left).await? {
+            ServerMessage::PresenceUpdated { .. } => continue,
+            other => return Some(other),
+        }
+    }
+}
+
+/// Like [`ws_try_next`], but returns `presence_updated` events too.
+pub async fn ws_try_next_raw(ws: &mut WsStream, wait: Duration) -> Option<ServerMessage> {
     let deadline = tokio::time::Instant::now() + wait;
     loop {
         let frame = match tokio::time::timeout_at(deadline, ws.next()).await {
@@ -88,6 +102,9 @@ pub async fn ws_expect_close_within(ws: &mut WsStream, wait: Duration) -> u16 {
         {
             Some(Ok(Message::Close(Some(frame)))) => return u16::from(frame.code),
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+            Some(Ok(Message::Text(text))) if text.as_str().contains("presence_updated") => {
+                continue;
+            }
             other => panic!("expected a close frame, got {other:?}"),
         }
     }

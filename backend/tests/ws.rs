@@ -77,6 +77,7 @@ async fn hello_ok_contains_snapshot() {
         latest,
         mentions,
         muted,
+        ..
     } = reply
     else {
         panic!("expected hello_ok, got {reply:?}");

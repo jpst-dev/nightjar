@@ -99,7 +99,9 @@ fn server_message_wire_format() {
 
     let msg: ClientMessage =
         serde_json::from_value(json!({"type": "hello", "api_version": 1, "token": "x"})).unwrap();
-    let ClientMessage::Hello { api_version, token } = msg;
+    let ClientMessage::Hello { api_version, token } = msg else {
+        panic!("expected hello");
+    };
     assert_eq!(api_version, 1);
     assert_eq!(token, "x");
 }

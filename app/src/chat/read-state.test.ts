@@ -90,6 +90,8 @@ describe("read position and unread", () => {
       latest: [{ channel_id: ROOM, message_id: 8 }],
       mentions: [],
       muted: [],
+      status: "online",
+      presence: [],
     } as ServerMessage)!;
     expect(callChatDot(s, ROOM, false)).toBe(false);
     // Only what arrives after it counts.
@@ -129,6 +131,8 @@ describe("in-call dot", () => {
       latest: [{ channel_id: ROOM, message_id: 9 }],
       mentions: [],
       muted: [],
+      status: "online",
+      presence: [],
     } as ServerMessage)!;
     s = reduce(s, {
       type: "message_created",

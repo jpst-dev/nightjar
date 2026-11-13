@@ -1,4 +1,5 @@
 mod call_sounds;
+mod input_idle;
 mod notify;
 mod open_url;
 mod ptt;
@@ -64,6 +65,7 @@ pub fn run() {
         .device_event_filter(DeviceEventFilter::Always)
         .invoke_handler(tauri::generate_handler![
             call_sounds::call_sounds_dry_run,
+            input_idle::input_idle_secs,
             notify::notify_mention,
             open_url::open_url,
             ptt::ptt_set_binding,
@@ -76,6 +78,8 @@ pub fn run() {
         // The X hides to the tray or quits through the page; it never destroys the window.
         .on_window_event(tray::on_window_event)
         .setup(|app| {
+            // Only a polling thread: "Ausente" after 10 min without input (the page decides).
+            app.manage(input_idle::IdleState::start()?);
             // Before the window: the X and the tray commands need it from the first moment.
             app.manage(tray::setup(app.handle()));
             // Before any toast: a toast shown before the handler exists never reports its click.

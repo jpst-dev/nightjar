@@ -261,6 +261,27 @@ export const copy = {
       playFailed: "Não foi possível tocar a gravação. Tente de novo.",
     },
   },
+  status: {
+    online: "Disponível",
+    away: "Ausente",
+    dnd: "Não perturbe",
+    invisible: "Invisível",
+    offline: "Offline",
+  },
+  statusMenu: {
+    label: "Mudar status",
+    awayHint: "entra sozinho após 10 min parado",
+    dndHint: "sem avisos do Windows",
+    invisibleHint: "aparece offline para os outros",
+  },
+  people: {
+    title: "Pessoas",
+    online: (n: number) => `Online — ${n}`,
+    offline: (n: number) => `Offline — ${n}`,
+    inRoom: (name: string) => `na ${name}`,
+    show: "Mostrar pessoas",
+    hide: "Esconder pessoas",
+  },
   account: {
     changePassword: "Alterar senha",
     current: "Senha atual",

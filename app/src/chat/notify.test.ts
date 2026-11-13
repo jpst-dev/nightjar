@@ -21,6 +21,7 @@ const ctx = (over: Partial<NotifyContext> = {}): NotifyContext => ({
   known: () => true,
   windowFocused: false,
   visibleChatId: null,
+  dnd: false,
   ...over,
 });
 
@@ -29,6 +30,11 @@ describe("shouldNotify", () => {
     expect(shouldNotify(message(), ctx())).toBe(true);
     expect(shouldNotify(message({ mentions: [], mentions_everyone: true }), ctx())).toBe(true);
     expect(shouldNotify(message(), ctx({ visibleChatId: 7 }))).toBe(true);
+  });
+
+  it("no_toast_while_dnd", () => {
+    expect(shouldNotify(message(), ctx())).toBe(true);
+    expect(shouldNotify(message(), ctx({ dnd: true }))).toBe(false);
   });
 
   it("notifies_when_focused_but_another_chat_is_visible", () => {

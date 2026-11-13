@@ -317,10 +317,72 @@ pub struct SetMuteRequest {
     pub muted: bool,
 }
 
+/// What a user chose to show (stored in `users.status`).
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UserStatus {
+    Online,
+    Away,
+    Dnd,
+    Invisible,
+}
+
+impl UserStatus {
+    pub fn as_db(self) -> &'static str {
+        match self {
+            UserStatus::Online => "online",
+            UserStatus::Away => "away",
+            UserStatus::Dnd => "dnd",
+            UserStatus::Invisible => "invisible",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Option<UserStatus> {
+        match s {
+            "online" => Some(UserStatus::Online),
+            "away" => Some(UserStatus::Away),
+            "dnd" => Some(UserStatus::Dnd),
+            "invisible" => Some(UserStatus::Invisible),
+            _ => None,
+        }
+    }
+}
+
+/// What everyone else sees; never `invisible` (that shows as `offline`).
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceState {
+    Online,
+    Away,
+    Dnd,
+    Offline,
+}
+
+/// A user's shown state; only users not `offline` are listed in `hello_ok`.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserPresence {
+    #[ts(type = "number")]
+    pub user_id: i64,
+    pub state: PresenceState,
+}
+
+/// Body of `POST /api/me/status`.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct SetStatusRequest {
+    pub status: UserStatus,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    Hello { api_version: u32, token: String },
+    Hello {
+        api_version: u32,
+        token: String,
+    },
+    /// This connection's idle flag (no input on the user's PC for a while).
+    Idle {
+        idle: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -342,6 +404,10 @@ pub enum ServerMessage {
         // The ids of the channels the user muted.
         #[ts(type = "Array<number>")]
         muted: Vec<i64>,
+        // The user's own chosen status.
+        status: UserStatus,
+        // Everyone not offline.
+        presence: Vec<UserPresence>,
     },
     VersionMismatch {
         server_min: u32,
@@ -437,6 +503,20 @@ pub enum ServerMessage {
         #[ts(skip)]
         user_id: i64,
     },
+    /// A user's shown state changed. Sent to everyone.
+    PresenceUpdated {
+        #[ts(type = "number")]
+        user_id: i64,
+        state: PresenceState,
+    },
+    /// The user's own chosen status changed. Sent only to the connections of `user_id`,
+    /// like `mute_updated`.
+    StatusUpdated {
+        status: UserStatus,
+        #[serde(skip)]
+        #[ts(skip)]
+        user_id: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -479,6 +559,10 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     ChannelLatest::export_all(&cfg).map_err(to_io)?;
     ChannelMentions::export_all(&cfg).map_err(to_io)?;
     SetMuteRequest::export_all(&cfg).map_err(to_io)?;
+    UserStatus::export_all(&cfg).map_err(to_io)?;
+    PresenceState::export_all(&cfg).map_err(to_io)?;
+    UserPresence::export_all(&cfg).map_err(to_io)?;
+    SetStatusRequest::export_all(&cfg).map_err(to_io)?;
     ClientMessage::export_all(&cfg).map_err(to_io)?;
     ServerMessage::export_all(&cfg).map_err(to_io)?;
     ErrorBody::export_all(&cfg).map_err(to_io)?;

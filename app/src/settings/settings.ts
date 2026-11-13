@@ -30,6 +30,8 @@ export type Settings = {
   closeToTray: boolean;
   /** My room's chat open (true) or minimized when a call starts: the last choice, one value for all rooms. */
   chatOpenInCall: boolean;
+  /** The people column open (true) or hidden beside the stage: the last choice, one value on this PC. */
+  peopleOpen: boolean;
   /** Short tones in a call: joins and leaves (mine and others'), my mute/deafen, and others' screen shares. */
   callSounds: boolean;
   /** Volume of those tones, 0-100 %. */
@@ -57,6 +59,8 @@ export const defaultSettings: Settings = {
   closeToTray: true,
   // The first call starts with the chat minimized.
   chatOpenInCall: false,
+  // Open on first run.
+  peopleOpen: true,
   callSounds: true,
   callSoundsVolume: 50,
   callSoundsKind: "madeira",
@@ -135,6 +139,7 @@ export function loadSettings(storage: StorageLike): Settings {
     pttReleaseMs: num(r.pttReleaseMs, d.pttReleaseMs, 0, 1000),
     closeToTray: bool(r.closeToTray, d.closeToTray),
     chatOpenInCall: bool(r.chatOpenInCall, d.chatOpenInCall),
+    peopleOpen: bool(r.peopleOpen, d.peopleOpen),
     callSounds: bool(r.callSounds, d.callSounds),
     callSoundsVolume: Math.round(num(r.callSoundsVolume, d.callSoundsVolume, 0, 100)),
     callSoundsKind: r.callSoundsKind === "madeira" || r.callSoundsKind === "poleiro" ? r.callSoundsKind : d.callSoundsKind,

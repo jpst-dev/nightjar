@@ -10,10 +10,12 @@ pub mod media;
 pub mod mentions;
 pub mod messages;
 pub mod mutes;
+pub mod online;
 pub mod presence;
 pub mod preview;
 pub mod reconcile;
 pub mod state;
+pub mod status;
 pub mod uploads;
 pub mod users;
 pub mod webhook;
@@ -95,6 +97,7 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/api/channels/{id}/read", post(messages::read))
         .route("/api/channels/{id}/mute", post(mutes::set))
+        .route("/api/me/status", post(status::set))
         .route(
             "/api/messages/{id}",
             patch(messages::update).delete(messages::remove),
