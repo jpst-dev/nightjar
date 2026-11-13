@@ -311,6 +311,25 @@ Known (not fixed): `updater_download` always downloads again, even with verified
 late launch check that finds a republished signature drops the bytes while the app thinks they are ready (the install
 then answers `no_update` and the notice offers the download by hand).
 
+## Task 10 — first public release (2026-11-13)
+
+- **Friend-PC probe gate skipped (user, 2026-11-13: "Podemos pular o teste com o amigo?").** The M1 below covers the
+  same thing with the real app: an update by itself on a PC that is not the user's, SmartScreen included. 0.2.0 is
+  installed by hand anyway. If the update fails there, the notice offers "Baixar o instalador".
+- **First run failed** in the build step: `failed to create directory C:\Users\Jo├úo Teixeira\...` (os error 5).
+  - Windows PowerShell 5.1 decoded git's UTF-8 output with the console code page (850), so `CARGO_TARGET_DIR` was wrong.
+  - Task 8's `-BuildOnly` had run in PowerShell 7 (UTF-8), so it did not show up there.
+  - Fix `14a9082`: `release.ps1` sets `[Console]::OutputEncoding` to UTF-8 and restores it at the end.
+  - Checked with `-BuildOnly` in PowerShell 5.1 with code page 850 forced: exit 0, right path, 0 `Users\`.
+- **0.2.0 published** by the user: https://github.com/jpst-dev/nightjar-releases/releases/tag/v0.2.0
+  - Commit `02eb73b chore(release): 0.2.0` and tag `v0.2.0`, both pushed.
+  - Assets: `Nightjar_0.2.0_x64-setup.exe` 2 936 801 bytes, `.sig` 436 bytes, `latest.json` 689 bytes.
+  - The endpoint answers version 0.2.0.
+  - `latest.json`'s url points to the tag's installer, and its signature equals the `.sig` asset.
+  - The downloaded installer has the same SHA-256 as the local build.
+- **Next:** the friends install 0.2.0 by hand; then the user publishes 0.2.1 and runs M1. M1 checks that the update
+  arrives by itself on the friend's PC and that the tray shows one icon.
+
 ## Visual checks after the merge (2026-11-13, `main` `5e3f64c`)
 
 Headless: `ui-shots.ps1 -Start` with `VITE_NIGHTJAR_UPDATE_FAKE=0.2.0`, on the test backend. The client logged in as
