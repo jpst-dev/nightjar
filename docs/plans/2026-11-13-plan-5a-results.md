@@ -211,3 +211,64 @@ environment: CDP and the dry-run variables worked in it.
   `git status` clean.
 - The check installer was renamed `Nightjar_0.2.0_x64-setup-BUILDONLY-CHECK.exe` so it is never sent by mistake.
 - Not run: the sign and publish part (the user's only).
+
+## Task 9 — closing checks (2026-11-13)
+
+### Step 1: TLS backend, measured
+
+`tauri-plugin-updater 2.14.1` features: default = `rustls-tls`, `system-proxy`, `zip`; also `native-tls`,
+`native-tls-vendored`. Both builds on `feature/updater`, shared target, same `CARGO_ENCODED_RUSTFLAGS` remap as
+`release.ps1`, version 0.1.0, `npm run tauri build -- --bundles nsis`:
+
+| Build | Installer | `patio.exe` | Growth over 2 073 286 |
+|---|---|---|---|
+| Default (`rustls-tls`) | 2 932 059 bytes | 7 496 704 | +858 773 (+41 %) |
+| `default-features = false`, `features = ["native-tls", "zip", "system-proxy"]` | 2 454 266 bytes | 6 410 240 | +380 980 (+18 %) |
+
+- The 2 929 695 of Task 2 and the 2 931 604 of the 0.2.0 `-BuildOnly` run (below) differ from the default row only by
+  the commits and the version string between them.
+- Both are far under the 15 MB target. Native TLS (Windows SChannel) is 477 793 bytes smaller (about 1.1 MB less in
+  `patio.exe`). It pulls new crates (`native-tls`, `schannel`), so keeping it needs the user's ok; recommendation: take
+  it if the user accepts the new crates, otherwise the 2.9 MB default is fine. **Not kept**: `Cargo.toml` and
+  `Cargo.lock` restored with `git checkout --`; the tree is clean and the code is on the default features.
+- The native-TLS build was not run against a real update (no end-to-end check); it would need the Task 7 harness again
+  before being adopted.
+
+### Step 2: what must not be public
+
+`deploy\release.ps1 -Version 0.2.0 -BuildOnly` (exit 0, 2 min 14 s; installer 2 931 604 bytes, SHA-256
+`8BB74320…32A61AF7`; the release script's own profile-path check also printed 0). Scan of the bytes, UTF-8 and
+UTF-16LE (script in the session scratchpad; sanity: the string `nightjar-releases` is found once in `patio.exe`):
+
+| String | `patio.exe` | installer |
+|---|---|---|
+| `Users\` | 0 / 0 | 0 / 0 |
+| `ts.net` | 0 / 0 | 0 / 0 |
+| tailnet label `tailnet` (and `jpst.tail`) | 0 / 0 | 0 / 0 |
+| `100.108.` | 0 / 0 | 0 / 0 |
+| `devkey` | 0 / 0 | 0 / 0 |
+| `api_secret` | 0 / 0 | 0 / 0 |
+| `discord-clone` | 0 / 0 | 0 / 0 |
+
+- Limit: the NSIS payload is compressed (LZMA), so the installer scan only sees the stub and the uncompressed parts;
+  the `patio.exe` scan is the strong one. A scan of the installed `patio.exe` is the same file.
+- Nothing above 0. Version files restored with `git checkout --`; the installer is
+  `Nightjar_0.2.0_x64-setup-BUILDONLY-CHECK.exe` in the shared `bundle\nsis` (overwritten).
+
+### Step 3: all checks (on the default features, clean tree)
+
+- `npm run check`: `tsc --noEmit` clean; vitest 84 files, 1264 tests passed.
+- `npm run build`: built in 241 ms (the usual chunk-size warning only).
+- `cargo fmt --check`: exit 0.
+- `cargo clippy --all-targets -- -D warnings`: exit 0.
+- `cargo test`: 113 passed, 0 failed.
+- `git diff --stat main -- backend`: not empty, `backend/README.md` +45 lines ("Releasing the app", Task 8). No
+  backend source, config or migration changed.
+
+### Step 4: idle RAM
+
+Pending (needs the user's ok for a windowed run). Limit 150 MB; 108 MB after 3d.
+
+### Step 5: notes
+
+Roadmap plan-5 row (5a) and the `CLAUDE.md` "Updater (plan 5a)" block written.
