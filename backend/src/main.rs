@@ -80,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
         registration_lock: Arc::new(tokio::sync::Mutex::new(())),
         limiter,
         presence: Default::default(),
+        online: Default::default(),
         previews,
     };
     backend::reconcile::spawn(state.clone());

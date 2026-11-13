@@ -367,3 +367,38 @@ async fn migration_0006_applies() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+#[tokio::test]
+async fn migration_0007_adds_status_with_default_and_check() {
+    let app = common::TestApp::spawn().await;
+    let pool = &app.pool;
+    let (notnull, dflt): (i64, String) = sqlx::query_as(
+        "SELECT \"notnull\", dflt_value FROM pragma_table_info('users') WHERE name = 'status'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(notnull, 1);
+    assert_eq!(dflt, "'online'");
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('u', 'x', 0, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let status: String = sqlx::query_scalar("SELECT status FROM users WHERE username = 'u'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "online");
+    assert!(
+        sqlx::query("UPDATE users SET status = 'busy'")
+            .execute(pool)
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE users SET status = 'dnd'")
+        .execute(pool)
+        .await
+        .unwrap();
+}

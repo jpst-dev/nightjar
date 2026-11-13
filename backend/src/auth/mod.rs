@@ -355,6 +355,7 @@ mod tests {
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             limiter,
             presence: Default::default(),
+            online: Default::default(),
             previews: Arc::new(
                 crate::preview::Previewer::new(
                     crate::preview::guard::FetchPolicy::public(),

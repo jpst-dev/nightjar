@@ -77,6 +77,7 @@ impl TestApp {
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             limiter,
             presence: Default::default(),
+            online: Default::default(),
             previews: Arc::new(previews),
         };
         let app = backend::build_app(state.clone());

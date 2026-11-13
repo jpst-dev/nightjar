@@ -15,6 +15,7 @@ pub mod presence;
 pub mod preview;
 pub mod reconcile;
 pub mod state;
+pub mod status;
 pub mod uploads;
 pub mod users;
 pub mod webhook;

@@ -80,6 +80,11 @@ impl Online {
         self.mutate(user_id, |e| e.status = Some(status))
     }
 
+    /// The status the registry holds for the user, once known.
+    pub fn status_of(&self, user_id: i64) -> Option<UserStatus> {
+        self.users.get(&user_id).and_then(|e| e.status)
+    }
+
     pub fn state_of(&self, user_id: i64) -> PresenceState {
         self.users
             .get(&user_id)
