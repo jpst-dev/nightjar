@@ -11,7 +11,8 @@ and the structure of the chat, including a chat in every voice room); amended
 connection mark on the left of the call header); amended 2026-11-11 for plan 4 (user decisions: the chat's
 history, schema, API, unread state, permissions, images, mentions and link previews, the stages 4.0–4e, the
 WebSocket session check and per-server storage; see "Plan 4 (chat)"); amended 2026-11-12 (user decisions: call
-sounds; see "Call sounds" under Voice)
+sounds; see "Call sounds" under Voice); amended 2026-11-13 (user decision after M1: a choice of sound type,
+"Madeira" or "Poleiro"; see "Call sounds")
 
 ## Intent and why
 
@@ -621,10 +622,19 @@ session with a listening page, `spikes/call-sounds/index.html` (throwaway, never
   slider "Volume dos sons" 0–100 % (default 50 %), and a button "Ouvir exemplo" that plays "Alguém entrou" at that
   volume on the selected output. Stored in the global `settings.v1` (`callSounds`, `callSoundsVolume`), not per
   server.
-- **Output:** the output device chosen in Voz e áudio (the one the call uses), following changes. Web Audio cannot
-  pick its device in every engine (the desktop app's own Chromium 156 has no `AudioContext.setSinkId`), so the
-  sound graph ends in a `MediaStreamAudioDestinationNode` played by an `<audio>` element with `setSinkId`, the path
-  "Testar microfone" already uses (Claude's call). A device that fails falls back to the system default and is
+- **Sound type** (user, 2026-11-13, after M1): a choice "Tipo de som" in "Sons da chamada", between the switch and
+  the volume, with two options: **"Madeira"** (the default: the marimba notes and the room, no chirp) and
+  **"Poleiro"** (the same, plus the chirp at the end). The same two-option control as "Supressão de ruído", with
+  the chosen option's hint under the label, disabled while the switch is off. "Ouvir exemplo" plays the chosen
+  type; choosing an option plays nothing by itself (Claude's call: no sound in the call that was not asked for).
+  Stored in `settings.v1` as `callSoundsKind` (`"madeira"` | `"poleiro"`); a missing or unknown value is
+  `"madeira"`. Every one of the ten sounds follows it.
+- **Output:** the output device chosen in Voz e áudio (the one the call uses), following changes. The sound graph
+  ends in a `MediaStreamAudioDestinationNode` played by an `<audio>` element with `setSinkId`, the path "Testar
+  microfone" already uses (Claude's call). The reason first given, that `AudioContext.setSinkId` is missing, was
+  seen in the Claude browser pane (Chrome 156), not in WebView2: Edge 157 (WebView2's engine) has it (measured
+  2026-11-13). The route stays: after M1 the user heard no delay (2026-11-13), and silent measurements put the
+  wait before a sound is scheduled at 60 ms or less. A device that fails falls back to the system default and is
   logged.
 - **The sound, "Poleiro"** (user, 2026-11-12, picked by ear from five timbres in two rounds: a wooden marimba, as the
   perch of the logo, with a short bird chirp at the end). Generated with Web Audio when it plays: no asset file, no
@@ -634,7 +644,7 @@ session with a listening page, `spikes/call-sounds/index.html` (throwaway, never
   - Each note, frequency f and velocity v: sine partials at f × 1, 3.93 and 9.2, peaks 0.3·v × 1, 0.22 and 0.05,
     2 ms attack, exponential decays of 420, 90 and 30 ms, through a 3.2 kHz low-pass; plus a 12 ms mallet click
     (white noise, band-pass at 3f, Q 2, peak 0.06·v).
-  - After the last note (50 ms later): a quiet sine chirp at 2.5 × the last note, gliding up into it when the
+  - Only for the type "Poleiro" (see "Sound type"), after the last note (50 ms later): a quiet sine chirp at 2.5 × the last note, gliding up into it when the
     pattern rises and down into it when it falls, with a faint second harmonic and a 6.5 Hz vibrato; about 0.2 s.
   - A small room: 1.1 s reverb from a decaying noise impulse, wet 0.175 and dry 0.91; then a compressor
     (−12 dB, 3:1, 3 ms attack, 120 ms release).
