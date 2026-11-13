@@ -508,49 +508,146 @@ describe("the people column in a narrow window (user, 2026-11-13, after the 960 
   });
 });
 
+/** A declaration on a rule whose selector is exactly `sel` (the last one wins, as in the cascade). */
+function ownDecl(rules: Rule[], sel: string, prop: string): string {
+  let found: string | undefined;
+  for (const r of rules) {
+    if (r.selectors.length === 1 && r.selectors[0] === sel) {
+      const v = r.declarations.find((d) => d.prop === prop)?.value;
+      if (v !== undefined) found = v;
+    }
+  }
+  if (found === undefined) throw new Error(`${sel} { ${prop} } not found`);
+  return found;
+}
+
+/** A declaration on a rule whose selector list includes `sel` (the last one wins). */
+function listedDecl(rules: Rule[], sel: string, prop: string): string {
+  let found: string | undefined;
+  for (const r of rules) {
+    if (r.selectors.includes(sel)) {
+      const v = r.declarations.find((d) => d.prop === prop)?.value;
+      if (v !== undefined) found = v;
+    }
+  }
+  if (found === undefined) throw new Error(`${sel} { ${prop} } not found`);
+  return found;
+}
+
+const px = (v: string) => {
+  const n = Number(v.replace(/px$/, ""));
+  if (Number.isNaN(n)) throw new Error(`not a px length: ${v}`);
+  return n;
+};
+
+/** The top and bottom of a `padding` shorthand (1 to 4 values). */
+function padTopBottom(v: string): [number, number] {
+  const parts = v.split(/\s+/).map(px);
+  return [parts[0]!, parts[2] ?? parts[0]!];
+}
+
+/** `calc(var(--titlebar-h) ± Npx)`, the only calc the stage's top margin uses. */
+function stripCalc(v: string, strip: number): number {
+  const m = /^calc\(var\(--titlebar-h\) ([+-]) (\d+(?:\.\d+)?)px\)$/.exec(v);
+  if (!m) throw new Error(`unexpected calc: ${v}`);
+  return m[1] === "+" ? strip + Number(m[2]) : strip - Number(m[2]);
+}
+
 /**
- * How far the narrow overlay's top is from the real elements' bottom edge, in px: the overlay's own offset less
- * the strip, the call band (min-height and margin-bottom) and the chat title row under it (top padding and the
- * X's height), all read from their own rules. Negative = the overlay would cover the X.
+ * The narrow overlay's top less the bottom of the X on the chat title row under my call's band (another room's chat
+ * or a text channel while in a call), in px, all read from their own rules. Negative = the overlay covers the X.
+ *
+ * The X's bottom, from the window's top: the strip (the stage starts there: the shell's 10 px padding plus the
+ * stage's `calc(var(--titlebar-h) - 10px)` top margin); the band's rendered height (border-box, so its min-height or
+ * its padding plus its tallest item: the roost with its padding and a 34 px avatar, or a 40 px control); the band's
+ * margin-bottom; the stage body's top padding with a chat; the title row's own top margin (it carries the class
+ * `stage`, so `.stage, .page` gives it the strip's margin too); its top padding; and the X's height.
  */
 function narrowClearance(css: string): number {
   const rules = parse(css);
-  const own = (sel: string, prop: string, from = rules): string => {
-    for (const r of from) {
-      if (r.selectors.length === 1 && r.selectors[0] === sel) {
-        const v = r.declarations.find((d) => d.prop === prop)?.value;
-        if (v !== undefined) return v;
-      }
-    }
-    throw new Error(`${sel} { ${prop} } not found`);
-  };
-  const px = (v: string) => Number(v.replace("px", ""));
+  const own = (sel: string, prop: string) => ownDecl(rules, sel, prop);
+  const strip = px(own(":root", "--titlebar-h"));
+
   const overlay = narrowRules(css);
   const col = ".shell > .people-col";
-  const top = own(col, "top", overlay);
-  const parts = ["--band-h", "--band-gap", "--title-row", "--clear"];
-  for (const part of parts) expect(top).toContain(`var(${part})`);
-  expect(top).toContain("var(--titlebar-h)");
-  const offset = px(own(":root", "--titlebar-h")) + parts.reduce((sum, p) => sum + px(own(col, p, overlay)), 0);
-  const titleTop = px(own(".chat-title", "padding").split(/\s+/)[0]!);
-  const below =
-    px(own(":root", "--titlebar-h")) +
-    px(own(".chat-band", "min-height")) +
+  const top = ownDecl(overlay, col, "top");
+  // A plain sum of named parts: calc(var(--a) + var(--b) + ...), each part declared on the rule (or the strip).
+  const terms = /^calc\((.*)\)$/.exec(top)?.[1]?.split(" + ") ?? [];
+  expect(terms.length).toBeGreaterThan(1);
+  const offset = terms.reduce((sum, term) => {
+    const name = /^var\((--[\w-]+)\)$/.exec(term)?.[1];
+    if (!name) throw new Error(`not a var(): ${term}`);
+    return sum + (name === "--titlebar-h" ? strip : px(ownDecl(overlay, col, name)));
+  }, 0);
+
+  const [bandPadTop, bandPadBottom] = padTopBottom(own(".chat-band", "padding"));
+  const [roostPadTop, roostPadBottom] = padTopBottom(own(".band-roost", "padding"));
+  const roost = roostPadTop + px(own(".band-bird .avatar", "height")) + roostPadBottom;
+  const control = Math.max(
+    px(own(".band-cb", "height")),
+    px(own(".call-chat", "height")),
+    px(own(".people-toggle", "height")),
+  );
+  const band = Math.max(px(own(".chat-band", "min-height")), bandPadTop + Math.max(roost, control) + bandPadBottom);
+
+  const xBottom =
+    strip +
+    band +
     px(own(".chat-band", "margin-bottom")) +
-    titleTop +
+    padTopBottom(own(".stage-body.with-chat", "padding"))[0] +
+    stripCalc(listedDecl(rules, ".stage", "margin-top"), strip) +
+    padTopBottom(own(".chat-title", "padding"))[0] +
     px(own(".chat-title-x", "height"));
-  return offset - below;
+  return offset - xBottom;
 }
 
 describe("the narrow people column clears every header row", () => {
-  it("starts_below_the_strip_the_band_its_margin_and_the_chat_title_row_with_its_X", () => {
-    // The real rules: a taller band, margin, title padding or X moves `below`; this fails until the parts follow.
-    expect(narrowClearance(shellCss)).toBeGreaterThan(0);
+  it("starts_below_the_strip_the_band_its_margin_and_the_chat_title_row_with_its_X_with_a_gap", () => {
+    // 32 + 63 + 10 + 0 + 22 + 2 + 40 = 169 (the re-shoot measured the X at 129-169 at 960x600).
+    expect(narrowClearance(shellCss)).toBeGreaterThanOrEqual(4);
   });
 
-  it("fails_when_the_band_grows_without_the_overlay_following", () => {
-    const grown = shellCss.replace(/(\.chat-band \{[^}]*min-height: )60px/, "$170px");
+  // Each row grows one contributing property by 10 px (the band's min-height by 20, past its 63 px content) and
+  // leaves the overlay alone: the X must then come out covered, so no part of the sum is skipped.
+  it.each([
+    ["the strip", /(:root \{\s*--titlebar-h: )32px/, "$142px"],
+    ["the band's min-height", /(\.chat-band \{[^}]*min-height: )60px/, "$180px"],
+    ["the band's padding", /(\.chat-band \{[^}]*padding: )8px 8px 8px 16px/, "$113px 8px 13px 16px"],
+    ["the roost's padding", /(\.band-roost \{[^}]*padding: )5px 14px 8px/, "$115px 14px 8px"],
+    ["the band's avatar", /(\.band-bird \.avatar \{[^}]*height: )34px/, "$144px"],
+    ["the band's margin", /(\.chat-band \{[^}]*margin-bottom: )10px/, "$120px"],
+    ["the stage body's padding with a chat", /(\.stage-body\.with-chat \{\s*padding: )0/, "$110px 0 0"],
+    ["the title row's stage margin", /(\.stage,\s*\.page \{\s*margin-top: calc\(var\(--titlebar-h\) )- 10px/, "$1+ 0px"],
+    ["the title row's padding", /(\.chat-title \{[^}]*padding: )2px 8px 0 16px/, "$112px 8px 0 16px"],
+    ["the X", /(\.chat-title-x \{[^}]*height: )40px/, "$150px"],
+  ] as const)("fails_when_%s_grows_without_the_overlay_following", (_, pattern, replacement) => {
+    const grown = shellCss.replace(pattern, replacement);
     expect(grown).not.toBe(shellCss);
     expect(narrowClearance(grown)).toBeLessThan(0);
+  });
+});
+
+describe("the narrow people column leaves the call dock clear", () => {
+  const rules = parse(shellCss);
+  const narrow = narrowRules(shellCss);
+  const decl = (rule: Rule | undefined, prop: string) => rule?.declarations.find((d) => d.prop === prop)?.value;
+  const reservesDock = (r: Rule) => r.selectors.some((s) => /with-people/.test(s) && /\.dock$/.test(s));
+
+  it("below_1096px_the_dock_reserves_the_column_and_centres_in_the_rest", () => {
+    const dock = narrow.find((r) => r.selectors.includes(".shell.with-people .dock"));
+    const col = narrow.find((r) => r.selectors.length === 1 && r.selectors[0] === ".shell > .people-col");
+    const margin = decl(dock, "margin-right");
+    expect(margin).toBeDefined();
+    // The dock's margin box fits the stage, so its right edge is at most the stage's right edge less the margin.
+    expect(decl(dock, "max-width")).toBe(`calc(100% - ${margin})`);
+    // The stage ends at the shell's padding; the column ends `right` from the window and is `width` wide, so it
+    // covers the stage's right `width + right - padding` px, at any window width below 1096 px.
+    const shellPad = px(ownDecl(rules, ".shell", "padding"));
+    const covered = px(ownDecl(rules, ".people-col", "width")) + px(decl(col, "right")!) - shellPad;
+    expect(px(margin!) - covered).toBeGreaterThanOrEqual(8);
+  });
+
+  it("at_1096px_and_wider_the_dock_is_untouched", () => {
+    expect(rules.filter(reservesDock)).toEqual(narrow.filter(reservesDock));
   });
 });

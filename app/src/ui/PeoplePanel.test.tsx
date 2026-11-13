@@ -37,19 +37,20 @@ describe("PeoplePanel", () => {
 });
 
 describe("PeopleToggle", () => {
-  it("shows_the_hide_label_and_is_pressed_when_open", () => {
+  // Like the call's chat button: a constant name, the state in aria-pressed, only the tooltip says what a click does.
+  it("is_named_pessoas_pressed_with_the_hide_tooltip_when_open", () => {
     const html = renderToStaticMarkup(<PeopleToggle open onClick={() => {}} />);
     expect(html).toContain("btn icon-btn");
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('title="Esconder pessoas"');
-    expect(html).toContain('aria-label="Esconder pessoas"');
+    expect(html).toContain('aria-label="Pessoas"');
   });
 
-  it("shows_the_show_label_and_is_not_pressed_when_closed", () => {
+  it("is_named_pessoas_not_pressed_with_the_show_tooltip_when_closed", () => {
     const html = renderToStaticMarkup(<PeopleToggle open={false} onClick={() => {}} />);
     expect(html).toContain('aria-pressed="false"');
     expect(html).toContain('title="Mostrar pessoas"');
-    expect(html).toContain('aria-label="Mostrar pessoas"');
+    expect(html).toContain('aria-label="Pessoas"');
   });
 });
 

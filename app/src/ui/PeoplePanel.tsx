@@ -39,17 +39,19 @@ export function PeoplePanel({
   );
 }
 
-/** The "Pessoas" button in the stage's top-right corner: lit while the column is open. */
+/**
+ * The "Pessoas" button in the stage's top-right corner: lit while the column is open. Like the call's chat button,
+ * its name stays "Pessoas" and `aria-pressed` carries the state; only the tooltip says what a click does.
+ */
 export function PeopleToggle({ open, onClick }: { open: boolean; onClick(): void }) {
-  const label = open ? copy.people.hide : copy.people.show;
   return (
     <button
       type="button"
       className={`btn icon-btn people-toggle${open ? " lit" : ""}`}
       data-people-toggle=""
       aria-pressed={open}
-      title={label}
-      aria-label={label}
+      title={open ? copy.people.hide : copy.people.show}
+      aria-label={copy.people.title}
       onClick={onClick}
     >
       <Icon name="people" size={20} />

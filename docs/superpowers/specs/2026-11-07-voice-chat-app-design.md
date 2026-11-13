@@ -925,8 +925,10 @@ wrongly while they are clearly there, and an "invisible" that leaks for even an 
     **Below 1096 px it opens over the right side of the stage instead, 220 px wide, so the stage keeps its full
     width** (user, 2026-11-13, after the 960 px check: beside the stage at 960 px the call band's room name was
     squeezed to nothing and the room rows' "ninguém" lost its width). The overlay starts below the title strip and
-    the head / band and the chat title row under a call band (the people toggle, the chat button and that row's X stay reachable; 152 px from the top of the window) and never covers the sidebar; it is the
-    same 1096 px breakpoint as the watched-share column below.
+    the head / band and the chat title row under a call band (the people toggle, the chat button and that row's X stay reachable; 177 px from the top of the window, 8 px below that X) and never covers the sidebar; it is the
+    same 1096 px breakpoint as the watched-share column below. In a call without a chat open, the dock centres in
+    the part of the stage the column leaves (230 px reserved on its right), so "Sair" and "Compartilhar" stay
+    visible; at 960 px "Microfone" gives way as it does beside the column.
   - **While watching a share** the video keeps the stage: the column opens over the right side of the video,
     unless the video keeps at least 560 px beside it, in which case it sits beside (the side chat panel's rule).
     Only one of the two is open at a time: opening the chat closes the column and the other way round.
