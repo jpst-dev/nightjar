@@ -268,6 +268,14 @@ export const copy = {
     invisible: "Invisível",
     offline: "Offline",
   },
+  people: {
+    title: "Pessoas",
+    online: (n: number) => `Online — ${n}`,
+    offline: (n: number) => `Offline — ${n}`,
+    inRoom: (name: string) => `na ${name}`,
+    show: "Mostrar pessoas",
+    hide: "Esconder pessoas",
+  },
   account: {
     changePassword: "Alterar senha",
     current: "Senha atual",

@@ -3405,3 +3405,62 @@ button.chat-img {
   font-size: var(--t-xs);
   color: var(--muted);
 }
+
+/* ---------- people column (online presence; right-hand, a presentational list) ---------- */
+.people-col {
+  width: 220px;
+  flex: none;
+  background: var(--panel);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent);
+  overflow-y: auto;
+  min-height: 0;
+  padding: 10px 6px;
+}
+.people-group + .people-group {
+  margin-top: 12px;
+}
+.people-head {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+.people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.people-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  min-width: 0;
+  font-size: var(--t-sm);
+}
+.people-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.people-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-line {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-row.is-offline .avatar {
+  opacity: 0.55;
+}
+.people-row.is-offline .people-name {
+  color: var(--faint);
+}
