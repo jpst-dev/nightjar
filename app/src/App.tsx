@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { ServerMessage } from "@api/index";
-import { APP_API_VERSION, decideStartup, versionScreenText } from "./boot";
+import { APP_API_VERSION, appIsOutdated, decideStartup, versionScreenText } from "./boot";
 import { copy } from "./copy";
 import { Api } from "./lib/api";
 import { nativeWindowControls } from "./lib/window-controls";
@@ -24,6 +24,7 @@ import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
 import { TitleBar } from "./ui/TitleBar";
 import { UpdateGate } from "./ui/UpdateGate";
+import { afterCheck, checkLine, type CheckUi } from "./ui/update-model";
 import { UpdateNotice } from "./ui/UpdateNotice";
 import { createUpdateController } from "./update/controller";
 import { runLaunch, type LaunchPhase } from "./update/launch";
@@ -85,13 +86,46 @@ function launchUpdates(onPhase: (p: LaunchPhase) => void): Promise<void> {
 type Screen =
   | { name: "login"; notice: string | null }
   | { name: "main"; session: Session; username: string | null }
-  | { name: "update-required"; text: string; session: Session; username: string | null };
+  | { name: "update-required"; text: string; appOutdated: boolean; session: Session; username: string | null };
 
 function initialScreen(): Screen {
   const d = decideStartup(loadSession(storage), false);
   return d.screen === "main"
     ? { name: "main", session: d.session, username: null }
     : { name: "login", notice: d.notice };
+}
+
+/** "Atualizar agora" on the update-required screen: checks, and installs when there is an offer (no call here). */
+function UpdateNow({ update }: { update: typeof updateController }): ReactElement | null {
+  const info = useSyncExternalStore(update.subscribe, update.get, update.get);
+  const [ui, setUi] = useState<CheckUi>("idle");
+  if (!info.enabled) return null;
+  const line = checkLine(ui, "required");
+  return (
+    <>
+      <div className="gate-actions">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={ui === "searching"}
+          onClick={() => {
+            setUi("searching");
+            void update.checkNow().then((r) => {
+              if (r === "offer") update.dispatch({ type: "install", inCall: false });
+              setUi(afterCheck(r, "required"));
+            });
+          }}
+        >
+          {copy.update.now}
+        </button>
+      </div>
+      {line && (
+        <p className="hint" role="status">
+          {line}
+        </p>
+      )}
+    </>
+  );
 }
 
 export function App() {
@@ -141,6 +175,7 @@ export function App() {
         setScreen((cur) => ({
           name: "update-required",
           text: versionScreenText(APP_API_VERSION, min, max),
+          appOutdated: appIsOutdated(APP_API_VERSION, min, max),
           session,
           username: cur.name === "main" ? cur.username : null,
         }));
@@ -157,10 +192,11 @@ export function App() {
     content = (
       <Gate>
         <p className="gate-text">{screen.text}</p>
+        {screen.appOutdated && <UpdateNow update={updateController} />}
         <div className="gate-actions">
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn"
             onClick={() => {
               // Back to main: a new connection redoes the version check (hello).
               setStatus("connecting");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { copy } from "./copy";
-import { decideStartup, validateAuthForm, versionScreenText } from "./boot";
+import { appIsOutdated, decideStartup, validateAuthForm, versionScreenText } from "./boot";
 
 const session = { serverUrl: "https://x.ts.net", token: "t", userId: 3 };
 
@@ -29,6 +29,21 @@ describe("versionScreenText", () => {
   it("unknown_range_0_0_uses_app_text", () => {
     expect(versionScreenText(0, 0, 0)).toBe(copy.update.appOutdated);
     expect(versionScreenText(1, 0, 0)).toBe(copy.update.appOutdated);
+  });
+});
+
+describe("appIsOutdated", () => {
+  it("true_when_app_below_min_or_range_unknown", () => {
+    expect(appIsOutdated(1, 2, 3)).toBe(true);
+    expect(appIsOutdated(1, 0, 0)).toBe(true);
+  });
+  it("false_when_app_is_ahead_of_the_server", () => {
+    expect(appIsOutdated(3, 1, 2)).toBe(false);
+  });
+  it("matches_versionScreenText", () => {
+    for (const [a, min, max] of [[1, 2, 3], [1, 0, 0], [3, 1, 2], [2, 1, 1]] as const) {
+      expect(versionScreenText(a, min, max) === copy.update.appOutdated).toBe(appIsOutdated(a, min, max));
+    }
   });
 });
 

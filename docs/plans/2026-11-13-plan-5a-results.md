@@ -128,3 +128,11 @@ after either "Depois".
 
 Stack: definitive stopped at 03:20, test stack for the check, definitive started again at 03:24 (`/health` ok
 locally and on the tailnet, LiveKit `OK`).
+
+## Task 6 — "Atualizar agora" on the update-required screen, and the settings foot
+
+Built: `appIsOutdated` (`boot.ts`), `ui/update-model.ts` (`checkLine`, `afterCheck`), the "Atualizar agora" button on
+the update-required screen (only when the app is the outdated side and the updater is enabled), and
+`.set-nav-foot` in the settings navigation (version, "Procurar atualização", status line).
+
+Visual check: pending (a game was running; no window may be started).

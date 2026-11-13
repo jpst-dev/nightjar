@@ -867,6 +867,7 @@ export function Shell(props: ShellProps) {
           settings={settings}
           ptt={ptt}
           share={state?.share ?? null}
+          update={props.update}
           onClose={closeSettings}
           onPreviewSound={() => soundPlayerRef.current?.preview()}
           onLogout={() => {
