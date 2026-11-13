@@ -17,7 +17,9 @@ public releases-only repository, updating at launch; see "Updater" under Desktop
 approved by the user the same day); amended 2026-11-13 (user decisions: online presence — four statuses with
 automatic away, stored on the server, a right-hand people column, the amber `--away` exception; see "Online
 presence" under Voice; builder check done); amended 2026-11-13 (user decision after the 960 px check: below
-1096 px the people column opens over the stage instead of beside it; see "Online presence")
+1096 px the people column opens over the stage instead of beside it; see "Online presence"); amended 2026-11-13
+for 0.2.2 (user decisions: profiles with display name and photo, the server's name and icon, share viewers with
+sounds; see "Profiles, server identity and share viewers" under Voice)
 
 ## Intent and why
 
@@ -976,6 +978,150 @@ wrongly while they are clearly there, and an "invisible" that leaks for even an 
   (`backend\data\main\app.db.<date>-before-0007`), like `0003`–`0006`.
 - M1 with the user (and the group): two or more people, the four states, automatic away, invisible in and out
   of a call, the column in and out of a call and while watching a share.
+
+### Profiles, server identity and share viewers (0.2.2; user decisions 2026-11-13)
+Three pieces shipped together in 0.2.2, with one migration (`0008`) and one server deploy: a profile (display
+name and photo), the server's own name and icon, and a sound plus a viewer count when people start or stop
+watching my share.
+
+**Intent.** Things the friends notice at once, which make the group's server feel like theirs; 0.2.2 is also the
+updater's M1 (the update reaches a friend's PC by itself). Non-goals: a profile page or a click action on a
+person, bio or custom status text, banners, animated avatars, per-person colors, a server name in the taskbar,
+Alt+Tab or tray, the server name on the login screen, a viewer list for anyone but the sharer, DMs. Anti-goals:
+an avatar that makes the app heavy (big images decoded everywhere), a display name that breaks mentions, a
+viewer sound that fires for things that are not someone starting or stopping to watch.
+
+**Approaches (decided by the user, 2026-11-13).**
+- Mentions (user): **`@` keeps the login.** The display name is only shown; the mention picker shows both
+  ("Carlos · @cri") and inserts `@login`. Rejected: mentions by display name (names with spaces and accents break
+  the mention finder in `backend/src/mentions.rs`; a rename orphans old mentions).
+- Framing (user): **a small crop editor** (pan and zoom inside the mask), not an automatic center crop (a portrait
+  photo would lose the head).
+- Viewers (user): **sound plus who is watching**, shown only to the sharer, not the sound alone.
+- Image storage (user, option A): **the uploads folder and `/files/{name}`**, like chat images: flat files named
+  32 lowercase hex, written before their row, never rewritten in place. Rejected: a separate folder and route
+  (duplicates validation, serving and cleanup, and gives the backup one more folder).
+- Watching signal (user, option A): **through our WebSocket**; the server keeps who watches whom in memory and
+  sends each sharer their viewer list. Rejected: LiveKit data messages between apps (turns on
+  `can_publish_data`, today `false` on purpose in `backend/src/media/livekit.rs`, which lets any participant send
+  anything to the others; and each app would have to re-announce after every reconnect).
+
+**Schema (migration `0008`; needs the user's ok like every schema change).**
+- `users.display_name TEXT NULL` and `users.avatar TEXT NULL REFERENCES profile_images(name) ON DELETE SET NULL`.
+- `profile_images (name TEXT PRIMARY KEY, uploader_id INTEGER NOT NULL REFERENCES users(id), content_type TEXT NOT
+  NULL CHECK (content_type IN ('image/png','image/jpeg','image/webp')), size INTEGER NOT NULL, width INTEGER NOT
+  NULL, height INTEGER NOT NULL, created_at INTEGER NOT NULL)`. A separate table and not a new `uploads.purpose`:
+  SQLite cannot change a `CHECK`, and rebuilding `uploads` inside a migration (foreign keys on) would fire
+  `link_previews.image_name`'s `ON DELETE SET NULL` and wipe the preview images.
+- `server_settings (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NULL, icon TEXT NULL REFERENCES
+  profile_images(name) ON DELETE SET NULL)`, with its one row inserted by the migration.
+- A profile image row exists only while something points at it: replacing or removing a photo deletes the old
+  row in the same transaction (`BEGIN IMMEDIATE`) and removes its file after the commit.
+- `GET /files/{name}` serves a name found in `uploads` or in `profile_images`. The hourly sweep counts both
+  tables' names as recorded; a file of either kind without a row is an orphan after an hour, as today.
+
+**Profile images (avatar and server icon).**
+- The app produces them: the person picks a PNG, JPEG, WebP or GIF (first frame) within the chat's limits
+  (`MAX_IMAGE_BYTES`, `MAX_IMAGE_PIXELS`, checked before decoding, as for chat images); the crop editor
+  draws the framed square to a 256×256 canvas and encodes it as WebP (quality 0.9).
+- The server accepts only PNG, JPEG or WebP, **exactly 256×256**, at most 256 KiB, sniffed by magic bytes and
+  read from the header with the existing upload code (`415 unsupported_media_type`, `413 upload_too_large`, a
+  wrong size `400 invalid_image_size`). Fixed small size keeps the app light: every avatar on screen decodes a
+  256×256 image at most. An animated WebP or APNG sent by hand is not checked for (only a hand-made request can
+  send one); it would show animated, with no other harm.
+- **Crop editor** (one component, two masks): a circle for the avatar, a rounded square (the logo tile's shape)
+  for the icon. The image starts scaled to cover the mask, centered. Drag pans; a slider zooms from 1× (cover)
+  to 4×; the image always covers the mask (no empty area). Keyboard: arrows pan, `+`/`-` zoom, the slider is a
+  normal range input. A live preview at the sizes the app uses. "Salvar" uploads; "Cancelar" leaves everything
+  as it was.
+
+**Display name.**
+- Optional; trimmed; 1 to 32 characters (Unicode scalar values) after trimming; empty or only spaces clears it.
+  Refused (`400 invalid_display_name`): control characters, line breaks, and bidi or invisible formatting
+  characters (U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+FEFF). Letters, accents, spaces and
+  emoji are fine. Not unique: two people may both be "Carlos" (the login tells them apart, below).
+- Shown wherever a person's name is shown today (sidebar room lists, own-user bar, people column, chat author,
+  share tiles and labels, notifications, the admin page); the login is shown where it is today if the name is
+  empty. The login also shows: in the mention picker ("Carlos · @cri"), in the profile dialog, as a `title`
+  tooltip on the chat author name and the people column rows, and in the admin page next to the name.
+- Order in the people column and the admin page: by the shown name (display name or login), case-insensitive.
+
+**Profile dialog.** The own-user bar's menu (today the status menu) gains "Editar perfil" after the statuses.
+The dialog: the photo with "Trocar foto" and "Remover" (only when there is one), the display name field with the
+hint "Login: @<login> · menções usam o login", "Cancelar" / "Salvar". Name and photo save independently: the
+photo saves from the crop editor, the name with "Salvar".
+
+**Server identity.**
+- Admin page, new "Servidor" section: name (1 to 32 characters, same rules as the display name; empty = no
+  name) and icon (the crop editor with the rounded-square mask; "Remover").
+- Shown only at the top of the sidebar: the icon in place of the logo tile, the name in place of "Nightjar". No
+  name → "Nightjar"; no icon → the logo. Unchanged: the login screen (the app does not know the server yet),
+  the taskbar and Alt+Tab title, the tray tooltip and menu, the notifications' app name.
+
+**Permissions.** Each person changes only their own name and photo. The admin may **remove** (not change)
+anyone's display name or photo, and sets the server name and icon. A disabled user's profile stays (their old
+messages keep their name and photo).
+
+**API (version stays 1: only fields, events and routes are added).**
+- `User` gains `display_name: string | null` and `avatar: string | null` (a file name; the app builds
+  `<server>/files/<name>`).
+- `PATCH /api/me/profile` `{ "display_name": string | null }` (through `ApiJson`).
+- `PUT /api/me/avatar` (image body, streamed like `POST /api/uploads`), `DELETE /api/me/avatar`.
+- Admin: `DELETE /api/users/{id}/avatar`, `DELETE /api/users/{id}/display-name`, `PATCH /api/server`
+  `{ "name": string | null }`, `PUT /api/server/icon`, `DELETE /api/server/icon`. Non-admin → `403`.
+- Every profile change broadcasts `user_updated { user }` to everyone (including the person's other PCs).
+- `hello_ok` gains `server: { name: string | null, icon: string | null }`; a change broadcasts
+  `server_updated { server }`.
+- Apps from 0.2.1 and older ignore the new fields and events and show logins and initials, as today.
+
+**Share viewers.**
+- Who counts as watching (Claude's call): a person whose app has my share in its watched list (`share/watching.ts`:
+  after "Assistir", until they close it or leave), while I am sharing and we are in the same voice room.
+  Minimizing, hiding to the tray, full screen or detaching changes nothing (their video may be unsubscribed to
+  save resources, but they still have it open).
+- Client message after hello: `{"type": "watching", "user_id": <sharer>, "watching": true|false}`. The app sends
+  it when a share enters or leaves its watched list, and after every reconnect it re-sends `true` for each one
+  still in the list. The server **stores** the flag per connection (it dies with the connection, like `idle`)
+  whatever the presence says, and **filters** when it computes the list: a stored flag counts only while the
+  server's voice presence has viewer and sharer in the same room and the sharer's share started. So a "watching"
+  that arrives before the presence catches up (webhook lag, the reconcile after a server restart) counts as soon
+  as it does, and someone who kept me in their list while I stopped counts again when I share again.
+- Viewers are per person: someone counts once even with two PCs, and stops counting only when no connection of
+  theirs has the flag. **Grace (Claude's call): a connection that closes keeps its flags for 15 s**; if the same
+  person reconnects and re-sends `true` within that time, nothing changed. A plain `watching: false` (closing
+  the share) and leaving the room take effect at once.
+- The server sends `share_viewers { user_ids, quiet }` (the people watching, me excluded) **only to the sharer's
+  connections** (own-only filter like `status_updated`), whenever that list changes. `hello_ok` gains
+  `share_viewers: [user_id]`, my current list (empty when I am not sharing), so a reconnected app has the count
+  without a sound. `quiet: true` (Claude's call) tells the app not to play a sound for that update; the server
+  sets it for updates in the first **3 s after my share started** (the people who already had me in their list
+  come back at once; that is not news to someone who just clicked "Compartilhar") and in the first **60 s after
+  the server started** (the reconcile and the apps' re-sends rebuild the lists). The app never guesses which
+  update to silence.
+- A viewer stops counting when they leave the room, their last connection closes (after the grace), they send
+  `false`, or my share stops.
+- **App:** next to my own share's mark in the call (my tile / the share button area of the dock; the plan picks
+  the exact spot in the existing layout) an eye icon (Feather `eye`) and the count, hidden at 0; its tooltip and
+  accessible name list the shown names ("Assistindo: Carlos, Bia").
+- **Sounds:** two new call sounds, `viewerJoin` ("começou a assistir") and `viewerLeave` ("parou de assistir"),
+  synthesized like the other ten, in both kinds (Madeira and Poleiro), following the call-sound switch, volume and
+  dry-run rules. Played on my PC only: one sound per `share_viewers` update without `quiet`, `viewerJoin` if
+  someone was added, else `viewerLeave` if someone left (one sound even if several changed at once), compared
+  with the last list the app had (from `hello_ok` or the previous update). My own share still makes no sound of
+  its own (the "Call sounds" rule stands).
+
+**Checks.**
+- Test-driven: the display-name rules; the profile image checks (type, 256×256, size); the routes'
+  permissions; `user_updated` / `server_updated` on every change; the sweep keeping profile images and removing
+  replaced ones; the viewer registry (two PCs, leaving the room, a closed connection and the 15 s grace with a
+  reconnect, share stop and restart, a flag stored before presence catches up, a sharer in another room not
+  counted, own-only delivery, the `quiet` windows, the `hello_ok` list); the app's crop math (cover, clamp,
+  zoom), the shown-name rules, the mention picker showing both and inserting the login (and filtering by both),
+  the viewer-sound rules (join/leave against the last list, none when `quiet`).
+- Deploy: migration `0008` with a backup of the definitive database first
+  (`backend\data\main\app.db.<date>-before-0008`), like `0003`–`0007`.
+- M1 with the group on 0.2.2 (also the updater's M1): the update arrives by itself; photos, names and the server
+  identity on two PCs; the viewer count and sounds while sharing.
 
 ### Screen share
 - Share a whole screen or a single window via WebView2 `getDisplayMedia`.
