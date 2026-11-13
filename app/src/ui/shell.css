@@ -527,6 +527,18 @@
   flex: 1;
   min-width: 0;
   margin: 0 2px 0 4px;
+  position: static; /* the menu anchors to the whole bar, so the sidebar's overflow: hidden cannot cut it */
+}
+.me-bar {
+  position: relative;
+}
+.me-bar .menu {
+  left: 0;
+  right: 0;
+  min-width: 0;
+}
+.me-bar .menu .menu-hint {
+  white-space: normal;
 }
 .me-bar button.who {
   flex: 1;
@@ -1170,6 +1182,7 @@ button.perch-person:hover {
 }
 /* Items with a hint, a check or a status mark (my status menu). The mark reuses the avatar's .st shapes. */
 .menu button .menu-text {
+  min-width: 0;
   display: grid;
   gap: 1px;
   text-align: left;
