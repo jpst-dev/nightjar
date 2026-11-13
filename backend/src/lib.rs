@@ -10,6 +10,7 @@ pub mod media;
 pub mod mentions;
 pub mod messages;
 pub mod mutes;
+pub mod online;
 pub mod presence;
 pub mod preview;
 pub mod reconcile;

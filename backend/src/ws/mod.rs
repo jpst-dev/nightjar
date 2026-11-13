@@ -343,6 +343,9 @@ async fn handshake<S: WsSink>(
             latest: channels::latest_messages(&state.pool).await?,
             mentions: mentions::counts(&state.pool, user.id).await?,
             muted: mutes::muted(&state.pool, user.id).await?,
+            // Placeholders until the registry is wired in.
+            status: crate::api::UserStatus::Online,
+            presence: vec![],
         })
     }
     .await;
