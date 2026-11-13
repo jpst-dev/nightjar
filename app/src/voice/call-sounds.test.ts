@@ -67,6 +67,24 @@ describe("CallSoundTracker", () => {
     expect(t.update(snap({ others: [2], sharing: [2] }))).toEqual(["otherJoin"]);
   });
 
+  it("arriving sharing over two snapshots plays only otherJoin", () => {
+    let t0 = 0;
+    const t = new CallSoundTracker(() => t0);
+    t.update(snap());
+    expect(t.update(snap({ others: [1] }))).toEqual(["otherJoin"]);
+    t0 = 500;
+    expect(t.update(snap({ others: [1], sharing: [1] }))).toEqual([]);
+  });
+
+  it("a share 2 s after joining plays shareStart", () => {
+    let t0 = 0;
+    const t = new CallSoundTracker(() => t0);
+    t.update(snap());
+    expect(t.update(snap({ others: [1] }))).toEqual(["otherJoin"]);
+    t0 = 2000;
+    expect(t.update(snap({ others: [1], sharing: [1] }))).toEqual(["shareStart"]);
+  });
+
   it("reconnect that restores everyone plays nothing", () => {
     const t = new CallSoundTracker();
     t.update(snap({ others: [1, 2] }));

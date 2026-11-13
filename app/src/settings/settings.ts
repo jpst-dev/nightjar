@@ -27,7 +27,7 @@ export type Settings = {
   closeToTray: boolean;
   /** My room's chat open (true) or minimized when a call starts: the last choice, one value for all rooms. */
   chatOpenInCall: boolean;
-  /** Short tones when someone joins or leaves my call, and when I join or leave. */
+  /** Short tones in a call: joins and leaves (mine and others'), my mute/deafen, and others' screen shares. */
   callSounds: boolean;
   /** Volume of those tones, 0-100 %. */
   callSoundsVolume: number;

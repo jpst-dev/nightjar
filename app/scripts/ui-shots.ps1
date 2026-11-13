@@ -87,6 +87,8 @@ try {
       -ArgumentList '/c', "npm run dev > `"$scratch\vite.out.log`" 2> `"$scratch\vite.err.log`""
     Track 'vite' $p
     $viteStarted = $true
+  } else {
+    Write-Warning 'vite is already running on 1420 and is left alone: it may not have VITE_NIGHTJAR_SOUNDS_DRY_RUN, so call sounds may play.'
   }
   $deadline = (Get-Date).AddSeconds(60)
   while (-not (Test-Listening 1420)) {

@@ -2,7 +2,14 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
 import { watchWindowHidden } from "../lib/window-visibility";
-import { setCallSoundsVolume, setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
+import {
+  setCallSoundsVolume,
+  setMicGain,
+  setPttRelease,
+  type NoiseMode,
+  type Settings,
+  type SettingsStore,
+} from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
 import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
@@ -389,10 +396,9 @@ export function VoiceSettings({
 
       <section>
         <h3>{copy.voiceSettings.groups.sounds}</h3>
-        <p className="hint">{copy.voiceSettings.callSoundsHint}</p>
         <Toggle
           label={copy.voiceSettings.callSounds}
-          hint={null}
+          hint={copy.voiceSettings.callSoundsHint}
           on={s.callSounds}
           onChange={(on) => settings.save({ ...settings.get(), callSounds: on })}
         />
@@ -413,7 +419,7 @@ export function VoiceSettings({
             onChange={(e) => settings.save(setCallSoundsVolume(settings.get(), Number(e.target.value)))}
           />
         </div>
-        <button type="button" className="btn" disabled={!s.callSounds} onClick={onPreviewSound}>
+        <button type="button" className="btn" disabled={!s.callSounds} onClick={() => onPreviewSound()}>
           {copy.voiceSettings.callSoundsPreview}
         </button>
       </section>

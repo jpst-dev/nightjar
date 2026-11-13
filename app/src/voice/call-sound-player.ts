@@ -3,7 +3,6 @@
 // speaking detector). The output, the synthesis and the clock are injected for the tests.
 import type { Settings } from "../settings/settings";
 import type { CallSound } from "./call-sounds";
-import { routeToOutput } from "./mic-test";
 import { schedulePoleiro } from "./poleiro";
 
 /** Where the sounds go: `input` feeds the output device chosen by `setOutput`. */
@@ -148,6 +147,21 @@ export function createCallSoundPlayer(deps: {
   };
 }
 
+/**
+ * Routes the element to `deviceId`; null goes back to the system default (`""`), which an open element
+ * needs (unlike `routeToOutput` in `mic-test`, made for a fresh element). A device that is gone falls back
+ * to the default.
+ */
+async function setSink(el: HTMLAudioElement, deviceId: string | null): Promise<void> {
+  try {
+    await el.setSinkId(deviceId ?? "");
+  } catch (e) {
+    if (deviceId === null || !(e instanceof DOMException && e.name === "NotFoundError")) throw e;
+    console.warn("call sound: output device not found, using the default");
+    await el.setSinkId("");
+  }
+}
+
 /** The real output: context → compressor → a stream played by an `<audio>` element on the chosen device. */
 export function openSoundOut(): SoundOut {
   // `AudioContext.setSinkId` is missing in the desktop app's Chromium, so the device is picked on
@@ -162,17 +176,16 @@ export function openSoundOut(): SoundOut {
   comp.connect(sink);
   const el = new Audio(); // never in the DOM
   el.srcObject = sink.stream;
-  ctx.resume().catch(() => {});
+  ctx.resume().catch((e: unknown) => console.warn("call sound: resume failed", e));
   el.play().catch((e: unknown) => console.warn("call sound: playback failed", e));
   return {
     ctx,
     input: comp,
-    setOutput: (deviceId) =>
-      routeToOutput(el, deviceId).catch((e: unknown) => console.warn("call sound: output failed", e)),
+    setOutput: (deviceId) => setSink(el, deviceId).catch((e: unknown) => console.warn("call sound: output failed", e)),
     close() {
       el.pause();
       el.srcObject = null;
-      ctx.close().catch(() => {});
+      ctx.close().catch((e: unknown) => console.warn("call sound: close failed", e));
     },
   };
 }

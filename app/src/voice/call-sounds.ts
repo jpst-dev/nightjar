@@ -39,35 +39,60 @@ function added(next: ReadonlySet<number>, prev: ReadonlySet<number>): number[] {
   return [...next].filter((id) => !prev.has(id));
 }
 
+/**
+ * A share that appears this soon after its owner's otherJoin is the arrival itself: LiveKit emits a
+ * participant before its publications, so "arrives sharing" takes two snapshots.
+ */
+export const JOIN_SHARE_MS = 2000;
+
 /** Turns successive snapshots into the sounds to play. `base` is the last `connected` snapshot. */
 export class CallSoundTracker {
   private base: SoundSnapshot | null = null;
+  /** When each person's otherJoin played, for `JOIN_SHARE_MS`. */
+  private joinedAt = new Map<number, number>();
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   update(s: SoundSnapshot): CallSound[] {
     if (s.status === "connecting" || s.status === "reconnecting") return [];
     if (s.status === "idle") {
       const out: CallSound[] = this.base !== null && s.dropped ? ["selfLeave"] : [];
-      this.base = null;
+      this.reset();
       return out;
     }
     const base = this.base;
     this.base = s;
-    if (base === null || base.channelId !== s.channelId) return ["selfJoin"];
+    if (base === null || base.channelId !== s.channelId) {
+      this.joinedAt.clear();
+      return ["selfJoin"];
+    }
+    const t = this.now();
     const joined = added(s.others, base.others);
     const left = added(base.others, s.others);
+    for (const id of left) this.joinedAt.delete(id);
+    for (const id of joined) this.joinedAt.set(id, t);
+    const justJoined = (id: number) => {
+      const at = this.joinedAt.get(id);
+      return at !== undefined && t - at < JOIN_SHARE_MS;
+    };
     const out: CallSound[] = [];
     if (left.length > 0) out.push("otherLeave");
     if (joined.length > 0) out.push("otherJoin");
     if (added(base.sharing, s.sharing).some((id) => !left.includes(id))) out.push("shareStop");
-    if (added(s.sharing, base.sharing).some((id) => !joined.includes(id))) out.push("shareStart");
+    if (added(s.sharing, base.sharing).some((id) => !justJoined(id))) out.push("shareStart");
     return out;
   }
 
   /** The user left on purpose: call before `call.leave()` so the idle that follows plays nothing. */
   leaveByUser(): CallSound[] {
     const out: CallSound[] = this.base !== null ? ["selfLeave"] : [];
-    this.base = null;
+    this.reset();
     return out;
+  }
+
+  private reset() {
+    this.base = null;
+    this.joinedAt.clear();
   }
 }
 
