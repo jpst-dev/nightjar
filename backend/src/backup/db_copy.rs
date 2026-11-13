@@ -51,7 +51,7 @@ pub async fn snapshot(
     db_dir: &Path,
     now: i64,
 ) -> anyhow::Result<(String, u64)> {
-    let pid = std::process::id();
+    let pid = super::unique_tag();
     let temp = data_dir.join(format!("backup-{pid}.tmp.db"));
     let name = db_name(now);
     let part = db_dir.join(format!("{name}.{pid}.part"));
@@ -122,12 +122,30 @@ pub fn list_copies(db_dir: &Path) -> std::io::Result<Vec<(i64, String)>> {
 
 /// Deletes all but the newest `keep` copies; returns how many were removed.
 pub fn prune_copies(db_dir: &Path, keep: usize) -> std::io::Result<usize> {
-    let copies = list_copies(db_dir)?;
+    prune_listed(db_dir, &list_copies(db_dir)?, keep)
+}
+
+/// A copy that another process already removed is not an error.
+fn prune_listed(db_dir: &Path, copies: &[(i64, String)], keep: usize) -> std::io::Result<usize> {
     let excess = copies.len().saturating_sub(keep);
     for (_, name) in &copies[..excess] {
         remove_if_present(&db_dir.join(name))?;
     }
     Ok(excess)
+}
+
+/// The file's modification time in unix seconds (`i64::MIN` before the
+/// epoch), or `None` when the entry vanished meanwhile.
+fn modified_secs(path: &Path) -> std::io::Result<Option<i64>> {
+    // A real stat: a directory entry's cached metadata would not notice a removal.
+    match std::fs::metadata(path).and_then(|m| m.modified()) {
+        Ok(t) => Ok(Some(match t.duration_since(UNIX_EPOCH) {
+            Ok(d) => d.as_secs() as i64,
+            Err(_) => i64::MIN,
+        })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Removes `*.part` and `backup-*.tmp.db` files modified more than an hour
@@ -139,15 +157,19 @@ pub fn remove_stale(dir: &Path, now: i64) -> std::io::Result<usize> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let is_leftover =
             name.ends_with(".part") || (name.starts_with("backup-") && name.ends_with(".tmp.db"));
-        if !is_leftover || !entry.file_type()?.is_file() {
+        if !is_leftover {
             continue;
         }
-        let modified = entry.metadata()?.modified()?;
-        let modified_secs = match modified.duration_since(UNIX_EPOCH) {
-            Ok(d) => d.as_secs() as i64,
-            Err(_) => i64::MIN,
+        match entry.file_type() {
+            Ok(t) if t.is_file() => {}
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+        let Some(modified) = modified_secs(&entry.path())? else {
+            continue;
         };
-        if now.saturating_sub(modified_secs) > STALE_AFTER_SECS {
+        if now.saturating_sub(modified) > STALE_AFTER_SECS {
             remove_if_present(&entry.path())?;
             removed += 1;
         }
@@ -277,6 +299,27 @@ mod tests {
         assert_eq!(left, vec![3, 4, 5]);
         assert!(dir.path().join("notes.txt").exists());
         assert!(dir.path().join(&part).exists());
+    }
+
+    #[test]
+    fn prune_ignores_a_copy_removed_by_someone_else() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), &db_name(2));
+        touch(dir.path(), &db_name(3));
+        // Listed a moment ago, removed by another process since.
+        let listed = vec![(1, db_name(1)), (2, db_name(2)), (3, db_name(3))];
+        assert_eq!(prune_listed(dir.path(), &listed, 1).unwrap(), 2);
+        assert_eq!(file_names(dir.path()), vec![db_name(3)]);
+    }
+
+    #[test]
+    fn modified_secs_is_none_for_a_vanished_file() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "x.part");
+        let path = dir.path().join("x.part");
+        assert!(modified_secs(&path).unwrap().is_some());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(modified_secs(&path).unwrap(), None);
     }
 
     #[test]

@@ -42,10 +42,10 @@ fn list_names(dir: &Path) -> io::Result<BTreeSet<String>> {
     Ok(names)
 }
 
-/// Copies `name` from `src_dir` to `dst_dir` through `<name>.<pid>.part`.
+/// Copies `name` from `src_dir` to `dst_dir` through `<name>.<tag>.part`.
 /// Returns `false` when the source is gone.
 pub(crate) fn copy_one(src_dir: &Path, dst_dir: &Path, name: &str) -> io::Result<bool> {
-    let part = dst_dir.join(format!("{name}.{}.part", std::process::id()));
+    let part = dst_dir.join(format!("{name}.{}.part", super::unique_tag()));
     match std::fs::copy(src_dir.join(name), &part) {
         Ok(_) => {}
         Err(e) => {
@@ -91,7 +91,7 @@ pub fn load_state(data_dir: &Path) -> State {
 }
 
 pub fn save_state(data_dir: &Path, state: &State) -> io::Result<()> {
-    let temp = data_dir.join(format!("{STATE_FILE}.{}.tmp", std::process::id()));
+    let temp = data_dir.join(format!("{STATE_FILE}.{}.tmp", super::unique_tag()));
     let json = serde_json::to_vec_pretty(state).map_err(io::Error::other)?;
     std::fs::write(&temp, json)?;
     if let Err(e) = std::fs::rename(&temp, data_dir.join(STATE_FILE)) {
