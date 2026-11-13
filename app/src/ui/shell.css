@@ -522,6 +522,28 @@
   line-height: 1.25;
   margin: 0 2px 0 8px;
 }
+/* My status menu: the name block is a button (MenuButton) inside a menu-wrap that takes the .who flex slot. */
+.me-bar > .menu-wrap {
+  flex: 1;
+  min-width: 0;
+  margin: 0 2px 0 4px;
+}
+.me-bar button.who {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 4px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.me-bar button.who:hover {
+  background: var(--hover);
+}
 .me-bar .icon-btn {
   width: 28px;
   height: 28px;
@@ -1145,6 +1167,40 @@ button.perch-person:hover {
 }
 .menu button.danger {
   color: var(--danger);
+}
+/* Items with a hint, a check or a status mark (my status menu). The mark reuses the avatar's .st shapes. */
+.menu button .menu-text {
+  display: grid;
+  gap: 1px;
+  text-align: left;
+}
+.menu button .menu-hint {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.menu button .menu-mark {
+  --st-cut: var(--raised);
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 0;
+  background: none;
+  display: block;
+}
+.menu button:hover .menu-mark,
+.menu button:focus-visible .menu-mark {
+  --st-cut: var(--hover);
+}
+.menu button .menu-mark > .st {
+  right: 0;
+  bottom: 0;
+  box-shadow: none;
+}
+.menu button .menu-check {
+  display: grid;
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--text);
 }
 /* --hover is too light under the danger text (3.94:1). */
 .menu button.danger:hover {

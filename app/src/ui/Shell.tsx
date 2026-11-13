@@ -83,7 +83,7 @@ import {
 import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { useEscapeLayer } from "./layers";
-import { peopleColumn } from "./people-model";
+import { myShown, peopleColumn } from "./people-model";
 import { peopleToggle, peopleView, watchOpenAfter } from "./people-place";
 import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 import { Sidebar } from "./Sidebar";
@@ -836,8 +836,18 @@ export function Shell(props: ShellProps) {
       <Sidebar
         channels={channels ?? []}
         textChannels={textRows}
-        me={{ id: me.id, name: me.username, isAdmin: me.is_admin }}
-        location={meLocation(state, view, channelMemo.current)}
+        me={{
+          id: me.id,
+          name: me.username,
+          isAdmin: me.is_admin,
+          status: state !== null && state.myStatus !== null ? myShown(state) : null,
+          chosen: state?.myStatus ?? "online",
+        }}
+        location={
+          !inCall && state !== null && state.myStatus !== null
+            ? { text: copy.status[myShown(state)], inCall: false }
+            : meLocation(state, view, channelMemo.current)
+        }
         audio={audio}
         openChatId={shownId}
         onJoin={join}
@@ -846,6 +856,7 @@ export function Shell(props: ShellProps) {
         onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
+        onSetStatus={(s) => api.setStatus(s).catch((e: unknown) => console.warn("status: set failed", e))}
         onSetMute={(channelId, muted) =>
           api.setMute(channelId, muted).catch((e: unknown) => console.warn("mute: set failed", e))
         }

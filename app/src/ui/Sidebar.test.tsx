@@ -22,7 +22,7 @@ const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChan
 const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   channels: [room],
   textChannels: [],
-  me: { id: 7, name: "jp", isAdmin: false },
+  me: { id: 7, name: "jp", isAdmin: false, status: null, chosen: "online" },
   location: { text: "Fora de chamada", inCall: false },
   audio: { micMuted: false, deafened: false, mutedBeforeDeafen: false },
   openChatId: null,
@@ -33,6 +33,7 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onOpenSettings: () => {},
   onOpenAdmin: () => {},
   onSetMute: () => {},
+  onSetStatus: () => {},
   ...over,
 });
 
@@ -246,5 +247,60 @@ describe("Sidebar", () => {
 
   it("sidebar_is_labelled_channels", () => {
     expect(html()).toMatch(/^<aside class="side" aria-label="Canais">/);
+  });
+
+  describe("status menu", () => {
+    type StatusMenu = {
+      label: string;
+      className: string;
+      items: { id: string; label: string; hint?: string; checked?: boolean; mark?: unknown }[];
+      onSelect(id: string): void;
+    };
+    const withStatus = (over: Partial<SidebarProps> = {}) =>
+      props({ me: { id: 7, name: "jp", isAdmin: false, status: "away", chosen: "away" }, ...over });
+    const menuOf = (p: SidebarProps) =>
+      findAll(Sidebar(p), MenuButton)
+        .map((m) => m.props as StatusMenu)
+        .find((m) => m.label === "Mudar status")!;
+
+    it("name_opens_the_status_menu_with_four_items_and_the_current_one_checked", () => {
+      const m = menuOf(withStatus());
+      expect(m.label).toBe("Mudar status");
+      expect(m.items.map((i) => [i.id, i.label, i.hint, i.checked])).toEqual([
+        ["online", "Disponível", undefined, false],
+        ["away", "Ausente", "entra sozinho após 10 min parado", true],
+        ["dnd", "Não perturbe", "sem avisos do Windows", false],
+        ["invisible", "Invisível", "aparece offline para os outros", false],
+      ]);
+      expect(m.items.every((i) => i.mark !== undefined)).toBe(true);
+      // The bar's avatar carries the mark.
+      expect(html({ me: withStatus().me })).toMatch(/<i class="st st-away"><\/i>/);
+    });
+
+    it("checked_follows_the_chosen_status_not_the_shown_one", () => {
+      // Automatic away: shown "away", chosen "online".
+      const m = menuOf(withStatus({ me: { id: 7, name: "jp", isAdmin: false, status: "away", chosen: "online" } }));
+      expect(m.items.filter((i) => i.checked).map((i) => i.id)).toEqual(["online"]);
+    });
+
+    it("choosing_an_item_calls_onSetStatus", () => {
+      const chosen: string[] = [];
+      const m = menuOf(withStatus({ onSetStatus: (s) => chosen.push(s) }));
+      m.onSelect("dnd");
+      m.onSelect("invisible");
+      expect(chosen).toEqual(["dnd", "invisible"]);
+    });
+
+    it("old_server_keeps_the_plain_bar", () => {
+      const h = html();
+      expect(h).not.toContain("Mudar status");
+      expect(h).not.toContain('class="st ');
+      expect(h).toContain("<b>jp</b>");
+    });
+
+    it("out_of_a_call_the_second_line_shows_the_state", () => {
+      const h = html({ me: withStatus().me, location: { text: "Ausente", inCall: false } });
+      expect(h).toContain("<span>Ausente</span>");
+    });
   });
 });

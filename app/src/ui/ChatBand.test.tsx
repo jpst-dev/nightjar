@@ -90,7 +90,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
     <Sidebar
       channels={[channel(1, "Sala principal", { people: PEOPLE }), channel(2, "Jogatina")]}
       textChannels={[]}
-      me={{ id: 1, name: "jp", isAdmin: false }}
+      me={{ id: 1, name: "jp", isAdmin: false, status: null, chosen: "online" }}
       location={{ text: "Fora de chamada", inCall: false }}
       audio={{ micMuted: false, deafened: false, mutedBeforeDeafen: false }}
       openChatId={null}
@@ -101,6 +101,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
       onOpenSettings={() => {}}
       onOpenAdmin={() => {}}
       onSetMute={() => {}}
+      onSetStatus={() => {}}
       {...over}
     />,
   );
@@ -108,7 +109,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
 describe("Sidebar room rows", () => {
   it("sidebar_head_drags_the_window_and_admin_stays_a_button", () => {
     expect(sidebar()).toContain('<div class="side-head" data-tauri-drag-region="deep">');
-    const html = sidebar({ me: { id: 1, name: "jp", isAdmin: true } });
+    const html = sidebar({ me: { id: 1, name: "jp", isAdmin: true, status: null, chosen: "online" } });
     expect(html).toMatch(/<button type="button" class="btn icon-btn"[^>]*aria-label="Administração"/);
   });
 

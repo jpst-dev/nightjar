@@ -32,6 +32,7 @@ export type IconName =
   | "bell"
   | "bellOff"
   | "more"
+  | "check"
   | "people"
   | "winMin"
   | "winMax"
@@ -129,6 +130,8 @@ const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
       <circle cx="5" cy="12" r="1" />
     </>
   ),
+  // A plain tick, drawn for the app: the checked item of a menu.
+  check: <path d="M5 12.5l4.5 4.5L19 7" />,
   // Window controls: drawn for the app, shown at 12 px.
   winMin: <path d="M5 12h14" />,
   winMax: <path d="M8 5h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z" />,

@@ -27,6 +27,7 @@ const redesignIcons: IconName[] = [
   "bell",
   "bellOff",
   "more",
+  "check",
   "people",
 ];
 

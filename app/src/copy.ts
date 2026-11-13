@@ -268,6 +268,12 @@ export const copy = {
     invisible: "Invisível",
     offline: "Offline",
   },
+  statusMenu: {
+    label: "Mudar status",
+    awayHint: "entra sozinho após 10 min parado",
+    dndHint: "sem avisos do Windows",
+    invisibleHint: "aparece offline para os outros",
+  },
   people: {
     title: "Pessoas",
     online: (n: number) => `Online — ${n}`,

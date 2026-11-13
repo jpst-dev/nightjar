@@ -1,3 +1,4 @@
+import type { UserStatus } from "@api/index";
 import { countLabel } from "../chat/read-state";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
@@ -5,13 +6,18 @@ import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { MenuButton, type MenuItem } from "./Menu";
+import type { ShownState } from "./people-model";
 import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
 
 export type SidebarProps = {
   channels: SidebarChannel[];
   /** Listed above the rooms; the section is left out when there is none. */
   textChannels: SidebarTextChannel[];
-  me: { id: number; name: string; isAdmin: boolean };
+  /**
+   * `status` is what shows on my avatar (null on a server without online presence: the plain bar);
+   * `chosen` is the status I picked, which the menu checks (automatic away shows "away" while `chosen` stays "online").
+   */
+  me: { id: number; name: string; isAdmin: boolean; status: ShownState | null; chosen: UserStatus };
   location: { text: string; inCall: boolean };
   audio: Audio;
   /** The room whose chat is on screen: its row is marked (its chat button is not kept lit). */
@@ -24,9 +30,39 @@ export type SidebarProps = {
   onOpenAdmin(): void;
   /** From a row's menu ("Silenciar" / "Reativar"); the row follows the server's `mute_updated`, not this call. */
   onSetMute(channelId: number, muted: boolean): void;
+  /** From my status menu; the bar follows the server's `status_updated`, not this call. */
+  onSetStatus(status: UserStatus): void;
 };
 
+const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
+  { id: "online" },
+  { id: "away", hint: copy.statusMenu.awayHint },
+  { id: "dnd", hint: copy.statusMenu.dndHint },
+  { id: "invisible", hint: copy.statusMenu.invisibleHint },
+];
+
+/** My status menu's items; the mark is the same one the avatar shows, cut out of the raised menu surface. */
+function statusItems(chosen: UserStatus): MenuItem<UserStatus>[] {
+  return STATUS_ORDER.map(({ id, hint }) => ({
+    id,
+    label: copy.status[id],
+    hint,
+    checked: id === chosen,
+    mark: (
+      <span className="avatar menu-mark" aria-hidden="true">
+        <i className={`st st-${id}`} />
+      </span>
+    ),
+  }));
+}
+
 export function Sidebar(p: SidebarProps) {
+  const who = (
+    <>
+      <b>{p.me.name}</b>
+      <span className={p.location.inCall ? "in-call" : undefined}>{p.location.text}</span>
+    </>
+  );
   return (
     <aside className="side" aria-label={copy.shell.channels}>
       <div className="side-head" data-tauri-drag-region="deep">
@@ -118,11 +154,19 @@ export function Sidebar(p: SidebarProps) {
       </nav>
 
       <div className="me-bar">
-        <Avatar id={p.me.id} name={p.me.name} />
-        <div className="who">
-          <b>{p.me.name}</b>
-          <span className={p.location.inCall ? "in-call" : undefined}>{p.location.text}</span>
-        </div>
+        <Avatar id={p.me.id} name={p.me.name} status={p.me.status ?? undefined} />
+        {p.me.status === null ? (
+          <div className="who">{who}</div>
+        ) : (
+          <MenuButton
+            label={copy.statusMenu.label}
+            icon="chev"
+            className="who"
+            content={who}
+            items={statusItems(p.me.chosen)}
+            onSelect={p.onSetStatus}
+          />
+        )}
         <MicButton audio={p.audio} onClick={p.onToggleMute} className="btn icon-btn" />
         <DeafenButton audio={p.audio} onClick={p.onToggleDeafen} className="btn icon-btn" />
         <button
