@@ -97,7 +97,9 @@ of the SHA-256 of the data dir's canonical path. Only its name is used (a listin
 file). The first run creates it; a run or a restore that finds a marker with another id refuses with
 `backup folder belongs to another data dir`.
 This keeps the test stack from pruning the definitive copies if both configs ever point at the same folder
-(`validate()` sees only one config). (Builder's call.)
+(`validate()` sees only one config). (Builder's call.) When the data dir moves on purpose (new PC, VPS, repo moved),
+the user renames the old marker; the error message says so. A copy is never adopted automatically. Restore creates
+a missing data dir first, so it works on a fresh disk.
 
 Files are written as `<final name>.<pid>.part` and renamed into place, so OneDrive never syncs a half-written file
 and a crash leaves only `.part` files, which the next run removes (any `.part` older than an hour).
@@ -107,11 +109,13 @@ and a crash leaves only `.part` files, which the next run removes (any `.part` o
 1. `VACUUM INTO` a local temporary file in the data dir (`backup-<pid>.tmp.db`), through the pool.
 2. Open the temporary file read-only and run `PRAGMA quick_check`; anything but `ok` fails the run.
 3. Copy it to `<dir>\db\app-<UTC>.db.<pid>.part`, rename to `app-<UTC>.db`, remove the temporary file.
-4. Uploads, after the database copy (an upload's file exists before its row, so every upload the copy refers to
+4. Prune the database copies: keep the newest `keep` `app-*.db` files (by the timestamp in the name), delete
+   the rest. Only names that match the pattern are ever touched. (Before the uploads, so a failing upload never
+   lets copies pile up past `keep`; amended after the final review, 2026-11-13.)
+5. Uploads, after the database copy (an upload's file exists before its row, so every upload the copy refers to
    is already on disk): copy each valid upload name in the uploads dir that `<dir>\uploads` does not list yet.
-   A file the sweep removed in between is skipped, not an error.
-5. Prune the database copies: keep the newest `keep` `app-*.db` files (by the timestamp in the name), delete
-   the rest. Only names that match the pattern are ever touched.
+   A file the sweep removed in between is skipped, not an error; any other per-file error is a warning and the file
+   is tried again on the next run.
 6. Prune the uploads (see below).
 7. Log one line: `backup done: db app-<UTC>.db (<bytes> bytes), <n> new uploads, pruned <a> db copies and <b> uploads`.
    A failure logs `backup failed: <error>` and the run is tried again on the next check.
@@ -134,7 +138,9 @@ was taken: every kept copy was then taken after the image was gone from the serv
 ### Scheduling
 
 `backup::spawn(state)` runs a check at startup and every hour: if the newest `app-*.db` in `<dir>\db` (by name) is
-`interval_hours` old or older, or there is none, run a backup. If the backend is off for days, the next start takes a
+`interval_hours` old or older, or there is none, or it is stamped in the future (the clock moved back), run a
+backup. A run that fails before the database copy is tried again on the next hourly check; after the copy there is no
+early retry (it would add copies), and upload problems are warnings that the next run retries. If the backend is off for days, the next start takes a
 copy at once. Runs never overlap inside one process (one task, sequential).
 
 `backend --config <file> --backup-now` runs one backup regardless of age, prints the log line and exits. It works
