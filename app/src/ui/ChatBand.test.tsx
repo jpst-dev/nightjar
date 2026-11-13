@@ -507,3 +507,95 @@ describe("the rail under the video while the panel is open", () => {
     expect(grid?.get("grid-auto-flow") ?? "row").toBe("row");
   });
 });
+
+describe("the people toggle's places", () => {
+  const TOGGLE = (
+    <button type="button" data-people-toggle="">
+      P
+    </button>
+  );
+  const MARK = "data-people-toggle";
+
+  it("stage_head_has_it_before_the_corner_in_a_call_and_alone_out_of_one", () => {
+    const corner = <button type="button" data-call-chat="corner" />;
+    const inCall = stage(null, { inCall: true, channelName: "Sala", peopleToggle: TOGGLE, corner });
+    expect(inCall.indexOf(MARK)).toBeGreaterThan(-1);
+    expect(inCall.indexOf(MARK)).toBeLessThan(inCall.indexOf("data-call-chat"));
+    expect(inCall.indexOf(MARK)).toBeGreaterThan(inCall.indexOf('class="grow"'));
+    const out = stage(null, { peopleToggle: TOGGLE });
+    expect(out.indexOf(MARK)).toBeGreaterThan(out.indexOf('class="grow"'));
+    expect(stage(null)).not.toContain(MARK);
+    expect(stage(null, { peopleToggle: null })).not.toContain(MARK);
+  });
+
+  it("band_out_of_a_call_has_it_before_join", () => {
+    const html = renderToStaticMarkup(
+      <ChatBand
+        name="Sala principal"
+        people={PEOPLE}
+        status={{ text: "Conectado", tone: "ok" }}
+        peopleToggle={TOGGLE}
+        onJoin={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(html.indexOf(MARK)).toBeGreaterThan(-1);
+    expect(html.indexOf(MARK)).toBeLessThan(html.indexOf("Entrar na chamada"));
+    expect(band()).not.toContain(MARK);
+  });
+
+  it("band_in_a_call_has_it_before_the_chat_button", () => {
+    const html = renderToStaticMarkup(
+      <ChatBand
+        name="Sala"
+        people={PEOPLE}
+        status={{ text: "Conectado", tone: "ok" }}
+        peopleToggle={TOGGLE}
+        call={{
+          audio: AUDIO,
+          share: { kind: "start", disabled: false, label: "Compartilhar" },
+          onToggleMute: () => {},
+          onToggleDeafen: () => {},
+          onShareAction: () => {},
+          onLeave: () => {},
+          chatLit: true,
+          chatDot: false,
+          chatCount: 0,
+          onChat: () => {},
+        }}
+      />,
+    );
+    expect(html.indexOf(MARK)).toBeGreaterThan(html.indexOf("band-sep"));
+    expect(html.indexOf(MARK)).toBeLessThan(html.indexOf("data-call-chat="));
+  });
+
+  it("text_title_has_it_before_the_x_only_with_a_status", () => {
+    const withStatus = renderToStaticMarkup(
+      <ChatTitle
+        title="geral"
+        variant="stage"
+        icon="hash"
+        status={{ text: "Conectado", tone: "ok" }}
+        peopleToggle={TOGGLE}
+        xLabel="Fechar chat"
+        onX={() => {}}
+      />,
+    );
+    expect(withStatus.indexOf(MARK)).toBeGreaterThan(withStatus.indexOf("Conectado"));
+    expect(withStatus.indexOf(MARK)).toBeLessThan(withStatus.indexOf('aria-label="Fechar chat"'));
+    const noStatus = renderToStaticMarkup(
+      <ChatTitle title="geral" variant="stage" peopleToggle={TOGGLE} xLabel="Fechar chat" onX={() => {}} />,
+    );
+    expect(noStatus).not.toContain(MARK);
+  });
+
+  it("the_split_renders_the_people_column_after_the_chat_panel_slot", () => {
+    const html = stage(null, {
+      inCall: true,
+      channelName: "Sala",
+      peopleSplit: <aside className="people-col in-split" />,
+    });
+    expect(html).toContain('<aside class="people-col in-split"></aside></div>');
+    expect(stage(null, { inCall: true, channelName: "Sala" })).not.toContain("people-col");
+  });
+});

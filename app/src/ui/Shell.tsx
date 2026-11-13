@@ -83,6 +83,9 @@ import {
 import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { useEscapeLayer } from "./layers";
+import { peopleColumn } from "./people-model";
+import { peopleToggle, peopleView, watchOpenAfter } from "./people-place";
+import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 import { Sidebar } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
 
@@ -561,6 +564,38 @@ export function Shell(props: ShellProps) {
   const escRef = useRef<() => void>(noop);
   escRef.current = dismissChat;
   const onChatEscape = useCallback(() => escRef.current(), []);
+
+  // The people column. A server without online presence (no `myStatus`) has no column and no button. While
+  // watching a share the column starts closed and its own open/closed choice lives here, never in the settings.
+  const watching = cards.some((c) => c.watched);
+  const peopleAvailable = state !== null && state.myStatus !== null;
+  const [peopleWatch, setPeopleWatch] = useState({ watching: false, open: false });
+  const watchOpen = watchOpenAfter({
+    wasWatching: peopleWatch.watching,
+    watching,
+    watchOpen: peopleWatch.open,
+    chatLayout: layout,
+  });
+  if (peopleWatch.watching !== watching || peopleWatch.open !== watchOpen) {
+    setPeopleWatch({ watching, open: watchOpen });
+  }
+  const shownPeople = peopleAvailable
+    ? peopleView({ saved: settingsValue.peopleOpen, watching, watchOpen, fullscreen })
+    : "none";
+  const onPeopleToggle = () => {
+    const t = peopleToggle({ saved: settingsValue.peopleOpen, watching, watchOpen });
+    if (t.saved !== settingsValue.peopleOpen) settings.save({ ...settings.get(), peopleOpen: t.saved });
+    setPeopleWatch({ watching, open: t.watchOpen });
+    // Opening beside a chat panel closes the panel as its own X would (a minimize saves the chat's choice).
+    if (t.closeChatPanel && layout === "panel") {
+      dismissChat();
+      chatFocusRef.current = null;
+    }
+  };
+  const peopleButton =
+    peopleAvailable && !showAdmin ? <PeopleToggle open={shownPeople !== "none"} onClick={onPeopleToggle} /> : null;
+  const peopleRows = state !== null && shownPeople !== "none" ? peopleColumn(state) : null;
+  const peopleBeside = peopleRows !== null && shownPeople === "beside" && !showAdmin;
   const onOpenChat = (channelId: number) => {
     setPage("stage");
     stepChat({ kind: "row", channelId });
@@ -691,6 +726,7 @@ export function Shell(props: ShellProps) {
         name={callChannelName(state, view, channelMemo.current) ?? ""}
         people={channels?.find((c) => c.id === myRoomId)?.people ?? []}
         status={callStatus}
+        peopleToggle={peopleButton}
         call={callControls}
       />
     ) : null;
@@ -711,6 +747,7 @@ export function Shell(props: ShellProps) {
             icon="hash"
             kindLabel={copy.chat.textChannel}
             status={callStatus}
+            peopleToggle={peopleButton}
             xLabel={copy.chat.close}
             onX={dismissChat}
           />
@@ -749,6 +786,7 @@ export function Shell(props: ShellProps) {
             name={shownRoom.name}
             people={channels?.find((c) => c.id === shownId)?.people ?? []}
             status={callStatus}
+            peopleToggle={peopleButton}
             onJoin={() => join(shownId, true)}
             onClose={dismissChat}
           />
@@ -790,7 +828,7 @@ export function Shell(props: ShellProps) {
     ) : null;
 
   return (
-    <div className="shell">
+    <div className={`shell${peopleBeside ? " with-people" : ""}`}>
       <Sidebar
         channels={channels ?? []}
         textChannels={textRows}
@@ -855,8 +893,13 @@ export function Shell(props: ShellProps) {
           chat={stageChat}
           panel={panel}
           corner={corner}
+          peopleToggle={peopleButton}
+          peopleSplit={
+            peopleRows !== null && shownPeople === "split" ? <PeoplePanel rows={peopleRows} className="in-split" /> : null
+          }
         />
       )}
+      {peopleBeside && peopleRows !== null && <PeoplePanel rows={peopleRows} />}
       {shownId !== null && esc !== null && <ChatEscape onEscape={onChatEscape} />}
       {shareDialogOpen && shareSettings && (
         <ShareDialog

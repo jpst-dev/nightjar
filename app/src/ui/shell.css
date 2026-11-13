@@ -18,6 +18,12 @@
   line-height: 1.45;
 }
 
+/* The people column beside the stage: a third 220 px column, its own row height so a long list scrolls inside it. */
+.shell.with-people {
+  grid-template-columns: 256px minmax(0, 1fr) 220px;
+  grid-template-rows: minmax(0, 1fr);
+}
+
 /* ---------- window frame ---------- */
 /* A layout constant, not a color token. */
 :root {
@@ -3463,4 +3469,60 @@ button.chat-img {
 }
 .people-row.is-offline .people-name {
   color: var(--faint);
+}
+/* Beside the stage the column starts below the title strip, like the stage (the shell's 10 px padding is above). */
+.shell > .people-col {
+  margin-top: calc(var(--titlebar-h) - 10px);
+}
+/* While watching a share, in the call's split after the chat panel's slot, like the panel: beside the video while it
+   keeps 560 px, else over the video's right side. The split is the window less 306 px: 560 + 10 + 220 = 790 px of
+   split, a 1096 px window. No z-index, as for the chat panel. */
+.people-col.in-split {
+  margin-left: 10px;
+}
+@media (max-width: 1095px) {
+  .people-col.in-split {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    margin-left: 0;
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent),
+      0 16px 40px #0008;
+  }
+}
+
+/* ---------- the "Pessoas" button ---------- */
+/* Same size and place as the chat button: the stage head's corner (a control: raised, an inset line), the band's
+   last items and a text channel's title row. Lit (open) is a lifted fill, not the accent: it is open by default. */
+.people-toggle {
+  position: relative;
+  flex: none;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+}
+.stage-head .people-toggle {
+  align-self: center;
+  margin: -6px -2px -6px 0;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.people-toggle:hover,
+.stage-head .people-toggle:hover {
+  background: var(--hover);
+}
+.people-toggle.lit,
+.stage-head .people-toggle.lit {
+  background: var(--hover);
+}
+.chat-title .people-toggle {
+  margin-left: auto;
+}
+.chat-title .people-toggle + .chat-title-x {
+  margin-left: 0;
 }

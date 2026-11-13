@@ -48,6 +48,7 @@ describe("settings", () => {
       pttReleaseMs: 200,
       closeToTray: true,
       chatOpenInCall: false,
+      peopleOpen: true,
       callSounds: true,
       callSoundsVolume: 50,
       callSoundsKind: "madeira",
@@ -207,6 +208,7 @@ describe("settings", () => {
       pttReleaseMs: 200,
       closeToTray: true,
       chatOpenInCall: false,
+      peopleOpen: true,
       callSounds: true,
       callSoundsVolume: 50,
       callSoundsKind: "madeira",
@@ -238,6 +240,24 @@ describe("settings", () => {
     for (const v of ["true", 1, null]) {
       s.setItem("settings.v1", JSON.stringify({ chatOpenInCall: v }));
       expect(loadSettings(s).chatOpenInCall).toBe(false);
+    }
+  });
+
+  it("peopleOpen_defaults_to_true_and_parses", () => {
+    const s = fakeStorage();
+    expect(defaultSettings.peopleOpen).toBe(true);
+    expect(loadSettings(s).peopleOpen).toBe(true);
+    // Settings saved before online presence have no value: open.
+    s.setItem("settings.v1", JSON.stringify({ closeToTray: false }));
+    expect(loadSettings(s).peopleOpen).toBe(true);
+    for (const v of [true, false]) {
+      saveSettings(s, { ...defaultSettings, peopleOpen: v });
+      expect(loadSettings(s).peopleOpen).toBe(v);
+    }
+    // Garbage falls back to open.
+    for (const v of ["false", 0, null]) {
+      s.setItem("settings.v1", JSON.stringify({ peopleOpen: v }));
+      expect(loadSettings(s).peopleOpen).toBe(true);
     }
   });
 

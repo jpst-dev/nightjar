@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PeoplePanel } from "./PeoplePanel";
+import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 
 const rows = {
   online: [{ id: 2, name: "Ana", shown: "away" as const, line: "na Geral" }],
@@ -33,5 +33,22 @@ describe("PeoplePanel", () => {
 
   it("takes an extra class", () => {
     expect(renderToStaticMarkup(<PeoplePanel rows={rows} className="x" />)).toContain("people-col x");
+  });
+});
+
+describe("PeopleToggle", () => {
+  it("shows_the_hide_label_and_is_pressed_when_open", () => {
+    const html = renderToStaticMarkup(<PeopleToggle open onClick={() => {}} />);
+    expect(html).toContain("btn icon-btn");
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('title="Esconder pessoas"');
+    expect(html).toContain('aria-label="Esconder pessoas"');
+  });
+
+  it("shows_the_show_label_and_is_not_pressed_when_closed", () => {
+    const html = renderToStaticMarkup(<PeopleToggle open={false} onClick={() => {}} />);
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('title="Mostrar pessoas"');
+    expect(html).toContain('aria-label="Mostrar pessoas"');
   });
 });

@@ -1,5 +1,6 @@
 import { copy } from "../copy";
 import { Avatar } from "./Avatar";
+import { Icon } from "./icons";
 import type { PersonRow } from "./people-model";
 
 function Group({ title, rows, offline }: { title: string; rows: PersonRow[]; offline: boolean }) {
@@ -35,5 +36,22 @@ export function PeoplePanel({
       <Group title={copy.people.online(rows.online.length)} rows={rows.online} offline={false} />
       <Group title={copy.people.offline(rows.offline.length)} rows={rows.offline} offline />
     </aside>
+  );
+}
+
+/** The "Pessoas" button in the stage's top-right corner: lit while the column is open. */
+export function PeopleToggle({ open, onClick }: { open: boolean; onClick(): void }) {
+  const label = open ? copy.people.hide : copy.people.show;
+  return (
+    <button
+      type="button"
+      className={`btn icon-btn people-toggle${open ? " lit" : ""}`}
+      aria-pressed={open}
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+    >
+      <Icon name="people" size={20} />
+    </button>
   );
 }
