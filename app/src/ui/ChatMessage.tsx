@@ -5,6 +5,7 @@ import { mentionsMe, splitMentions } from "../chat/mentions";
 import { openUrl } from "../chat/open-url";
 import { timeLabel, type Pending, type Row } from "../chat/timeline";
 import { copy } from "../copy";
+import { photoUrl, shownName } from "../state/people";
 import { Avatar } from "./Avatar";
 import { charCount, composerKey, MAX_CHARS } from "./ChatComposer";
 import { ChatImage, imageSrc } from "./ChatImage";
@@ -15,9 +16,9 @@ import { useEscapeLayer } from "./layers";
 export type MessageRow = Extract<Row, { kind: "message" }>;
 export type PendingRow = Extract<Row, { kind: "pending" }>;
 
-/** The author's name, or "#{id}" for an author this client does not know. */
+/** The author's shown name (display name, else login), or "#{id}" for an author this client does not know. */
 export function authorName(author: User | undefined, id: number): string {
-  return author?.username ?? `#${id}`;
+  return author ? shownName(author) : `#${id}`;
 }
 
 /** A failed send: no reason → "Não foi enviada" with a retry; a 4xx reason → the reason, discard only. */
@@ -258,11 +259,13 @@ export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
     .join(" ");
   return (
     <div className={cls} data-key={row.key} tabIndex={tabStop ? 0 : -1}>
-      {row.first ? <Avatar id={authorId} name={name} /> : <span className="chat-gut">{time}</span>}
+      {row.first ? <Avatar id={authorId} name={name} photo={photoUrl(props.serverUrl, author?.avatar)} /> : <span className="chat-gut">{time}</span>}
       <div className="chat-body">
         {row.first && (
           <div className="chat-meta">
-            <span className="chat-who">{name}</span>
+            <span className="chat-who" title={author ? `@${author.username}` : undefined}>
+              {name}
+            </span>
             {disabled && <span className="chat-gone">{copy.chat.disabledAccount}</span>}
             {time}
           </div>

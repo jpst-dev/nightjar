@@ -5,6 +5,7 @@ import type { Channel } from "@api/index";
 import { messageFor, type AppError } from "../lib/errors";
 import type { ConnectionStatus } from "../lib/ws";
 import type { ShareState } from "../share/session";
+import { photoUrl, shownName } from "../state/people";
 import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import type { PttView } from "../voice/ptt";
 import type { CallStatus, CallView } from "../voice/room";
@@ -12,6 +13,8 @@ import type { CallStatus, CallView } from "../voice/room";
 export type SidebarPerson = {
   id: number;
   name: string;
+  /** Profile photo URL, or null (initials). */
+  photo: string | null;
   screenSharing: boolean;
   speaking: boolean;
   micMuted: boolean;
@@ -30,6 +33,7 @@ export type SidebarChannel = {
 export type Tile = {
   id: number;
   name: string;
+  photo: string | null;
   isMe: boolean;
   speaking: boolean;
   micMuted: boolean;
@@ -87,10 +91,11 @@ export function joinAction(call: CallView, channelId: number): "join" | "ignore"
   return inCallChannel(call) === channelId ? "ignore" : "join";
 }
 
-function displayName(s: ServerState, id: number): string | null {
+/** Shown name and photo of a person; null for a disabled user, `#id` for an unknown one. */
+function displayName(s: ServerState, id: number, serverUrl: string): { name: string; photo: string | null } | null {
   const u = s.users.get(id);
   if (u?.disabled) return null;
-  return u?.username ?? `#${id}`;
+  return u ? { name: shownName(u), photo: photoUrl(serverUrl, u.avatar) } : { name: `#${id}`, photo: null };
 }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
@@ -104,18 +109,20 @@ export function sidebarChannels(
   call: CallView,
   local: { id: number; deafened: boolean } | null = null,
   shown: ShownRead = null,
+  serverUrl = "",
 ): SidebarChannel[] {
   const here = inCallChannel(call);
   return voiceChannels(s).map((ch) => {
     const isHere = ch.id === here;
     const people: SidebarPerson[] = [];
     for (const [id, info] of s.presence.get(ch.id) ?? []) {
-      const name = displayName(s, id);
-      if (name === null) continue;
+      const who = displayName(s, id, serverUrl);
+      if (who === null) continue;
       const live = isHere ? call.participants.get(id) : undefined;
       people.push({
         id,
-        name,
+        name: who.name,
+        photo: who.photo,
         screenSharing: info.screenSharing,
         speaking: isSpeaking(live),
         micMuted: live?.micMuted ?? false,
@@ -217,16 +224,17 @@ export function statusMarks(p: { micMuted: boolean; deafened: boolean }): {
 }
 
 /** Participant tiles: me first, then the others by name. */
-export function stageTiles(s: ServerState, call: CallView, meId: number, deafened = false): Tile[] {
+export function stageTiles(s: ServerState, call: CallView, meId: number, deafened = false, serverUrl = ""): Tile[] {
   if (inCallChannel(call) === null) return [];
   const tiles: Tile[] = [];
   for (const [id, p] of call.participants) {
-    const name = displayName(s, id);
-    if (name === null) continue;
+    const who = displayName(s, id, serverUrl);
+    if (who === null) continue;
     const isMe = id === meId;
     tiles.push({
       id,
-      name,
+      name: who.name,
+      photo: who.photo,
       isMe,
       speaking: isSpeaking(p),
       micMuted: p.micMuted,
@@ -240,6 +248,7 @@ export function stageTiles(s: ServerState, call: CallView, meId: number, deafene
 export type ShareCard = {
   id: number;
   name: string;
+  photo: string | null;
   watched: boolean;
   focused: boolean;
   isMe: boolean;
@@ -253,17 +262,18 @@ export type ShareCard = {
  * One card per sharer (me included) plus the watched people who stopped sharing and are still
  * in the call. Focused first, then the other watched, then the rest; each group by name.
  */
-export function shareCards(s: ServerState, call: CallView, meId: number): ShareCard[] {
+export function shareCards(s: ServerState, call: CallView, meId: number, serverUrl = ""): ShareCard[] {
   if (inCallChannel(call) === null) return [];
   const cards: ShareCard[] = [];
   for (const [id, p] of call.participants) {
     const watched = call.watch.watched.includes(id);
     if (!p.sharing && !watched) continue;
-    const name = displayName(s, id);
-    if (name === null) continue;
+    const who = displayName(s, id, serverUrl);
+    if (who === null) continue;
     cards.push({
       id,
-      name,
+      name: who.name,
+      photo: who.photo,
       watched,
       focused: call.watch.focused === id,
       isMe: id === meId,

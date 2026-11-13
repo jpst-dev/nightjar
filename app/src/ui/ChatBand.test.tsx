@@ -21,6 +21,7 @@ const HASH_PATH = '<path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"></path>';
 const person = (id: number, name: string, over: Partial<SidebarPerson> = {}): SidebarPerson => ({
   id,
   name,
+  photo: null,
   screenSharing: false,
   speaking: false,
   micMuted: false,
@@ -94,7 +95,8 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
     <Sidebar
       channels={[channel(1, "Sala principal", { people: PEOPLE }), channel(2, "Jogatina")]}
       textChannels={[]}
-      me={{ id: 1, name: "jp", isAdmin: false, status: null, chosen: "online" }}
+      server={{ name: null, icon: null }}
+      me={{ id: 1, name: "jp", photo: null, isAdmin: false, status: null, chosen: "online" }}
       location={{ text: "Fora de chamada", inCall: false }}
       audio={{ micMuted: false, deafened: false, mutedBeforeDeafen: false }}
       openChatId={null}
@@ -106,6 +108,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
       onOpenAdmin={() => {}}
       onSetMute={() => {}}
       onSetStatus={() => {}}
+      onEditProfile={() => {}}
       {...over}
     />,
   );
@@ -113,7 +116,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
 describe("Sidebar room rows", () => {
   it("sidebar_head_drags_the_window_and_admin_stays_a_button", () => {
     expect(sidebar()).toContain('<div class="side-head" data-tauri-drag-region="deep">');
-    const html = sidebar({ me: { id: 1, name: "jp", isAdmin: true, status: null, chosen: "online" } });
+    const html = sidebar({ me: { id: 1, name: "jp", photo: null, isAdmin: true, status: null, chosen: "online" } });
     expect(html).toMatch(/<button type="button" class="btn icon-btn"[^>]*aria-label="Administração"/);
   });
 
@@ -163,6 +166,7 @@ const stage = (chat: StageProps["chat"], over: Partial<StageProps> = {}) =>
       onLeave={() => {}}
       share={{ kind: "start", disabled: true, label: "Compartilhar" }}
       onShareAction={() => {}}
+      viewerNames={[]}
       shareAudioMissing={false}
       onRestartShare={() => {}}
       shareCards={[]}
@@ -367,6 +371,7 @@ describe("ChatBand in a call", () => {
     const watched = {
       id: 2,
       name: "cri",
+      photo: null,
       watched: true,
       focused: true,
       isMe: false,
@@ -643,5 +648,28 @@ describe("the rail under the video while the people column is in the split", () 
       expect(cssRule(`${people}${tail}`)).toEqual(cssRule(`${PANEL_GRID}${tail}`));
     }
     expect(cssRule(people)?.get("grid-template-rows")).toBe("minmax(315px, 1fr)");
+  });
+});
+
+describe("share viewers in the dock", () => {
+  const live = { kind: "live" } as unknown as StageProps["share"];
+  const over = (viewerNames: string[], share = live) => ({ inCall: true, channelName: "Sala", share, viewerNames });
+
+  it("shows an eye with the count and the names while my share is live", () => {
+    const html = stage(null, over(["Ana", "Bia"]));
+    expect(html).toMatch(/<span class="viewers" title="Assistindo: Ana, Bia" aria-label="Assistindo: Ana, Bia">/);
+    expect(html).toMatch(/<\/svg>2<\/span>/);
+  });
+
+  it("keeps the mic and audio text in a label the narrow dock can hide", () => {
+    const html = stage(null, over(["Ana"]));
+    expect(html).toContain(`<span class="btn-label">${copy.stage.dock.mic}</span>`);
+    expect(html).toContain(`<span class="btn-label">${copy.stage.dock.audio}</span>`);
+  });
+
+  it("shows nothing without viewers or without a live share", () => {
+    expect(stage(null, over([]))).not.toContain('class="viewers"');
+    const idle = { kind: "start", disabled: false, label: "Compartilhar" } as StageProps["share"];
+    expect(stage(null, over(["Ana"], idle))).not.toContain('class="viewers"');
   });
 });

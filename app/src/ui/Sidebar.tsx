@@ -7,17 +7,20 @@ import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { MenuButton, type MenuItem } from "./Menu";
 import type { ShownState } from "./people-model";
+import { ServerIcon } from "./ServerIcon";
 import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
 
 export type SidebarProps = {
   channels: SidebarChannel[];
   /** Listed above the rooms; the section is left out when there is none. */
   textChannels: SidebarTextChannel[];
+  /** The head: the server's name and icon URL; null falls back to "Nightjar" and the logo. */
+  server: { name: string | null; icon: string | null };
   /**
    * `status` is what shows on my avatar (null on a server without online presence: the plain bar);
    * `chosen` is the status I picked, which the menu checks (automatic away shows "away" while `chosen` stays "online").
    */
-  me: { id: number; name: string; isAdmin: boolean; status: ShownState | null; chosen: UserStatus };
+  me: { id: number; name: string; photo: string | null; isAdmin: boolean; status: ShownState | null; chosen: UserStatus };
   location: { text: string; inCall: boolean };
   audio: Audio;
   /** The room whose chat is on screen: its row is marked (its chat button is not kept lit). */
@@ -32,6 +35,8 @@ export type SidebarProps = {
   onSetMute(channelId: number, muted: boolean): void;
   /** From my status menu; the bar follows the server's `status_updated`, not this call. */
   onSetStatus(status: UserStatus): void;
+  /** From "Editar perfil" in my status menu. */
+  onEditProfile(): void;
 };
 
 const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
@@ -41,9 +46,12 @@ const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
   { id: "invisible", hint: copy.statusMenu.invisibleHint },
 ];
 
-/** My status menu's items; the mark is the same one the avatar shows, cut out of the raised menu surface. */
-function statusItems(chosen: UserStatus): MenuItem<UserStatus>[] {
-  return STATUS_ORDER.map(({ id, hint }) => ({
+/** My menu's items: the statuses, then "Editar perfil". */
+type MeChoice = UserStatus | "profile";
+
+/** The statuses' mark is the same one the avatar shows, cut out of the raised menu surface. */
+function statusItems(chosen: UserStatus): MenuItem<MeChoice>[] {
+  const statuses: MenuItem<MeChoice>[] = STATUS_ORDER.map(({ id, hint }) => ({
     id,
     label: copy.status[id],
     hint,
@@ -54,6 +62,7 @@ function statusItems(chosen: UserStatus): MenuItem<UserStatus>[] {
       </span>
     ),
   }));
+  return [...statuses, { id: "profile", label: copy.profile.edit, icon: "edit" }];
 }
 
 export function Sidebar(p: SidebarProps) {
@@ -66,8 +75,8 @@ export function Sidebar(p: SidebarProps) {
   return (
     <aside className="side" aria-label={copy.shell.channels}>
       <div className="side-head" data-tauri-drag-region="deep">
-        <Logo variant="tile" size={30} />
-        <h2>{copy.appName}</h2>
+        <ServerIcon src={p.server.icon} className="side-icon" fallback={<Logo variant="tile" size={30} />} />
+        <h2>{p.server.name ?? copy.appName}</h2>
         {p.me.isAdmin && (
           <button
             type="button"
@@ -133,7 +142,7 @@ export function Sidebar(p: SidebarProps) {
               <ul className="people">
                 {ch.people.map((person) => (
                   <li key={person.id} className="person">
-                    <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} />
+                    <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} photo={person.photo} />
                     <span className="nm">{person.name}</span>
                     {person.screenSharing && (
                       <span className="icon-live">
@@ -154,7 +163,7 @@ export function Sidebar(p: SidebarProps) {
       </nav>
 
       <div className="me-bar">
-        <Avatar id={p.me.id} name={p.me.name} status={p.me.status ?? undefined} />
+        <Avatar id={p.me.id} name={p.me.name} status={p.me.status ?? undefined} photo={p.me.photo} />
         {p.me.status === null ? (
           <div className="who">{who}</div>
         ) : (
@@ -164,7 +173,7 @@ export function Sidebar(p: SidebarProps) {
             className="who"
             content={who}
             items={statusItems(p.me.chosen)}
-            onSelect={p.onSetStatus}
+            onSelect={(id) => (id === "profile" ? p.onEditProfile() : p.onSetStatus(id))}
           />
         )}
         <MicButton audio={p.audio} onClick={p.onToggleMute} className="btn icon-btn" />
@@ -273,7 +282,7 @@ export function MicButton(p: { audio: Audio; onClick(): void; className: string;
       onClick={p.onClick}
     >
       <Icon name={off ? "micOff" : "mic"} />
-      {p.label}
+      {p.label && <span className="btn-label">{p.label}</span>}
     </button>
   );
 }
@@ -291,7 +300,7 @@ export function DeafenButton(p: { audio: Audio; onClick(): void; className: stri
       onClick={p.onClick}
     >
       <Icon name={off ? "headOff" : "head"} />
-      {p.label}
+      {p.label && <span className="btn-label">{p.label}</span>}
     </button>
   );
 }

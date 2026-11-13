@@ -22,7 +22,8 @@ const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChan
 const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   channels: [room],
   textChannels: [],
-  me: { id: 7, name: "jp", isAdmin: false, status: null, chosen: "online" },
+  server: { name: null, icon: null },
+  me: { id: 7, name: "jp", photo: null, isAdmin: false, status: null, chosen: "online" },
   location: { text: "Fora de chamada", inCall: false },
   audio: { micMuted: false, deafened: false, mutedBeforeDeafen: false },
   openChatId: null,
@@ -34,6 +35,7 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onOpenAdmin: () => {},
   onSetMute: () => {},
   onSetStatus: () => {},
+  onEditProfile: () => {},
   ...over,
 });
 
@@ -257,7 +259,7 @@ describe("Sidebar", () => {
       onSelect(id: string): void;
     };
     const withStatus = (over: Partial<SidebarProps> = {}) =>
-      props({ me: { id: 7, name: "jp", isAdmin: false, status: "away", chosen: "away" }, ...over });
+      props({ me: { id: 7, name: "jp", photo: null, isAdmin: false, status: "away", chosen: "away" }, ...over });
     const menuOf = (p: SidebarProps) =>
       findAll(Sidebar(p), MenuButton)
         .map((m) => m.props as StatusMenu)
@@ -271,16 +273,24 @@ describe("Sidebar", () => {
         ["away", "Ausente", "entra sozinho após 10 min parado", true],
         ["dnd", "Não perturbe", "sem avisos do Windows", false],
         ["invisible", "Invisível", "aparece offline para os outros", false],
+        ["profile", "Editar perfil", undefined, undefined],
       ]);
-      expect(m.items.every((i) => i.mark !== undefined)).toBe(true);
+      expect(m.items.slice(0, 4).every((i) => i.mark !== undefined)).toBe(true);
       // The bar's avatar carries the mark.
       expect(html({ me: withStatus().me })).toMatch(/<i class="st st-away"><\/i>/);
     });
 
     it("checked_follows_the_chosen_status_not_the_shown_one", () => {
       // Automatic away: shown "away", chosen "online".
-      const m = menuOf(withStatus({ me: { id: 7, name: "jp", isAdmin: false, status: "away", chosen: "online" } }));
+      const m = menuOf(withStatus({ me: { id: 7, name: "jp", photo: null, isAdmin: false, status: "away", chosen: "online" } }));
       expect(m.items.filter((i) => i.checked).map((i) => i.id)).toEqual(["online"]);
+    });
+
+    it("editar_perfil_opens_the_profile_and_sets_no_status", () => {
+      const calls: string[] = [];
+      const m = menuOf(withStatus({ onSetStatus: (s) => calls.push(s), onEditProfile: () => calls.push("edit") }));
+      m.onSelect("profile");
+      expect(calls).toEqual(["edit"]);
     });
 
     it("choosing_an_item_calls_onSetStatus", () => {
@@ -302,5 +312,21 @@ describe("Sidebar", () => {
       const h = html({ me: withStatus().me, location: { text: "Ausente", inCall: false } });
       expect(h).toContain("<span>Ausente</span>");
     });
+  });
+});
+
+describe("Sidebar head", () => {
+  it("sidebar shows the server name and icon", () => {
+    const h = html({ server: { name: "Os Amigos", icon: "http://x/files/i.webp" } });
+    expect(h).toContain("<h2>Os Amigos</h2>");
+    expect(h).toContain('<img class="side-icon" alt="" src="http://x/files/i.webp"/>');
+    expect(h).not.toContain("Nightjar");
+  });
+
+  it("sidebar falls back to Nightjar and the logo", () => {
+    const h = html({ server: { name: null, icon: null } });
+    expect(h).toContain("<h2>Nightjar</h2>");
+    expect(h).not.toContain("side-icon");
+    expect(h).toContain("<svg");
   });
 });

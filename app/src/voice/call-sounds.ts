@@ -11,7 +11,9 @@ export type CallSound =
   | "deafen"
   | "undeafen"
   | "shareStart"
-  | "shareStop";
+  | "shareStop"
+  | "viewerJoin"
+  | "viewerLeave";
 
 /** What the sound logic needs from a `CallView`; the local user is excluded from both sets. */
 export type SoundSnapshot = {

@@ -13,6 +13,7 @@ use crate::api::{
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
+use crate::profile::{UserRow, user_from_row};
 use crate::state::AppState;
 use crate::{invites, now};
 use session::AuthUser;
@@ -146,6 +147,8 @@ pub async fn register(
                 username: req.username,
                 is_admin,
                 disabled: false,
+                display_name: None,
+                avatar: None,
             },
             token,
         )
@@ -155,6 +158,17 @@ pub async fn register(
         .hub
         .send(ServerMessage::UserJoined { user: user.clone() });
     Ok((StatusCode::CREATED, Json(AuthResponse { token, user })))
+}
+
+#[derive(sqlx::FromRow)]
+struct LoginRow {
+    id: i64,
+    username: String,
+    is_admin: bool,
+    disabled: bool,
+    display_name: Option<String>,
+    avatar: Option<String>,
+    password_hash: String,
 }
 
 pub async fn login(
@@ -171,26 +185,27 @@ pub async fn login(
         .check(ip, Some(&req.username))
         .map_err(ApiError::rate_limited)?;
     // `users.username` is COLLATE NOCASE, so this comparison is case-insensitive.
-    let row: Option<(i64, String, bool, String, bool)> = sqlx::query_as(
-        "SELECT id, username, is_admin, password_hash, disabled_at IS NOT NULL
+    let row: Option<LoginRow> = sqlx::query_as(
+        "SELECT id, username, is_admin, disabled_at IS NOT NULL AS disabled, display_name, avatar,
+                password_hash
          FROM users WHERE username = ?",
     )
     .bind(&req.username)
     .fetch_optional(&state.pool)
     .await
     .map_err(ApiError::internal)?;
-    let Some((id, username, is_admin, hash, disabled)) = row else {
+    let Some(row) = row else {
         password::verify_dummy(req.password).await;
         state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
     };
-    if !password::verify(req.password, hash).await? {
+    if !password::verify(req.password, row.password_hash).await? {
         state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
     }
     state.limiter.record_success(&req.username);
     // Only after the password verified, so this does not reveal that the account exists.
-    if disabled {
+    if row.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
     }
 
@@ -198,14 +213,17 @@ pub async fn login(
         tracing::warn!("pruning expired sessions failed: {}", e.code);
     }
     let mut conn = state.pool.acquire().await.map_err(ApiError::internal)?;
-    let token = session::create(&mut conn, id, state.config.auth.session_ttl_days.into()).await?;
+    let token =
+        session::create(&mut conn, row.id, state.config.auth.session_ttl_days.into()).await?;
     Ok(Json(AuthResponse {
         token,
         user: User {
-            id,
-            username,
-            is_admin,
+            id: row.id,
+            username: row.username,
+            is_admin: row.is_admin,
             disabled: false,
+            display_name: row.display_name,
+            avatar: row.avatar,
         },
     }))
 }
@@ -282,21 +300,14 @@ pub async fn me(AuthUser(user): AuthUser) -> Json<User> {
 }
 
 pub async fn list_all(pool: &sqlx::SqlitePool) -> Result<Vec<User>, ApiError> {
-    let rows: Vec<(i64, String, bool, bool)> = sqlx::query_as(
-        "SELECT id, username, is_admin, disabled_at IS NOT NULL FROM users ORDER BY id",
+    let rows: Vec<UserRow> = sqlx::query_as(
+        "SELECT id, username, is_admin, disabled_at IS NOT NULL, display_name, avatar
+             FROM users ORDER BY id",
     )
     .fetch_all(pool)
     .await
     .map_err(ApiError::internal)?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, username, is_admin, disabled)| User {
-            id,
-            username,
-            is_admin,
-            disabled,
-        })
-        .collect())
+    Ok(rows.into_iter().map(user_from_row).collect())
 }
 
 pub async fn list_users(
@@ -363,6 +374,9 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            viewers: Arc::new(std::sync::Mutex::new(crate::viewers::Viewers::new(
+                std::time::Instant::now(),
+            ))),
         };
         let app = crate::build_app(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

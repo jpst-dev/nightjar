@@ -8,6 +8,7 @@ import { pipLeaveIsMine, pipSizeVars, playerControls } from "./shell-model";
 export type SharePlayerProps = {
   userId: number;
   name: string;
+  photo: string | null;
   /** Null while the video is not subscribed (e.g. just started, or the window is hidden). */
   track: RemoteVideoTrack | null;
   /** Rail size: a click focuses it; its bar only stops watching. */
@@ -180,7 +181,7 @@ export function SharePlayer(p: SharePlayerProps) {
               />
             )}
             <span className="player-name">
-              <Avatar id={p.userId} name={p.name} size="sm" />
+              <Avatar id={p.userId} name={p.name} size="sm" photo={p.photo} />
               <span className="nm">{p.name}</span>
               <span className="live-mark">
                 <Icon name="screen" size={13} />

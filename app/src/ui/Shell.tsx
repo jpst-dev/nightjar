@@ -26,10 +26,12 @@ import {
   saveSharePrefs,
   type SharePrefs,
 } from "../share/options";
+import { photoUrl, shownName } from "../state/people";
 import { channelOf, textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
 import type { UpdateController } from "../update/controller";
 import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound-player";
+import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
@@ -61,6 +63,7 @@ import {
 import { ChatView } from "./ChatView";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdminPage } from "./AdminPage";
+import { ProfileDialog } from "./ProfileDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { ShareDialog } from "./ShareDialog";
 import {
@@ -167,10 +170,24 @@ export type ShellProps = {
   onUnauthorized(): void;
   /** The PC went idle (true) or active again (false); the app forwards it to the connection. */
   onIdle(idle: boolean): void;
+  /** The shares I watch (user ids); `[]` out of a call. */
+  onWatching(ids: readonly number[]): void;
   onLogout(): void;
   /** The updater: its notice shows on the stage. */
   update: UpdateController;
 };
+
+/** A person's shown name for the diagnostics panel: `#id` for someone this client does not know. */
+function personName(state: ServerState | null, id: number): string {
+  const u = state?.users.get(id);
+  return u ? shownName(u) : `#${id}`;
+}
+
+/** Shown names of the people watching my share; an id the app does not know shows as `#id`. */
+function viewerNames(state: ServerState): string[] {
+  return state.shareViewers.map((id) => personName(state, id));
+}
+const NO_NAMES: readonly string[] = [];
 
 /** Main screen. Mount it keyed by the session: it owns that session's Call. */
 export function Shell(props: ShellProps) {
@@ -238,6 +255,34 @@ export function Shell(props: ShellProps) {
       if (soundTrackerRef.current === tracker) soundTrackerRef.current = null;
     };
   }, [call, settings, session.userId]);
+
+  // Which shares I watch is what the server is told: the watched list of my call, `[]` out of a call. Minimizing,
+  // hiding, full screen and detaching never change it.
+  const { onWatching } = props;
+  const watchedIds = view.watch.watched;
+  useEffect(() => {
+    onWatching(view.status === "idle" ? [] : watchedIds);
+  }, [onWatching, view.status, watchedIds]);
+  // Viewer sounds: `lastViewers` is the last list seen. `hello_ok` sets it without a sound; `share_viewers` plays
+  // `viewerSound` through the call-sound player (so the switch, volume, repeat window and dry run apply). The list
+  // reaches every connection of mine, so only the app with the live share plays; `lastViewers` always follows.
+  const sharingLive = view.share.status === "live";
+  const sharingLiveRef = useRef(sharingLive);
+  useEffect(() => {
+    sharingLiveRef.current = sharingLive;
+  }, [sharingLive]);
+  useEffect(() => {
+    let lastViewers: readonly number[] = serverStore.get()?.shareViewers ?? [];
+    return onServerMessage((m) => {
+      if (m.type === "hello_ok") {
+        lastViewers = m.share_viewers ?? [];
+      } else if (m.type === "share_viewers") {
+        const sound = viewerSound(lastViewers, m.user_ids, m.quiet, sharingLiveRef.current);
+        lastViewers = m.user_ids;
+        if (sound) soundPlayerRef.current?.play(sound);
+      }
+    });
+  }, [onServerMessage, serverStore]);
 
   // One chat and one read poster per login (this Shell); the open chat is the only one with messages.
   const chat = useMemo(
@@ -404,6 +449,8 @@ export function Shell(props: ShellProps) {
   const [chatPlace, setChatPlace] = useState<ChatPlace>(NO_CHAT);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const closeProfile = useCallback(() => setProfileOpen(false), []);
   // The share dialog belongs to the call it was opened in (a switch or leave closes it).
   const [shareDialogFor, setShareDialogFor] = useState<number | null>(null);
   const closeShareDialog = useCallback(() => setShareDialogFor(null), []);
@@ -418,6 +465,8 @@ export function Shell(props: ShellProps) {
     username: props.username ?? `#${session.userId}`,
     is_admin: false,
     disabled: false,
+    display_name: null,
+    avatar: null,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
   // Automatic "Ausente": one reporter per Shell; a call never counts as idle.
@@ -459,7 +508,7 @@ export function Shell(props: ShellProps) {
   );
   if (place !== chatPlace) setChatPlace(place);
   const myRoomId = inCall ? view.channelId : null;
-  const cards = state ? shareCards(state, view, me.id) : [];
+  const cards = state ? shareCards(state, view, me.id, session.serverUrl) : [];
   const placeView = { inCall, myRoomId, openChatId: place.open, inCallOpen: place.inCallOpen };
   const layout = chatLayout({ ...placeView, watching: cards.some((c) => c.watched) });
   const showAdmin = page === "admin" && me.is_admin;
@@ -602,7 +651,7 @@ export function Shell(props: ShellProps) {
   };
   const peopleButton =
     peopleAvailable && !showAdmin ? <PeopleToggle open={shownPeople !== "none"} onClick={onPeopleToggle} /> : null;
-  const peopleRows = state !== null && shownPeople !== "none" ? peopleColumn(state) : null;
+  const peopleRows = state !== null && shownPeople !== "none" ? peopleColumn(state, session.serverUrl) : null;
   const peopleBeside = peopleRows !== null && shownPeople === "beside" && !showAdmin;
   const onOpenChat = (channelId: number) => {
     setPage("stage");
@@ -687,7 +736,7 @@ export function Shell(props: ShellProps) {
   };
 
   // One ShownRead for both lists: the chat on screen (a text channel or a room) shows no count while it counts as read.
-  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }, shownRead) : null;
+  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }, shownRead, session.serverUrl) : null;
   const textRows = state ? sidebarTextChannels(state, shownRead) : [];
   const callStatus = stageStatus(props.status, view.status);
   const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
@@ -840,9 +889,11 @@ export function Shell(props: ShellProps) {
       <Sidebar
         channels={channels ?? []}
         textChannels={textRows}
+        server={{ name: state?.server.name ?? null, icon: photoUrl(session.serverUrl, state?.server.icon) }}
         me={{
           id: me.id,
-          name: me.username,
+          name: shownName(me),
+          photo: photoUrl(session.serverUrl, me.avatar),
           isAdmin: me.is_admin,
           status: state !== null && state.myStatus !== null ? myShown(state) : null,
           chosen: state?.myStatus ?? "online",
@@ -860,6 +911,7 @@ export function Shell(props: ShellProps) {
         onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
+        onEditProfile={() => setProfileOpen(true)}
         onSetStatus={(s) => api.setStatus(s).catch((e: unknown) => console.warn("status: set failed", e))}
         onSetMute={(channelId, muted) =>
           api.setMute(channelId, muted).catch((e: unknown) => console.warn("mute: set failed", e))
@@ -871,6 +923,8 @@ export function Shell(props: ShellProps) {
           textChannels={state ? textChannels(state) : []}
           voiceChannels={state ? voiceChannels(state) : []}
           users={state ? [...state.users.values()] : []}
+          server={state?.server ?? { name: null, icon: null }}
+          serverUrl={session.serverUrl}
           inCall={inCall}
           onClose={() => setPage("stage")}
         />
@@ -879,7 +933,7 @@ export function Shell(props: ShellProps) {
           inCall={inCall}
           channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
           status={callStatus}
-          tiles={state ? stageTiles(state, shown, me.id, audio.deafened) : []}
+          tiles={state ? stageTiles(state, shown, me.id, audio.deafened, session.serverUrl) : []}
           error={error}
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
@@ -893,6 +947,7 @@ export function Shell(props: ShellProps) {
           onLeave={leave}
           share={share}
           onShareAction={onShareAction}
+          viewerNames={view.share.status === "live" && state ? viewerNames(state) : NO_NAMES}
           shareAudioMissing={shareAudioMissing && view.share.status === "live"}
           onRestartShare={restartShare}
           shareCards={cards}
@@ -935,12 +990,13 @@ export function Shell(props: ShellProps) {
         <DiagnosticsPanel
           key={statsFor}
           role={statsFor === "me" ? "sharer" : "viewer"}
-          person={statsFor === "me" ? me.username : (state?.users.get(statsFor)?.username ?? `#${statsFor}`)}
+          person={statsFor === "me" ? shownName(me) : personName(state, statsFor)}
           getReport={() => call.shareStats(statsFor === "me" ? null : statsFor)}
           getLog={() => call.shareLog.lines()}
           onClose={closeStats}
         />
       )}
+      {profileOpen && <ProfileDialog api={api} me={me} serverUrl={session.serverUrl} onClose={closeProfile} />}
       {settingsOpen && (
         <SettingsDialog
           call={call}

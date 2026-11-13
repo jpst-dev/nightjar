@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Channel } from "@api/index";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
-import { AdminPage } from "./AdminPage";
+import { AdminPage, ServerCard } from "./AdminPage";
 import { Icon } from "./icons";
 
 const HASH = renderToStaticMarkup(<Icon name="hash" />).replace(/^.*?>(<path.*?)<\/svg>$/, "$1");
@@ -19,6 +19,8 @@ const html = (textChannels: Channel[], voiceChannels: Channel[]) =>
       textChannels={textChannels}
       voiceChannels={voiceChannels}
       users={[]}
+      server={{ name: null, icon: null }}
+      serverUrl=""
       inCall={false}
       onClose={() => {}}
     />,
@@ -59,5 +61,16 @@ describe("AdminPage channel cards", () => {
     expect(copy.admin.textChannels.confirmDelete("geral")).toBe(
       "Apagar #geral? O histórico do chat será apagado junto.",
     );
+  });
+});
+
+describe("ServerCard", () => {
+  const cardHtml = (icon: string | null) =>
+    renderToStaticMarkup(<ServerCard api={{} as Api} server={{ name: "Os Amigos", icon }} serverUrl="http://x" />);
+
+  it("server card shows remove only with an icon", () => {
+    expect(cardHtml(null)).toContain(copy.admin.server.changeIcon);
+    expect(cardHtml(null)).not.toContain(copy.admin.server.removeIcon);
+    expect(cardHtml("i.webp")).toContain(copy.admin.server.removeIcon);
   });
 });

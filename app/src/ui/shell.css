@@ -195,6 +195,13 @@
   user-select: none;
   position: relative;
 }
+.avatar > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  pointer-events: none;
+}
 .avatar-sm {
   width: 24px;
   height: 24px;
@@ -257,6 +264,13 @@
   align-items: center;
   gap: 10px;
   padding: 14px 10px 8px 14px;
+}
+.side-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 7px;
+  object-fit: cover;
 }
 .side-head .icon-btn {
   width: 32px;
@@ -1139,6 +1153,17 @@ button.perch-person:hover {
 .dock .btn.live .icon:first-child {
   color: var(--live);
 }
+/* Who watches my share: an eye and the count, next to the share button. */
+.dock .viewers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: var(--t-sm);
+  cursor: default;
+}
 
 /* ---------- menu ---------- */
 .menu-wrap {
@@ -1991,6 +2016,11 @@ input[type="range"]::-webkit-slider-thumb {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r .login {
+  font-size: var(--t-xs);
+  color: var(--muted);
   white-space: nowrap;
 }
 .r .acts {
@@ -3378,6 +3408,9 @@ button.chat-img {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.mention-picker-login {
+  color: var(--muted);
+}
 .mention-picker-sub {
   margin-left: auto;
   font-size: var(--t-xs);
@@ -3626,10 +3659,36 @@ button.chat-img {
     z-index: 3;
   }
   /* The call dock centres in the part of the stage the column leaves: 220 px under the column plus a 10 px gap.
-     At 960 px the bar gets 444 px ("Microfone" gives way, as beside the column); at 1095 it keeps its width. */
+     At 960 px the bar gets 444 px (below 1000 px the microphone and audio buttons are icons only); at 1095 it keeps
+     its width. */
   .shell.with-people .dock {
     margin-right: 230px;
     max-width: calc(100% - 230px);
+  }
+}
+/* The bar's room is W - 516 px beside the column (960 px: 444). Its content with my share live and one viewer was
+   464 px, 472 with a two-digit count, and the microphone label was already down to its icon, so "Sair" ran 20 px out.
+   Below 1000 px (472 + 516 = 988 is where it fits again) the items tighten: padding 16 -> 12 px a side on the four
+   buttons and the eye's 6 -> 2 px. The squeezed "Microfone" still showed as "M.." or a lone "." (recheck, 2026-11-13),
+   so here the microphone and audio buttons are icons only: their text stays for screen readers (`.sr-only`, at its
+   place in the bar, so it widens nothing) and the tooltip says the action (user, 2026-11-13). */
+@media (max-width: 1000px) {
+  .shell.with-people .dock .btn {
+    padding: 0 12px;
+  }
+  .shell.with-people .dock .viewers {
+    padding: 0 2px;
+  }
+  .shell.with-people .dock .btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .shell.with-people .dock .dock-mic .icon {
+    margin-right: 0;
   }
 }
 
@@ -3665,4 +3724,134 @@ button.chat-img {
 }
 .chat-title .people-toggle + .chat-title-x {
   margin-left: 0;
+}
+
+/* ---------- profile dialog and crop editor ---------- */
+.dialog.profile-dialog,
+.dialog.crop-dialog {
+  width: min(420px, 100%);
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.profile-dialog header,
+.crop-dialog header {
+  padding: 20px 24px 6px;
+}
+.profile-dialog header h2,
+.crop-dialog header h2 {
+  font-size: var(--d-sm);
+  line-height: 1.2;
+  margin: 0;
+}
+.profile-dialog section,
+.crop-dialog section {
+  padding: 10px 24px 4px;
+  display: grid;
+  gap: 14px;
+}
+.profile-photo {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.profile-photo-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* The native file input stays out of sight: "Trocar foto" opens it. */
+.profile-file {
+  display: none;
+}
+.profile-dialog section > .profile-error,
+.crop-dialog section > .profile-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--t-sm);
+}
+/* The canvases draw the image; the mask's shape is only these classes. */
+.crop-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+.crop-view {
+  width: 256px;
+  height: 256px;
+  background: var(--bg);
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+}
+.crop-view:active {
+  cursor: grabbing;
+}
+.crop-previews {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+}
+.crop-prev {
+  flex: none;
+}
+.crop-prev-md {
+  width: 32px;
+  height: 32px;
+}
+.crop-prev-xl {
+  width: 84px;
+  height: 84px;
+}
+.crop-circle {
+  border-radius: 50%;
+}
+.crop-rounded {
+  border-radius: var(--radius-md);
+}
+.crop-zoom {
+  display: grid;
+  gap: 5px;
+}
+.crop-zoom > span {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+/* ---------- admin: server card ---------- */
+.server-body {
+  display: grid;
+  gap: 12px;
+  padding: 4px 18px 18px;
+}
+.server-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.server-icon {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 11px;
+  object-fit: cover;
+}
+.server-icon-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.server-name {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  max-width: 420px;
+}
+.server-name .field {
+  flex: 1;
+}
+.server-body > .profile-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--t-sm);
 }

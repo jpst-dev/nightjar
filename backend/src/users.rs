@@ -17,16 +17,12 @@ fn parse_id(raw: &str) -> Result<i64, ApiError> {
     raw.parse().map_err(|_| ApiError::not_found())
 }
 
-/// `(username, is_admin, disabled)` of user `id`, 404 when missing.
-async fn find(tx: &mut sqlx::SqliteConnection, id: i64) -> Result<(String, bool, bool), ApiError> {
-    let row: Option<(String, bool, Option<i64>)> =
-        sqlx::query_as("SELECT username, is_admin, disabled_at FROM users WHERE id = ?")
-            .bind(id)
-            .fetch_optional(tx)
-            .await
-            .map_err(ApiError::internal)?;
-    let (username, is_admin, disabled_at) = row.ok_or_else(ApiError::not_found)?;
-    Ok((username, is_admin, disabled_at.is_some()))
+/// User `id` as clients see it (`disabled` read from `disabled_at`), 404 when missing.
+async fn find(tx: &mut sqlx::SqliteConnection, id: i64) -> Result<User, ApiError> {
+    crate::profile::load_user(tx, id)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)
 }
 
 /// Disables the account: sessions are deleted, connected sockets are closed (via the
@@ -42,11 +38,11 @@ pub async fn disable(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(ApiError::internal)?;
-    let (_, is_admin, disabled) = find(&mut tx, id).await?;
-    if is_admin {
+    let user = find(&mut tx, id).await?;
+    if user.is_admin {
         return Err(ApiError::conflict("cannot_disable_admin"));
     }
-    if disabled {
+    if user.disabled {
         return Ok(StatusCode::NO_CONTENT);
     }
     sqlx::query("UPDATE users SET disabled_at = ? WHERE id = ?")
@@ -92,8 +88,8 @@ pub async fn enable(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(ApiError::internal)?;
-    let (username, is_admin, disabled) = find(&mut tx, id).await?;
-    if !disabled {
+    let user = find(&mut tx, id).await?;
+    if !user.disabled {
         return Ok(StatusCode::NO_CONTENT);
     }
     sqlx::query("UPDATE users SET disabled_at = NULL WHERE id = ?")
@@ -105,10 +101,8 @@ pub async fn enable(
 
     state.hub.send(ServerMessage::UserJoined {
         user: User {
-            id,
-            username,
-            is_admin,
             disabled: false,
+            ..user
         },
     });
     Ok(StatusCode::NO_CONTENT)

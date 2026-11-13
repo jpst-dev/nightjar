@@ -65,7 +65,7 @@ function RoomRow({ room, onJoin }: { room: HomeRoom; onJoin(channelId: number): 
           ? copy.home.empty
           : room.people.map((p) => (
               <span key={p.id} className="home-person">
-                <Avatar id={p.id} name={p.name} size="sm" />
+                <Avatar id={p.id} name={p.name} size="sm" photo={p.photo} />
                 {p.name}
               </span>
             ))}

@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use backend::auth::rate_limit::Limiter;
@@ -11,6 +11,7 @@ use backend::preview::Previewer;
 use backend::preview::fetch::Limits;
 use backend::preview::guard::FetchPolicy;
 use backend::state::AppState;
+use backend::viewers::Viewers;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
@@ -125,6 +126,7 @@ async fn main() -> anyhow::Result<()> {
         presence: Default::default(),
         online: Default::default(),
         previews,
+        viewers: Arc::new(Mutex::new(Viewers::new(Instant::now()))),
     };
     backend::reconcile::spawn(state.clone());
     backend::uploads::spawn_sweeper(state.clone());

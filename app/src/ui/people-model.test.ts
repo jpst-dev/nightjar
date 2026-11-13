@@ -3,7 +3,7 @@ import type { Channel, PresenceState, User, UserStatus } from "@api/index";
 import type { ServerState } from "../state/reducer";
 import { myShown, peopleColumn } from "./people-model";
 
-const user = (id: number, username: string, disabled = false): User => ({ id, username, is_admin: false, disabled });
+const user = (id: number, username: string, disabled = false): User => ({ id, username, is_admin: false, disabled, display_name: null, avatar: null });
 const room: Channel = { id: 1, kind: "voice", name: "Geral", position: 0 };
 
 function state(over: {
@@ -75,7 +75,7 @@ describe("peopleColumn", () => {
     const s = state({ myStatus: "invisible", online: [[1, "online"]] });
     const c = peopleColumn(s);
     expect(c.online).toEqual([]);
-    expect(c.offline).toEqual([{ id: 1, name: "Me", shown: "invisible", line: "Invisível" }]);
+    expect(c.offline).toEqual([{ id: 1, name: "Me", login: "Me", photo: null, shown: "invisible", line: "Invisível" }]);
   });
 
   it("disabled users never listed", () => {
@@ -90,5 +90,16 @@ describe("myShown", () => {
     expect(myShown(state({ myStatus: "invisible", online: [[1, "away"]] }))).toBe("invisible");
     expect(myShown(state({ online: [[1, "away"]] }))).toBe("away");
     expect(myShown(state({}))).toBe("online");
+  });
+});
+
+describe("peopleColumn names", () => {
+  it("shows the display name, orders by it, and keeps the login and photo", () => {
+    const named = { ...user(2, "zed"), display_name: "Ana", avatar: "a.webp" };
+    const s = state({ users: [named, user(3, "bia")], online: [[2, "online"], [3, "online"]] });
+    const rows = peopleColumn(s, "http://h").online;
+    expect(rows.map((r) => r.name)).toEqual(["Ana", "bia", "Me"]);
+    expect(rows[0]).toMatchObject({ login: "zed", photo: "http://h/files/a.webp" });
+    expect(rows[1]!.photo).toBeNull();
   });
 });

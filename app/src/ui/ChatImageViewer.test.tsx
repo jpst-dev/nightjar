@@ -6,7 +6,7 @@ import { ChatImageViewer, viewerOpenFor, type ChatImageViewerProps } from "./Cha
 import { createLayerStack } from "./layers";
 
 const now = new Date(2026, 10, 11, 22, 0);
-const bia: User = { id: 4, username: "bia", is_admin: false, disabled: false };
+const bia: User = { id: 4, username: "bia", is_admin: false, disabled: false, display_name: null, avatar: null };
 const base: ChatImageViewerProps = {
   src: "https://srv/files/abc",
   width: 1600,

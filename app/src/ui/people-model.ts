@@ -1,11 +1,21 @@
 import type { PresenceState } from "@api/index";
 import { copy } from "../copy";
+import { photoUrl, shownName } from "../state/people";
 import type { ServerState } from "../state/reducer";
 
 /** What a mark or a menu can show: a person's state, or my own chosen "invisible". */
 export type ShownState = PresenceState | "invisible";
 
-export type PersonRow = { id: number; name: string; shown: ShownState; line: string | null };
+export type PersonRow = {
+  id: number;
+  /** Shown name (display name, else login). */
+  name: string;
+  /** The login, for the `@login` tooltip. */
+  login: string;
+  photo: string | null;
+  shown: ShownState;
+  line: string | null;
+};
 
 /** My own shown state: "invisible" when I chose it, else what the server shows for me (online by default). */
 export function myShown(s: ServerState): ShownState {
@@ -13,8 +23,8 @@ export function myShown(s: ServerState): ShownState {
   return s.online.get(s.me.id) ?? "online";
 }
 
-/** The people column: enabled users only, split into Online and Offline, each sorted by name (pt-BR). */
-export function peopleColumn(s: ServerState): { online: PersonRow[]; offline: PersonRow[] } {
+/** The people column: enabled users only, split into Online and Offline, each sorted by shown name (pt-BR). */
+export function peopleColumn(s: ServerState, serverUrl = ""): { online: PersonRow[]; offline: PersonRow[] } {
   const roomOf = new Map<number, string>();
   for (const [channelId, members] of s.presence) {
     const name = s.channels.get(channelId)?.name;
@@ -35,7 +45,7 @@ export function peopleColumn(s: ServerState): { online: PersonRow[]; offline: Pe
     } else if (shown === "invisible") {
       line = copy.status.invisible;
     }
-    (isOnline ? online : offline).push({ id: u.id, name: u.username, shown, line });
+    (isOnline ? online : offline).push({ id: u.id, name: shownName(u), login: u.username, photo: photoUrl(serverUrl, u.avatar), shown, line });
   }
   const byName = (a: PersonRow, b: PersonRow) => a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" });
   return { online: online.sort(byName), offline: offline.sort(byName) };

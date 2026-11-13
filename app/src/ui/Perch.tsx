@@ -122,7 +122,7 @@ function Person({
             <i className="canto-ring" aria-hidden="true" />
           </>
         )}
-        <Avatar id={tile.id} name={tile.name} size="xl" speaking={tile.speaking} />
+        <Avatar id={tile.id} name={tile.name} size="xl" speaking={tile.speaking} photo={tile.photo} />
         {badge && (
           <span className="perch-badge">
             <Icon name={badge} size={15} />

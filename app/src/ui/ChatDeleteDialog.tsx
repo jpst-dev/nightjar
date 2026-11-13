@@ -5,6 +5,7 @@ import { copy } from "../copy";
 import { Avatar } from "./Avatar";
 import { ChatImage, imageSrc } from "./ChatImage";
 import { authorName } from "./ChatMessage";
+import { photoUrl } from "../state/people";
 import { trapTab, useEscapeLayer } from "./layers";
 
 export type ChatDeleteDialogProps = {
@@ -84,7 +85,7 @@ export function ChatDeleteDialog(props: ChatDeleteDialogProps) {
         <section>
           <p>{props.deleteBody}</p>
           <div className="chat-quote">
-            <Avatar id={message.author_id} name={name} />
+            <Avatar id={message.author_id} name={name} photo={photoUrl(props.serverUrl, author?.avatar)} />
             <div className="chat-body">
               <div className="chat-meta">
                 <span className="chat-who">{name}</span>

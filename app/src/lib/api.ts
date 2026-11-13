@@ -28,6 +28,31 @@ export class Api {
     await this.request<void>("DELETE", path);
   }
 
+  /** Sets (or, with null, clears) my display name (`204`). The name follows the server's `user_updated`. */
+  async updateProfile(displayName: string | null): Promise<void> {
+    await this.request<void>("PATCH", "/api/me/profile", { display_name: displayName });
+  }
+
+  /** Sets (or, with null, clears) the server's name (`204`). The name follows the server's `server_updated`. */
+  async updateServer(name: string | null): Promise<void> {
+    await this.request<void>("PATCH", "/api/server", { name });
+  }
+
+  /** Removes the server's icon (`204`). */
+  async deleteServerIcon(): Promise<void> {
+    await this.request<void>("DELETE", "/api/server/icon");
+  }
+
+  /** Removes my photo (`204`). */
+  async deleteAvatar(): Promise<void> {
+    await this.request<void>("DELETE", "/api/me/avatar");
+  }
+
+  /** `PUT`s an image as the raw body (`Content-Type` = the blob's type); the profile image routes. */
+  putImage(path: "/api/me/avatar" | "/api/server/icon", blob: Blob): Promise<unknown> {
+    return this.request<unknown>("PUT", path, undefined, blob);
+  }
+
   /** Mutes or unmutes a channel for me (`204`). The state follows the server's `mute_updated`, not this call. */
   async setMute(channelId: number, muted: boolean): Promise<void> {
     await this.request<void>("POST", `/api/channels/${channelId}/mute`, { muted } satisfies SetMuteRequest);
@@ -38,11 +63,14 @@ export class Api {
     await this.request<void>("POST", "/api/me/status", { status } satisfies SetStatusRequest);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, raw?: Blob): Promise<T> {
     const headers: Record<string, string> = {};
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const init: RequestInit = { method, headers };
-    if (body !== undefined) {
+    if (raw) {
+      headers["Content-Type"] = raw.type;
+      init.body = raw;
+    } else if (body !== undefined) {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }

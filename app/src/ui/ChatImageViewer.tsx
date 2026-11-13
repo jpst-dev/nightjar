@@ -17,6 +17,8 @@ export type ChatImageViewerProps = {
   height: number;
   author: User | undefined;
   authorId: number;
+  /** The author's profile photo URL, if any. */
+  photo?: string | null;
   /** Seconds since the epoch. */
   at: number;
   /** Must be stable (it is the viewer's Escape layer). */
@@ -76,7 +78,7 @@ export function ChatImageViewer(props: ChatImageViewerProps) {
       }}
     >
       <div className="viewer-top">
-        <Avatar id={authorId} name={name} size="sm" />
+        <Avatar id={authorId} name={name} size="sm" photo={props.photo} />
         <span className="viewer-who">{name}</span>
         <time className="viewer-when" dateTime={when.toISOString()}>
           {copy.chat.at(dayLabel(when, now ?? new Date()), timeLabel(when))}

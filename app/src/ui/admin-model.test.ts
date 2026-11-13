@@ -18,6 +18,8 @@ const user = (id: number, username: string, opts: Partial<User> = {}): User => (
   username,
   is_admin: false,
   disabled: false,
+  display_name: null,
+  avatar: null,
   ...opts,
 });
 const invite = (o: Partial<Invite> = {}): Invite => ({

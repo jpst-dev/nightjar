@@ -697,7 +697,8 @@ async fn sweep_removes_unattached_uploads_older_than_an_hour() {
         SweepStats {
             unattached: 1,
             orphans: 0,
-            parts: 0
+            parts: 0,
+            unreferenced: 0
         }
     );
     assert!(!has_row(&app, &old).await);
@@ -728,7 +729,8 @@ async fn sweep_removes_old_files_without_a_row_and_keeps_young_ones() {
         SweepStats {
             unattached: 0,
             orphans: 1,
-            parts: 0
+            parts: 0,
+            unreferenced: 0
         }
     );
     let mut kept = vec![orphan_young, recorded.clone(), "notes.txt".to_string()];
@@ -752,7 +754,8 @@ async fn sweep_removes_stale_part_files() {
         SweepStats {
             unattached: 0,
             orphans: 0,
-            parts: 1
+            parts: 1,
+            unreferenced: 0
         }
     );
     assert_eq!(dir_entries(&app), vec![live]);

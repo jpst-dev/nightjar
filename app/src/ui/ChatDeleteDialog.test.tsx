@@ -16,7 +16,7 @@ const message: Message = {
   mentions: [],
   mentions_everyone: false,
 };
-const jp: User = { id: 1, username: "jp", is_admin: false, disabled: false };
+const jp: User = { id: 1, username: "jp", is_admin: false, disabled: false, display_name: null, avatar: null };
 
 const render = (
   author: User | undefined,

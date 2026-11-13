@@ -24,7 +24,7 @@ function reads(r: Record<number, number>, latest: Record<number, number>): ReadS
   return { reads: toMap(r), latest: toMap(latest) };
 }
 
-const user = (id: number, username: string): User => ({ id, username, is_admin: false, disabled: false });
+const user = (id: number, username: string): User => ({ id, username, is_admin: false, disabled: false, display_name: null, avatar: null });
 const channel = (id: number): Channel => ({ id, kind: "voice", name: `c${id}`, position: id });
 
 function fakeTimers() {
@@ -92,6 +92,8 @@ describe("read position and unread", () => {
       muted: [],
       status: "online",
       presence: [],
+      server: { name: null, icon: null },
+      share_viewers: [],
     } as ServerMessage)!;
     expect(callChatDot(s, ROOM, false)).toBe(false);
     // Only what arrives after it counts.
@@ -133,6 +135,8 @@ describe("in-call dot", () => {
       muted: [],
       status: "online",
       presence: [],
+      server: { name: null, icon: null },
+      share_viewers: [],
     } as ServerMessage)!;
     s = reduce(s, {
       type: "message_created",

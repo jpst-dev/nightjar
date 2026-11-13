@@ -1090,6 +1090,9 @@ messages keep their name and photo).
   theirs has the flag. **Grace (Claude's call): a connection that closes keeps its flags for 15 s**; if the same
   person reconnects and re-sends `true` within that time, nothing changed. A plain `watching: false` (closing
   the share) and leaving the room take effect at once.
+- A `watching` from a live connection also drops that person's lingering flags for the same share (Claude's call), so
+  a `false` right after a reconnect takes effect at once. Trade-off: with two PCs, if one blips while the other sends
+  `false` for that share, the blipped one stops counting until its re-send. A connection flags at most 64 sharers.
 - The server sends `share_viewers { user_ids, quiet }` (the people watching, me excluded) **only to the sharer's
   connections** (own-only filter like `status_updated`), whenever that list changes. `hello_ok` gains
   `share_viewers: [user_id]`, my current list (empty when I am not sharing), so a reconnected app has the count

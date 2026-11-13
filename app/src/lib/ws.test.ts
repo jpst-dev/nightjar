@@ -310,4 +310,46 @@ describe("connectEvents", () => {
       expect(idleFrames(sockets[1]!)).toEqual([]);
     });
   });
+  describe("watching frames", () => {
+    const watchFrames = (s: FakeSocket) => s.sent.map((x) => JSON.parse(x)).filter((m) => m.type === "watching");
+
+    it("setWatching sends only the differences", () => {
+      const { sockets, conn } = setup();
+      sockets[0]!.open();
+      sockets[0]!.say(helloOk);
+      conn.setWatching([1, 2]);
+      conn.setWatching([2, 3]);
+      conn.setWatching([2, 3]);
+      expect(watchFrames(sockets[0]!)).toEqual([
+        { type: "watching", user_id: 1, watching: true },
+        { type: "watching", user_id: 2, watching: true },
+        { type: "watching", user_id: 3, watching: true },
+        { type: "watching", user_id: 1, watching: false },
+      ]);
+    });
+
+    it("setWatching before hello is sent after hello", () => {
+      const { sockets, conn } = setup();
+      sockets[0]!.open();
+      conn.setWatching([4]);
+      expect(watchFrames(sockets[0]!)).toEqual([]);
+      sockets[0]!.say(helloOk);
+      expect(watchFrames(sockets[0]!)).toEqual([{ type: "watching", user_id: 4, watching: true }]);
+    });
+
+    it("reconnect re-sends the whole set", () => {
+      const { sockets, t, conn } = setup();
+      sockets[0]!.open();
+      sockets[0]!.say(helloOk);
+      conn.setWatching([1, 2]);
+      sockets[0]!.drop(1006);
+      t.fire();
+      sockets[1]!.open();
+      sockets[1]!.say(helloOk);
+      expect(watchFrames(sockets[1]!)).toEqual([
+        { type: "watching", user_id: 1, watching: true },
+        { type: "watching", user_id: 2, watching: true },
+      ]);
+    });
+  });
 });

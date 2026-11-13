@@ -211,6 +211,7 @@ export function App() {
         onServerMessage={onServerMessage}
         onUnauthorized={onUnauthorized}
         onIdle={(idle) => wsRef.current?.setIdle(idle)}
+        onWatching={(ids) => wsRef.current?.setWatching(ids)}
         update={updateController}
         onLogout={() => {
           const api = new Api(screen.session.serverUrl, screen.session.token, () => {});

@@ -22,8 +22,8 @@ const msg = (over: Partial<Message> = {}): Message => ({
   ...over,
 });
 
-const ana: User = { id: 2, username: "ana", is_admin: false, disabled: false };
-const me: User = { id: 1, username: "jp", is_admin: false, disabled: false };
+const ana: User = { id: 2, username: "ana", is_admin: false, disabled: false, display_name: null, avatar: null };
+const me: User = { id: 1, username: "jp", is_admin: false, disabled: false, display_name: null, avatar: null };
 const names = new Map([
   [1, "jp"],
   [2, "ana"],
@@ -379,5 +379,14 @@ describe("mentions in a message", () => {
     const html = render({ row: pendingRow({ body: "@jp oi" }), author: me, mine: true });
     expect(html).not.toContain('class="at');
     expect(html).toContain("@jp oi");
+  });
+});
+
+describe("ChatMessage profile", () => {
+  it("shows the display name with the login as a tooltip, and the photo", () => {
+    const named: User = { ...ana, display_name: "Ana Souza", avatar: "a.webp" };
+    const html = render({ row: messageRow(msg()), author: named });
+    expect(html).toContain('<span class="chat-who" title="@ana">Ana Souza</span>');
+    expect(html).toContain('src="https://srv/files/a.webp"');
   });
 });

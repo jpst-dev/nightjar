@@ -20,6 +20,33 @@ pub struct User {
     pub username: String,
     pub is_admin: bool,
     pub disabled: bool,
+    #[ts(type = "string | null")]
+    pub display_name: Option<String>,
+    #[ts(type = "string | null")]
+    pub avatar: Option<String>,
+}
+
+/// Body of `PATCH /api/me/profile`. `display_name: null` (or blank) clears the name.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct UpdateProfileRequest {
+    #[ts(type = "string | null")]
+    pub display_name: Option<String>,
+}
+
+/// The server's name and icon (a `profile_images` name), both `null` until an admin sets them.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
+pub struct ServerIdentity {
+    #[ts(type = "string | null")]
+    pub name: Option<String>,
+    #[ts(type = "string | null")]
+    pub icon: Option<String>,
+}
+
+/// Body of `PATCH /api/server`. `name: null` (or blank) clears the name.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct UpdateServerRequest {
+    #[ts(type = "string | null")]
+    pub name: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -383,6 +410,13 @@ pub enum ClientMessage {
     Idle {
         idle: bool,
     },
+    /// This connection has (`true`) or no longer has (`false`) `user_id`'s screen share in
+    /// its watched list.
+    Watching {
+        #[ts(type = "number")]
+        user_id: i64,
+        watching: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -408,6 +442,11 @@ pub enum ServerMessage {
         status: UserStatus,
         // Everyone not offline.
         presence: Vec<UserPresence>,
+        // The server's name and icon.
+        server: ServerIdentity,
+        // The people watching my screen share, ascending by id (empty when not sharing).
+        #[ts(type = "Array<number>")]
+        share_viewers: Vec<i64>,
     },
     VersionMismatch {
         server_min: u32,
@@ -451,6 +490,12 @@ pub enum ServerMessage {
     },
     UserJoined {
         user: User,
+    },
+    UserUpdated {
+        user: User,
+    },
+    ServerUpdated {
+        server: ServerIdentity,
     },
     UserDisabled {
         #[ts(type = "number")]
@@ -517,6 +562,17 @@ pub enum ServerMessage {
         #[ts(skip)]
         user_id: i64,
     },
+    /// The people watching `user_id`'s screen share changed (ascending by id). `quiet`:
+    /// play no sound for this update. Sent only to the connections of `user_id`, like
+    /// `status_updated`.
+    ShareViewers {
+        #[ts(type = "Array<number>")]
+        user_ids: Vec<i64>,
+        quiet: bool,
+        #[serde(skip)]
+        #[ts(skip)]
+        user_id: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -563,6 +619,9 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     PresenceState::export_all(&cfg).map_err(to_io)?;
     UserPresence::export_all(&cfg).map_err(to_io)?;
     SetStatusRequest::export_all(&cfg).map_err(to_io)?;
+    UpdateProfileRequest::export_all(&cfg).map_err(to_io)?;
+    ServerIdentity::export_all(&cfg).map_err(to_io)?;
+    UpdateServerRequest::export_all(&cfg).map_err(to_io)?;
     ClientMessage::export_all(&cfg).map_err(to_io)?;
     ServerMessage::export_all(&cfg).map_err(to_io)?;
     ErrorBody::export_all(&cfg).map_err(to_io)?;

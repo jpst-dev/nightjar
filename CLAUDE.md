@@ -306,3 +306,19 @@ group on Windows. Success = voice calls and screen share that work well.
     Signing accepts individuals only in the USA and Canada.
 - `release.ps1` runs in Windows PowerShell 5.1: native output (git, gh) is read as UTF-8, or the non-ASCII profile path
   breaks `CARGO_TARGET_DIR` (os error 5).
+
+## 0.2.2 (profiles, server identity, share viewers; branch `feature/profiles`, not merged yet)
+- Spec "Profiles, server identity and share viewers"; plan `docs/plans/2026-11-13-plan-0-2-2-profiles.md`; results, visual
+  checks, deploy runbook and pending list `docs/plans/2026-11-13-plan-0-2-2-results.md`. Migration `0008`.
+- Tables: `profile_images` (avatars and the server icon, 256x256 PNG/JPEG/WebP, at most 256 KiB, never GIF; files in the
+  uploads dir, the sweep also drops rows nobody references) and `server_settings` (name, icon). `users.display_name` and
+  `users.avatar`. A shown name is `shownName` (display name, else login); mentions and the picker's insert stay on the login.
+- Lock order: voice presence lock, then the viewers lock, never the reverse; no `.await` under either.
+- Share viewers (`viewers.rs`): per person, a closed connection lingers 15 s (`GRACE`); `quiet` for 3 s after a share starts and
+  60 s after the server starts (no sound then). The app sends `watching` from its watched list, not from subscription state.
+- Deploy: migration `0008` needs a database backup first (runbook in the results file). `main` (with the backups work) is
+  merged into this branch (user ok, 2026-11-13).
+- The compact call band shows no eye (user, 2026-11-13: stays so in 0.2.2). The server icon falls back to the logo tile on a
+  broken file (`ServerIcon`). Below 1000 px with the people column open, the dock tightens its padding and the microphone and
+  audio buttons are icons only (their text stays for screen readers; user, 2026-11-13); seen at 960x600 with 0, 1 and 2
+  viewers (results, "Checks after merging `main`"). Viewer sounds play only in the app with the live share.

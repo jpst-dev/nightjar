@@ -113,6 +113,11 @@ keep them equal), not configurable.
 Only entries named like an upload (32 lowercase hex characters, optionally `.part`) are touched.
 Deleting a message or a channel removes its image files right after the commit.
 
+**Profile images** (people's photos and the server icon, migration `0008`) live in the same `dir`, one file each under a random name,
+and are served at `/files/{name}` like the chat images. The sweep also deletes `profile_images` rows older than 1 h that no
+`users.avatar` and no `server_settings.icon` points at, with their files. Photos are PNG, JPEG or WebP, exactly 256x256, at most
+256 KiB (`415 unsupported_media_type`, `413 upload_too_large`, `400 invalid_image_size`); GIF is refused.
+
 **Two backends never share `uploads.dir`** (e.g. the definitive and the test database): the sweep
 removes upload-named files that have no row in its own database, so each one deletes the other's
 images.

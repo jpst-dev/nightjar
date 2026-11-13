@@ -41,7 +41,11 @@ const defaultTimers: TimerLike = {
 };
 
 /** Connects to `${wsBase}/ws`, says hello, and reconnects until closed or rejected. */
-export function connectEvents(opts: ConnectEventsOptions): { close(): void; setIdle(idle: boolean): void } {
+export function connectEvents(opts: ConnectEventsOptions): {
+  close(): void;
+  setIdle(idle: boolean): void;
+  setWatching(ids: readonly number[]): void;
+} {
   const factory = opts.socketFactory ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
   const timers = opts.timers ?? defaultTimers;
   let stopped = false;
@@ -50,6 +54,8 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void; setI
   let backoffIndex = 0;
   // The last idle value the app reported; a fresh connection starts active.
   let idle = false;
+  // The shares I watch (user ids).
+  let watching = new Set<number>();
   // The socket that has received hello_ok (frames other than hello wait for it).
   let ready: WebSocketLike | null = null;
 
@@ -103,6 +109,24 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void; setI
     if (ready && ready === current) sendIdle(ready);
   }
 
+  function sendWatching(sock: WebSocketLike, id: number, on: boolean) {
+    const m: ClientMessage = { type: "watching", user_id: id, watching: on };
+    try {
+      sock.send(JSON.stringify(m));
+    } catch (e) {
+      console.error("ws: could not send watching", e);
+    }
+  }
+
+  function setWatching(ids: readonly number[]) {
+    const next = new Set(ids);
+    if (ready && ready === current) {
+      for (const id of next) if (!watching.has(id)) sendWatching(ready, id, true);
+      for (const id of watching) if (!next.has(id)) sendWatching(ready, id, false);
+    }
+    watching = next;
+  }
+
   function connect() {
     if (stopped) return;
     opts.onStatus("connecting");
@@ -147,6 +171,8 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void; setI
         ready = sock;
         opts.onStatus("online");
         if (idle) sendIdle(sock);
+        // A new connection knows nothing: tell it the whole set.
+        for (const id of watching) sendWatching(sock, id, true);
       }
       try {
         opts.onMessage(msg);
@@ -191,5 +217,5 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void; setI
   }
 
   connect();
-  return { close: stop, setIdle };
+  return { close: stop, setIdle, setWatching };
 }

@@ -56,7 +56,7 @@ export function ChatBand(p: ChatBandProps) {
         <ul className="band-roost">
           {p.people.map((person) => (
             <li key={person.id} className="band-bird" title={person.name}>
-              <Avatar id={person.id} name={person.name} speaking={person.speaking} />
+              <Avatar id={person.id} name={person.name} speaking={person.speaking} photo={person.photo} />
               <span className="sr-only">{person.name}</span>
               {person.micMuted && (
                 <span className="band-badge">

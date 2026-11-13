@@ -34,11 +34,11 @@ const READ_CHUNK: usize = 64 * 1024;
 /// Width and height are clamped to 1..=MAX_DIMENSION (layout only).
 const MAX_DIMENSION: i64 = 16384;
 
-fn too_large() -> ApiError {
+pub(crate) fn too_large() -> ApiError {
     ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "upload_too_large")
 }
 
-fn unsupported() -> ApiError {
+pub(crate) fn unsupported() -> ApiError {
     ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
 }
 
@@ -46,19 +46,20 @@ fn image_too_large() -> ApiError {
     ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "image_too_large")
 }
 
-/// Decides on the dimensions in `head`: `Ok(true)` when found and within `MAX_PIXELS`
-/// (413 over it), `Ok(false)` when more bytes are needed, 415 when they cannot be read.
-fn check_dimensions(head: &[u8], content_type: &str) -> Result<bool, ApiError> {
+/// Decides on the dimensions in `head`: `Ok(Some((width, height)))` when found and within
+/// `MAX_PIXELS` (413 over it), `Ok(None)` when more bytes are needed, 415 when they cannot
+/// be read.
+fn check_dimensions(head: &[u8], content_type: &str) -> Result<Option<(u32, u32)>, ApiError> {
     match image_dimensions(head, content_type) {
         Dimensions::Found(w, h) if too_many_pixels(w, h) => Err(image_too_large()),
-        Dimensions::Found(..) => Ok(true),
-        Dimensions::NeedMore if head.len() < HEADER_LIMIT => Ok(false),
+        Dimensions::Found(w, h) => Ok(Some((w, h))),
+        Dimensions::NeedMore if head.len() < HEADER_LIMIT => Ok(None),
         Dimensions::NeedMore | Dimensions::Invalid => Err(unsupported()),
     }
 }
 
 /// Runs blocking `std::fs` work off the async threads.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> std::io::Result<T> {
     tokio::task::spawn_blocking(f)
@@ -68,7 +69,7 @@ async fn blocking<T: Send + 'static>(
 
 /// Removes `path`; a file already gone is fine, any other failure is logged. True
 /// only when this call removed the file.
-fn remove_quietly(path: &std::path::Path) -> bool {
+pub(crate) fn remove_quietly(path: &std::path::Path) -> bool {
     match std::fs::remove_file(path) {
         Ok(()) => true,
         Err(e) => {
@@ -83,13 +84,13 @@ fn remove_quietly(path: &std::path::Path) -> bool {
 /// The `.part` file of an upload in progress. Once created it is removed unless
 /// renamed into place: by `discard` on a refusal, or by `Drop` when the request
 /// future is dropped mid-upload (the connection went away).
-struct PartFile {
-    path: PathBuf,
-    created: bool,
+pub(crate) struct PartFile {
+    pub(crate) path: PathBuf,
+    pub(crate) created: bool,
 }
 
 impl PartFile {
-    async fn discard(mut self) {
+    pub(crate) async fn discard(mut self) {
         if self.created {
             self.created = false;
             let path = self.path.clone();
@@ -102,7 +103,7 @@ impl PartFile {
     }
 
     /// The file was renamed to its final name: nothing left to remove.
-    fn kept(mut self) {
+    pub(crate) fn kept(mut self) {
         self.created = false;
     }
 }
@@ -151,7 +152,9 @@ pub async fn create(
         created: false,
     };
 
-    let (content_type, size) = match receive(req.into_body(), &mut part, max_bytes).await {
+    let Received {
+        content_type, size, ..
+    } = match receive(req.into_body(), &mut part, max_bytes).await {
         Ok(received) => received,
         Err(e) => {
             part.discard().await;
@@ -202,17 +205,25 @@ pub async fn create(
     ))
 }
 
+/// What [`receive`] learned about a body it wrote to disk.
+pub(crate) struct Received {
+    pub content_type: &'static str,
+    pub size: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Reads `body` into `part`: sniffs the first `SNIFF_BYTES` (415), creates the part
 /// file, writes in `WRITE_BUFFER` batches and counts bytes (413 past `max_bytes`).
 /// The dimensions are read from a copy of the first bytes: over `MAX_PIXELS` is
 /// `413 image_too_large`; none within `HEADER_LIMIT`, or the body ending first, is 415.
 /// A body that ends early (client gone) is `400 invalid_body`. The caller removes the
-/// part file on any error. Returns the sniffed type and the size.
-async fn receive(
+/// part file on any error. Returns the sniffed type, the size and the dimensions.
+pub(crate) async fn receive(
     body: Body,
     part: &mut PartFile,
     max_bytes: u64,
-) -> Result<(&'static str, u64), ApiError> {
+) -> Result<Received, ApiError> {
     let mut stream = body.into_data_stream();
     let mut buf: Vec<u8> = Vec::with_capacity(WRITE_BUFFER);
     let mut file: Option<File> = None;
@@ -223,6 +234,7 @@ async fn receive(
     // again only once it has doubled (or is full): a body in tiny chunks costs a few
     // parses, not one per chunk.
     let mut head: Option<Vec<u8>> = Some(Vec::new());
+    let mut dims: Option<(u32, u32)> = None;
     let mut parse_at = SNIFF_BYTES;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| {
@@ -260,7 +272,8 @@ async fn receive(
         if let (Some(ct), Some(h)) = (content_type, &head) {
             let len = h.len();
             if len >= parse_at || len == HEADER_LIMIT {
-                if check_dimensions(h, ct)? {
+                if let Some(found) = check_dimensions(h, ct)? {
+                    dims = Some(found);
                     head = None;
                 } else {
                     parse_at = len * 2;
@@ -269,19 +282,23 @@ async fn receive(
         }
     }
     let content_type = content_type.ok_or_else(unsupported)?;
-    if let Some(h) = &head
-        && !check_dimensions(h, content_type)?
-    {
-        // The body ended before the dimensions.
-        return Err(unsupported());
+    if let Some(h) = &head {
+        // The body ended before the dimensions were decided: they must be in what we have.
+        dims = Some(check_dimensions(h, content_type)?.ok_or_else(unsupported)?);
     }
+    let (width, height) = dims.ok_or_else(unsupported)?;
     if let Some(f) = file
         && !buf.is_empty()
     {
         // The file is closed when the write task drops it, before the rename.
         write_out(f, buf).await?;
     }
-    Ok((content_type, size))
+    Ok(Received {
+        content_type,
+        size,
+        width,
+        height,
+    })
 }
 
 /// Appends to the header copy `head` the part of `chunk` that fits under `HEADER_LIMIT`.
@@ -323,13 +340,17 @@ pub async fn serve(
     if !valid_name(&name) {
         return Err(ApiError::not_found());
     }
-    let content_type: String =
-        sqlx::query_scalar("SELECT content_type FROM uploads WHERE name = ?")
-            .bind(&name)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::not_found)?;
+    // Chat uploads and profile images share the folder and the URL space.
+    let content_type: String = sqlx::query_scalar(
+        "SELECT content_type FROM uploads WHERE name = ?1
+         UNION ALL
+         SELECT content_type FROM profile_images WHERE name = ?1",
+    )
+    .bind(&name)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(ApiError::internal)?
+    .ok_or_else(ApiError::not_found)?;
     let path = state.config.uploads.dir.join(&name);
     let (file, len) = match blocking(move || {
         let file = File::open(&path)?;
@@ -410,6 +431,9 @@ pub struct SweepStats {
     pub orphans: usize,
     /// `.part` files older than `SWEEP_AGE_SECS`, left by a backend that died mid-upload.
     pub parts: usize,
+    /// Profile images older than `SWEEP_AGE_SECS` that no avatar and no server icon points at
+    /// (a request dropped between storing the image and committing the swap), rows and files.
+    pub unreferenced: usize,
 }
 
 /// The sweep removes what has been unattached, unrecorded or unfinished for longer
@@ -452,6 +476,22 @@ pub async fn sweep(
     };
     remove_files_async(dir, unattached).await;
 
+    // Same reasoning: a swap that is pointing at one of these holds the write lock, so it
+    // either commits first (the image is referenced) or finds the row gone and fails.
+    let unreferenced: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM profile_images
+         WHERE created_at < ?
+           AND name NOT IN (SELECT avatar FROM users WHERE avatar IS NOT NULL)
+           AND name NOT IN (SELECT icon FROM server_settings WHERE icon IS NOT NULL)
+         RETURNING name",
+    )
+    .bind(cutoff)
+    .fetch_all(pool)
+    .await
+    .context("removing unreferenced profile images")?;
+    stats.unreferenced = unreferenced.len();
+    remove_files_async(dir, unreferenced).await;
+
     // The listing comes before the rows are read: a file renamed in after it is not
     // seen, and one listed here whose row is inserted later is younger than the cutoff.
     let list_dir = dir.to_path_buf();
@@ -462,7 +502,7 @@ pub async fn sweep(
         return Ok(stats);
     }
     let recorded: std::collections::HashSet<String> =
-        sqlx::query_scalar("SELECT name FROM uploads")
+        sqlx::query_scalar("SELECT name FROM uploads UNION SELECT name FROM profile_images")
             .fetch_all(pool)
             .await
             .context("listing upload names")?

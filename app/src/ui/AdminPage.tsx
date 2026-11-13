@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { Channel, Invite, User } from "@api/index";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { Channel, Invite, ServerIdentity, User } from "@api/index";
 import { copy } from "../copy";
+import { pickImage } from "../profile/pick-image";
+import { photoUrl, shownName } from "../state/people";
+import type { AppError } from "../lib/errors";
 import type { Api } from "../lib/api";
 import {
   AdminApi,
@@ -17,7 +20,10 @@ import {
 } from "./admin-model";
 import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
+import { CropEditor } from "./CropEditor";
 import { Icon } from "./icons";
+import { Logo } from "./Logo";
+import { ServerIcon } from "./ServerIcon";
 
 export type AdminPageProps = {
   api: Api;
@@ -26,6 +32,10 @@ export type AdminPageProps = {
   voiceChannels: Channel[];
   /** Every user from the store, disabled included. */
   users: User[];
+  /** The server's name and icon file, from the store. */
+  server: ServerIdentity;
+  /** Prefixes the profile photos' file names. */
+  serverUrl: string;
   inCall: boolean;
   onClose(): void;
 };
@@ -45,10 +55,11 @@ export function AdminPage(p: AdminPageProps) {
             {p.inCall ? copy.admin.backToCall : copy.admin.close}
           </button>
         </header>
+        <ServerCard api={p.api} server={p.server} serverUrl={p.serverUrl} />
         <ChannelsCard admin={admin} kind="text" channels={p.textChannels} />
         <ChannelsCard admin={admin} kind="voice" channels={p.voiceChannels} />
         <InvitesCard admin={admin} />
-        <UsersCard admin={admin} users={p.users} />
+        <UsersCard admin={admin} users={p.users} serverUrl={p.serverUrl} />
       </div>
     </main>
   );
@@ -73,6 +84,138 @@ function useAction() {
     }
   }
   return { busy, error, setError, run };
+}
+
+const MAX_SERVER_NAME = 32;
+
+const serverErrorText = (e: unknown) =>
+  (e as Partial<AppError> | null)?.kind === "api" && (e as { code?: string }).code === "invalid_server_name"
+    ? copy.admin.server.invalidName
+    : adminErrorText(e);
+
+/** The server's name ("Salvar") and icon (cropped, then saved); both follow the server's `server_updated`. */
+export function ServerCard({ api, server, serverUrl }: { api: Api; server: ServerIdentity; serverUrl: string }) {
+  const t = copy.admin.server;
+  const [name, setName] = useState(server.name ?? "");
+  const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const icon = photoUrl(serverUrl, server.icon);
+
+  // Another admin's change (or this one's own echo) replaces what is typed.
+  useEffect(() => setName(server.name ?? ""), [server.name]);
+
+  const closeCrop = useCallback(() => {
+    setBitmap((b) => {
+      b?.close();
+      return null;
+    });
+    setError(null);
+  }, []);
+
+  async function run(fn: () => Promise<unknown>, onDone?: () => void) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      onDone?.();
+    } catch (e) {
+      setError(serverErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    const r = await pickImage(file);
+    if ("error" in r) setError(copy.profile.errors[r.error]);
+    else setBitmap(r.bitmap);
+  }
+
+  function saveName(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = name.trim();
+    void run(() => api.updateServer(trimmed === "" ? null : trimmed));
+  }
+
+  if (bitmap) {
+    return (
+      <CropEditor
+        bitmap={bitmap}
+        mask="rounded"
+        busy={busy}
+        error={error}
+        onCancel={closeCrop}
+        onSave={(blob) => void run(() => api.putImage("/api/server/icon", blob), closeCrop)}
+      />
+    );
+  }
+
+  return (
+    <section className="card" aria-labelledby="admin-server">
+      <div className="card-head">
+        <h2 id="admin-server">{t.title}</h2>
+      </div>
+      <div className="server-body">
+        <div className="server-icon-row">
+          <ServerIcon src={icon} className="server-icon" fallback={<Logo variant="tile" size={48} />} />
+          <div className="server-icon-acts">
+            <button type="button" className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {t.changeIcon}
+            </button>
+            {server.icon && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => void run(() => api.deleteServerIcon())}
+              >
+                {t.removeIcon}
+              </button>
+            )}
+            <input
+              ref={fileRef}
+              type="file"
+              className="profile-file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                void onFile(f);
+              }}
+            />
+          </div>
+        </div>
+        <form className="server-name" onSubmit={saveName}>
+          <label className="field">
+            <span>{t.nameLabel}</span>
+            <input
+              type="text"
+              value={name}
+              maxLength={MAX_SERVER_NAME}
+              autoComplete="off"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <button type="submit" className="btn" disabled={busy}>
+            {t.save}
+          </button>
+        </form>
+        <p className="hint">{t.nameHint}</p>
+        {error && (
+          <p className="profile-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </section>
+  );
 }
 
 function ChannelsCard({ admin, kind, channels }: { admin: AdminApi; kind: "voice" | "text"; channels: Channel[] }) {
@@ -336,7 +479,7 @@ function InvitesCard({ admin }: { admin: AdminApi }) {
   );
 }
 
-function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
+function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]; serverUrl: string }) {
   const { busy, error, setError, run } = useAction();
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const { active, disabled } = useMemo(() => splitUsers(users), [users]);
@@ -357,7 +500,7 @@ function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
           confirmId === u.id ? (
             <li key={u.id} className="r confirm">
               <div className="main">
-                <span>{t.confirmDisable(u.username)}</span>
+                <span>{t.confirmDisable(shownName(u))}</span>
               </div>
               <div className="acts">
                 <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={() => disable(u.id)}>
@@ -371,11 +514,27 @@ function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
           ) : (
             <li key={u.id} className="r">
               <div className="main">
-                <Avatar id={u.id} name={u.username} size="sm" />
-                <span className="nm">{u.username}</span>
+                <Avatar id={u.id} name={shownName(u)} size="sm" photo={photoUrl(serverUrl, u.avatar)} />
+                <span className="nm">{shownName(u)}</span>
+                {u.display_name && <span className="login">@{u.username}</span>}
                 {u.is_admin && <span className="tag admin">{t.admin}</span>}
               </div>
               <div className="acts">
+                {u.avatar && (
+                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => run(() => admin.removeAvatar(u.id))}>
+                    {copy.admin.removePhoto}
+                  </button>
+                )}
+                {u.display_name && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => run(() => admin.removeDisplayName(u.id))}
+                  >
+                    {copy.admin.removeName}
+                  </button>
+                )}
                 {u.is_admin ? (
                   <span title={t.adminCannot}>
                     <button type="button" className="btn" disabled title={t.adminCannot}>
@@ -406,10 +565,26 @@ function UsersCard({ admin, users }: { admin: AdminApi; users: User[] }) {
             {disabled.map((u) => (
               <li key={u.id} className="r disabled-user">
                 <div className="main">
-                  <Avatar id={u.id} name={u.username} size="sm" />
-                  <span className="nm">{u.username}</span>
+                  <Avatar id={u.id} name={shownName(u)} size="sm" photo={photoUrl(serverUrl, u.avatar)} />
+                  <span className="nm">{shownName(u)}</span>
+                  {u.display_name && <span className="login">@{u.username}</span>}
                 </div>
                 <div className="acts">
+                  {u.avatar && (
+                    <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => run(() => admin.removeAvatar(u.id))}>
+                      {copy.admin.removePhoto}
+                    </button>
+                  )}
+                  {u.display_name && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={busy}
+                      onClick={() => run(() => admin.removeDisplayName(u.id))}
+                    >
+                      {copy.admin.removeName}
+                    </button>
+                  )}
                   <button type="button" className="btn" disabled={busy} onClick={() => run(() => admin.enableUser(u.id))}>
                     {t.enable}
                   </button>

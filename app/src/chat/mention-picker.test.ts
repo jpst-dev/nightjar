@@ -15,6 +15,8 @@ const user = (id: number, username: string, disabled = false): User => ({
   username,
   is_admin: false,
   disabled,
+  display_name: null,
+  avatar: null,
 });
 
 /** `text` with the caret marked by `|`. */
@@ -59,9 +61,47 @@ describe("pickerItems", () => {
   it("in_call_is_marked", () => {
     const items = pickerItems("b", users, 1, (id) => id === 3);
     expect(items).toEqual([
-      { kind: "user", id: 2, username: "Bia", inCall: false },
-      { kind: "user", id: 3, username: "bruno", inCall: true },
+      { kind: "user", id: 2, username: "Bia", shown: "Bia", avatar: null, inCall: false },
+      { kind: "user", id: 3, username: "bruno", shown: "bruno", avatar: null, inCall: true },
     ]);
+  });
+});
+
+describe("pickerItems with display names", () => {
+  const named = (id: number, username: string, display_name: string | null): User => ({
+    ...user(id, username),
+    display_name,
+  });
+  const people = [named(2, "cri", "Carlos Souza"), named(3, "jp", "João"), named(4, "zed", null), named(5, "amy", "Zé")];
+  const logins = (q: string) =>
+    pickerItems(q, people, 1, () => false).map((i) => (i.kind === "user" ? i.username : "@todos"));
+
+  it("picker matches the login prefix", () => {
+    expect(logins("cr")).toEqual(["cri"]);
+    expect(logins("ZED")).toEqual(["zed"]);
+  });
+
+  it("picker matches a word of the display name", () => {
+    expect(logins("car")).toEqual(["cri"]);
+    expect(logins("sou")).toEqual(["cri"]);
+    expect(logins("ouza")).toEqual([]);
+  });
+
+  it("picker ignores accents in the display name", () => {
+    expect(logins("jo")).toEqual(["jp"]);
+    expect(logins("joa")).toEqual(["jp"]);
+    expect(logins("ze")).toEqual(["amy", "zed"]);
+  });
+
+  it("picker sorts by shown name", () => {
+    expect(logins("")).toEqual(["cri", "jp", "amy", "zed", "@todos"]);
+  });
+
+  it("picker inserts the login", () => {
+    const item = pickerItems("car", people, 1, () => false)[0]!;
+    expect(item).toMatchObject({ kind: "user", username: "cri", shown: "Carlos Souza" });
+    const name = item.kind === "user" ? item.username : "";
+    expect(insertMention("oi @car", 7, 3, name)).toEqual({ text: "oi @cri ", caret: 8 });
   });
 });
 

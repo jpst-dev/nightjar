@@ -21,7 +21,7 @@ use crate::channels;
 use crate::config::ShareConfig;
 use crate::error::ApiError;
 use crate::online::ConnId;
-use crate::state::{AppState, OnlineGuard};
+use crate::state::{AppState, OnlineGuard, ViewersGuard};
 use crate::status;
 use crate::{mentions, mutes};
 
@@ -189,13 +189,14 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                 Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
                     return close_unauthorized(&mut sink, &mut incoming, &cfg).await;
                 }
-                // A read position, a mention count, a mute or a status goes only to its
-                // owner's connections.
+                // A read position, a mention count, a mute, a status or a share's viewers
+                // goes only to its owner's connections.
                 Ok(
                     ServerMessage::ReadUpdated { user_id: owner, .. }
                     | ServerMessage::MentionCount { user_id: owner, .. }
                     | ServerMessage::MuteUpdated { user_id: owner, .. }
-                    | ServerMessage::StatusUpdated { user_id: owner, .. },
+                    | ServerMessage::StatusUpdated { user_id: owner, .. }
+                    | ServerMessage::ShareViewers { user_id: owner, .. },
                 ) if owner != user_id => {}
                 Ok(msg) => {
                     if let Err(exit) =
@@ -225,7 +226,10 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                     match other {
                         Message::Text(text) => {
                             match serde_json::from_str::<ClientMessage>(text.as_str()) {
-                                Ok(msg @ ClientMessage::Idle { .. }) => on_client(msg),
+                                Ok(
+                                    msg @ (ClientMessage::Idle { .. }
+                                    | ClientMessage::Watching { .. }),
+                                ) => on_client(msg),
                                 _ => debug!("ignoring client text frame after hello"),
                             }
                         }
@@ -345,8 +349,10 @@ async fn handshake<S: WsSink>(
     };
 
     // Subscribe BEFORE reading the snapshot: an event between the two is then seen
-    // twice at worst (clients apply events idempotently), never lost.
-    let hub_rx = state.hub.subscribe();
+    // twice at worst (clients apply events idempotently), never lost. The viewer list is
+    // the exception: it is read in the same step, under the viewers lock, because a
+    // replayed `share_viewers` is not idempotent for the app (it would play a sound).
+    let (hub_rx, share_viewers) = state.subscribe_with_viewers(user.id);
     let db_status = match status::load(&state.pool, user.id).await {
         Ok(status) => status,
         Err(e) => {
@@ -382,6 +388,10 @@ async fn handshake<S: WsSink>(
                 .read_online(|o| o.status_of(user.id))
                 .unwrap_or(db_status),
             presence: state.read_online(|o| o.snapshot()),
+            server: crate::profile::load_server(&state.pool)
+                .await
+                .map_err(crate::error::ApiError::internal)?,
+            share_viewers,
         })
     }
     .await;
@@ -460,13 +470,23 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
         pool: state.pool.clone(),
         token_hash,
     };
-    let on_client = |msg: ClientMessage| {
+    // No flag is stored before `on_client` runs, so the guard starts here.
+    let viewers_guard = ViewersGuard::new(state.clone(), user_id, conn);
+    let on_client = |msg: ClientMessage| match msg {
+        ClientMessage::Idle { idle } => state.update_online(|o| o.set_idle(user_id, conn, idle)),
+        ClientMessage::Watching {
+            user_id: sharer,
+            watching,
+        } => state.update_viewers(|v| {
+            v.set_watching(user_id, conn, sharer, watching, std::time::Instant::now())
+        }),
         // Hello after hello is ignored.
-        if let ClientMessage::Idle { idle } = msg {
-            state.update_online(|o| o.set_idle(user_id, conn, idle));
-        }
+        ClientMessage::Hello { .. } => {}
     };
     let exit = client_loop(sink, hub_rx, incoming, cfg, user_id, check, on_client).await;
+    // Before the online guard: once others see this user offline, the registry already
+    // treats the connection as closed.
+    drop(viewers_guard);
     drop(online_guard);
     reader.abort();
     debug!("ws client done: {exit:?}");
@@ -782,6 +802,98 @@ mod tests {
             incoming_tx.send(Message::Close(None)).await.unwrap();
             assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
             assert_eq!(*got.lock().unwrap(), vec![true]);
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// A text `watching` frame reaches `on_client`.
+    #[tokio::test]
+    async fn watching_frame_reaches_on_client() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(4);
+            let sink = FakeSink::new(Mode::Gate);
+            sink.release();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let got = Arc::new(Mutex::new(Vec::<(i64, bool)>::new()));
+            let seen = got.clone();
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+                1,
+                AlwaysLive,
+                move |msg| match msg {
+                    ClientMessage::Watching { user_id, watching } => {
+                        seen.lock().unwrap().push((user_id, watching))
+                    }
+                    other => panic!("unexpected {other:?}"),
+                },
+            ));
+
+            for text in [
+                r#"{"type":"watching","user_id":8}"#,
+                r#"{"type":"watching","user_id":8,"watching":true}"#,
+                r#"{"type":"watching","user_id":9,"watching":false}"#,
+            ] {
+                incoming_tx.send(Message::Text(text.into())).await.unwrap();
+            }
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
+            assert_eq!(*got.lock().unwrap(), vec![(8, true), (9, false)]);
+        })
+        .await
+        .expect("test hung");
+    }
+
+    /// `share_viewers` goes only to the sharer's connections.
+    #[tokio::test]
+    async fn share_viewers_for_another_user_is_not_forwarded() {
+        timeout(Duration::from_secs(5), async {
+            let hub = Hub::new(8);
+            let sink = FakeSink::new(Mode::Gate);
+            let probe = sink.clone();
+            probe.release();
+            let (incoming_tx, incoming) = mpsc::channel::<Message>(8);
+            let task = tokio::spawn(super::client_loop(
+                sink,
+                hub.subscribe(),
+                incoming,
+                cfg(Duration::from_secs(5)),
+                7,
+                AlwaysLive,
+                |_| {},
+            ));
+
+            hub.send(ServerMessage::ShareViewers {
+                user_ids: vec![7],
+                quiet: false,
+                user_id: 8,
+            });
+            hub.send(ServerMessage::ShareViewers {
+                user_ids: vec![8, 9],
+                quiet: true,
+                user_id: 7,
+            });
+            hub.send(event(0));
+            // Events arrive in order: two frames sent means the first event was skipped.
+            while probe.sent().len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            incoming_tx.send(Message::Close(None)).await.unwrap();
+            assert_eq!(task.await.unwrap(), LoopExit::ClientClosed);
+            let sent = probe.sent();
+            assert_eq!(sent.len(), 2, "{sent:?}");
+            assert!(
+                matches!(&sent[0], Message::Text(t)
+                    if t.as_str() == r#"{"type":"share_viewers","user_ids":[8,9],"quiet":true}"#),
+                "{sent:?}"
+            );
+            assert!(
+                matches!(&sent[1], Message::Text(t) if t.as_str().contains("channel_deleted")),
+                "{sent:?}"
+            );
         })
         .await
         .expect("test hung");

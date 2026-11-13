@@ -461,11 +461,11 @@ describe("shell.css", () => {
   });
 });
 
-/** The rules inside every `@media (max-width: 1095px) { ... }` block (the people column's breakpoint). */
-function narrowRules(css: string): Rule[] {
+/** The rules inside every `@media (max-width: <maxWidth>px) { ... }` block (default: the people column's breakpoint). */
+function narrowRules(css: string, maxWidth = 1095): Rule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const out: Rule[] = [];
-  for (const m of text.matchAll(/@media \(max-width: 1095px\) \{/g)) {
+  for (const m of text.matchAll(new RegExp(`@media \\(max-width: ${maxWidth}px\\) \\{`, "g"))) {
     let depth = 1;
     let i = m.index! + m[0].length;
     const start = i;
@@ -649,5 +649,18 @@ describe("the narrow people column leaves the call dock clear", () => {
 
   it("at_1096px_and_wider_the_dock_is_untouched", () => {
     expect(rules.filter(reservesDock)).toEqual(narrow.filter(reservesDock));
+  });
+
+  it("below_1000px_the_mic_and_audio_text_is_only_for_screen_readers", () => {
+    const below1000 = narrowRules(shellCss, 1000);
+    const label = below1000.find((r) => r.selectors.includes(".shell.with-people .dock .btn-label"));
+    const srOnly = rules.find((r) => r.selectors.length === 1 && r.selectors[0] === ".sr-only");
+    expect(srOnly).toBeDefined();
+    expect(label?.declarations).toEqual(srOnly!.declarations);
+    // The microphone's icon drops the margin that stood for the gap before its text.
+    const icon = below1000.find((r) => r.selectors.includes(".shell.with-people .dock .dock-mic .icon"));
+    expect(decl(icon, "margin-right")).toBe("0");
+    // Nowhere else: the wide dock keeps its text.
+    expect(rules.filter((r) => r.selectors.some((s) => s.endsWith(".btn-label")))).toEqual([label]);
   });
 });

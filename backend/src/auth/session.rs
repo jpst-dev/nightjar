@@ -10,6 +10,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use crate::api::User;
 use crate::error::ApiError;
 use crate::now;
+use crate::profile::{UserRow, user_from_row};
 use crate::state::AppState;
 
 pub fn hash_token(raw: &str) -> Vec<u8> {
@@ -42,8 +43,9 @@ pub async fn create(
 }
 
 pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, ApiError> {
-    let row: Option<(i64, String, bool, bool)> = sqlx::query_as(
-        "SELECT u.id, u.username, u.is_admin, u.disabled_at IS NOT NULL FROM sessions s
+    let row: Option<UserRow> = sqlx::query_as(
+        "SELECT u.id, u.username, u.is_admin, u.disabled_at IS NOT NULL, u.display_name, u.avatar
+         FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL",
     )
@@ -52,12 +54,7 @@ pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, 
     .fetch_optional(pool)
     .await
     .map_err(ApiError::internal)?;
-    Ok(row.map(|(id, username, is_admin, disabled)| User {
-        id,
-        username,
-        is_admin,
-        disabled,
-    }))
+    Ok(row.map(user_from_row))
 }
 
 /// Whether the session stored as `token_hash` still authenticates: the same conditions

@@ -9,8 +9,8 @@ function Group({ title, rows, offline }: { title: string; rows: PersonRow[]; off
       <h3 className="people-head">{title}</h3>
       <ul className="people-list">
         {rows.map((r) => (
-          <li key={r.id} className={`people-row${offline ? " is-offline" : ""}`}>
-            <Avatar id={r.id} name={r.name} size="sm" status={r.shown} />
+          <li key={r.id} className={`people-row${offline ? " is-offline" : ""}`} title={`@${r.login}`}>
+            <Avatar id={r.id} name={r.name} size="sm" status={r.shown} photo={r.photo} />
             <span className="people-text">
               <span className="people-name">{r.name}</span>
               {r.line !== null && <span className="people-line">{r.line}</span>}

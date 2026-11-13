@@ -10,6 +10,7 @@ import {
   type PickerView,
 } from "../chat/mention-picker";
 import { copy } from "../copy";
+import { photoUrl } from "../state/people";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { useEscapeLayer } from "./layers";
@@ -129,8 +130,10 @@ export function MentionPicker({
   onActive,
   onClose,
   id,
+  serverUrl,
 }: {
   items: PickerItem[];
+  serverUrl: string;
   active: number;
   onPick(item: PickerItem): void;
   onActive(index: number): void;
@@ -171,8 +174,11 @@ export function MentionPicker({
         {items.map((item, i) =>
           item.kind === "user" ? (
             <div key={`u${item.id}`} {...option(item, i)}>
-              <Avatar id={item.id} name={item.username} size="sm" />
-              <span className="mention-picker-name">{item.username}</span>
+              <Avatar id={item.id} name={item.shown} size="sm" photo={photoUrl(serverUrl, item.avatar)} />
+              <span className="mention-picker-name">
+                {item.shown !== item.username && `${item.shown} · `}
+                <span className="mention-picker-login">@{item.username}</span>
+              </span>
               {item.inCall && <span className="mention-picker-sub">{m.inCall}</span>}
             </div>
           ) : (
@@ -233,6 +239,8 @@ export type ChatComposerProps = {
   /** Everyone the `@` list may offer (it leaves out me and disabled users). */
   users: User[];
   meId: number;
+  /** For the people's photos in the `@` list. */
+  serverUrl: string;
   /** In a call in any room: "na chamada" in the `@` list. */
   inCall(id: number): boolean;
 };
@@ -245,7 +253,7 @@ export type ChatComposerProps = {
  */
 export function ChatComposer(props: ChatComposerProps) {
   const { place, draft, onDraft, onSend, onImages, notice, disabled, inputRef } = props;
-  const { users, meId, inCall } = props;
+  const { users, meId, inCall, serverUrl } = props;
   const pickerRef = useRef<HTMLInputElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement | null>(null);
   const listId = useId();
@@ -300,6 +308,7 @@ export function ChatComposer(props: ChatComposerProps) {
           items={view.items}
           active={view.active}
           id={listId}
+          serverUrl={serverUrl}
           onPick={pick}
           onActive={(index) => setChoice({ key: view.key, index })}
           onClose={() => setClosedAt(view.start)}
