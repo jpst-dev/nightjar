@@ -101,7 +101,7 @@ pub fn check_marker(backup_dir: &Path, data_dir: &Path) -> anyhow::Result<bool> 
                 found_ours = true;
             } else {
                 bail!(
-                    "backup folder belongs to another data dir: {}",
+                    "backup folder belongs to another data dir: {} (if the data dir moved on purpose, rename the old nightjar-backup-*.marker file there)",
                     backup_dir.display()
                 );
             }
@@ -120,11 +120,13 @@ pub fn ensure_marker(backup_dir: &Path, data_dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A backup is due when none exists or the newest is at least the interval old.
+/// A backup is due when none exists, the newest is at least the interval old,
+/// or the newest is stamped in the future.
 pub fn is_due(newest: Option<i64>, now: i64, interval_hours: u64) -> bool {
     match newest {
         None => true,
-        Some(n) => i128::from(now) - i128::from(n) >= i128::from(interval_hours) * 3600,
+        // A newest copy stamped in the future (the clock moved back) counts as due.
+        Some(n) => n > now || i128::from(now) - i128::from(n) >= i128::from(interval_hours) * 3600,
     }
 }
 
@@ -175,6 +177,8 @@ mod tests {
         assert!(is_due(None, 0, 24));
         assert!(!is_due(Some(0), 86_399, 24));
         assert!(is_due(Some(0), 86_400, 24));
+        // Newest copy stamped in the future (clock moved back): due.
+        assert!(is_due(Some(100), 50, 24));
     }
 
     #[test]

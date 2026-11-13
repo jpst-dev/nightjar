@@ -29,13 +29,15 @@ pub async fn restore(config: &Config, which: &str, now: i64) -> anyhow::Result<R
     if !paths.backup_dir.is_dir() {
         bail!("backup folder not found: {}", paths.backup_dir.display());
     }
+    // A fresh checkout or a new disk has no data dir yet; the marker check needs it.
+    std::fs::create_dir_all(&paths.data_dir).context("creating the data dir")?;
     // Read-only: unlike a backup run, restore never creates the marker.
     names::check_marker(&paths.backup_dir, &paths.data_dir)?;
 
     let bind = &config.server.bind;
     match std::net::TcpListener::bind(bind) {
         Ok(listener) => drop(listener),
-        Err(_) => bail!("the server is running on {bind}: stop it first"),
+        Err(e) => bail!("the server is running on {bind}: stop it first ({e})"),
     }
 
     let db_dir = paths.db_dir();
@@ -98,6 +100,7 @@ pub async fn restore(config: &Config, which: &str, now: i64) -> anyhow::Result<R
     let target = uploads_target.clone();
     let uploads_restored = tokio::task::spawn_blocking(move || {
         let mut moved: Vec<String> = Vec::new();
+        let mut db_placed = false;
         let result = (|| -> anyhow::Result<usize> {
             std::fs::create_dir_all(&data_dir).context("creating the data dir")?;
             for (from, to) in &db_moves {
@@ -112,6 +115,7 @@ pub async fn restore(config: &Config, which: &str, now: i64) -> anyhow::Result<R
                 let _ = std::fs::remove_file(&part);
                 return Err(e).context("copying the backup database into place");
             }
+            db_placed = true;
             if uploads_present {
                 std::fs::rename(&uploads_dir, &target)
                     .context("moving the uploads folder aside")?;
@@ -138,13 +142,17 @@ pub async fn restore(config: &Config, which: &str, now: i64) -> anyhow::Result<R
         })();
         result.map_err(|e| {
             if moved.is_empty() {
-                e
-            } else {
-                e.context(format!(
-                    "restore stopped half way; nothing was deleted. Moved aside: {}",
-                    moved.join("; ")
-                ))
+                return e;
             }
+            let placed = if db_placed {
+                " The restored app.db is already in place."
+            } else {
+                ""
+            };
+            e.context(format!(
+                "restore stopped half way; nothing was deleted.{placed} Moved aside: {}",
+                moved.join("; ")
+            ))
         })
     })
     .await

@@ -69,8 +69,14 @@ pub fn sync(uploads_dir: &Path, backup_uploads: &Path) -> io::Result<usize> {
     let have = list_names(backup_uploads)?;
     let mut copied = 0;
     for name in list_names(uploads_dir)? {
-        if !have.contains(&name) && copy_one(uploads_dir, backup_uploads, &name)? {
-            copied += 1;
+        if have.contains(&name) {
+            continue;
+        }
+        // Still missing from the backup, so the next run retries it.
+        match copy_one(uploads_dir, backup_uploads, &name) {
+            Ok(true) => copied += 1,
+            Ok(false) => {}
+            Err(e) => tracing::warn!("backup: copying upload {name}: {e}"),
         }
     }
     Ok(copied)
@@ -91,7 +97,7 @@ pub fn load_state(data_dir: &Path) -> State {
 }
 
 pub fn save_state(data_dir: &Path, state: &State) -> io::Result<()> {
-    let temp = data_dir.join(format!("{STATE_FILE}.{}.tmp", super::unique_tag()));
+    let temp = data_dir.join(format!("{STATE_FILE}.{}.part", super::unique_tag()));
     let json = serde_json::to_vec_pretty(state).map_err(io::Error::other)?;
     std::fs::write(&temp, json)?;
     if let Err(e) = std::fs::rename(&temp, data_dir.join(STATE_FILE)) {
@@ -160,6 +166,48 @@ mod tests {
         assert_eq!(std::fs::read(bk.join(A)).unwrap(), b"one");
         assert_eq!(std::fs::read(bk.join(B)).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(&bk).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn sync_warns_and_continues_when_one_file_cannot_be_copied() {
+        let (_t, up, bk) = dirs();
+        std::fs::write(up.join(A), b"one").unwrap();
+        std::fs::write(up.join(B), b"two").unwrap();
+        // A directory with the upload's name blocks the final rename of A only.
+        std::fs::create_dir(bk.join(A)).unwrap();
+        assert_eq!(sync(&up, &bk).unwrap(), 1);
+        assert_eq!(std::fs::read(bk.join(B)).unwrap(), b"two");
+        assert!(bk.join(A).is_dir());
+        assert!(
+            std::fs::read_dir(&bk).unwrap().all(|e| !e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".part"))
+        );
+    }
+
+    #[test]
+    fn leftover_state_temp_is_swept_by_remove_stale() {
+        let t = tempfile::tempdir().unwrap();
+        let leftover = t.path().join(format!("{STATE_FILE}.1-1.part"));
+        std::fs::write(&leftover, b"{}").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&leftover)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert_eq!(
+            super::super::db_copy::remove_stale(t.path(), now).unwrap(),
+            1
+        );
+        assert!(!leftover.exists());
     }
 
     #[test]

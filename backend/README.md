@@ -150,12 +150,16 @@ Design: `docs/superpowers/specs/2026-11-13-server-backups-design.md`.
    the server before the oldest kept copy was taken (no kept copy can refer to it); the dates live in
    `<data_dir>\backup-state.json`.
 4. Log `backup done: db app-<stamp>.db (<bytes> bytes), <n> new uploads, pruned <a> db copies and <b> uploads`,
-   or `backup failed: <error>` (tried again on the next hourly check).
+   or `backup failed: <error>`. A failure before the database copy is retried on the next hourly check;
+   after the copy (the uploads), a file that cannot be copied is a warning (`backup: copying upload <name>`)
+   and the next run (next interval) retries it. Old database copies are pruned right after the copy, so a
+   failing uploads sync never stops it.
 
 A run never reads a backup file (it only lists, writes and deletes), so OneDrive's online-only files stay
 in the cloud. An empty `nightjar-backup-<id>.marker` ties the folder to one data dir; a run or a restore
 for another data dir refuses (`backup folder belongs to another data dir`), so the test and the definitive
-stacks can never prune each other's copies. Stale `.part` / `backup-*.tmp.db` files (older than 1 h) are
+stacks can never prune each other's copies. If the data dir moved on purpose (new PC, VPS, repo moved), rename
+the old `nightjar-backup-*.marker` in the backup folder; the next run creates a new one. Stale `.part` / `backup-*.tmp.db` files (older than 1 h) are
 removed by the next run.
 
 **Where they go:** definitive stack `C:\Users\<user>\OneDrive\Nightjar\backups` (mark the folder
@@ -170,14 +174,14 @@ new binary can take the copy before the old server is stopped.
 
 1. Stop the stack (`deploy\stop-local.ps1`).
 2. `backend.exe --config <config> --restore latest` (or `--restore app-<stamp>.db`; `dir <backup dir>\db`
-   lists them). It refuses while anything listens on `server.bind`, checks the copy, then:
+   lists them; it works into a missing data dir too, creating it). It refuses while anything listens on `server.bind`, checks the copy, then:
    - renames `app.db` (and `-wal` / `-shm`) to `app.db.<stamp>-before-restore[-wal|-shm]`;
    - renames the uploads dir to `uploads.<stamp>-before-restore` (images posted after the copy stay there);
    - puts the copy in place and copies every backup image into a new uploads dir.
    It prints `restored <copy>; old database at ...; old uploads at ...; <n> uploads restored; start the stack`.
    Nothing is deleted; going back is renaming the two `-before-restore` items back.
 3. Start the stack. Migrations bring an older copy up to date; the upload sweep removes the images the
-   restored database does not know (after an hour). A copy made by a newer backend than the binary fails
+   restored database does not know at its next run (copies keep the original modification time). A copy made by a newer backend than the binary fails
    at start with the migration error: restore with the matching binary.
 
 A restore reads the copy from OneDrive, so the PC must be online. Checked end to end on the test database

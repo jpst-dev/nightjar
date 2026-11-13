@@ -277,7 +277,10 @@ async fn restore_rejects_unknown_name_and_missing_folder() {
     let err = backup::restore::restore(&env.config, "latest", T)
         .await
         .unwrap_err();
-    assert!(!format!("{err:#}").is_empty());
+    assert!(
+        format!("{err:#}").contains("backup folder not found"),
+        "{err:#}"
+    );
     assert!(!env.paths.backup_dir.exists());
 
     backup::run_once(&pool, &env.paths, 2, T).await.unwrap();
@@ -294,4 +297,77 @@ async fn restore_rejects_unknown_name_and_missing_folder() {
             .iter()
             .any(|n| n.contains("before-restore"))
     );
+}
+
+#[tokio::test]
+async fn restore_into_a_missing_data_dir() {
+    let env = restore_env();
+    let pool = backend::db::open(&env.config.server.data_dir)
+        .await
+        .unwrap();
+    add_user(&pool, "a").await;
+    std::fs::write(env.paths.uploads_dir.join(U1), b"one").unwrap();
+    backup::run_once(&pool, &env.paths, 2, T).await.unwrap();
+    pool.close().await;
+    // A fresh checkout or a new disk: no data dir at all (uploads live inside it).
+    std::fs::remove_dir_all(&env.paths.data_dir).unwrap();
+
+    let report = backup::restore::restore(&env.config, "latest", T + 100)
+        .await
+        .unwrap();
+
+    assert_eq!(report.uploads_aside, None);
+    assert_eq!(report.uploads_restored, 1);
+    assert_eq!(user_names(&env.paths.data_dir).await, vec!["a"]);
+    assert_eq!(dir_names(&env.paths.uploads_dir), vec![U1.to_string()]);
+}
+
+#[tokio::test]
+async fn restore_moves_wal_and_shm_aside() {
+    let env = restore_env();
+    let pool = backend::db::open(&env.config.server.data_dir)
+        .await
+        .unwrap();
+    add_user(&pool, "a").await;
+    backup::run_once(&pool, &env.paths, 2, T).await.unwrap();
+    pool.close().await;
+    // Closing the pool checkpoints and removes these; put stray ones back.
+    let data = &env.paths.data_dir;
+    std::fs::write(data.join("app.db-wal"), b"wal bytes").unwrap();
+    std::fs::write(data.join("app.db-shm"), b"shm bytes").unwrap();
+
+    let now = T + 100;
+    backup::restore::restore(&env.config, "latest", now)
+        .await
+        .unwrap();
+    let stamp = backup::names::format_stamp(now);
+
+    assert_eq!(
+        std::fs::read(data.join(format!("app.db.{stamp}-before-restore-wal"))).unwrap(),
+        b"wal bytes"
+    );
+    assert_eq!(
+        std::fs::read(data.join(format!("app.db.{stamp}-before-restore-shm"))).unwrap(),
+        b"shm bytes"
+    );
+    assert!(!data.join("app.db-wal").exists());
+    assert!(!data.join("app.db-shm").exists());
+    assert_eq!(user_names(data).await, vec!["a"]);
+}
+
+#[tokio::test]
+async fn run_once_prunes_even_when_the_uploads_sync_copies_nothing() {
+    let env = restore_env();
+    let pool = backend::db::open(&env.config.server.data_dir)
+        .await
+        .unwrap();
+    backup::run_once(&pool, &env.paths, 1, T).await.unwrap();
+    let stats = backup::run_once(&pool, &env.paths, 1, T + 100)
+        .await
+        .unwrap();
+    pool.close().await;
+    assert_eq!(stats.new_uploads, 0);
+    assert_eq!(stats.pruned_db, 1);
+    let names: Vec<String> = dir_names(&env.paths.db_dir());
+    assert_eq!(names, vec![backup::names::db_name(T + 100)]);
 }

@@ -177,6 +177,9 @@ impl Config {
             if b.dir.starts_with(&self.uploads.dir) {
                 return Err("backup.dir must not be inside uploads.dir".into());
             }
+            if self.uploads.dir.starts_with(&b.dir) {
+                return Err("backup.dir must not contain uploads.dir".into());
+            }
         }
         Ok(())
     }
@@ -345,6 +348,14 @@ interval_hours = 24
             with(inside, 30, 24).validate(),
             Err("backup.dir must not be inside uploads.dir".to_string())
         );
+        let contains_uploads = example().uploads.dir.parent().unwrap().to_path_buf();
+        assert_eq!(
+            with(contains_uploads, 30, 24).validate(),
+            Err("backup.dir must not contain uploads.dir".to_string())
+        );
+        // Siblings (the test stack's layout) are fine.
+        let sibling = example().server.data_dir.join("backups");
+        assert_eq!(with(sibling, 30, 24).validate(), Ok(()));
     }
 
     #[test]

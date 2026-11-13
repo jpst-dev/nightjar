@@ -80,7 +80,8 @@ async fn blocking<T: Send + 'static>(
         .context("backup task failed")?
 }
 
-/// One backup: marker, stale leftovers, database copy, uploads sync, pruning.
+/// One backup: marker, stale leftovers, database copy, database pruning,
+/// uploads sync, uploads pruning.
 /// The database copy comes before the uploads sync on purpose: every upload
 /// the copy refers to is then already in the backup.
 pub async fn run_once(
@@ -108,6 +109,12 @@ pub async fn run_once(
     let (db_name, db_bytes) =
         db_copy::snapshot(pool, &paths.data_dir, &paths.db_dir(), now).await?;
 
+    // Pruning right after the copy: a failing uploads sync never stops it.
+    let p = paths.clone();
+    let pruned_db =
+        blocking(move || db_copy::prune_copies(&p.db_dir(), keep).context("pruning db copies"))
+            .await?;
+
     let p = paths.clone();
     let new_uploads = blocking(move || {
         uploads::sync(&p.uploads_dir, &p.uploads_backup()).context("copying uploads")
@@ -115,8 +122,7 @@ pub async fn run_once(
     .await?;
 
     let p = paths.clone();
-    let (pruned_db, pruned_uploads) = blocking(move || {
-        let pruned_db = db_copy::prune_copies(&p.db_dir(), keep).context("pruning db copies")?;
+    let pruned_uploads = blocking(move || {
         let oldest = db_copy::list_copies(&p.db_dir())
             .context("listing db copies")?
             .first()
@@ -126,7 +132,7 @@ pub async fn run_once(
             uploads::prune(&p.uploads_dir, &p.uploads_backup(), &mut state, oldest, now)
                 .context("pruning uploads")?;
         uploads::save_state(&p.data_dir, &state).context("saving the backup state")?;
-        Ok((pruned_db, pruned_uploads))
+        Ok(pruned_uploads)
     })
     .await?;
 
