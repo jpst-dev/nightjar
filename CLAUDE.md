@@ -307,7 +307,7 @@ group on Windows. Success = voice calls and screen share that work well.
 - `release.ps1` runs in Windows PowerShell 5.1: native output (git, gh) is read as UTF-8, or the non-ASCII profile path
   breaks `CARGO_TARGET_DIR` (os error 5).
 
-## 0.2.2 (profiles, server identity, share viewers; branch `feature/profiles`, not merged yet)
+## 0.2.2 (profiles, server identity, share viewers; merged 2026-11-13 `215c97d`, server deployed 2026-11-13)
 - Spec "Profiles, server identity and share viewers"; plan `docs/plans/2026-11-13-plan-0-2-2-profiles.md`; results, visual
   checks, deploy runbook and pending list `docs/plans/2026-11-13-plan-0-2-2-results.md`. Migration `0008`.
 - Tables: `profile_images` (avatars and the server icon, 256x256 PNG/JPEG/WebP, at most 256 KiB, never GIF; files in the
@@ -316,8 +316,9 @@ group on Windows. Success = voice calls and screen share that work well.
 - Lock order: voice presence lock, then the viewers lock, never the reverse; no `.await` under either.
 - Share viewers (`viewers.rs`): per person, a closed connection lingers 15 s (`GRACE`); `quiet` for 3 s after a share starts and
   60 s after the server starts (no sound then). The app sends `watching` from its watched list, not from subscription state.
-- Deploy: migration `0008` needs a database backup first (runbook in the results file). `main` (with the backups work) is
-  merged into this branch (user ok, 2026-11-13).
+- Deployed 2026-11-13 (user ok) by the results file's runbook: migration `0008`; backups `backend\data\main\app.db.2026-11-13-before-0008`
+  and a `--backup-now` copy taken with the old binary. Only the backend was restarted (LiveKit kept running). A startup right
+  after `--backup-now` logs no backup line (the copy is not due yet). The app release (`deploy/release.ps1`) stays with the user.
 - The compact call band shows no eye (user, 2026-11-13: stays so in 0.2.2). The server icon falls back to the logo tile on a
   broken file (`ServerIcon`). Below 1000 px with the people column open, the dock tightens its padding and the microphone and
   audio buttons are icons only (their text stays for screen readers; user, 2026-11-13); seen at 960x600 with 0, 1 and 2
