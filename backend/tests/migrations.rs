@@ -402,3 +402,27 @@ async fn migration_0007_adds_status_with_default_and_check() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn migration_0008_adds_profiles() {
+    let app = common::TestApp::spawn().await;
+    let (_token, id) = common::register_admin(&app).await;
+    let (name, avatar): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT display_name, avatar FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!((name, avatar), (None, None));
+    let rows: Vec<(i64, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, name, icon FROM server_settings")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [(1, None, None)]);
+    let images: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profile_images")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(images, 0);
+}

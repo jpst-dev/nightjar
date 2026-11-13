@@ -418,6 +418,8 @@ export function Shell(props: ShellProps) {
     username: props.username ?? `#${session.userId}`,
     is_admin: false,
     disabled: false,
+    display_name: null,
+    avatar: null,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
   // Automatic "Ausente": one reporter per Shell; a call never counts as idle.

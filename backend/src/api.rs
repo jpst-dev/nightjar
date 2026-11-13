@@ -20,6 +20,17 @@ pub struct User {
     pub username: String,
     pub is_admin: bool,
     pub disabled: bool,
+    #[ts(type = "string | null")]
+    pub display_name: Option<String>,
+    #[ts(type = "string | null")]
+    pub avatar: Option<String>,
+}
+
+/// Body of `PATCH /api/me/profile`. `display_name: null` (or blank) clears the name.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct UpdateProfileRequest {
+    #[ts(type = "string | null")]
+    pub display_name: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -452,6 +463,9 @@ pub enum ServerMessage {
     UserJoined {
         user: User,
     },
+    UserUpdated {
+        user: User,
+    },
     UserDisabled {
         #[ts(type = "number")]
         user_id: i64,
@@ -563,6 +577,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     PresenceState::export_all(&cfg).map_err(to_io)?;
     UserPresence::export_all(&cfg).map_err(to_io)?;
     SetStatusRequest::export_all(&cfg).map_err(to_io)?;
+    UpdateProfileRequest::export_all(&cfg).map_err(to_io)?;
     ClientMessage::export_all(&cfg).map_err(to_io)?;
     ServerMessage::export_all(&cfg).map_err(to_io)?;
     ErrorBody::export_all(&cfg).map_err(to_io)?;

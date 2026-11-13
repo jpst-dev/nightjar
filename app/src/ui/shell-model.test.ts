@@ -41,6 +41,8 @@ const user = (id: number, username: string, disabled = false): User => ({
   username,
   is_admin: false,
   disabled,
+  display_name: null,
+  avatar: null,
 });
 const channel = (id: number, name: string, position = id): Channel => ({
   id,

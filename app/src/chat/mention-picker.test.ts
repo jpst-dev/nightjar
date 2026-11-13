@@ -15,6 +15,8 @@ const user = (id: number, username: string, disabled = false): User => ({
   username,
   is_admin: false,
   disabled,
+  display_name: null,
+  avatar: null,
 });
 
 /** `text` with the caret marked by `|`. */

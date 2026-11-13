@@ -13,6 +13,7 @@ pub mod mutes;
 pub mod online;
 pub mod presence;
 pub mod preview;
+pub mod profile;
 pub mod reconcile;
 pub mod state;
 pub mod status;
@@ -98,6 +99,11 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/channels/{id}/read", post(messages::read))
         .route("/api/channels/{id}/mute", post(mutes::set))
         .route("/api/me/status", post(status::set))
+        .route("/api/me/profile", patch(profile::update_me))
+        .route(
+            "/api/users/{id}/display-name",
+            delete(profile::admin_clear_display_name),
+        )
         .route(
             "/api/messages/{id}",
             patch(messages::update).delete(messages::remove),

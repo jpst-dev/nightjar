@@ -180,6 +180,8 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       const s = { ...state, users };
       return msg.user.disabled ? moveUser(s, msg.user.id, "presence") : moveUser(s, msg.user.id, "held");
     }
+    case "user_updated":
+      return state; // Task 5
     case "user_disabled": {
       const existing = state.users.get(msg.user_id);
       const users = new Map(state.users);

@@ -28,6 +28,7 @@ export * from "./ShareCodec";
 export * from "./ShareSettings";
 export * from "./UpdateChannelRequest";
 export * from "./UpdateMessageRequest";
+export * from "./UpdateProfileRequest";
 export * from "./Upload";
 export * from "./User";
 export * from "./UserPresence";
