@@ -282,7 +282,7 @@ export function MicButton(p: { audio: Audio; onClick(): void; className: string;
       onClick={p.onClick}
     >
       <Icon name={off ? "micOff" : "mic"} />
-      {p.label}
+      {p.label && <span className="btn-label">{p.label}</span>}
     </button>
   );
 }
@@ -300,7 +300,7 @@ export function DeafenButton(p: { audio: Audio; onClick(): void; className: stri
       onClick={p.onClick}
     >
       <Icon name={off ? "headOff" : "head"} />
-      {p.label}
+      {p.label && <span className="btn-label">{p.label}</span>}
     </button>
   );
 }

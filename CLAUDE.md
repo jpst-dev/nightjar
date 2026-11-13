@@ -318,6 +318,7 @@ group on Windows. Success = voice calls and screen share that work well.
   60 s after the server starts (no sound then). The app sends `watching` from its watched list, not from subscription state.
 - Deploy: migration `0008` needs a database backup first (runbook in the results file). `main` (with the backups work) is
   merged into this branch (user ok, 2026-11-13).
-- Known visual item (results, "Headless visual checks"): the compact call band shows no eye. The server icon's `onError` fallback
-  (`ServerIcon`) and the dock at 960 px with the eye (tighter padding under 1000 px) were fixed in the final review wave; the
-  dock fix is unchecked by eye. Viewer sounds play only in the app with the live share.
+- The compact call band shows no eye (user, 2026-11-13: stays so in 0.2.2). The server icon falls back to the logo tile on a
+  broken file (`ServerIcon`). Below 1000 px with the people column open, the dock tightens its padding and the microphone and
+  audio buttons are icons only (their text stays for screen readers; user, 2026-11-13); seen at 960x600 with 0, 1 and 2
+  viewers (results, "Checks after merging `main`"). Viewer sounds play only in the app with the live share.

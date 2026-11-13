@@ -661,6 +661,12 @@ describe("share viewers in the dock", () => {
     expect(html).toMatch(/<\/svg>2<\/span>/);
   });
 
+  it("keeps the mic and audio text in a label the narrow dock can hide", () => {
+    const html = stage(null, over(["Ana"]));
+    expect(html).toContain(`<span class="btn-label">${copy.stage.dock.mic}</span>`);
+    expect(html).toContain(`<span class="btn-label">${copy.stage.dock.audio}</span>`);
+  });
+
   it("shows nothing without viewers or without a live share", () => {
     expect(stage(null, over([]))).not.toContain('class="viewers"');
     const idle = { kind: "start", disabled: false, label: "Compartilhar" } as StageProps["share"];
