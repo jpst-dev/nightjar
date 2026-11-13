@@ -12,7 +12,9 @@ connection mark on the left of the call header); amended 2026-11-11 for plan 4 (
 history, schema, API, unread state, permissions, images, mentions and link previews, the stages 4.0–4e, the
 WebSocket session check and per-server storage; see "Plan 4 (chat)"); amended 2026-11-12 (user decisions: call
 sounds; see "Call sounds" under Voice); amended 2026-11-13 (user decision after M1: a choice of sound type,
-"Madeira" or "Poleiro"; see "Call sounds")
+"Madeira" or "Poleiro"; see "Call sounds"); amended 2026-11-13 for plan 5a (user decisions: the updater, a
+public releases-only repository, updating at launch; see "Updater" under Desktop app; builder check done,
+approved by the user the same day)
 
 ## Intent and why
 
@@ -148,7 +150,8 @@ result). Reasons:
   but that would mean shipping a GitHub token inside the app, which is not
   acceptable. Therefore releases must be on a **public** GitHub repository's
   Releases, or on another host that serves them without per-user auth (e.g. the
-  backend itself, which then has to survive the VPS move).
+  backend itself, which then has to survive the VPS move). **Decided 2026-11-13:** a public
+  repository that holds only the releases; see "Updater" below.
 
 ### Visual identity (plan 3d; user-approved 2026-11-10)
 Designed in a review session outside the repository (review page with prototypes in three
@@ -421,6 +424,167 @@ truth. Built after plan 4b merges (both touch `Shell.tsx`, `shell.css` and the t
   double-click on every screen; resize on all edges and corners; Win+arrows, Win+Z, Alt+Space, Alt+F4; the
   X with close-to-tray on and off; the restore glyph; 100 / 125 / 150 % scale and a second monitor; tray
   "Abrir" and a second launch; full-screen and detached share; the share picker listing "Nightjar".
+
+#### Updater (plan 5a; user-approved 2026-11-13)
+The app updates itself. **Why** (user, 2026-11-13): every new version means sending the new installer by hand
+to the friend ("toda hora tenho que mandar o instalador novo para meu amigo"). It is the first stage of plan 5,
+chosen by the user as the most useful one now. App and release tooling only: no backend change, no migration, no
+server deploy.
+
+**Goals.** After the first version with the updater, nobody receives an installer by hand again. A friend who
+only ever opens the app ends up on the newest version without doing anything.
+
+**Non-goals (this stage).** A "what changed" screen; beta or other channels; going back to an older version;
+publishing from GitHub Actions; a paid Windows code-signing certificate; updating the server; opening the source
+code (decided by the user the same day as its own later stage).
+
+**Anti-goals.** An update that takes someone out of a call without their click. An app that does not start, or
+starts late, because GitHub cannot be reached. An app that restarts by itself while it is open. A private key, a
+password or a token in the repository or inside the app.
+
+**Approaches considered: where the update files live.**
+
+| # | Approach | Trade-off |
+|---|---|---|
+| 1 | **A public repository that holds only the releases** (installers, signatures, `latest.json`); the code stays in the private `jpst-dev/nightjar` | **Chosen (user).** Works from any network, does not depend on the home PC, survives a move to a VPS, and is also the link for a first install. The installer becomes public; the app does nothing without a server and an invite. |
+| 2 | The backend serves the update from a new route | Nothing public and the server always offers the app version that matches it; but a backend change and a deploy, it only updates with Tailscale connected, and every future server would have to carry the installers. |
+| 3 | Make the main repository public now | Rejected for this stage: the history has personal and network details to clean first. The user decided to open the code, as a stage of its own after this one. |
+
+**Approaches considered: how the update reaches the person.**
+
+| # | Approach | Trade-off |
+|---|---|---|
+| 1 | **At launch, like Discord**: the app checks, downloads and installs by itself before its first screen; while it is open, a notice with a button, and it never restarts by itself | **Chosen (user).** The installer is about 1.5 MB, so it takes seconds. The friends already know this behaviour. |
+| 2 | Always ask, also at launch | More control, but a friend who ignores the notice stays behind. |
+| 3 | Fully silent, restarting by itself when out of a call | The app disappearing and coming back without a warning is alarming. |
+
+**How it is built** (Claude's calls unless marked):
+- **The official Tauri updater**, `tauri-plugin-updater` `=2.14.1` (new dependency, approved by the user,
+  2026-11-13),
+  used from Rust only, like the notification plugin: no npm package, no capability for the page, no CSP change.
+  The page calls our own commands. The plan measures how much the installer grows and reports it; the < 15 MB
+  target stands.
+- **Endpoint:** `https://github.com/<owner>/<releases-repo>/releases/latest/download/latest.json`, fixed in
+  `tauri.conf.json` together with the public key. The repository is `jpst-dev/nightjar-releases` (user,
+  2026-11-13).
+- **Only in an installed release build inside Tauri.** In `tauri dev` and in a browser the updater does nothing.
+  "Installed" is tested, not assumed: `target\release\patio.exe` run by a harness is a release build inside Tauri
+  too, and an update from there would install over the user's real Nightjar. The plan picks the test (for
+  example the uninstaller next to the exe).
+- **First task of the plan: a probe on the user's PC and on one friend's PC** (throwaway, in `spikes/`): a
+  minimal app that downloads an unsigned NSIS installer and starts it the way the plugin does. Windows App
+  Control already blocks fresh unsigned binaries on the user's PC at times (`os error 4551`). If the installer is
+  blocked on either PC, the work stops there and the result goes to the user before anything else is built,
+  because "at launch, by itself" and "no paid certificate" would both need another look.
+
+**At launch.**
+- Before the first screen (login or the app), a `Gate` screen says "Procurando atualização…". The check has a
+  short time limit (about 3 s). No update, no network, GitHub down, a bad `latest.json`, a time-out: the app goes
+  on to its normal first screen, with no message; the reason is logged.
+- When there is a newer version: "Atualizando para a versão X.Y.Z…", then download, signature check and install
+  in the NSIS "passive" mode (a small progress window, no questions), and the installer starts the app again.
+- **Never twice in a row for the same version.** The app remembers the version it last tried to install by itself
+  and when. If the app that starts is still the old one (the install did not take), it goes straight in and the
+  notice below offers the update; it tries by itself again only for a different version or after a wait (the
+  plan sets it; about a day). Without this, a failing install would restart the app at every launch.
+- A failed check or download at launch goes on to the normal first screen; the notice offers the update later.
+- **When that version was already tried and did not take,** the notice also offers "Baixar o instalador", which
+  opens the releases page in the system browser (`open_url`), so there is always a way by hand.
+
+**While the app is open.**
+- It checks again from time to time (about every 6 hours), also while hidden in the tray.
+- A newer version is downloaded and checked in the background, then a notice appears:
+
+  ```
+  (i) O Nightjar X.Y.Z está pronto.            [ Reiniciar e atualizar ]  [ Depois ]
+  ```
+
+  It is the existing `Banner` (`info` tone) in the app and on the login screen. "Depois" hides it until the next
+  check or the next launch. No toast, no sound, no change in the tray icon.
+- **Out of a call,** "Reiniciar e atualizar" installs at once.
+- **In a call,** the same button first asks: "Você vai sair da chamada para atualizar." with "Atualizar agora"
+  and "Depois". Nothing installs during a call without that second click.
+- The app never restarts by itself while it is open.
+
+**The "update required" screen** (the API version handshake's "Este app precisa ser atualizado para falar com o
+servidor.") gains a primary button **"Atualizar agora"**: it checks, downloads and installs. When no newer
+version is published it says "Ainda não há uma versão nova publicada. Fale com quem cuida do servidor." The
+"server outdated" text gets no such button.
+
+**Settings.** The settings dialog shows the installed version and a "Procurar atualização" button (at the foot of
+its navigation): "Você já está na versão mais nova." or the same notice as above.
+
+**Leaving the app to install.** Every quit today goes leave call → `quit_now` → `app.exit(0)` →
+`RunEvent::Exit`, where push-to-talk removes its hooks, and the project rule is "never `std::process::exit`". On
+Windows the plugin itself ends the process with `std::process::exit(0)` right after it starts the installer,
+which skips `RunEvent::Exit`. So an install goes: the page leaves the call (same 2 s limit as quitting) → our
+install command → the plugin's `on_before_exit` hook calls the same push-to-talk shutdown that `RunEvent::Exit`
+calls → the plugin starts the installer and ends the process. **This is the one accepted exception to that rule
+(user, 2026-11-13);** our own code still never calls `std::process::exit`.
+- Setting our own hook replaces the plugin's default one, which calls `app.cleanup_before_exit()` (it removes the
+  tray icon). Our hook calls it too, or a dead tray icon stays behind after each update. (From the plugin's
+  source, read by the design's reviewer; the plan checks it again.)
+- **The installer does not start** (the plugin returns an error instead of ending the process). By then the hook
+  has run: push-to-talk is shut down for good and the tray icon is gone, so the app cannot simply go on. It
+  restarts itself through the normal exit path (`app.restart()`; the plan confirms it ends in `RunEvent::Exit`).
+  The new start finds that this version was already tried, goes straight in and shows the notice with "Baixar o
+  instalador". Rejected: making the push-to-talk shutdown reversible (it would reopen `ptt.rs` and its plan 3c
+  guarantees for a rare failure).
+- **The installer starts and Windows kills it** afterwards: the app has already ended and nothing reopens it. The
+  person opens Nightjar again; it is still the old version, so the same "already tried" path applies.
+
+**Releases** (process; Claude's calls unless marked):
+- **The version becomes real.** It has been `0.1.0` since the start, in `tauri.conf.json`, `Cargo.toml` and
+  `package.json`. Every release gets a new number in the three files (and their lock files), always higher than
+  the last one. The first version with the updater is **0.2.0**; it still goes to the friends by hand, once.
+- **A local script, run by the user** (`deploy/release.ps1 -Version X.Y.Z`), in two parts:
+  - **Build (anyone, also an agent, no key):** checks that the tree is clean and on `main`, sets the version in
+    the three files, builds the NSIS installer. The usual `npm run tauri build -- --bundles nsis` keeps working
+    without a key: nothing in `tauri.conf.json` makes a build ask for one.
+  - **Sign and publish (the user only):** signs the installer (`tauri signer sign`, the key's password typed at
+    the prompt, never stored), writes `latest.json` (`version`, `pub_date`, `platforms.windows-x86_64.signature`
+    and `.url`, the URL being the installer in that release), shows what it is about to publish and **publishes
+    only after the user confirms** (`gh release create` on the releases repository). An agent never publishes a
+    release and never holds the private key or its password.
+  - **Git:** after the publish succeeds, the script commits the version change (`chore(release): X.Y.Z`) and
+    tags it `vX.Y.Z` in the private repository, after its own confirmation prompt. It never pushes; the push is
+    the user's.
+- **The server goes first.** The app updates at launch and cannot go back, and the releases are independent of
+  any server. An app whose `APP_API_VERSION` the server does not accept yet would put every friend on "O servidor
+  está desatualizado", which has no button. So a server that accepts the new API version is deployed before that
+  app version is released; the script shows the app's API version and asks the user to confirm it.
+- **The signing key** is generated by the user (`npm run tauri signer generate`). The private key and its
+  password stay on the user's PC, outside the repository; the public key goes in `tauri.conf.json`. The backup is
+  the user's. If the key is lost, every friend installs by hand once more, with a new key.
+- **A bad release** is fixed by publishing a higher version. There is no way back to an older one.
+- **The releases repository** holds only installers, signatures, `latest.json` and a short README: no source
+  code. It is public. Creating it is the user's step (or an agent's with the user's ok at that moment).
+- Before the first public release, the built installer is searched for anything that must not be public (a
+  server address, a tailnet name, a key). The app has no built-in server address.
+
+**Agent checks.** No agent check talks to the real releases repository. `NIGHTJAR_UPDATER_OFF=1` makes the app
+skip every check and log `updater: off`; `share-clients.ps1`, `ui-shots.ps1` and `measure-idle-ram.ps1` set it,
+on top of the "installed" test above. How the update flow
+itself is exercised end to end (for example a test build signed with a test key against a local endpoint) is for
+the plan; it never uses the real key.
+
+**Risks to check with a real install (M1).** Whether Windows (SmartScreen, or Smart App Control on a friend's
+PC) blocks an unsigned installer that the app downloaded and started; antivirus; the installer finding the app
+still running.
+
+**Mandatory checks (M1, user + a friend).** 0.2.0 installed by hand on both PCs; a higher version published;
+then (1) the friend opens the app and it updates at launch; (2) with the app open, the notice appears and
+"Reiniciar e atualizar" works; (3) in a call, the second question appears and "Depois" keeps the call; (4) with
+the network off, the app starts as usual; (5) push-to-talk works after an update, and no key is left stuck.
+
+**Test-driven (at least).** The launch decision (no update, update, time-out, error, same version already
+tried, not an installed build, `NIGHTJAR_UPDATER_OFF`); the notice's states (hidden, ready, postponed, in a call,
+already tried with "Baixar o instalador"); what happens when the installer does not start; the "update required"
+button's states; the content of `latest.json` written by the release script.
+
+**Left to the builder.** The exact time limits and intervals; where the notice sits in the layout; the TLS
+backend of the plugin (the smaller one, measured); how the end-to-end flow is tested; the structure of the
+release script.
 
 ### Backend (Rust)
 - Single binary + one config file + SQLite database + uploads directory, listening
