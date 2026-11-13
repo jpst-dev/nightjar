@@ -77,6 +77,18 @@ export function adminErrorText(e: unknown): string {
   return isAppError(e) ? messageFor(e) : copy.errors.unknown("unknown");
 }
 
+/** A profile photo or server icon upload: a 413 is the server's 256 KiB limit (the chat's 25 MB text would mislead). */
+export function imageUploadErrorText(e: unknown): string {
+  return isAppError(e) && e.kind === "api" && e.code === "upload_too_large"
+    ? copy.profile.errors.uploadTooLarge
+    : adminErrorText(e);
+}
+
+/** The server-name field after a `server_updated`: it follows the server only while nobody has edited it. */
+export function nextTypedName(typed: string, prevServer: string, nextServer: string): string {
+  return typed === prevServer ? nextServer : typed;
+}
+
 /**
  * Outcome of an invite change. The list is refetched even when the change failed; when
  * that refetch fails too, `added`/`removed` say what is known to have happened.

@@ -304,6 +304,7 @@ export const copy = {
       size: "A imagem passa de 25 MB.",
       pixels: "A imagem passa de 50 megapixels.",
       decode: "Não foi possível abrir essa imagem.",
+      uploadTooLarge: "A imagem passa do limite do servidor (256 KB).", // provisional
     },
   },
   crop: {

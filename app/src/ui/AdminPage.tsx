@@ -10,10 +10,12 @@ import {
   adminErrorText,
   applyInviteChange,
   channelNameError,
+  imageUploadErrorText,
   INVITE_HOURS,
   INVITE_USES,
   inviteExpiryText,
   inviteUsesText,
+  nextTypedName,
   parseInviteForm,
   splitUsers,
   type InviteChange,
@@ -103,8 +105,14 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
   const fileRef = useRef<HTMLInputElement>(null);
   const icon = photoUrl(serverUrl, server.icon);
 
-  // Another admin's change (or this one's own echo) replaces what is typed.
-  useEffect(() => setName(server.name ?? ""), [server.name]);
+  // Another admin's change replaces the field only while nobody has edited it; my own save leaves it as saved.
+  const serverName = server.name ?? "";
+  const prevServerName = useRef(serverName);
+  useEffect(() => {
+    const prev = prevServerName.current;
+    prevServerName.current = serverName;
+    setName((typed) => nextTypedName(typed, prev, serverName));
+  }, [serverName]);
 
   const closeCrop = useCallback(() => {
     setBitmap((b) => {
@@ -114,7 +122,7 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
     setError(null);
   }, []);
 
-  async function run(fn: () => Promise<unknown>, onDone?: () => void) {
+  async function run(fn: () => Promise<unknown>, onDone?: () => void, errorText = serverErrorText) {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -122,7 +130,7 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
       await fn();
       onDone?.();
     } catch (e) {
-      setError(serverErrorText(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -139,7 +147,10 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
   function saveName(e: FormEvent) {
     e.preventDefault();
     const trimmed = name.trim();
-    void run(() => api.updateServer(trimmed === "" ? null : trimmed));
+    void run(
+      () => api.updateServer(trimmed === "" ? null : trimmed),
+      () => setName(trimmed),
+    );
   }
 
   // The editor opens over the card (its scrim), never in its place: the cards below stay where they are.
@@ -211,7 +222,7 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
           busy={busy}
           error={error}
           onCancel={closeCrop}
-          onSave={(blob) => void run(() => api.putImage("/api/server/icon", blob), closeCrop)}
+          onSave={(blob) => void run(() => api.putImage("/api/server/icon", blob), closeCrop, imageUploadErrorText)}
         />
       )}
     </>
