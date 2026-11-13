@@ -1,0 +1,73 @@
+import type { Tried } from "./tried";
+
+export const CHECK_LIMIT_MS = 3000;
+export const DOWNLOAD_LIMIT_MS = 20_000;
+export const RECHECK_MS = 21_600_000;
+export const RETRY_SAME_VERSION_MS = 86_400_000;
+
+export type Offer = { version: string; tried: boolean };
+export type LaunchPhase = { kind: "checking" } | { kind: "updating"; version: string };
+
+export type UpdateNative = {
+  status(): Promise<{ enabled: boolean; version: string }>;
+  /** Rejects with the command's error code. */
+  check(): Promise<string | null>;
+  /** Rejects with the command's error code. */
+  download(): Promise<string>;
+  /** Never rejects; it settles only when the install did not happen (on success the process ends). */
+  install(): Promise<void>;
+};
+
+export type LaunchDeps = UpdateNative & {
+  loadTried(): Tried | null;
+  saveTried(t: Tried): void;
+  now(): number;
+  onPhase(p: LaunchPhase): void;
+  /** The limit's timer, injected for the tests. */
+  sleep(ms: number): Promise<void>;
+};
+
+/** The same version is never installed automatically twice within 24 h (a future date counts as tried). */
+export function autoInstallAllowed(version: string, tried: Tried | null, now: number): boolean {
+  if (tried === null || tried.version !== version) return true;
+  return now - tried.at >= RETRY_SAME_VERSION_MS;
+}
+
+type Raced<T> = { ok: true; value: T } | { ok: false };
+
+/** The value, or `{ ok: false }` when the promise rejects or the limit passes first; a late result is dropped. */
+function raceLimit<T>(p: Promise<T>, ms: number, sleep: (ms: number) => Promise<void>): Promise<Raced<T>> {
+  return Promise.race([
+    p.then(
+      (value): Raced<T> => ({ ok: true, value }),
+      (): Raced<T> => ({ ok: false }),
+    ),
+    sleep(ms).then((): Raced<T> => ({ ok: false })),
+  ]);
+}
+
+/** Resolves when the app should go on to its first screen; `offer` is what the notice shows at once. */
+export async function runLaunch(
+  deps: LaunchDeps,
+): Promise<{ enabled: boolean; version: string; offer: Offer | null }> {
+  const { enabled, version } = await deps.status();
+  if (!enabled) return { enabled, version, offer: null };
+  const done = (offer: Offer | null) => ({ enabled, version, offer });
+
+  deps.onPhase({ kind: "checking" });
+  const checked = await raceLimit(deps.check(), CHECK_LIMIT_MS, deps.sleep);
+  if (!checked.ok || checked.value === null) return done(null);
+  const found = checked.value;
+
+  // Tried recently: the later controller downloads it before any install.
+  if (!autoInstallAllowed(found, deps.loadTried(), deps.now())) return done({ version: found, tried: true });
+
+  deps.onPhase({ kind: "updating", version: found });
+  const downloaded = await raceLimit(deps.download(), DOWNLOAD_LIMIT_MS, deps.sleep);
+  if (!downloaded.ok) return done(null);
+
+  deps.saveTried({ version: found, at: deps.now() });
+  await deps.install();
+  // Only reached when the install did not happen.
+  return done({ version: found, tried: true });
+}
