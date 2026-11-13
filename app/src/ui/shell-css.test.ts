@@ -507,3 +507,19 @@ describe("the people column in a narrow window (user, 2026-11-13, after the 960 
     expect(decl(rule, "box-shadow")).toContain("0 16px 40px #0008");
   });
 });
+
+describe("the narrow people column clears every header row", () => {
+  it("starts_below_the_strip_the_band_its_margin_and_the_chat_title_row_with_its_X", () => {
+    const rule = narrowRules(shellCss).find((r) => r.selectors.length === 1 && r.selectors[0] === ".shell > .people-col");
+    const px = (name: string) => Number(rule?.declarations.find((d) => d.prop === name)?.value.replace("px", ""));
+    const top = rule?.declarations.find((d) => d.prop === "top")?.value ?? "";
+    // The offset is spelled out in named parts.
+    for (const part of ["--band-h", "--band-gap", "--title-row", "--clear"]) expect(top).toContain(`var(${part})`);
+    // Strip 32 + band 60 + margin 10, then the title row (2 padding + the 40 px X): the X ends 144 from the top.
+    expect(px("--band-h")).toBeGreaterThanOrEqual(60);
+    expect(px("--band-gap")).toBeGreaterThanOrEqual(10);
+    expect(px("--title-row")).toBeGreaterThanOrEqual(42);
+    expect(32 + px("--band-h") + px("--band-gap") + px("--title-row")).toBeGreaterThanOrEqual(144);
+    expect(px("--clear")).toBeGreaterThan(0);
+  });
+});

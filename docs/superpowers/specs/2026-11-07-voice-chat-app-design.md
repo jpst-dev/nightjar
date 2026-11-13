@@ -920,12 +920,12 @@ wrongly while they are clearly there, and an "invisible" that leaks for even an 
 - **People column:** 220 px on the right of the stage, opened and closed by a "Pessoas" button in the stage's
   top right corner (before the chat button in a call). Open on first run; after that the last choice holds,
   stored on this PC, one value (like the chat's minimized state).
-  - It sits beside the stage's content (out-of-call screen, an open chat, the perch); the stage narrows.
+  - It sits beside the stage's content (out-of-call screen, an open chat, the perch); the stage narrows (at 1096 px and wider; below it, see the next point).
   - Out of a watched share it sits beside the stage in a window 1096 px wide or more (the approved mockups).
     **Below 1096 px it opens over the right side of the stage instead, 220 px wide, so the stage keeps its full
     width** (user, 2026-11-13, after the 960 px check: beside the stage at 960 px the call band's room name was
     squeezed to nothing and the room rows' "ninguém" lost its width). The overlay starts below the title strip and
-    the head / band (the people toggle and the chat button stay reachable) and never covers the sidebar; it is the
+    the head / band and the chat title row under a call band (the people toggle, the chat button and that row's X stay reachable; 152 px from the top of the window) and never covers the sidebar; it is the
     same 1096 px breakpoint as the watched-share column below.
   - **While watching a share** the video keeps the stage: the column opens over the right side of the video,
     unless the video keeps at least 560 px beside it, in which case it sits beside (the side chat panel's rule).
