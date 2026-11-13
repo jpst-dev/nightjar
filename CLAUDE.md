@@ -234,7 +234,8 @@ group on Windows. Success = voice calls and screen share that work well.
     fresh `CARGO_TARGET_DIR` and remove the blocked build script, proc-macro DLL or crate output, then build again.
 - 4e (link previews) is merged and deployed (2026-11-12; migration `0006`, backup
   `backend\data\main\app.db.2026-11-12-before-0006`). Results, rulings and known items:
-  `docs/plans/2026-11-12-plan-4e-results.md`. M1 with the group pending.
+  `docs/plans/2026-11-12-plan-4e-results.md`. M1 with the group done (user, 2026-11-12, installer from `8d0b49a`:
+  all ok).
   - The home server now fetches the links people post (from the home IP). The policy in `main.rs` is
     `FetchPolicy::public()` only, pinned by a guard test; `FetchPolicy::local_test` exists only for the test harness.
   - TLS: `reqwest` with `rustls-no-provider` plus `rustls` with `ring` (D1 = A, user, 2026-11-12). The feature unifies

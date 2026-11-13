@@ -17,7 +17,8 @@ Plan: `docs/plans/2026-11-12-plan-4e-link-previews.md`.
   the CSS follow-up (user's asks), the live check with real fetches (Step 2) and the windowed click (Step 3).
 - **Step 5 (user's ok, 2026-11-12):** `main` fast-forwarded to `8d0b49a` and pushed; migration `0006` deployed with the
   backup below. The branch `plan-4e/link-previews` was deleted (user's ok, 2026-11-12).
-- **Step 6:** installer built from `main` `8d0b49a` (below). **M1 with the group: pending.**
+- **Step 6:** installer built from `main` `8d0b49a` (below). **M1 with the group: done, all ok (user, 2026-11-12,
+  installer from `8d0b49a`).**
 
 ## Feito
 
@@ -157,6 +158,13 @@ profile, the test stack, the app at `8d0b49a`. No game or anti-cheat was open (c
   again.
 - The CSS follow-up live: without a thumbnail the text is 434 of 460 px (the card less its padding); the title has
   `-webkit-line-clamp: 2`.
+
+## M1 with the group (user, 2026-11-12)
+
+Installer from `main` `8d0b49a` (sha256 `fbbc072f…bae6a1`). The user reported "tudo ok" for the M1 list:
+- a link from a friend gets its card on both PCs;
+- a click opens the browser;
+- a link to a site that blocks bots shows no card and nothing breaks.
 
 ## Deploy (Step 5, 2026-11-12)
 
