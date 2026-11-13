@@ -6,6 +6,7 @@ import {
   setCallSoundsVolume,
   setMicGain,
   setPttRelease,
+  type CallSoundKind,
   type NoiseMode,
   type Settings,
   type SettingsStore,
@@ -402,6 +403,29 @@ export function VoiceSettings({
           on={s.callSounds}
           onChange={(on) => settings.save({ ...settings.get(), callSounds: on })}
         />
+        <div className={`toggle-row${s.callSounds ? "" : " disabled"}`}>
+          <div>
+            <div id={`${ids}-kind`}>{copy.voiceSettings.callSoundsKind}</div>
+            <div className="hint">{SOUND_KIND[s.callSoundsKind].hint}</div>
+          </div>
+          <div className="seg" role="radiogroup" aria-labelledby={`${ids}-kind`}>
+            {SOUND_KINDS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={s.callSoundsKind === k}
+                disabled={!s.callSounds}
+                onClick={() => {
+                  if (settings.get().callSoundsKind === k) return;
+                  settings.save({ ...settings.get(), callSoundsKind: k });
+                }}
+              >
+                {SOUND_KIND[k].label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className={`gain-row${s.callSounds ? "" : " disabled"}`}>
           <label htmlFor={`${ids}-snd`} className="small">
             {copy.voiceSettings.callSoundsVolume}
@@ -706,6 +730,12 @@ const NOISE: Record<NoiseMode, { label: string; hint: string }> = {
   off: { label: copy.voiceSettings.noiseOff, hint: copy.voiceSettings.noiseOffHint },
   standard: { label: copy.voiceSettings.noiseStandard, hint: copy.voiceSettings.noiseStandardHint },
   strong: { label: copy.voiceSettings.noiseStrong, hint: copy.voiceSettings.noiseStrongHint },
+};
+
+const SOUND_KINDS = ["madeira", "poleiro"] as const satisfies readonly CallSoundKind[];
+const SOUND_KIND: Record<CallSoundKind, { label: string; hint: string }> = {
+  madeira: { label: copy.voiceSettings.callSoundsMadeira, hint: copy.voiceSettings.callSoundsMadeiraHint },
+  poleiro: { label: copy.voiceSettings.callSoundsPoleiro, hint: copy.voiceSettings.callSoundsPoleiroHint },
 };
 
 /** `label` is the visible text, or `by`: the id of a title elsewhere that names the switch. */

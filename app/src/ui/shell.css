@@ -1685,8 +1685,15 @@ button.pill:hover {
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
-.gain-row.disabled {
+.gain-row.disabled,
+.toggle-row.disabled {
   opacity: 0.5;
+}
+/* A choice turned off with its switch (Tipo de som) dims like the volume row; the strike is for an
+   option that is not available. */
+.toggle-row.disabled .seg button:disabled {
+  color: inherit;
+  text-decoration: none;
 }
 /* The fill is the thumb's own border-image reaching left, so it follows the value with no script;
    `overflow` cuts it at the input's edge. The top and bottom widths leave the track's 4 px. */

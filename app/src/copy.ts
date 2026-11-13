@@ -242,6 +242,11 @@ export const copy = {
     callSounds: "Tocar sons da chamada",
     callSoundsHint:
       "Avisa quando alguém entra ou sai da sua sala, quando você muta ou ensurdece e quando alguém compartilha a tela. Toca também com o Nightjar minimizado.",
+    callSoundsKind: "Tipo de som",
+    callSoundsMadeira: "Madeira",
+    callSoundsMadeiraHint: "Marimba de madeira.",
+    callSoundsPoleiro: "Poleiro",
+    callSoundsPoleiroHint: "Marimba de madeira com um pio curto no fim.",
     callSoundsVolume: "Volume dos sons",
     callSoundsVolumeValue: (n: number) => `${n} %`,
     callSoundsPreview: "Ouvir exemplo",
