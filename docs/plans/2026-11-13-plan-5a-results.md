@@ -16,8 +16,8 @@ Builds (both with `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$env:USERPROFILE=
 | `nightjar-update-probe_0.0.2_x64-setup.exe` | 3 030 590 | `FE2B4B6F…F108A4357` |
 
 - **Profile path in the binary.** The first build carried the Windows profile path 644 times. After the remap,
-  `update-probe.exe` has 0 matches for the profile folder name, `Users\`, its 8.3 short name, `discord-clone` and the e-mail provider word, in both UTF-8
-  and UTF-16LE. It has 644 `~\.cargo` (the same paths, remapped). The remap works with this toolchain, so Task 8's
+  `update-probe.exe` has 0 matches for the profile folder name, `Users\`, its 8.3 short name, `discord-clone` and the
+  e-mail provider word, in both UTF-8 and UTF-16LE. It has 644 `~\.cargo` (the same paths, remapped). The remap works with this toolchain, so Task 8's
   build step is de-risked.
 - **Prerelease.** `probe-0.0.2` in `jpst-dev/nightjar-releases`, with the installer, `.sig` and `latest.json`.
   - The probe's endpoint answered 200.
@@ -272,3 +272,30 @@ Pending (needs the user's ok for a windowed run). Limit 150 MB; 108 MB after 3d.
 ### Step 5: notes
 
 Roadmap plan-5 row (5a) and the `CLAUDE.md` "Updater (plan 5a)" block written.
+
+## Final review fixes (2026-11-13; commits `70d05b1`, `8294cb3`)
+
+The whole-branch review found two ways a friend could get stuck, plus private literals in this file. The fixes change
+the plan's behaviour in these points:
+
+- **Download limit.** The Rust download has its own 300 s limit (`DOWNLOAD_TIMEOUT`); the check keeps 20 s. The plan's
+  20 s cap was the whole download (about a 1.2 Mbit/s floor for the ~2.9 MB installer). The launch's 3 s / 20 s race
+  is unchanged.
+- **Follow-up after a launch limit.** `runLaunch` reports `limitHit`; when it is set, the controller runs one
+  background `checkNow()` right after `start`. On a slow link the release can travel twice (the launch's abandoned
+  download keeps running): harmless, known.
+- **Failed download.** A version found while the app is open whose download fails becomes a tried offer, so the notice
+  shows "Baixar o instalador"; nothing is saved to `update.v1`. `CheckResult` gained `"download-failed"`, which
+  `afterCheck` maps to no error line.
+- **Order of an install by hand.** The plan's Task 4 order was `afterLeave → saveTried → download → install`; it is now
+  `afterLeave → download → saveTried → install`. `saveTried` records the version actually downloaded (it can be newer
+  than the offer). The spec's "never twice in a row" holds: every install is preceded by `saveTried` of the version
+  installed; only a failed download (nothing installed) no longer counts as an attempt.
+- **Kept bytes.** A check that finds the same version and signature keeps the downloaded bytes.
+- **Update-required screen.** It now shows the update notice (so "Baixar o instalador" appears after a failure), and
+  "Atualizar agora" is disabled while an install starts. Both buttons can show at once; both are guarded.
+- **Settings foot.** `.set-nav > button` so the foot button keeps the `.btn` look.
+
+Known (not fixed): `updater_download` always downloads again, even with verified bytes kept for the same release; a
+late launch check that finds a republished signature drops the bytes while the app thinks they are ready (the install
+then answers `no_update` and the notice offers the download by hand).
