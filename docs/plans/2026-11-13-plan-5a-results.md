@@ -136,3 +136,30 @@ the update-required screen (only when the app is the outdated side and the updat
 `.set-nav-foot` in the settings navigation (version, "Procurar atualização", status line).
 
 Visual check: pending (a game was running; no window may be started).
+
+## Task 8 — release tooling (2026-11-13)
+
+- `app/scripts/release/set-version.mjs` (with `--current`) and `latest-json.mjs`, Node built-ins only; 15 tests in
+  `set-version.test.mjs` / `latest-json.test.mjs` (vitest's default include already takes `.test.mjs`; no config
+  change). `deploy/release.ps1 -Version X.Y.Z [-BuildOnly] [-KeyPath <file>]`; "Releasing the app" in
+  `backend/README.md`.
+- The script refuses a `patio.exe` that still has `Users\` or the profile folder's name (UTF-8 or UTF-16LE).
+- `gh release create` gets `--notes "Nightjar X.Y.Z"` (without notes, gh asks for them interactively) and `--latest`
+  on top of the brief's command; `tauri signer sign` gets `--app-version X.Y.Z`.
+- `npm run check`: 84 files, 1264 tests passed.
+
+`deploy\release.ps1 -Version 0.2.0 -BuildOnly` on `feature/updater` (`aad439e`), shared target dir, full rebuild in
+3 min 01 s, exit 0:
+
+| Item | Value |
+|---|---|
+| Installer | `Nightjar_0.2.0_x64-setup.exe`, 2 931 569 bytes, SHA-256 `766CF930…FC5AEDC7` |
+| `patio.exe` | 7 496 704 bytes |
+| `Users\`, `teixeira`, `JOOTEI`, `discord-clone` in `patio.exe` | 0 in UTF-8 and 0 in UTF-16LE each (171 before the remap) |
+| `~\.cargo` (the remapped paths) | 347 UTF-8 |
+
+- The run changed five files: the four version files plus `app/src-tauri/Cargo.lock` (cargo writes `patio`'s
+  version). The script's commit step (`git commit -am`) takes it too. All five restored with `git checkout --`;
+  `git status` clean.
+- The check installer was renamed `Nightjar_0.2.0_x64-setup-BUILDONLY-CHECK.exe` so it is never sent by mistake.
+- Not run: the sign and publish part (the user's only).
