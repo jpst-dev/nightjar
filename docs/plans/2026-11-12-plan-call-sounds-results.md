@@ -132,4 +132,4 @@ M1 (user): Configurações → Voz e áudio → Sons da chamada:
 3. In a call, a few sounds with each type (mute/unmute is enough).
 4. Switch off: the choice is dimmed and kept.
 
-M1 result: pending.
+M1 result: ok (user, 2026-11-13, installer from `0f3be01`); the user decided the merge into `main`.
