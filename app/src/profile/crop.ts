@@ -9,6 +9,29 @@ export const MAX_ZOOM = 4;
 /** What the app uploads: the server accepts exactly this size. */
 export const OUTPUT_SIZE = 256;
 
+const KEY_PAN = 8;
+const ARROWS: Readonly<Record<string, [number, number]>> = {
+  ArrowLeft: [-KEY_PAN, 0],
+  ArrowRight: [KEY_PAN, 0],
+  ArrowUp: [0, -KEY_PAN],
+  ArrowDown: [0, KEY_PAN],
+};
+
+export type CropKey = { pan: [number, number] } | { zoom: 1 | -1 };
+
+/**
+ * What a key does in the editor: an arrow moves the image the way it points, `+` / `-` (and their unshifted keys)
+ * zoom one step. A key with Ctrl, Meta or Alt is left alone, so the page's own shortcuts (Ctrl+/- zoom) still work.
+ */
+export function cropKey(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }): CropKey | null {
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  const arrow = ARROWS[e.key];
+  if (arrow) return { pan: arrow };
+  if (e.key === "+" || e.key === "=") return { zoom: 1 };
+  if (e.key === "-" || e.key === "_") return { zoom: -1 };
+  return null;
+}
+
 /** The scale at which the image just covers the mask. */
 export function coverScale(imgW: number, imgH: number, mask: number): number {
   return Math.max(mask / imgW, mask / imgH);
