@@ -108,6 +108,17 @@ describe("Api", () => {
     await expect(api.setMute(99, true)).rejects.toEqual({ kind: "api", status: 404, code: "not_found" });
   });
 
+  it("set_status_posts_the_status", async () => {
+    const f = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", f);
+    const api = new Api("https://x.ts.net", "tok", () => {});
+    await expect(api.setStatus("dnd")).resolves.toBeUndefined();
+    const [url, init] = f.mock.calls[0];
+    expect(url).toBe("https://x.ts.net/api/me/status");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe('{"status":"dnd"}');
+  });
+
   it("non-JSON error body falls back to an unknown code", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("oops", { status: 502 })));
     const api = new Api("https://x.ts.net", "t", () => {});

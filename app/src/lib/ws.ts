@@ -41,13 +41,17 @@ const defaultTimers: TimerLike = {
 };
 
 /** Connects to `${wsBase}/ws`, says hello, and reconnects until closed or rejected. */
-export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
+export function connectEvents(opts: ConnectEventsOptions): { close(): void; setIdle(idle: boolean): void } {
   const factory = opts.socketFactory ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
   const timers = opts.timers ?? defaultTimers;
   let stopped = false;
   let current: WebSocketLike | null = null;
   let timer: unknown = null;
   let backoffIndex = 0;
+  // The last idle value the app reported; a fresh connection starts active.
+  let idle = false;
+  // The socket that has received hello_ok (frames other than hello wait for it).
+  let ready: WebSocketLike | null = null;
 
   function detach(sock: WebSocketLike) {
     sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
@@ -60,6 +64,7 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
     if (current) {
       const sock = current;
       current = null;
+      ready = null;
       detach(sock);
       try {
         sock.close();
@@ -81,6 +86,21 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
     const delay = BACKOFF_MS[Math.min(backoffIndex, BACKOFF_MS.length - 1)]!;
     backoffIndex += 1;
     return delay;
+  }
+
+  function sendIdle(sock: WebSocketLike) {
+    const m: ClientMessage = { type: "idle", idle };
+    try {
+      sock.send(JSON.stringify(m));
+    } catch (e) {
+      console.error("ws: could not send idle", e);
+    }
+  }
+
+  function setIdle(value: boolean) {
+    if (idle === value) return;
+    idle = value;
+    if (ready && ready === current) sendIdle(ready);
   }
 
   function connect() {
@@ -124,7 +144,9 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
       }
       if (msg.type === "hello_ok") {
         backoffIndex = 0;
+        ready = sock;
         opts.onStatus("online");
+        if (idle) sendIdle(sock);
       }
       try {
         opts.onMessage(msg);
@@ -143,6 +165,7 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
       if (!live()) return;
       detach(sock);
       current = null;
+      ready = null;
       opts.onStatus("offline");
       switch (ev.code) {
         case CLOSE_UNAUTHORIZED:
@@ -168,5 +191,5 @@ export function connectEvents(opts: ConnectEventsOptions): { close(): void } {
   }
 
   connect();
-  return { close: stop };
+  return { close: stop, setIdle };
 }

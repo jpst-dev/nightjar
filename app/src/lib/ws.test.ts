@@ -264,4 +264,50 @@ describe("connectEvents", () => {
     expect(t.pending.size).toBe(0);
     err.mockRestore();
   });
+
+  describe("idle frames", () => {
+    const idleFrames = (s: FakeSocket) => s.sent.map((x) => JSON.parse(x)).filter((m) => m.type === "idle");
+
+    it("sends idle only after hello_ok and only on change", () => {
+      const { sockets, conn } = setup();
+      sockets[0]!.open();
+      conn.setIdle(true);
+      expect(idleFrames(sockets[0]!)).toEqual([]);
+      sockets[0]!.say(helloOk);
+      expect(idleFrames(sockets[0]!)).toEqual([{ type: "idle", idle: true }]);
+      conn.setIdle(true);
+      expect(idleFrames(sockets[0]!)).toHaveLength(1);
+      conn.setIdle(false);
+      expect(idleFrames(sockets[0]!)).toEqual([
+        { type: "idle", idle: true },
+        { type: "idle", idle: false },
+      ]);
+    });
+
+    it("resends_idle_after_reconnect", () => {
+      const { sockets, t, conn } = setup();
+      sockets[0]!.open();
+      sockets[0]!.say(helloOk);
+      conn.setIdle(true);
+      sockets[0]!.drop(1006);
+      t.fire();
+      sockets[1]!.open();
+      expect(idleFrames(sockets[1]!)).toEqual([]);
+      sockets[1]!.say(helloOk);
+      expect(sockets[1]!.sent.map((x) => JSON.parse(x)).slice(1)).toEqual([{ type: "idle", idle: true }]);
+    });
+
+    it("no idle frame on hello_ok when active", () => {
+      const { sockets, t, conn } = setup();
+      sockets[0]!.open();
+      sockets[0]!.say(helloOk);
+      conn.setIdle(true);
+      conn.setIdle(false);
+      sockets[0]!.drop(1006);
+      t.fire();
+      sockets[1]!.open();
+      sockets[1]!.say(helloOk);
+      expect(idleFrames(sockets[1]!)).toEqual([]);
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import type { SetMuteRequest } from "@api/index";
+import type { SetMuteRequest, SetStatusRequest, UserStatus } from "@api/index";
 import type { AppError } from "./errors";
 
 export class Api {
@@ -31,6 +31,11 @@ export class Api {
   /** Mutes or unmutes a channel for me (`204`). The state follows the server's `mute_updated`, not this call. */
   async setMute(channelId: number, muted: boolean): Promise<void> {
     await this.request<void>("POST", `/api/channels/${channelId}/mute`, { muted } satisfies SetMuteRequest);
+  }
+
+  /** Sets my chosen status (`204`). The state follows the server's `status_updated`, not this call. */
+  async setStatus(status: UserStatus): Promise<void> {
+    await this.request<void>("POST", "/api/me/status", { status } satisfies SetStatusRequest);
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
