@@ -13,6 +13,8 @@ export type SidebarProps = {
   channels: SidebarChannel[];
   /** Listed above the rooms; the section is left out when there is none. */
   textChannels: SidebarTextChannel[];
+  /** The head: the server's name and icon URL; null falls back to "Nightjar" and the logo. */
+  server: { name: string | null; icon: string | null };
   /**
    * `status` is what shows on my avatar (null on a server without online presence: the plain bar);
    * `chosen` is the status I picked, which the menu checks (automatic away shows "away" while `chosen` stays "online").
@@ -72,8 +74,12 @@ export function Sidebar(p: SidebarProps) {
   return (
     <aside className="side" aria-label={copy.shell.channels}>
       <div className="side-head" data-tauri-drag-region="deep">
-        <Logo variant="tile" size={30} />
-        <h2>{copy.appName}</h2>
+        {p.server.icon ? (
+          <img className="side-icon" alt="" src={p.server.icon} />
+        ) : (
+          <Logo variant="tile" size={30} />
+        )}
+        <h2>{p.server.name ?? copy.appName}</h2>
         {p.me.isAdmin && (
           <button
             type="button"

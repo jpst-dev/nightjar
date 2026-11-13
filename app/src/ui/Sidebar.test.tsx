@@ -22,6 +22,7 @@ const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChan
 const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   channels: [room],
   textChannels: [],
+  server: { name: null, icon: null },
   me: { id: 7, name: "jp", photo: null, isAdmin: false, status: null, chosen: "online" },
   location: { text: "Fora de chamada", inCall: false },
   audio: { micMuted: false, deafened: false, mutedBeforeDeafen: false },
@@ -311,5 +312,21 @@ describe("Sidebar", () => {
       const h = html({ me: withStatus().me, location: { text: "Ausente", inCall: false } });
       expect(h).toContain("<span>Ausente</span>");
     });
+  });
+});
+
+describe("Sidebar head", () => {
+  it("sidebar shows the server name and icon", () => {
+    const h = html({ server: { name: "Os Amigos", icon: "http://x/files/i.webp" } });
+    expect(h).toContain("<h2>Os Amigos</h2>");
+    expect(h).toContain('<img class="side-icon" alt="" src="http://x/files/i.webp"/>');
+    expect(h).not.toContain("Nightjar");
+  });
+
+  it("sidebar falls back to Nightjar and the logo", () => {
+    const h = html({ server: { name: null, icon: null } });
+    expect(h).toContain("<h2>Nightjar</h2>");
+    expect(h).not.toContain("side-icon");
+    expect(h).toContain("<svg");
   });
 });

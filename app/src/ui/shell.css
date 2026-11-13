@@ -265,6 +265,13 @@
   gap: 10px;
   padding: 14px 10px 8px 14px;
 }
+.side-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 7px;
+  object-fit: cover;
+}
 .side-head .icon-btn {
   width: 32px;
   height: 32px;
@@ -3772,4 +3779,42 @@ button.chat-img {
 .crop-zoom > span {
   font-size: var(--t-xs);
   color: var(--muted);
+}
+
+/* ---------- admin: server card ---------- */
+.server-body {
+  display: grid;
+  gap: 12px;
+  padding: 4px 18px 18px;
+}
+.server-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.server-icon {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 11px;
+  object-fit: cover;
+}
+.server-icon-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.server-name {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  max-width: 420px;
+}
+.server-name .field {
+  flex: 1;
+}
+.server-body > .profile-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--t-sm);
 }

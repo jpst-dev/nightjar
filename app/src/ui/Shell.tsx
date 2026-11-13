@@ -852,6 +852,7 @@ export function Shell(props: ShellProps) {
       <Sidebar
         channels={channels ?? []}
         textChannels={textRows}
+        server={{ name: state?.server.name ?? null, icon: photoUrl(session.serverUrl, state?.server.icon) }}
         me={{
           id: me.id,
           name: shownName(me),
@@ -885,6 +886,7 @@ export function Shell(props: ShellProps) {
           textChannels={state ? textChannels(state) : []}
           voiceChannels={state ? voiceChannels(state) : []}
           users={state ? [...state.users.values()] : []}
+          server={state?.server ?? { name: null, icon: null }}
           serverUrl={session.serverUrl}
           inCall={inCall}
           onClose={() => setPage("stage")}

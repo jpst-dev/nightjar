@@ -33,6 +33,16 @@ export class Api {
     await this.request<void>("PATCH", "/api/me/profile", { display_name: displayName });
   }
 
+  /** Sets (or, with null, clears) the server's name (`204`). The name follows the server's `server_updated`. */
+  async updateServer(name: string | null): Promise<void> {
+    await this.request<void>("PATCH", "/api/server", { name });
+  }
+
+  /** Removes the server's icon (`204`). */
+  async deleteServerIcon(): Promise<void> {
+    await this.request<void>("DELETE", "/api/server/icon");
+  }
+
   /** Removes my photo (`204`). */
   async deleteAvatar(): Promise<void> {
     await this.request<void>("DELETE", "/api/me/avatar");

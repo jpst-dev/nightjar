@@ -339,6 +339,15 @@ export const copy = {
     cancel: "Cancelar",
     removePhoto: "Remover foto",
     removeName: "Remover nome",
+    server: {
+      title: "Servidor",
+      nameLabel: "Nome do servidor",
+      nameHint: "Aparece no topo da barra lateral. Em branco: Nightjar.",
+      changeIcon: "Trocar ícone",
+      removeIcon: "Remover",
+      save: "Salvar",
+      invalidName: "Esse nome tem caracteres que não são aceitos.",
+    },
     channels: {
       title: "Canais de voz",
       empty: "Nenhum canal de voz ainda.",
