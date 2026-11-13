@@ -146,10 +146,12 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
 
   function saveName(e: FormEvent) {
     e.preventDefault();
-    const trimmed = name.trim();
+    const sent = name;
+    const trimmed = sent.trim();
+    // Shown as saved, unless more was typed while the save was on its way.
     void run(
       () => api.updateServer(trimmed === "" ? null : trimmed),
-      () => setName(trimmed),
+      () => setName((cur) => (cur === sent ? trimmed : cur)),
     );
   }
 

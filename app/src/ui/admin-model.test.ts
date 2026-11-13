@@ -346,8 +346,8 @@ describe("nextTypedName", () => {
     expect(nextTypedName("Os Ami", "Os Amigos", "Ninho")).toBe("Os Ami");
   });
 
-  it("the_echo_of_my_own_save_leaves_the_field_as_saved", () => {
-    // After a save the field holds the saved (trimmed) name, which is what the echo brings.
-    expect(nextTypedName("Ninho", "Os Amigos", "Ninho")).toBe("Ninho");
+  it("an_echo_before_my_save_returns_keeps_the_untrimmed_text", () => {
+    // The server broadcasts before it answers: the field still has the spaces, which the save's own end trims.
+    expect(nextTypedName(" Ninho ", "Os Amigos", "Ninho")).toBe(" Ninho ");
   });
 });

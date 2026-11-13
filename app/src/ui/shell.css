@@ -3686,8 +3686,11 @@ button.chat-img {
   .shell.with-people .call-split {
     margin-right: 220px;
   }
+  /* The perch and the cards stay together, centred as one block, the cards just under the perch. */
   .shell.with-people .call-area.railed {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-content: center;
   }
   .shell.with-people .call-area.railed .share-grid {
     grid-area: 2 / 1;

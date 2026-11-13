@@ -690,7 +690,11 @@ describe("the narrow people column leaves the call area clear", () => {
   });
 
   it("below_1096px_the_share_cards_go_under_the_perch_in_a_wrapping_row", () => {
-    expect(ownDecl(narrow, ".shell.with-people .call-area.railed", "grid-template-columns")).toBe("minmax(0, 1fr)");
+    const area = ".shell.with-people .call-area.railed";
+    expect(ownDecl(narrow, area, "grid-template-columns")).toBe("minmax(0, 1fr)");
+    // Two content-sized rows centred as one block: the cards stay just under the perch.
+    expect(ownDecl(narrow, area, "grid-template-rows")).toBe("auto auto");
+    expect(ownDecl(narrow, area, "align-content")).toBe("center");
     const grid = ".shell.with-people .call-area.railed .share-grid";
     expect(ownDecl(narrow, grid, "grid-area")).toBe("2 / 1");
     expect(ownDecl(narrow, grid, "position")).toBe("relative");
