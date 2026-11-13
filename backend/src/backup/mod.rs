@@ -2,6 +2,7 @@
 
 pub mod db_copy;
 pub mod names;
+pub mod restore;
 pub mod uploads;
 
 use std::path::PathBuf;

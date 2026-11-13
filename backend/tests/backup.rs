@@ -101,3 +101,197 @@ fn log_line_format() {
         "backup done: db app-20231114T221320Z.db (4096 bytes), 3 new uploads, pruned 1 db copies and 2 uploads"
     );
 }
+
+// ---- restore ----
+
+struct RestoreEnv {
+    _dir: tempfile::TempDir,
+    config: backend::config::Config,
+    paths: backup::Paths,
+}
+
+fn restore_env() -> RestoreEnv {
+    let dir = tempfile::tempdir().unwrap();
+    let example = include_str!("../config.example.toml")
+        .replace("api_secret = \"\"", "api_secret = \"test-secret\"");
+    let mut config: backend::config::Config = toml::from_str(&example).unwrap();
+    config.server.data_dir = dir.path().join("data");
+    config.uploads.dir = config.server.data_dir.join("uploads");
+    config.server.bind = "127.0.0.1:0".into();
+    config.backup = Some(BackupConfig {
+        dir: dir.path().join("backups"),
+        keep: 2,
+        interval_hours: 24,
+    });
+    std::fs::create_dir_all(&config.uploads.dir).unwrap();
+    let paths = backup::paths(&config).unwrap();
+    RestoreEnv {
+        _dir: dir,
+        config,
+        paths,
+    }
+}
+
+async fn add_user(pool: &sqlx::SqlitePool, name: &str) {
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, 'x', 0, 1)",
+    )
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn user_names(data_dir: &std::path::Path) -> Vec<String> {
+    let pool = backup::db_copy::open_existing(data_dir).await.unwrap();
+    let names = sqlx::query_scalar("SELECT username FROM users ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    names
+}
+
+fn dir_names(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+const U1: &str = "11111111111111111111111111111111";
+const U2: &str = "22222222222222222222222222222222";
+
+#[tokio::test]
+async fn restore_round_trip() {
+    let env = restore_env();
+    let pool = backend::db::open(&env.config.server.data_dir)
+        .await
+        .unwrap();
+    add_user(&pool, "a").await;
+    std::fs::write(env.paths.uploads_dir.join(U1), b"one").unwrap();
+    backup::run_once(&pool, &env.paths, 2, T).await.unwrap();
+    add_user(&pool, "b").await;
+    std::fs::write(env.paths.uploads_dir.join(U2), b"two").unwrap();
+    pool.close().await;
+
+    let now = T + 100;
+    let report = backup::restore::restore(&env.config, "latest", now)
+        .await
+        .unwrap();
+    let stamp = backup::names::format_stamp(now);
+
+    assert_eq!(report.copy, backup::names::db_name(T));
+    assert_eq!(report.uploads_restored, 1);
+    assert_eq!(user_names(&env.paths.data_dir).await, vec!["a"]);
+    assert_eq!(dir_names(&env.paths.uploads_dir), vec![U1.to_string()]);
+
+    let uploads_aside = report.uploads_aside.expect("uploads moved aside");
+    assert_eq!(
+        uploads_aside.file_name().unwrap().to_string_lossy(),
+        format!("uploads.{stamp}-before-restore")
+    );
+    assert_eq!(
+        dir_names(&uploads_aside),
+        vec![U1.to_string(), U2.to_string()]
+    );
+
+    assert_eq!(
+        report.db_aside,
+        env.paths
+            .data_dir
+            .join(format!("app.db.{stamp}-before-restore"))
+    );
+    assert!(report.db_aside.exists());
+    let aside_dir = env.paths.data_dir.join("aside-check");
+    std::fs::create_dir_all(&aside_dir).unwrap();
+    std::fs::copy(&report.db_aside, aside_dir.join("app.db")).unwrap();
+    assert_eq!(user_names(&aside_dir).await, vec!["a", "b"]);
+}
+
+#[tokio::test]
+async fn restore_refuses_when_bind_is_taken() {
+    let env = restore_env();
+    let pool = backend::db::open(&env.config.server.data_dir)
+        .await
+        .unwrap();
+    add_user(&pool, "a").await;
+    backup::run_once(&pool, &env.paths, 2, T).await.unwrap();
+    pool.close().await;
+    let before = std::fs::read(env.paths.data_dir.join("app.db")).unwrap();
+
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = env.config.clone();
+    config.server.bind = held.local_addr().unwrap().to_string();
+    let err = backup::restore::restore(&config, "latest", T + 1)
+        .await
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("stop it first"), "{err:#}");
+    assert_eq!(
+        std::fs::read(env.paths.data_dir.join("app.db")).unwrap(),
+        before
+    );
+    assert!(env.paths.uploads_dir.exists());
+}
+
+#[tokio::test]
+async fn restore_refuses_foreign_marker() {
+    let env = restore_env();
+    let pool = backend::db::open(&env.config.server.data_dir)
+        .await
+        .unwrap();
+    backup::run_once(&pool, &env.paths, 2, T).await.unwrap();
+    pool.close().await;
+    std::fs::File::create(
+        env.paths
+            .backup_dir
+            .join("nightjar-backup-0000000000000000.marker"),
+    )
+    .unwrap();
+
+    let err = backup::restore::restore(&env.config, "latest", T + 1)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("belongs to another data dir"),
+        "{err:#}"
+    );
+    assert!(env.paths.data_dir.join("app.db").exists());
+    assert!(
+        !dir_names(&env.paths.data_dir)
+            .iter()
+            .any(|n| n.contains("before-restore"))
+    );
+}
+
+#[tokio::test]
+async fn restore_rejects_unknown_name_and_missing_folder() {
+    let env = restore_env();
+    let pool = backend::db::open(&env.config.server.data_dir)
+        .await
+        .unwrap();
+
+    // No backup folder yet: an error, and restore creates nothing there.
+    let err = backup::restore::restore(&env.config, "latest", T)
+        .await
+        .unwrap_err();
+    assert!(!format!("{err:#}").is_empty());
+    assert!(!env.paths.backup_dir.exists());
+
+    backup::run_once(&pool, &env.paths, 2, T).await.unwrap();
+    pool.close().await;
+    let err = backup::restore::restore(&env.config, "app-20990101T000000Z.db", T + 1)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("app-20990101T000000Z.db"),
+        "{err:#}"
+    );
+    assert!(
+        !dir_names(&env.paths.data_dir)
+            .iter()
+            .any(|n| n.contains("before-restore"))
+    );
+}
