@@ -24,6 +24,7 @@ import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
 import { TitleBar } from "./ui/TitleBar";
 import { UpdateGate } from "./ui/UpdateGate";
+import { UpdateNotice } from "./ui/UpdateNotice";
 import { createUpdateController } from "./update/controller";
 import { runLaunch, type LaunchPhase } from "./update/launch";
 import { updateNative } from "./update/native";
@@ -179,6 +180,7 @@ export function App() {
       <LoginScreen
         initialServerUrl={loadSettings(storage).serverUrl}
         notice={screen.notice}
+        top={<UpdateNotice update={updateController} inCall={false} />}
         onServerUrl={(url) => saveSettings(storage, { ...loadSettings(storage), serverUrl: url })}
         onLoggedIn={(s, username) => {
           saveSession(storage, s);
@@ -197,6 +199,7 @@ export function App() {
         serverStore={serverStore}
         onServerMessage={onServerMessage}
         onUnauthorized={onUnauthorized}
+        update={updateController}
         onLogout={() => {
           const api = new Api(screen.session.serverUrl, screen.session.token, () => {});
           // Local-first: leave immediately; the server call is best effort.

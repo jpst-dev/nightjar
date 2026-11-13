@@ -588,6 +588,10 @@
   align-self: center;
   width: min(560px, 100%);
 }
+/* The update notice renders nothing when there is no update: no empty slot in the gap. */
+.stage-banner:empty {
+  display: none;
+}
 
 /* ---------- out of a call ---------- */
 .home {
@@ -1134,6 +1138,18 @@ button.perch-person:hover {
 .banner-action {
   margin-left: auto;
   align-self: center;
+  display: flex;
+  gap: 8px;
+}
+/* The text keeps a readable width: in a narrow card (the login's update notice) the buttons wrap below it. */
+.banner > span:not(.banner-action) {
+  flex: 1 1 12em;
+}
+.banner:has(> .banner-action) {
+  flex-wrap: wrap;
+}
+.gate-card .banner .btn {
+  height: auto;
 }
 /* ---------- share grid ---------- */
 .live-mark {

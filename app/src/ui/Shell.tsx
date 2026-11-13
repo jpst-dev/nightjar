@@ -27,6 +27,7 @@ import {
 } from "../share/options";
 import { channelOf, textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
+import type { UpdateController } from "../update/controller";
 import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound-player";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
@@ -84,6 +85,7 @@ import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { useEscapeLayer } from "./layers";
 import { Sidebar } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
+import { UpdateNotice } from "./UpdateNotice";
 
 const storage = window.localStorage;
 
@@ -156,6 +158,8 @@ export type ShellProps = {
   onServerMessage(fn: (m: ServerMessage) => void): () => void;
   onUnauthorized(): void;
   onLogout(): void;
+  /** The updater: its notice shows on the stage. */
+  update: UpdateController;
 };
 
 /** Main screen. Mount it keyed by the session: it owns that session's Call. */
@@ -803,6 +807,7 @@ export function Shell(props: ShellProps) {
           error={error}
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
+          updateNotice={<UpdateNotice update={props.update} inCall={inCall} />}
           audio={audio}
           pttKey={pttDockKey(pttView)}
           getVolume={(id) => getVolume(perServer, id)}

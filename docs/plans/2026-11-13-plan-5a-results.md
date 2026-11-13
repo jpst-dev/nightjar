@@ -80,3 +80,51 @@ GATE: pending (friend's PC)
 | Growth | +856 409 (+41 %) |
 
 `patio.exe` is 7 504 896 bytes. The < 15 MB target stands. Task 9 measures the TLS backends.
+
+## Task 5 — the notice in the app and on the login screen (2026-11-13)
+
+- `UpdateNotice` (`app/src/ui/UpdateNotice.tsx`): the `info` `Banner` on the stage (after the note) and on the
+  login card (above the error). `ready`: "Reiniciar e atualizar" (`btn btn-primary`), "Depois" and, for a tried
+  offer, "Baixar o instalador" (opens `https://github.com/jpst-dev/nightjar-releases/releases/latest`).
+  `confirm`: "Atualizar agora" and "Depois". Not on the admin page.
+- `shell.css`: the banner's buttons sit 8 px apart; a banner with buttons wraps them below the text when the text
+  would get under 12em (the login card); inside the login card the buttons keep their normal height. An empty
+  `.stage-banner` is hidden.
+- `npm run check`: 81 files, 1243 tests passed (4 new in `UpdateNotice.test.tsx`). `npm run build`: built.
+
+### Visual check (headless, test stack)
+
+`VITE_NIGHTJAR_UPDATE_FAKE=0.3.0`, `ui-shots.ps1 -Start -Size 960x600` (Edge `--headless=new`, temporary
+profile, `--disable-sync --disable-features=msImplicitSignin`), test stack (`config.e2e.local.toml`), e2e-admin,
+room "E2E voice". Page-level CDP only; nothing reached the OS. Screenshots (960x600):
+
+| File | What it shows |
+|---|---|
+| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\01-login-notice.png` | Login card: "O Nightjar 0.3.0 está pronto." with the two buttons below the text |
+| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\02-stage-out-of-call-notice.png` | Stage out of a call: the notice above the home |
+| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\03-in-call-question.png` | In a call, after "Reiniciar e atualizar": "Você vai sair da chamada para atualizar." with "Atualizar agora" and "Depois" |
+| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\04-in-call-after-later-on-question.png` | "Depois" on the question: still in the call, the notice is back (as `notice.test.ts` rules) |
+| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\05-in-call-after-later-gone.png` | "Depois" on the notice: gone, still in the call |
+| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\06-after-update-now.png` | After a reload (the fake finds 0.3.0 again), a new join, "Reiniciar e atualizar", then "Atualizar agora": out of the call, the fake install pending |
+| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\07-login-notice-above-error.png` | Login card: the notice above an error banner (bad server address) |
+
+Console (`Runtime.consoleAPICalled`, ms from the start; full log `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\console.json`):
+
+```
+  2311 ms [join] mark: --- join
+  3880 ms [join] info: call sound (dry run): selfJoin
+  4055 ms [click-restart-in-call] mark: --- click-restart-in-call
+  4517 ms [click-later-on-question] mark: --- click-later-on-question
+  4972 ms [click-later-on-notice] mark: --- click-later-on-notice
+  5417 ms [reload] mark: --- reload
+  6697 ms [join-again] info: call sound (dry run): selfJoin
+  7951 ms [click-restart-in-call-2] mark: --- click-restart-in-call-2
+  7953 ms [click-now] mark: --- click-now
+  8007 ms [click-now] info: update install (fake)
+```
+
+`update install (fake)` appears once, only after "Atualizar agora"; not after "Reiniciar e atualizar" in a call, nor
+after either "Depois".
+
+Stack: definitive stopped at 03:20, test stack for the check, definitive started again at 03:24 (`/health` ok
+locally and on the tailnet, LiveKit `OK`).

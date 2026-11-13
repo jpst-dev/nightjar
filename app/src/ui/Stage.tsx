@@ -29,6 +29,8 @@ export type StageProps = {
   dropText: string | null;
   /** Non-error note (e.g. the saved mic was gone and the default is in use). */
   notice: string | null;
+  /** The update notice (`UpdateNotice`), after the note; null when there is none. */
+  updateNotice: ReactNode | null;
   audio: Audio;
   /** Push-to-talk key name while push-to-talk is on (the mic pill says to hold it); else null. */
   pttKey: string | null;
@@ -122,6 +124,7 @@ export function Stage(p: StageProps) {
             <Banner tone="info" text={p.notice} />
           </div>
         )}
+        {p.updateNotice !== null && <div className="stage-banner">{p.updateNotice}</div>}
         {p.shareAudioMissing && (
           <div className="stage-banner">
             <Banner
