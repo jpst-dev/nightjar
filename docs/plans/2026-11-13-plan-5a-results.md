@@ -16,7 +16,7 @@ Builds (both with `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$env:USERPROFILE=
 | `nightjar-update-probe_0.0.2_x64-setup.exe` | 3 030 590 | `FE2B4B6F…F108A4357` |
 
 - **Profile path in the binary.** The first build carried the Windows profile path 644 times. After the remap,
-  `update-probe.exe` has 0 matches for `teixeira`, `Users\`, `JOOTEI`, `discord-clone` and `outlook`, in both UTF-8
+  `update-probe.exe` has 0 matches for the profile folder name, `Users\`, its 8.3 short name, `discord-clone` and the e-mail provider word, in both UTF-8
   and UTF-16LE. It has 644 `~\.cargo` (the same paths, remapped). The remap works with this toolchain, so Task 8's
   build step is de-risked.
 - **Prerelease.** `probe-0.0.2` in `jpst-dev/nightjar-releases`, with the installer, `.sig` and `latest.json`.
@@ -96,19 +96,19 @@ GATE: pending (friend's PC)
 
 `VITE_NIGHTJAR_UPDATE_FAKE=0.3.0`, `ui-shots.ps1 -Start -Size 960x600` (Edge `--headless=new`, temporary
 profile, `--disable-sync --disable-features=msImplicitSignin`), test stack (`config.e2e.local.toml`), e2e-admin,
-room "E2E voice". Page-level CDP only; nothing reached the OS. Screenshots (960x600):
+room "E2E voice". Page-level CDP only; nothing reached the OS. Screenshots (960x600, in the session scratchpad):
 
 | File | What it shows |
 |---|---|
-| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\01-login-notice.png` | Login card: "O Nightjar 0.3.0 está pronto." with the two buttons below the text |
-| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\02-stage-out-of-call-notice.png` | Stage out of a call: the notice above the home |
-| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\03-in-call-question.png` | In a call, after "Reiniciar e atualizar": "Você vai sair da chamada para atualizar." with "Atualizar agora" and "Depois" |
-| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\04-in-call-after-later-on-question.png` | "Depois" on the question: still in the call, the notice is back (as `notice.test.ts` rules) |
-| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\05-in-call-after-later-gone.png` | "Depois" on the notice: gone, still in the call |
-| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\06-after-update-now.png` | After a reload (the fake finds 0.3.0 again), a new join, "Reiniciar e atualizar", then "Atualizar agora": out of the call, the fake install pending |
-| `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\07-login-notice-above-error.png` | Login card: the notice above an error banner (bad server address) |
+| `task5-shots\01-login-notice.png` | Login card: "O Nightjar 0.3.0 está pronto." with the two buttons below the text |
+| `task5-shots\02-stage-out-of-call-notice.png` | Stage out of a call: the notice above the home |
+| `task5-shots\03-in-call-question.png` | In a call, after "Reiniciar e atualizar": "Você vai sair da chamada para atualizar." with "Atualizar agora" and "Depois" |
+| `task5-shots\04-in-call-after-later-on-question.png` | "Depois" on the question: still in the call, the notice is back (as `notice.test.ts` rules) |
+| `task5-shots\05-in-call-after-later-gone.png` | "Depois" on the notice: gone, still in the call |
+| `task5-shots\06-after-update-now.png` | After a reload (the fake finds 0.3.0 again), a new join, "Reiniciar e atualizar", then "Atualizar agora": out of the call, the fake install pending |
+| `task5-shots\07-login-notice-above-error.png` | Login card: the notice above an error banner (bad server address) |
 
-Console (`Runtime.consoleAPICalled`, ms from the start; full log `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\f3449217-4a9b-414c-9776-439d1630679b\scratchpad\task5-shots\console.json`):
+Console (`Runtime.consoleAPICalled`, ms from the start; full log `task5-shots\console.json` in the session scratchpad):
 
 ```
   2311 ms [join] mark: --- join
@@ -155,7 +155,7 @@ The run (user's ok (e)):
 
 - Windows opened on the user's PC from 04:07 to 04:15. Before every start: no anti-cheat and no `patio`. Godot editor
   and gdUnit4 runs were open; the user said in chat they are not a stop condition.
-- Test stack from 04:06:59 (`config.e2e.local.toml`), e2e-admin through `https://host.tailnet.ts.net`.
+- Test stack from 04:06:59 (`config.e2e.local.toml`), e2e-admin through the tailnet host.
 - Every start had `NIGHTJAR_OPEN_URL_DRY_RUN`, `NIGHTJAR_SOUNDS_DRY_RUN` and `NIGHTJAR_NOTIFY_DRY_RUN` set to 1, and
   `NIGHTJAR_UPDATER_OFF` unset. CDP on 9241 through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`. No injected input; every
   quit went through `quit-requested`.
@@ -203,7 +203,7 @@ environment: CDP and the dry-run variables worked in it.
 |---|---|
 | Installer | `Nightjar_0.2.0_x64-setup.exe`, 2 931 569 bytes, SHA-256 `766CF930…FC5AEDC7` |
 | `patio.exe` | 7 496 704 bytes |
-| `Users\`, `teixeira`, `JOOTEI`, `discord-clone` in `patio.exe` | 0 in UTF-8 and 0 in UTF-16LE each (171 before the remap) |
+| `Users\`, the profile folder name, its 8.3 short name, `discord-clone` in `patio.exe` | 0 in UTF-8 and 0 in UTF-16LE each (171 before the remap) |
 | `~\.cargo` (the remapped paths) | 347 UTF-8 |
 
 - The run changed five files: the four version files plus `app/src-tauri/Cargo.lock` (cargo writes `patio`'s
@@ -243,9 +243,9 @@ UTF-16LE (script in the session scratchpad; sanity: the string `nightjar-release
 | String | `patio.exe` | installer |
 |---|---|---|
 | `Users\` | 0 / 0 | 0 / 0 |
-| `ts.net` | 0 / 0 | 0 / 0 |
-| tailnet label `tailnet` (and `jpst.tail`) | 0 / 0 | 0 / 0 |
-| `100.108.` | 0 / 0 | 0 / 0 |
+| the tailnet host | 0 / 0 | 0 / 0 |
+| the tailnet label (and the host's first labels) | 0 / 0 | 0 / 0 |
+| the Tailscale IP prefix | 0 / 0 | 0 / 0 |
 | `devkey` | 0 / 0 | 0 / 0 |
 | `api_secret` | 0 / 0 | 0 / 0 |
 | `discord-clone` | 0 / 0 | 0 / 0 |
