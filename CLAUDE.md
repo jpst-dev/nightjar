@@ -258,7 +258,7 @@ group on Windows. Success = voice calls and screen share that work well.
 - Windows App Control (`os error 4551`) blocks build scripts in a worktree's fresh cargo cache: run the Rust checks and
   the installer build with `CARGO_TARGET_DIR` set to the main checkout's `app\src-tauri\target`.
 
-## Server backups (plan 5; branch `claude/server-backup-d27705`)
+## Server backups (plan 5; merged 2026-11-13 `3871531`, running on the definitive backend since 2026-11-13)
 - Design `docs/superpowers/specs/2026-11-13-server-backups-design.md`; plan and results
   `docs/plans/2026-11-13-plan-backups.md`, `docs/plans/2026-11-13-plan-backups-results.md`; how-to in `backend/README.md`, "Backups".
 - Decided (user, 2026-11-13): the backend backs up itself (startup + hourly check), daily, 30 copies; `VACUUM INTO` +
@@ -270,6 +270,8 @@ group on Windows. Success = voice calls and screen share that work well.
   test: `./data/e2e/backups`). A marker file ties a backup folder to one data dir: never point both stacks at one folder.
 - Before a migration deploy, `--backup-now` (new binary, beside the running server) can take the place of the manual
   `app.db.<date>-before-000x` copies; the user decides when to switch.
+- OneDrive was installed on 2026-11-13, only for the backups. The user's Documents, Desktop and Pictures are not in
+  OneDrive and must stay out: the repo lives in `Documents\www`, and moving it changes the data dir and the marker.
 
 ## Updater (plan 5a; merged 2026-11-13)
 - Self-updater (`tauri-plugin-updater =2.14.1`) from the public repo `jpst-dev/nightjar-releases`; endpoint

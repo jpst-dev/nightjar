@@ -148,14 +148,36 @@ Parked Minors (not fixed; rulings R7–R9 below).
 - Not covered by any check yet: whether `std::fs::copy` carries OneDrive's cloud attributes onto a restored file, and
   whether OneDrive ever briefly locks a just-written `.part` file. At worst, a run fails and is tried again.
 
-## Left for the user
+## After the merge (2026-11-13)
 
-1. **Merge** the branch (ask the agent; it never merges or pushes alone). The main session's 0.2.2 work adds
-   migration `0008` in parallel; this branch adds no migration and touches `config.rs`/`main.rs` only lightly.
-2. **Mark the folder online-only.** In Explorer, right-click `OneDrive\Nightjar\backups` → "Liberar espaço".
-3. **Rebuild and restart the definitive backend** with the merged binary, using `deploy\stop-local.ps1` and then
-   `deploy\start-local.ps1`. The log should show `backup done: db app-….db (…)`.
-4. **Check the folder** after a few minutes. It should hold `db\app-….db`, the `uploads\` files and a
-   `nightjar-backup-….marker`. In Explorer they show the cloud icon once OneDrive has freed them.
-5. Optional: a restore drill from the online-only folder into a scratch data dir (test data, other bind). An agent
-   can run it once step 2 is done.
+1. **Merge.** The branch was merged with the user's ok (`3871531`, `--no-ff`, into local `main` at `2b4fd36`;
+   not pushed).
+   - The full suite passed on the merged result: 22 targets, 414 passed, 0 failed.
+2. **OneDrive.** The OneDrive app was not installed: `C:\Users\João Teixeira\OneDrive` was a plain folder.
+   - The user installed OneDrive and signed in.
+   - The folder backup of Documents, Desktop and Pictures stayed off (the shell folders still point to
+     `C:\Users\João Teixeira\…`).
+   - The user marked `OneDrive\Nightjar\backups` "Liberar espaço" (`attrib`: `A R U`).
+3. **Restart.** The definitive backend was restarted with the merged binary (user's ok).
+   - Only the backend was stopped (pid 8608, 14:54:23 local time) and rebuilt in the main checkout's
+     `backend\target\debug`.
+   - It was started with no window (pid 40612, 14:54:52; logs in `%TEMP%\nightjar-stack-logs`).
+   - No migration was pending: `data\main` already had 0001–0007.
+   - LiveKit (pid 29040) kept running, and `tailscale serve` was untouched. Downtime was about 30 s.
+4. **First real backup:** `backup done: db app-20261113T175452Z.db (94208 bytes), 1 new uploads, pruned 0 db copies and 0 uploads`.
+   - In `OneDrive\Nightjar\backups`: `db\app-20261113T175452Z.db`, `uploads\85f9dd54…` (80 509 bytes) and
+     `nightjar-backup-a67936424b905652.marker`.
+   - All three became OneDrive placeholders (reparse points).
+   - About 80 s later they were still local: not unpinned, not dehydrated. New files do not take the folder's
+     "free up space" state at once. See "Open".
+
+## Open
+
+- **Freeing the local copies is not confirmed.** If OneDrive keeps the new files local, two options:
+  - The user turns on Storage Sense for OneDrive: Configurações → Sistema → Armazenamento → Sensor de
+    Armazenamento → OneDrive → online-only when not opened for more than 1 day. The backup files are never opened
+    again.
+  - The user right-clicks "Liberar espaço" again from time to time.
+  - Today's total is about 175 KB.
+- **The restore drill from the online-only folder is optional.** It runs into a scratch data dir with test data and
+  another bind.
