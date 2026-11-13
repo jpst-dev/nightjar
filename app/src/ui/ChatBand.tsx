@@ -94,12 +94,15 @@ export function ChatBand(p: ChatBandProps) {
   );
 }
 
-/** The connection mark: the tone's dot and the text, as the stage head shows it. */
+/**
+ * The connection mark: the tone's dot and the text, as the stage head shows it. On a narrow band a plain "Conectado"
+ * keeps only its dot (the text stays for screen readers and in the tooltip); a problem's text always shows.
+ */
 function NetMark({ status }: { status: { text: string; tone: Tone } }) {
   return (
-    <span role="status" className={`net ${status.tone}`}>
+    <span role="status" className={`net ${status.tone}`} title={status.text}>
       <i aria-hidden="true" />
-      {status.text}
+      <span className="net-text">{status.text}</span>
     </span>
   );
 }

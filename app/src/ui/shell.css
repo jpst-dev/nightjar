@@ -2934,12 +2934,22 @@ button.chat-img {
 .band-short {
   display: none;
 }
+/* A narrow band (the people column beside it at 1096 px) gives the roost the room "Conectado" took: the dot stays,
+   the text goes to screen readers only. Another tone keeps its text: a problem must be read. */
 @container chat-band (max-width: 760px) {
   .band-long {
     display: none;
   }
   .band-short {
     display: inline;
+  }
+  .chat-band .net.ok .net-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 .band-sep {

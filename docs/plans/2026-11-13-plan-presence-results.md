@@ -262,6 +262,10 @@ page size checked). Shots `f…` in `.superpowers/sdd/2026-11-13-plan-presence/s
   can still go under the column (rare; the toggle closes the column).
 - (c) At 1096 px with the column beside, the call band's roost is ~34 px short and the second avatar is clipped
   (fix = hide the "Conectado" text: a design call for the user).
+  **Fixed after the merge (user, 2026-11-13: "podemos mudar/tirar esse conectado"):** on a band narrower than its
+  760 px container query, a plain "Conectado" keeps only its dot; the text stays for screen readers (`role="status"`)
+  and as the mark's tooltip. Another tone ("Sem conexão" etc.) keeps its text. Pinned in `ChatBand.test.tsx`
+  (`narrow_band_keeps_only_the_dot_while_connected`). Not re-shot headless: checked at M1.
 - (d) Out of a call the gap between the head and the column is ~97 px (80 → 177).
 
 ### Stack
