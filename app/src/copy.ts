@@ -288,6 +288,27 @@ export const copy = {
     dndHint: "sem avisos do Windows",
     invisibleHint: "aparece offline para os outros",
   },
+  profile: {
+    edit: "Editar perfil",
+    title: "Editar perfil",
+    changePhoto: "Trocar foto",
+    removePhoto: "Remover",
+    nameLabel: "Nome de exibição",
+    nameHint: (login: string) => `Login: @${login} · menções usam o login`,
+    cancel: "Cancelar",
+    save: "Salvar",
+    errors: {
+      invalidName: "Esse nome tem caracteres que não são aceitos.",
+      type: "Use uma imagem PNG, JPEG, WebP ou GIF.",
+      size: "A imagem passa de 25 MB.",
+      pixels: "A imagem passa de 50 megapixels.",
+      decode: "Não foi possível abrir essa imagem.",
+    },
+  },
+  crop: {
+    zoom: "Zoom",
+    hint: "Arraste para posicionar",
+  },
   people: {
     title: "Pessoas",
     online: (n: number) => `Online — ${n}`,
@@ -316,6 +337,8 @@ export const copy = {
     close: "Fechar",
     backToCall: "Voltar para a chamada",
     cancel: "Cancelar",
+    removePhoto: "Remover foto",
+    removeName: "Remover nome",
     channels: {
       title: "Canais de voz",
       empty: "Nenhum canal de voz ainda.",

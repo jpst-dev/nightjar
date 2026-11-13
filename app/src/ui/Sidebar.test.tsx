@@ -34,6 +34,7 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onOpenAdmin: () => {},
   onSetMute: () => {},
   onSetStatus: () => {},
+  onEditProfile: () => {},
   ...over,
 });
 
@@ -271,8 +272,9 @@ describe("Sidebar", () => {
         ["away", "Ausente", "entra sozinho após 10 min parado", true],
         ["dnd", "Não perturbe", "sem avisos do Windows", false],
         ["invisible", "Invisível", "aparece offline para os outros", false],
+        ["profile", "Editar perfil", undefined, undefined],
       ]);
-      expect(m.items.every((i) => i.mark !== undefined)).toBe(true);
+      expect(m.items.slice(0, 4).every((i) => i.mark !== undefined)).toBe(true);
       // The bar's avatar carries the mark.
       expect(html({ me: withStatus().me })).toMatch(/<i class="st st-away"><\/i>/);
     });
@@ -281,6 +283,13 @@ describe("Sidebar", () => {
       // Automatic away: shown "away", chosen "online".
       const m = menuOf(withStatus({ me: { id: 7, name: "jp", photo: null, isAdmin: false, status: "away", chosen: "online" } }));
       expect(m.items.filter((i) => i.checked).map((i) => i.id)).toEqual(["online"]);
+    });
+
+    it("editar_perfil_opens_the_profile_and_sets_no_status", () => {
+      const calls: string[] = [];
+      const m = menuOf(withStatus({ onSetStatus: (s) => calls.push(s), onEditProfile: () => calls.push("edit") }));
+      m.onSelect("profile");
+      expect(calls).toEqual(["edit"]);
     });
 
     it("choosing_an_item_calls_onSetStatus", () => {

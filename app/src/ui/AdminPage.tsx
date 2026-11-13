@@ -380,6 +380,21 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
                 {u.is_admin && <span className="tag admin">{t.admin}</span>}
               </div>
               <div className="acts">
+                {u.avatar && (
+                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => run(() => admin.removeAvatar(u.id))}>
+                    {copy.admin.removePhoto}
+                  </button>
+                )}
+                {u.display_name && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => run(() => admin.removeDisplayName(u.id))}
+                  >
+                    {copy.admin.removeName}
+                  </button>
+                )}
                 {u.is_admin ? (
                   <span title={t.adminCannot}>
                     <button type="button" className="btn" disabled title={t.adminCannot}>
@@ -415,6 +430,21 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
                   {u.display_name && <span className="login">@{u.username}</span>}
                 </div>
                 <div className="acts">
+                  {u.avatar && (
+                    <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => run(() => admin.removeAvatar(u.id))}>
+                      {copy.admin.removePhoto}
+                    </button>
+                  )}
+                  {u.display_name && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={busy}
+                      onClick={() => run(() => admin.removeDisplayName(u.id))}
+                    >
+                      {copy.admin.removeName}
+                    </button>
+                  )}
                   <button type="button" className="btn" disabled={busy} onClick={() => run(() => admin.enableUser(u.id))}>
                     {t.enable}
                   </button>

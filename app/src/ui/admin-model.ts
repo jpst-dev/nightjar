@@ -121,6 +121,16 @@ export class AdminApi {
     return this.api.del(`/api/channels/${id}`);
   }
 
+  /** Removes a person's photo (`204`); the list follows `user_updated`. */
+  removeAvatar(id: number): Promise<void> {
+    return this.api.del(`/api/users/${id}/avatar`);
+  }
+
+  /** Removes a person's display name (`204`); the list follows `user_updated`. */
+  removeDisplayName(id: number): Promise<void> {
+    return this.api.del(`/api/users/${id}/display-name`);
+  }
+
   listInvites(): Promise<Invite[]> {
     return this.api.get<Invite[]>("/api/invites");
   }

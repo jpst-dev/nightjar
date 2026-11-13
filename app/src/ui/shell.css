@@ -3681,3 +3681,95 @@ button.chat-img {
 .chat-title .people-toggle + .chat-title-x {
   margin-left: 0;
 }
+
+/* ---------- profile dialog and crop editor ---------- */
+.dialog.profile-dialog,
+.dialog.crop-dialog {
+  width: min(420px, 100%);
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.profile-dialog header,
+.crop-dialog header {
+  padding: 20px 24px 6px;
+}
+.profile-dialog header h2,
+.crop-dialog header h2 {
+  font-size: var(--d-sm);
+  line-height: 1.2;
+  margin: 0;
+}
+.profile-dialog section,
+.crop-dialog section {
+  padding: 10px 24px 4px;
+  display: grid;
+  gap: 14px;
+}
+.profile-photo {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.profile-photo-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* The native file input stays out of sight: "Trocar foto" opens it. */
+.profile-file {
+  display: none;
+}
+.profile-dialog section > .profile-error,
+.crop-dialog section > .profile-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--t-sm);
+}
+/* The canvases draw the image; the mask's shape is only these classes. */
+.crop-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+.crop-view {
+  width: 256px;
+  height: 256px;
+  background: var(--bg);
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+}
+.crop-view:active {
+  cursor: grabbing;
+}
+.crop-previews {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+}
+.crop-prev {
+  flex: none;
+}
+.crop-prev-md {
+  width: 32px;
+  height: 32px;
+}
+.crop-prev-xl {
+  width: 84px;
+  height: 84px;
+}
+.crop-circle {
+  border-radius: 50%;
+}
+.crop-rounded {
+  border-radius: var(--radius-md);
+}
+.crop-zoom {
+  display: grid;
+  gap: 5px;
+}
+.crop-zoom > span {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}

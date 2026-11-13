@@ -32,6 +32,8 @@ export type SidebarProps = {
   onSetMute(channelId: number, muted: boolean): void;
   /** From my status menu; the bar follows the server's `status_updated`, not this call. */
   onSetStatus(status: UserStatus): void;
+  /** From "Editar perfil" in my status menu. */
+  onEditProfile(): void;
 };
 
 const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
@@ -41,9 +43,12 @@ const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
   { id: "invisible", hint: copy.statusMenu.invisibleHint },
 ];
 
-/** My status menu's items; the mark is the same one the avatar shows, cut out of the raised menu surface. */
-function statusItems(chosen: UserStatus): MenuItem<UserStatus>[] {
-  return STATUS_ORDER.map(({ id, hint }) => ({
+/** My menu's items: the statuses, then "Editar perfil". */
+type MeChoice = UserStatus | "profile";
+
+/** The statuses' mark is the same one the avatar shows, cut out of the raised menu surface. */
+function statusItems(chosen: UserStatus): MenuItem<MeChoice>[] {
+  const statuses: MenuItem<MeChoice>[] = STATUS_ORDER.map(({ id, hint }) => ({
     id,
     label: copy.status[id],
     hint,
@@ -54,6 +59,7 @@ function statusItems(chosen: UserStatus): MenuItem<UserStatus>[] {
       </span>
     ),
   }));
+  return [...statuses, { id: "profile", label: copy.profile.edit, icon: "edit" }];
 }
 
 export function Sidebar(p: SidebarProps) {
@@ -164,7 +170,7 @@ export function Sidebar(p: SidebarProps) {
             className="who"
             content={who}
             items={statusItems(p.me.chosen)}
-            onSelect={p.onSetStatus}
+            onSelect={(id) => (id === "profile" ? p.onEditProfile() : p.onSetStatus(id))}
           />
         )}
         <MicButton audio={p.audio} onClick={p.onToggleMute} className="btn icon-btn" />

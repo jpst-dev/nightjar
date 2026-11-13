@@ -107,6 +107,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
       onOpenAdmin={() => {}}
       onSetMute={() => {}}
       onSetStatus={() => {}}
+      onEditProfile={() => {}}
       {...over}
     />,
   );

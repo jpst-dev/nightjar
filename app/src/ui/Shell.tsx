@@ -62,6 +62,7 @@ import {
 import { ChatView } from "./ChatView";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdminPage } from "./AdminPage";
+import { ProfileDialog } from "./ProfileDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { ShareDialog } from "./ShareDialog";
 import {
@@ -411,6 +412,8 @@ export function Shell(props: ShellProps) {
   const [chatPlace, setChatPlace] = useState<ChatPlace>(NO_CHAT);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const closeProfile = useCallback(() => setProfileOpen(false), []);
   // The share dialog belongs to the call it was opened in (a switch or leave closes it).
   const [shareDialogFor, setShareDialogFor] = useState<number | null>(null);
   const closeShareDialog = useCallback(() => setShareDialogFor(null), []);
@@ -870,6 +873,7 @@ export function Shell(props: ShellProps) {
         onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
+        onEditProfile={() => setProfileOpen(true)}
         onSetStatus={(s) => api.setStatus(s).catch((e: unknown) => console.warn("status: set failed", e))}
         onSetMute={(channelId, muted) =>
           api.setMute(channelId, muted).catch((e: unknown) => console.warn("mute: set failed", e))
@@ -952,6 +956,7 @@ export function Shell(props: ShellProps) {
           onClose={closeStats}
         />
       )}
+      {profileOpen && <ProfileDialog api={api} me={me} serverUrl={session.serverUrl} onClose={closeProfile} />}
       {settingsOpen && (
         <SettingsDialog
           call={call}
