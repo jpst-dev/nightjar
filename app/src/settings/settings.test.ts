@@ -9,6 +9,7 @@ import {
   saveSession,
   saveSettings,
   setMicGain,
+  setCallSoundsVolume,
   setPttRelease,
   type StorageLike,
 } from "./settings";
@@ -47,6 +48,8 @@ describe("settings", () => {
       pttReleaseMs: 200,
       closeToTray: true,
       chatOpenInCall: false,
+      callSounds: true,
+      callSoundsVolume: 50,
     });
   });
 
@@ -80,6 +83,24 @@ describe("settings", () => {
       s.setItem("settings.v1", JSON.stringify({ pttReleaseMs: v }));
       expect(loadSettings(s).pttReleaseMs).toBe(want);
     }
+  });
+
+  it("call sounds default on at 50 %", () => {
+    const loaded = loadSettings(fakeStorage());
+    expect(loaded.callSounds).toBe(true);
+    expect(loaded.callSoundsVolume).toBe(50);
+  });
+
+  it("call sounds load and clamp", () => {
+    const s = fakeStorage();
+    const load = (v: unknown) => {
+      s.setItem("settings.v1", JSON.stringify(v));
+      return loadSettings(s);
+    };
+    expect(load({ callSounds: false, callSoundsVolume: 150 })).toMatchObject({ callSounds: false, callSoundsVolume: 100 });
+    expect(load({ callSoundsVolume: -5 }).callSoundsVolume).toBe(0);
+    expect(load({ callSoundsVolume: "x" }).callSoundsVolume).toBe(50);
+    expect(load({ callSounds: "no" }).callSounds).toBe(true);
   });
 
   it("pttBinding accepts a key or a mouse button and rejects anything else", () => {
@@ -169,6 +190,8 @@ describe("settings", () => {
       pttReleaseMs: 200,
       closeToTray: true,
       chatOpenInCall: false,
+      callSounds: true,
+      callSoundsVolume: 50,
     });
     saveSettings(s, loaded);
     const written = JSON.parse(s.map.get("settings.v1")!) as Record<string, unknown>;
@@ -269,6 +292,12 @@ describe("settings", () => {
     expect(setPttRelease({ ...defaultSettings, pttReleaseMs: 300 }, Number.NaN).pttReleaseMs).toBe(300);
     // Nothing else changes.
     expect(setPttRelease(defaultSettings, 10)).toEqual({ ...defaultSettings, pttReleaseMs: 10 });
+  });
+
+  it("setCallSoundsVolume rounds and clamps", () => {
+    expect(setCallSoundsVolume(defaultSettings, 42.6).callSoundsVolume).toBe(43);
+    expect(setCallSoundsVolume(defaultSettings, 120).callSoundsVolume).toBe(100);
+    expect(setCallSoundsVolume({ ...defaultSettings, callSoundsVolume: 30 }, Number.NaN).callSoundsVolume).toBe(30);
   });
 });
 

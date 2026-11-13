@@ -27,6 +27,10 @@ export type Settings = {
   closeToTray: boolean;
   /** My room's chat open (true) or minimized when a call starts: the last choice, one value for all rooms. */
   chatOpenInCall: boolean;
+  /** Short tones when someone joins or leaves my call, and when I join or leave. */
+  callSounds: boolean;
+  /** Volume of those tones, 0-100 %. */
+  callSoundsVolume: number;
 };
 
 export type Session = { serverUrl: string; token: string; userId: number };
@@ -48,6 +52,8 @@ export const defaultSettings: Settings = {
   closeToTray: true,
   // The first call starts with the chat minimized.
   chatOpenInCall: false,
+  callSounds: true,
+  callSoundsVolume: 50,
 };
 
 const SETTINGS_KEY = "settings.v1";
@@ -123,6 +129,8 @@ export function loadSettings(storage: StorageLike): Settings {
     pttReleaseMs: num(r.pttReleaseMs, d.pttReleaseMs, 0, 1000),
     closeToTray: bool(r.closeToTray, d.closeToTray),
     chatOpenInCall: bool(r.chatOpenInCall, d.chatOpenInCall),
+    callSounds: bool(r.callSounds, d.callSounds),
+    callSoundsVolume: Math.round(num(r.callSoundsVolume, d.callSoundsVolume, 0, 100)),
   };
 }
 
@@ -183,6 +191,12 @@ export function setMicGain(
 export function setPttRelease(s: Settings, ms: number): Settings {
   const pttReleaseMs = Number.isFinite(ms) ? Math.round(clamp(ms, 0, 1000)) : s.pttReleaseMs;
   return { ...s, pttReleaseMs };
+}
+
+/** The call-sound volume the slider writes: whole percent, 0-100 (a bad value keeps the old one). */
+export function setCallSoundsVolume(s: Settings, pct: number): Settings {
+  const callSoundsVolume = Number.isFinite(pct) ? Math.round(clamp(pct, 0, 100)) : s.callSoundsVolume;
+  return { ...s, callSoundsVolume };
 }
 
 export function loadSession(storage: StorageLike): Session | null {
