@@ -210,3 +210,42 @@ the codec: AV1 (libaom) by default, H.264 (OpenH264) as the configurable
 alternative. The game measurement was not run, so the fps/resolution/bitrate values
 in `[screen_share]` are starting points to tune from real use. They live only in
 config; the code never hard-codes them.
+
+## Releasing the app
+
+The app updates itself from the public, releases-only repository
+`jpst-dev/nightjar-releases` (spec "Updater (plan 5a)"). A release is published with
+`deploy\release.ps1`, from the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\release.ps1 -Version X.Y.Z [-BuildOnly] [-KeyPath <file>]
+```
+
+- **The server goes first.** The app cannot go back to an older version, so a server that
+  accepts the app's `APP_API_VERSION` (`app/src/boot.ts`) is deployed before that app
+  version is published. The script shows the API version and asks before signing.
+- **The signing key** is the user's: `$env:USERPROFILE\.tauri\nightjar-updater.key`
+  (the default `-KeyPath`), password-protected, outside the repository; its public key is in
+  `app/src-tauri/tauri.conf.json` (`plugins.updater`). The backup is the user's.
+- **Part 1, build (anyone, also an agent; no key):** on `main`, clean tree, `gh auth status`,
+  the version higher than `app/package.json` and than the last `vX.Y.Z` release of the
+  releases repository; then `app/scripts/release/set-version.mjs` sets it in
+  `app/package.json`, `app/package-lock.json`, `app/src-tauri/tauri.conf.json` and
+  `app/src-tauri/Cargo.toml` (cargo updates `Cargo.lock`), and
+  `npm run tauri build -- --bundles nsis` builds the installer with
+  `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$env:USERPROFILE=~`, so the public installer
+  does not carry the Windows user name. It refuses a `patio.exe` that still has `Users\` or the
+  profile folder's name in it, then prints the installer's path, size and SHA-256.
+  `CARGO_TARGET_DIR` is used as set; when unset, the script sets it to the main checkout's
+  `app\src-tauri\target` (the default there; in a worktree it avoids App Control's
+  `os error 4551` on a fresh cache).
+- **`-BuildOnly`** stops after the build and lists the changed files (restore them with
+  `git checkout -- …`). It skips the "on `main`", `gh auth status` and last-release checks;
+  the clean-tree and `app/package.json` checks stay.
+- **Part 2, sign and publish (only the user runs it):** the key's password is typed at a
+  prompt and passed to `tauri signer sign` only through that child's environment; then
+  `app/scripts/release/latest-json.mjs` writes `latest.json`, the script shows the tag and
+  the three files and publishes with `gh release create` only after a `y`, checks that the
+  endpoint answers the new version, and offers to commit (`chore(release): X.Y.Z`) and tag
+  here. It never pushes. An agent never runs this part and never holds the key or its password.
+- A bad release is fixed by publishing a higher version.
