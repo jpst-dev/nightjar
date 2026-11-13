@@ -10,7 +10,8 @@ and the structure of the chat, including a chat in every voice room); amended
 2026-11-11 (user decisions during plan 3d: flat dock items, the `--screen` and `--danger-hover` tokens, the
 connection mark on the left of the call header); amended 2026-11-11 for plan 4 (user decisions: the chat's
 history, schema, API, unread state, permissions, images, mentions and link previews, the stages 4.0–4e, the
-WebSocket session check and per-server storage; see "Plan 4 (chat)")
+WebSocket session check and per-server storage; see "Plan 4 (chat)"); amended 2026-11-12 (user decisions: call
+sounds; see "Call sounds" under Voice)
 
 ## Intent and why
 
@@ -559,6 +560,95 @@ milestone (a), not a follow-up.
     next test on.
   - Nothing is sent or saved: the recording stays in memory and is dropped after it
     plays. No new dependency.
+
+#### Call sounds (user-approved 2026-11-12)
+Short sounds for what happens in my call. **Why** (user, 2026-11-12): to notice who arrived or left while a
+game is full screen, without looking at Nightjar; and for the app to feel complete. Designed in a brainstorming
+session with a listening page, `spikes/call-sounds/index.html` (throwaway, never reused in the product; its
+"Poleiro" column is the approved sound). App only: no backend change, no migration, no server deploy.
+- **The ten sounds** (user, option C of three). Patterns are notes as (semitones above the root, start in s,
+  velocity):
+
+  | Sound | When | Pattern |
+  |---|---|---|
+  | Eu entrei | my join reaches "connected" | (0, 0, 0.8) (7, 0.09, 0.85) (12, 0.18, 1) |
+  | Eu saí | I leave with the call's leave button, or my call drops | (12, 0, 1) (7, 0.09, 0.85) (0, 0.18, 0.8) |
+  | Alguém entrou | another person connects to my room | (4, 0, 0.8) (9, 0.11, 0.95) |
+  | Alguém saiu | another person leaves my room | (9, 0, 0.9) (4, 0.11, 0.75) |
+  | Mutei | my mic goes muted (not by deafen) | (2, 0, 0.7) (−3, 0.06, 0.7) |
+  | Desmutei | my mic goes unmuted (not by undeafen) | (−3, 0, 0.7) (2, 0.06, 0.7) |
+  | Ensurdeci | I deafen | (−5, 0, 0.85) (−12, 0.08, 0.85) |
+  | Voltei a ouvir | I undeafen | (−12, 0, 0.85) (−5, 0.08, 0.85) |
+  | Começou a compartilhar | another person in my room publishes a screen share | (7, 0, 0.6) (14, 0.07, 0.7) (19, 0.14, 0.8) |
+  | Parou de compartilhar | that share is unpublished | (19, 0, 0.6) (14, 0.07, 0.55) (7, 0.14, 0.5) |
+
+  Joining rises and leaving falls; mine have three notes and the others' two; mute and deafen sit low, deafen
+  lowest; the share sounds sit highest.
+- **Not in this change** (user, 2026-11-12): a sound when someone starts or stops *watching* my share. The sharer
+  cannot know who watches (LiveKit tells a publisher nothing per subscriber, and the voice token has
+  `can_publish_data: false`), so it needs a backend change and a deploy: a later step of its own.
+- **Only my room.** Joins, leaves and shares in other rooms make no sound. Push-to-talk makes no sound.
+- **Which moments play** (Claude's calls unless marked):
+  - Switching rooms plays only "Eu entrei" (of the new room), not "Eu saí".
+  - "Eu saí" plays for the call's leave button and for every unrequested drop (any drop reason, including a
+    failed reconnect), so a dropped call is heard from inside a game. Quitting (tray "Sair", `quit_now`), logging
+    out and closing the shell make no sound: the window is going away.
+  - A join that fails (also a failed switch, which leaves me out of any call) makes no sound: the error banner
+    says it, and I just clicked.
+  - People already in the room when I join make no sound (LiveKit raises no event for them).
+  - Someone who leaves while sharing plays only "Alguém saiu". Share audio never counts; only the screen-share
+    video track does. My own share makes no sound (I just clicked it).
+  - **A full reconnect plays nothing for the reconnect itself.** LiveKit 2.23's restart raises a disconnect for
+    every remote participant, then they come back. While the call is "reconnecting" nothing plays; when it is
+    "connected" again, the app compares who was there and who was sharing before the reconnect with after, and
+    plays the real differences (at most one sound of each kind).
+  - The mute and deafen sounds follow my own toggles through the one mute/deafen path (call band, my bar in the
+    sidebar, tray), in and out of a call. A toggle that changes deafen plays only "Ensurdeci" / "Voltei a ouvir"
+    (deafen mutes too; undeafen restores the mute). A failed mute that is rolled back plays nothing more.
+    "Testar microfone"'s hold plays nothing.
+  - The same sound asked for again within 250 ms plays once (two people arriving together).
+  - **Every sound plays at once, never held back** (user, 2026-11-12: "não acho que esse delay para o som seja uma
+    boa ideia"). So when another person's connection does a full reconnect, I hear "Alguém saiu" and then "Alguém
+    entrou" (someone who arrives already sharing plays only "Alguém entrou", as someone who leaves sharing plays
+    only "Alguém saiu"); when a share is republished (the encoder watchdog's codec
+    fallback, `ShareSession.republish`), viewers hear "Parou" and then "Começou". Accepted: both are rare, and
+    the sounds tell what LiveKit really did.
+- **Always audible:** with the window minimized, hidden in the tray or behind a game (the main case), and while
+  deafened (Claude's call: deafen silences people, not the app; a deafened person still learns someone arrived).
+  The sounds are local: never sent into the call.
+- **Settings** (Configurações → Voz e áudio, its own group "Sons da chamada" after "Testar microfone"; Claude's
+  calls): a switch "Tocar sons da chamada" (on by default; off = no sound at all; no per-sound switches in v1), a
+  slider "Volume dos sons" 0–100 % (default 50 %), and a button "Ouvir exemplo" that plays "Alguém entrou" at that
+  volume on the selected output. Stored in the global `settings.v1` (`callSounds`, `callSoundsVolume`), not per
+  server.
+- **Output:** the output device chosen in Voz e áudio (the one the call uses), following changes. Web Audio cannot
+  pick its device in every engine (the desktop app's own Chromium 156 has no `AudioContext.setSinkId`), so the
+  sound graph ends in a `MediaStreamAudioDestinationNode` played by an `<audio>` element with `setSinkId`, the path
+  "Testar microfone" already uses (Claude's call). A device that fails falls back to the system default and is
+  logged.
+- **The sound, "Poleiro"** (user, 2026-11-12, picked by ear from five timbres in two rounds: a wooden marimba, as the
+  perch of the logo, with a short bird chirp at the end). Generated with Web Audio when it plays: no asset file, no
+  licence, no new dependency. The product reimplements the spike's numbers (exact envelopes: `FAMILIES.madeira.note`
+  and `FAMILIES.poleiro` in the spike); they may be retuned by ear after M1.
+  - Root 440 Hz (the spike's first marimba, 587.33 Hz, lowered 5 semitones at the user's "um pouco mais grave").
+  - Each note, frequency f and velocity v: sine partials at f × 1, 3.93 and 9.2, peaks 0.3·v × 1, 0.22 and 0.05,
+    2 ms attack, exponential decays of 420, 90 and 30 ms, through a 3.2 kHz low-pass; plus a 12 ms mallet click
+    (white noise, band-pass at 3f, Q 2, peak 0.06·v).
+  - After the last note (50 ms later): a quiet sine chirp at 2.5 × the last note, gliding up into it when the
+    pattern rises and down into it when it falls, with a faint second harmonic and a 6.5 Hz vibrato; about 0.2 s.
+  - A small room: 1.1 s reverb from a decaying noise impulse, wet 0.175 and dry 0.91; then a compressor
+    (−12 dB, 3:1, 3 ms attack, 120 ms release).
+  - Level: gain 0.55 × (volume / 100)², the spike's volume curve.
+- **Footprint:** the AudioContext and the element exist only while a sound plays, plus a short idle grace (like the
+  speaking detector), so idle RAM and CPU do not change (plan 3a's idle check stays < 150 MB).
+- **Agent checks stay silent** (Claude's call, after the toast rule of 4d): a dry-run switch makes the app log
+  `call sound (dry run): {sound}` instead of playing, set by every harness and agent check (Tauri runs through an
+  environment variable like `NIGHTJAR_NOTIFY_DRY_RUN`, headless Edge on vite through the harness). A real sound on
+  the user's PC needs the user's ok, like a real toast.
+- **Checks:** test-driven for which sounds play (room events, switch, drop, reconnect, burst, the mute/deafen
+  mapping) and for the settings' load and clamp. M1 with the user: in a call with a friend, hear each of the ten,
+  with the window minimized and with a game in front; the switch, the volume and "Ouvir exemplo"; the sounds on
+  the chosen output device.
 
 ### Voice presence (source of truth)
 - **LiveKit is the source of truth** for who is in each voice channel, not the

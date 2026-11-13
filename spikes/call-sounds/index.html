@@ -1,0 +1,286 @@
+<!doctype html>
+<!--
+  THROWAWAY SPIKE (2026-11-12): listening page for the call sounds' timbre.
+  Never reused in the product (CLAUDE.md, spikes/). Web Audio only, no assets.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sons da chamada (teste)</title>
+<style>
+  :root { --bg:#0b0d18; --panel:#121526; --line:#2e3454; --text:#f1ecdf; --muted:#adb0c6; --accent:#f2d58a; --accent-ink:#2a1f04; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, "Segoe UI", sans-serif; padding:24px 16px 48px; }
+  main { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; }
+  .bar { display:flex; flex-wrap:wrap; gap:16px 24px; align-items:center; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 16px; margin-bottom:20px; }
+  .bar label { display:flex; gap:8px; align-items:center; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { padding:10px 12px; border-bottom:1px solid var(--line); text-align:left; }
+  th { color: var(--muted); font-weight:600; font-size:13px; }
+  th.fam { text-align:center; }
+  th.fam small { display:block; font-weight:400; }
+  td.play { text-align:center; }
+  tr:last-child td { border-bottom:0; }
+  button { background:#1c2038; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 14px; font:inherit; cursor:pointer; }
+  button:hover { border-color: var(--muted); }
+  button.all { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight:600; }
+  .group td { color: var(--muted); font-size:13px; padding-top:14px; background:#0f1222; }
+  .wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sons da chamada — página de teste</h1>
+  <p class="lead">Rodada 3: timbres que lembram o Nightjar (pássaro noturno, poleiro de madeira, crepúsculo), todos gerados por Web Audio (sem arquivo). Use o fone da chamada. Ligue o "jogo de fundo" para ouvir se o aviso se destaca.</p>
+
+  <div class="bar">
+    <label>Volume <input id="vol" type="range" min="0" max="100" value="60"> <span id="volv">60 %</span></label>
+    <label><input id="game" type="checkbox"> Jogo de fundo (ruído + grave)</label>
+    <label>Reverb <input id="rev" type="range" min="0" max="100" value="35"> <span id="revv">35 %</span></label>
+  </div>
+
+  <div class="wrap">
+  <table>
+    <thead id="head"></thead>
+    <tbody id="body"></tbody>
+  </table>
+  </div>
+</main>
+<script>
+"use strict";
+let ctx = null, master, dry, wet, conv, gameNodes = null;
+
+function audio() {
+  if (ctx) return ctx;
+  ctx = new AudioContext();
+  master = ctx.createGain();
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -12; comp.ratio.value = 3; comp.attack.value = 0.003; comp.release.value = 0.12;
+  master.connect(comp).connect(ctx.destination);
+  dry = ctx.createGain(); dry.connect(master);
+  wet = ctx.createGain(); conv = ctx.createConvolver(); conv.buffer = impulse(1.1); conv.connect(wet).connect(master);
+  applyVol(); applyRev();
+  return ctx;
+}
+
+// Exponentially decaying stereo noise: a small, soft room.
+function impulse(sec) {
+  const n = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2);
+  }
+  return b;
+}
+
+function applyVol() { const v = +vol.value / 100; volv.textContent = vol.value + " %"; if (master) master.gain.value = 0.55 * v * v; }
+function applyRev() { const r = +rev.value / 100; revv.textContent = rev.value + " %"; if (wet) { wet.gain.value = 0.5 * r; dry.gain.value = 1 - 0.25 * r; } }
+vol.oninput = applyVol; rev.oninput = applyRev;
+
+function out(node) { node.connect(dry); node.connect(conv); }
+
+function env(g, t, peak, attack, decay) {
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+}
+
+function osc(type, f, t, end) {
+  const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
+  o.start(t); o.stop(end + 0.05); return o;
+}
+
+// --- families -------------------------------------------------------------
+const FAMILIES = {
+  vidro: {
+    label: "Vidro", hint: "sino suave, brilhante",
+    root: 880,
+    note(f, t, v) {
+      // Inharmonic bell partials, higher ones die sooner.
+      const parts = [[1, 1, 0.9], [2.32, 0.32, 0.5], [4.25, 0.14, 0.28], [6.63, 0.06, 0.16]];
+      for (const [r, a, d] of parts) {
+        const g = ctx.createGain(); env(g, t, 0.22 * v * a, 0.004, d);
+        osc("sine", f * r, t, t + d).connect(g); out(g);
+      }
+    },
+  },
+  madeira: {
+    label: "Madeira", hint: "marimba, quente e curta",
+    root: 587.33,
+    note(f, t, v) {
+      const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3200; out(lp);
+      const parts = [[1, 1, 0.42], [3.93, 0.22, 0.09], [9.2, 0.05, 0.03]];
+      for (const [r, a, d] of parts) {
+        const g = ctx.createGain(); env(g, t, 0.3 * v * a, 0.002, d);
+        osc("sine", f * r, t, t + d).connect(g); g.connect(lp);
+      }
+      // Mallet click: 6 ms of band-passed noise.
+      const n = ctx.createBufferSource(), b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.012), ctx.sampleRate);
+      const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      n.buffer = b; const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = f * 3; bp.Q.value = 2;
+      const ng = ctx.createGain(); env(ng, t, 0.06 * v, 0.001, 0.008);
+      n.connect(bp).connect(ng).connect(lp); n.start(t);
+    },
+  },
+  sopro: {
+    label: "Sopro", hint: "redondo, macio, sem ataque",
+    root: 659.25,
+    note(f, t, v) {
+      const dur = 0.32;
+      const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 0.7;
+      lp.frequency.setValueAtTime(f * 1.5, t);
+      lp.frequency.exponentialRampToValueAtTime(f * 4, t + 0.03);
+      lp.frequency.exponentialRampToValueAtTime(f * 1.2, t + dur);
+      const g = ctx.createGain(); env(g, t, 0.2 * v, 0.022, dur);
+      osc("triangle", f, t, t + dur).connect(lp);
+      const s = ctx.createGain(); s.gain.value = 0.35; osc("sine", f * 2, t, t + dur).connect(s).connect(lp);
+      lp.connect(g); out(g);
+    },
+  },
+};
+
+// Round 3 (user: more examples that recall the project): Nightjar = a night bird (bacurau,
+// curiango); "Poleiro" = its wooden perch; "Crepúsculo" = dusk. Madeira −5 stays as reference.
+const wood = FAMILIES.madeira.note;
+const WOOD5 = 587.33 * Math.pow(2, -5 / 12);
+for (const k of ["vidro", "sopro", "madeira"]) delete FAMILIES[k];
+
+// A soft whistle that glides from note to note in one breath ("pur-wiii"), slight vibrato.
+function whistle(notes, t0, level, bright) {
+  const o = ctx.createOscillator(); o.type = "sine";
+  const h = ctx.createOscillator(); h.type = "sine";
+  const hg = ctx.createGain(); hg.gain.value = bright;
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 6.5;
+  const lg = ctx.createGain(); lg.gain.value = notes[0].f * 0.012;
+  lfo.connect(lg); lg.connect(o.frequency);
+  const g = ctx.createGain();
+  const first = notes[0], last = notes[notes.length - 1], end = last.t + 0.2;
+  o.frequency.setValueAtTime(first.f * 0.93, t0);
+  h.frequency.setValueAtTime(first.f * 2 * 0.93, t0);
+  g.gain.setValueAtTime(0.0001, t0);
+  notes.forEach((n, i) => {
+    o.frequency.exponentialRampToValueAtTime(n.f, n.t + 0.045);
+    h.frequency.exponentialRampToValueAtTime(n.f * 2, n.t + 0.045);
+    g.gain.linearRampToValueAtTime(level * n.v, n.t + 0.02);
+    const next = notes[i + 1];
+    if (next) g.gain.linearRampToValueAtTime(level * n.v * 0.45, next.t);
+  });
+  g.gain.exponentialRampToValueAtTime(0.0001, end);
+  o.connect(g); h.connect(hg).connect(g); out(g);
+  for (const x of [o, h, lfo]) { x.start(t0); x.stop(end + 0.05); }
+}
+
+FAMILIES.madeira5 = { label: "Madeira −5", hint: "referência (a escolhida)", root: WOOD5, note: wood };
+
+FAMILIES.pio = {
+  label: "Pio", hint: "assobio de pássaro, deslizando",
+  root: 784,
+  phrase(notes, t0) { whistle(notes, t0, 0.2, 0.08); },
+};
+
+FAMILIES.poleiro = {
+  label: "Poleiro", hint: "madeira + um pio curto no fim",
+  root: WOOD5,
+  phrase(notes, t0) {
+    for (const n of notes) wood(n.f, n.t, n.v);
+    const last = notes[notes.length - 1], up = notes.length > 1 && last.f > notes[0].f;
+    const f = last.f * 2.5;
+    // A short chirp above the last note: rising when the phrase rises, falling when it falls.
+    whistle([{ f: up ? f * 0.9 : f * 1.1, t: last.t + 0.05, v: 0.5 }, { f, t: last.t + 0.1, v: 0.35 }], last.t + 0.05, 0.12, 0.03);
+  },
+};
+
+FAMILIES.trinado = {
+  label: "Trinado", hint: "o \"rrrr\" do bacurau, curto",
+  root: 660,
+  note(f, t, v) {
+    const dur = 0.13;
+    const o = ctx.createOscillator(); o.type = "triangle";
+    o.frequency.setValueAtTime(f * 1.02, t); o.frequency.exponentialRampToValueAtTime(f, t + dur);
+    const trem = ctx.createGain(); trem.gain.value = 0.5;
+    const lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.value = 34;
+    const lg = ctx.createGain(); lg.gain.value = 0.5; lfo.connect(lg).connect(trem.gain);
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = f * 3;
+    const g = ctx.createGain(); env(g, t, 0.24 * v, 0.006, dur);
+    o.connect(trem).connect(lp).connect(g); out(g);
+    for (const x of [o, lfo]) { x.start(t); x.stop(t + dur + 0.05); }
+  },
+};
+
+FAMILIES.noturna = {
+  label: "Madeira noturna", hint: "madeira −5 com brilho e mais ar",
+  root: WOOD5,
+  note(f, t, v) {
+    wood(f, t, v);
+    // A quiet high shimmer that rings on, sent harder into the reverb.
+    for (const [r, a] of [[4.01, 0.05], [6.02, 0.025]]) {
+      const g = ctx.createGain(); env(g, t + 0.01, a * v, 0.01, 0.9);
+      const o = osc("sine", f * r, t, t + 1); o.connect(g); out(g);
+      const send = ctx.createGain(); send.gain.value = 1.4; g.connect(send).connect(conv);
+    }
+  },
+};
+
+// --- events: [semitones from root, start (s), velocity] ---------------------
+const EVENTS = [
+  { group: "Chamada (você)" },
+  { id: "selfJoin", label: "Eu entrei na chamada", seq: [[0, 0, .8], [7, .09, .85], [12, .18, 1]] },
+  { id: "selfLeave", label: "Eu saí (ou caí) da chamada", seq: [[12, 0, 1], [7, .09, .85], [0, .18, .8]] },
+  { group: "Outras pessoas na minha sala" },
+  { id: "otherJoin", label: "Alguém entrou", seq: [[4, 0, .8], [9, .11, .95]] },
+  { id: "otherLeave", label: "Alguém saiu", seq: [[9, 0, .9], [4, .11, .75]] },
+  { group: "Meu microfone e áudio" },
+  { id: "mute", label: "Mutei", seq: [[2, 0, .7], [-3, .06, .7]] },
+  { id: "unmute", label: "Desmutei", seq: [[-3, 0, .7], [2, .06, .7]] },
+  { id: "deafen", label: "Ensurdeci", seq: [[-5, 0, .85], [-12, .08, .85]] },
+  { id: "undeafen", label: "Voltei a ouvir", seq: [[-12, 0, .85], [-5, .08, .85]] },
+  { group: "Compartilhamento de tela (outra pessoa)" },
+  { id: "shareStart", label: "Alguém começou a compartilhar", seq: [[7, 0, .6], [14, .07, .7], [19, .14, .8]] },
+  { id: "shareStop", label: "Alguém parou de compartilhar", seq: [[19, 0, .6], [14, .07, .55], [7, .14, .5]] },
+];
+
+function play(fam, ev, at) {
+  const c = audio(); if (c.state === "suspended") c.resume();
+  const F = FAMILIES[fam], t0 = (at ?? c.currentTime) + 0.02;
+  const notes = ev.seq.map(([st, dt, v]) => ({ f: F.root * Math.pow(2, st / 12), t: t0 + dt, v }));
+  if (F.phrase) F.phrase(notes, t0);
+  else for (const n of notes) F.note(n.f, n.t, n.v);
+}
+
+function playAll(fam) {
+  const c = audio(); let t = c.currentTime + 0.05;
+  for (const ev of EVENTS) if (ev.seq) { play(fam, ev, t); t += 0.9; }
+}
+
+// Background "game": brown noise + low rumble, about where a game sits under voice.
+game.onchange = () => {
+  const c = audio(); if (c.state === "suspended") c.resume();
+  if (game.checked) {
+    const n = c.sampleRate * 4, b = c.createBuffer(2, n, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let last = 0; for (let i = 0; i < n; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; } }
+    const src = c.createBufferSource(); src.buffer = b; src.loop = true;
+    const g = c.createGain(); g.gain.value = 0.5;
+    const hum = c.createOscillator(); hum.frequency.value = 55; const hg = c.createGain(); hg.gain.value = 0.06;
+    src.connect(g).connect(c.destination); hum.connect(hg).connect(c.destination);
+    src.start(); hum.start(); gameNodes = [src, hum];
+  } else if (gameNodes) { for (const x of gameNodes) x.stop(); gameNodes = null; }
+};
+
+// --- table ----------------------------------------------------------------
+const fams = Object.keys(FAMILIES);
+head.innerHTML = "<tr><th>Evento</th>" + fams.map(f => `<th class="fam">${FAMILIES[f].label}<small>${FAMILIES[f].hint}</small></th>`).join("") + "</tr>"
+  + "<tr><td>Todos em sequência</td>" + fams.map(f => `<td class="play"><button class="all" data-all="${f}">▶ Todos</button></td>`).join("") + "</tr>";
+body.innerHTML = EVENTS.map(ev => ev.group
+  ? `<tr class="group"><td colspan="${fams.length + 1}">${ev.group}</td></tr>`
+  : `<tr><td>${ev.label}</td>` + fams.map(f => `<td class="play"><button data-fam="${f}" data-ev="${ev.id}">▶</button></td>`).join("") + "</tr>").join("");
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.all) playAll(b.dataset.all);
+  else play(b.dataset.fam, EVENTS.find(x => x.id === b.dataset.ev));
+});
+</script>
+</body>
+</html>
