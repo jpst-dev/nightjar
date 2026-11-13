@@ -9,6 +9,7 @@ import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
 import { notifyMention, onNotificationOpen } from "../lib/notify";
 import { nativePttDeps } from "../lib/ptt-native";
+import { soundsDryRun } from "../lib/sounds-dry-run";
 import { setCloseToTray, setTrayHandlers, setTrayState } from "../lib/tray";
 import { watchWindowFocus, watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus, TimerLike } from "../lib/ws";
@@ -26,6 +27,8 @@ import {
 } from "../share/options";
 import { channelOf, textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import { useStore, type Store } from "../state/store";
+import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound-player";
+import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
@@ -199,6 +202,28 @@ export function Shell(props: ShellProps) {
     () => call.current,
   );
   useEffect(() => () => void call.leave(), [call]);
+  // Call sounds: one player per login and a tracker of my call. An effect, so StrictMode's second mount gets its
+  // own (a disposed player stays silent). In refs for the mute/deafen path, the leave button and the preview.
+  // A leave that is not a drop plays nothing unless `leaveByUser` asked for it, so the tray's quit, logout and
+  // unmount stay silent (unmount also unsubscribes and disposes the player).
+  const soundPlayerRef = useRef<CallSoundPlayer | null>(null);
+  const soundTrackerRef = useRef<CallSoundTracker | null>(null);
+  useEffect(() => {
+    // Opens no audio output until a sound plays.
+    const player = createCallSoundPlayer({ settings: settings.get, dryRun: soundsDryRun() });
+    const tracker = new CallSoundTracker();
+    soundPlayerRef.current = player;
+    soundTrackerRef.current = tracker;
+    const off = call.onChange((v) => {
+      for (const sound of tracker.update(snapshotOf(v, session.userId))) player.play(sound);
+    });
+    return () => {
+      off();
+      player.dispose();
+      if (soundPlayerRef.current === player) soundPlayerRef.current = null;
+      if (soundTrackerRef.current === tracker) soundTrackerRef.current = null;
+    };
+  }, [call, settings, session.userId]);
 
   // One chat and one read poster per login (this Shell); the open chat is the only one with messages.
   const chat = useMemo(
@@ -298,10 +323,13 @@ export function Shell(props: ShellProps) {
   // before the next render starts from this one.
   const applyAudio = useCallback(
     (next: Audio) => {
+      // Read before the ref moves on. A rolled-back mute (onMicMuteFailed) does not come through here: silent.
+      const sound = audioSound(audioRef.current, next);
       audioRef.current = next;
       setAudio(next);
       call.setMicMuted(next.micMuted);
       call.setDeafened(next.deafened);
+      if (sound) soundPlayerRef.current?.play(sound);
     },
     [call],
   );
@@ -582,9 +610,13 @@ export function Shell(props: ShellProps) {
     else void call.stopShare();
   };
 
+  // The call band's leave button: "Eu saí" (asked before leaving, so the idle that follows plays nothing). The tray's
+  // "Sair", logout and unmount leave without it.
   const leave = () => {
     setError(null);
     setNotice(null);
+    const sounds = soundTrackerRef.current?.leaveByUser() ?? [];
+    for (const sound of sounds) soundPlayerRef.current?.play(sound);
     void call.leave();
   };
 
@@ -831,6 +863,7 @@ export function Shell(props: ShellProps) {
           ptt={ptt}
           share={state?.share ?? null}
           onClose={closeSettings}
+          onPreviewSound={() => soundPlayerRef.current?.preview()}
           onLogout={() => {
             setSettingsOpen(false);
             void call.leave();

@@ -24,10 +24,21 @@ export type SettingsDialogProps = {
   /** Must be stable (it is the dialog's Escape layer). */
   onClose(): void;
   onLogout(): void;
+  /** "Ouvir exemplo" in Voz e áudio. */
+  onPreviewSound(): void;
 };
 
 /** Modal settings: traps Tab, owns Escape while on top, returns focus to its opener. */
-export function SettingsDialog({ call, api, settings, ptt, share, onClose, onLogout }: SettingsDialogProps) {
+export function SettingsDialog({
+  call,
+  api,
+  settings,
+  ptt,
+  share,
+  onClose,
+  onLogout,
+  onPreviewSound,
+}: SettingsDialogProps) {
   const [section, setSection] = useState<Section>("voice");
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -92,7 +103,7 @@ export function SettingsDialog({ call, api, settings, ptt, share, onClose, onLog
             </button>
           </header>
           {section === "voice" ? (
-            <VoiceSettings call={call} settings={settings} ptt={ptt} />
+            <VoiceSettings call={call} settings={settings} ptt={ptt} onPreviewSound={onPreviewSound} />
           ) : section === "sharing" ? (
             <ShareSettingsSection share={share} settings={settings} />
           ) : (

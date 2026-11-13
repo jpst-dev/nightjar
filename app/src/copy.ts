@@ -190,6 +190,7 @@ export const copy = {
       ptt: "Apertar para falar",
       sensitivity: "Sensibilidade do microfone",
       processing: "Tratamento do som",
+      sounds: "Sons da chamada",
       window: "Janela",
     },
     mic: "Microfone",
@@ -238,6 +239,12 @@ export const copy = {
     pttFailed: "O apertar para falar parou de funcionar e o microfone está fechado. Tente de novo.",
     pttRetry: "Tentar de novo",
     closeToTray: "Fechar a janela deixa o Nightjar na bandeja",
+    callSounds: "Tocar sons da chamada",
+    callSoundsHint:
+      "Avisa quando alguém entra ou sai da sua sala, quando você muta ou ensurdece e quando alguém compartilha a tela. Toca também com o Nightjar minimizado.",
+    callSoundsVolume: "Volume dos sons",
+    callSoundsVolumeValue: (n: number) => `${n} %`,
+    callSoundsPreview: "Ouvir exemplo",
     micTest: {
       title: "Testar microfone",
       hint: "Grava 5 segundos do seu microfone, com os ajustes desta tela, e toca de volta.",

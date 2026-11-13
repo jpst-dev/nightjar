@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
 import { watchWindowHidden } from "../lib/window-visibility";
-import { setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
+import { setCallSoundsVolume, setMicGain, setPttRelease, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
 import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
@@ -36,11 +36,14 @@ export function VoiceSettings({
   call,
   settings,
   ptt,
+  onPreviewSound,
 }: {
   call: Call;
   settings: SettingsStore;
   /** Push-to-talk; null outside Tauri, where the section is hidden. */
   ptt: Ptt | null;
+  /** "Ouvir exemplo": the call's sound player plays "Alguém entrou" at the saved volume. */
+  onPreviewSound(): void;
 }) {
   // Saves from elsewhere (the join fallback in Shell) show up here too.
   const s = useSyncExternalStore(settings.subscribe, settings.get);
@@ -382,6 +385,37 @@ export function VoiceSettings({
             {copy.voiceSettings.micTest.held}
           </p>
         )}
+      </section>
+
+      <section>
+        <h3>{copy.voiceSettings.groups.sounds}</h3>
+        <p className="hint">{copy.voiceSettings.callSoundsHint}</p>
+        <Toggle
+          label={copy.voiceSettings.callSounds}
+          hint={null}
+          on={s.callSounds}
+          onChange={(on) => settings.save({ ...settings.get(), callSounds: on })}
+        />
+        <div className={`gain-row${s.callSounds ? "" : " disabled"}`}>
+          <label htmlFor={`${ids}-snd`} className="small">
+            {copy.voiceSettings.callSoundsVolume}
+          </label>
+          <output htmlFor={`${ids}-snd`}>{copy.voiceSettings.callSoundsVolumeValue(s.callSoundsVolume)}</output>
+          <input
+            id={`${ids}-snd`}
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={s.callSoundsVolume}
+            disabled={!s.callSounds}
+            aria-valuetext={copy.voiceSettings.callSoundsVolumeValue(s.callSoundsVolume)}
+            onChange={(e) => settings.save(setCallSoundsVolume(settings.get(), Number(e.target.value)))}
+          />
+        </div>
+        <button type="button" className="btn" disabled={!s.callSounds} onClick={onPreviewSound}>
+          {copy.voiceSettings.callSoundsPreview}
+        </button>
       </section>
 
       {isTauri() && (
