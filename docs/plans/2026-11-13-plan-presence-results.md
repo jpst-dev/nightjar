@@ -169,3 +169,58 @@ The branch backend was stopped at 03:54:13. The definitive stack is running: Liv
 `start-local.ps1` starts the backend but with no window (`Start-Process -WindowStyle Hidden`, logs in
 `%TEMP%\nightjar-stack-logs\backend-20261113-035414.*.log`), so no window could take the focus. `/api/setup` 200,
 0 rooms in use. `data/main` has no `0007` (last migration `6 link previews`). `tailscale serve` untouched.
+
+## Re-check after Tasks 8b and 9 fix (2026-11-13)
+At `6c2f526`. The user's decision after Findings 0 and 2 (2026-11-13): **below 1096 px (`@media (max-width: 1095px)`)
+the shell-level people column opens over the right side of the stage** (fixed, 220 px, from 152 px below the window
+top: strip 32 + band 60 + gap 10 + title row 42 + 8), and the stage keeps its full width; at 1096 px and wider it stays
+beside. Task 9 fix round 1 anchored the status menu to the whole own-user bar (Finding 1).
+
+Same procedure as the first check: `ui-shots.ps1 -Start -Clients 2 -Size 960x600` (vite from this worktree), A =
+e2e-admin (9231), B = e2e-member (9232), REST login + `session.v1`, page-only CDP (element clicks and
+`Runtime.evaluate`); 1095×700, 1096×700 and 1280×800 by `Browser.setWindowBounds` on the headless window (page size
+checked with `innerWidth`/`innerHeight` each time). Both in "E2E voice" for the call shots; both left the call before
+`-Stop`. Shots in `.superpowers/sdd/2026-11-13-plan-presence/shots/` (`r…`), each one Read; rects from the DOM
+(`getBoundingClientRect`, `elementFromPoint` at the element's centre).
+
+| File | Shows | Judgement |
+|---|---|---|
+| `r01-a-960-out-of-call-column-over.png` | out of a call, column open: `position: fixed`, x 730–950, top 152; stage 674 px (full) | **pass**: room rows whole ("ninguém" 220 px, "Entrar" 58, row ends at 722, 8 px left of the column); toggle at 902–942 / 34–74 clickable. The head ends at 80, so a 72 px empty band of sky sits between the toggle and the column: reads as a detached panel, acceptable. The home logo (742–922 / 243–423) is fully under the column |
+| `r02-a-960-in-call-chat-open-column.png` | my call, my chat open, column open | **pass**: band 674 px, `scrollWidth` 674 = `clientWidth`; "E2E voice" + "2 na chamada" 74 px, roost 110 (both avatars), controls 661–942 inside the band; column starts at 152, below the band (ends at 95); chat button 902–942 and "Esconder pessoas" 858–898 hit themselves. The composer (292–934) has its right 204 px under the column (no button there; "Enviar imagem" is at the left); the link-preview card and the mention row run under it |
+| `r03-a-960-in-call-other-room-chat-column.png`, `r03b-a-960-in-call-text-channel-column.png`, crop `r03z-x-zoom.png` | in my call, viewing the TESTE room chat / `#geral` (stage under the band), column open | **FAIL**: the chat title row's X ("Fechar") is **partly under the column**: title row 127–169, X 902–942 × 129–169, column top 152, so the X's lower 17 px are covered; the drawn "×" is clipped at its bottom edge (crop). At x 922, y 150 hits the X; y 152–168 hit the column. Cause in the numbers: the band is 63 px tall, not 60 (min-height 60; content: roost 47 + padding 8/8), and the title row has `margin-top: 22px` (it carries the `stage` class) on top of the band's 10 px margin, so the row ends at 169, not 144. The Task 8b test sums `.chat-band` min-height, margin-bottom, `.chat-title` padding-top and `.chat-title-x` height, and misses both. Not fixed here |
+| `r04a-a-1095-in-call-chat-open-column.png` (1095×700) | my call, my chat open, column open | **pass (over)**: column fixed, 865–1085, top 152; band 809 px, no overflow, "Sair" with its label |
+| `r04b-a-1096-in-call-chat-open-column.png` (1096×700), crop `r04bz-1096-band-zoom.png` | same at 1096 | **pass (beside)**: column `static` 866–1086 from the top (32); stage 580; band 580, `scrollWidth` 580 = `clientWidth`, controls 567–848 inside. Minor: the band is about 18 px short with two people: the `band-where` box is 57.7 px (its 74 px text overflows into the gap) and the roost 92 of 110 px (`overflow: hidden`), so the second avatar's ring is cut on the right (crop) |
+| `r05-a-1280-in-call-chat-open-column.png` (1280×800) | band + chat + column | **pass**: beside, identical to `18-…` (stage 764, band 764 with no overflow, column 1050–1270) |
+| `r06-a-960-status-menu-open.png` (960, out of a call) | the status menu | **pass**: menu x 16–260 inside the sidebar (10–266), y 298–518; four items, hints on one line; the check on "Disponível" at 215–243 hits itself |
+| `r06b-a-1280-status-menu-open.png` (1280, in a call) | the status menu | **pass**: same geometry (16–260, y 498–718), check on "Disponível" visible |
+| `r06c-a-1280-status-menu-away-checked.png`, crop `r06cz-menu-zoom.png` | "Ausente" chosen, menu reopened | **pass**: the check on "Ausente" (215–243); its hint wraps to two lines ("…10 min / parado"); status set back to "Disponível" after |
+| `r-dock-a-960-perch-column-open.png` (960) | my call on the perch (no chat), column open | **FAIL**: the overlay column covers the dock. Dock 376.3–849.8 × 526–580; column 730–950 × 152–590. Microfone 382.3–503.6 visible; Áudio 507.6–602.4 visible; **Compartilhar 606.4–745 partly covered** (15 px under; its centre still hits it); **"Sair" (Sair da chamada) 762–843.8 fully covered** (its centre hits the column). The perch's second avatar also runs under the column |
+| `r-dock-a-1095-perch-column-open.png` (1095×700) | same at 1095 | **FAIL**: dock 443.8–917.3 × 626–680, column 865–1085 × 152–690. Microfone, Áudio, Compartilhar (673.9–812.5) visible; **"Sair" 829.5–911.3 partly covered (46 of 82 px), its centre hits the column** |
+| `r-dock-a-1096-perch-column-beside.png` (1096×700) | same at 1096 (reference) | pass: column beside, stage 580, dock 329.3–802.8, all four buttons visible and hit themselves |
+
+### Known failures, pending a fix
+1. **The narrow overlay column covers the perch dock** (Task 8b regression, found by the final review, confirmed
+   here): at 960 "Sair" is fully covered and "Compartilhar" partly; at 1095 "Sair" is mostly covered and not
+   clickable at its centre. The column runs down to 10 px from the bottom and the dock is centred on the full stage.
+2. **The stage-under-band chat title's X is 17 px under the column** (960 here; any width below 1096 with the band):
+   the 152 px offset assumes a 60 px band and no margin above the title row; the real row ends at 169.
+
+### Known items (from the Task 8b review), still true
+- Below 1096 px with the column open, the message action bar (Editar/Apagar, right end of the focused row) and the
+  composer's right end sit under the column (composer: 204 of 642 px at 960).
+- The out-of-call home logo is mostly covered (here fully: 742–922 under 730–950 at 960).
+- Minor (new): at 1096 with two people in the call the band's roost is cut by about 18 px.
+
+### Stack
+- 04:18:32 check: definitive stack, main's `backend\target\debug\backend.exe --config ...\backend\config.local.toml`
+  pid 27696 (from `deploy\start-local.ps1`, 04:12:20) on 3100, LiveKit pid 29040 on 7880; no connection to 3100.
+- Branch backend rebuilt (`cargo build` with `CARGO_TARGET_DIR=...\backend\target\agent`: already up to date, binary
+  from 03:38:06). 04:19:13 stopped pid 27696 only; 04:19:14 started the branch backend (pid 11676, hidden, logs
+  redirected) on `config.e2e-presence.local.toml` (copy `data/e2e-presence`, at `7 user status`); `/api/setup` 200.
+  LiveKit untouched. Backend log: no WARN/ERROR/panic.
+- 04:23:32 clients and vite stopped (`ui-shots.ps1 -Stop`, profiles removed). 04:23:40 stopped the branch backend;
+  04:23:41 started main's `backend\target\debug\backend.exe --config ...\backend\config.local.toml` (pid 20320,
+  working dir the main checkout, `Start-Process -WindowStyle Hidden`, logs
+  `%TEMP%\nightjar-stack-logs\backend-20261113-042341.*.log`): `/health` 200, `/api/setup` 200, LiveKit pid 29040
+  still on 7880. `data/main` and `data/e2e` last migration `6 link previews`. `tailscale serve` untouched; no window
+  opened, no OS input.
