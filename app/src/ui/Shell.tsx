@@ -412,12 +412,22 @@ export function Shell(props: ShellProps) {
   // Automatic "Ausente": one reporter per Shell; a call never counts as idle.
   const onIdleRef = useRef(props.onIdle);
   onIdleRef.current = props.onIdle;
-  const idleReporter = useMemo(
-    () => createIdleReporter({ poll: pollInputIdle, onIdle: (v) => onIdleRef.current(v) }),
-    [],
-  );
-  useEffect(() => () => idleReporter.stop(), [idleReporter]);
-  useEffect(() => idleReporter.setInCall(inCall), [idleReporter, inCall]);
+  // An effect, so StrictMode's second mount gets its own reporter (the first one is stopped).
+  const inCallRef = useRef(false);
+  const idleReporterRef = useRef<ReturnType<typeof createIdleReporter> | null>(null);
+  useEffect(() => {
+    const reporter = createIdleReporter({ poll: pollInputIdle, onIdle: (v) => onIdleRef.current(v) });
+    idleReporterRef.current = reporter;
+    reporter.setInCall(inCallRef.current);
+    return () => {
+      reporter.stop();
+      if (idleReporterRef.current === reporter) idleReporterRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    inCallRef.current = inCall;
+    idleReporterRef.current?.setInCall(inCall);
+  }, [inCall]);
   useEffect(() => setTrayState(inCall, audio.micMuted), [inCall, audio.micMuted]);
   useEffect(() => () => setTrayState(false, false), []);
   useEffect(() => setCloseToTray(settingsValue.closeToTray), [settingsValue.closeToTray]);

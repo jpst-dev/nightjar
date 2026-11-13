@@ -56,4 +56,22 @@ describe("createIdleReporter", () => {
     expect(onIdle).not.toHaveBeenCalled();
     reporter.stop();
   });
+
+  it("stop_prevents_later_reports", async () => {
+    const { onIdle, reporter } = setup(async () => 700);
+    reporter.stop();
+    await tick();
+    await tick();
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it("a_new_reporter_after_stop_reports_again", async () => {
+    const poll = async () => 700;
+    const onIdle = vi.fn();
+    createIdleReporter({ poll, onIdle, intervalMs: 5000 }).stop();
+    const second = createIdleReporter({ poll, onIdle, intervalMs: 5000 });
+    await tick();
+    expect(onIdle.mock.calls).toEqual([[true]]);
+    second.stop();
+  });
 });
