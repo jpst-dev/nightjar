@@ -245,3 +245,15 @@ group on Windows. Success = voice calls and screen share that work well.
     embedded IPv4 is judged as IPv4 before `::/8`. A preview's 24 h reuse rewrites the image through `.part` and a
     rename, never a file-copy call (Windows keeps the old modification time and the hourly sweep would remove it).
   - Preview failures log `link preview failed: message {id}, host {host}, reason {code}`, never the URL.
+
+## Call sounds (merged 2026-11-13)
+- Spec "Call sounds" (under Voice); plans and results: `docs/plans/2026-11-12-plan-call-sounds.md`,
+  `docs/plans/2026-11-13-plan-call-sounds-kind.md`, `docs/plans/2026-11-12-plan-call-sounds-results.md` (M1 ok, user).
+  App only. Ten sounds, Web Audio, no asset; "Tipo de som": "Madeira" (default) or "Poleiro" (the same with a chirp).
+  Every sound plays at once, never held back (user, 2026-11-12).
+- Not done yet: a sound when someone starts or stops watching my share (needs the backend and a deploy; its own step).
+- Agent checks never play a call sound: `NIGHTJAR_SOUNDS_DRY_RUN=1` (Tauri) and `VITE_NIGHTJAR_SOUNDS_DRY_RUN=1`
+  (dev builds only) make the app log `call sound (dry run): {sound}`; `share-clients.ps1` and `ui-shots.ps1` set both.
+  A real sound on the user's PC needs the user's ok.
+- Windows App Control (`os error 4551`) blocks build scripts in a worktree's fresh cargo cache: run the Rust checks and
+  the installer build with `CARGO_TARGET_DIR` set to the main checkout's `app\src-tauri\target`.
