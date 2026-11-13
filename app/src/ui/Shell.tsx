@@ -128,8 +128,12 @@ function chatEscapeYields(): boolean {
  * to its row button. A closed room's chat button shows only on hover or keyboard focus: when the focus there would
  * not show it (a mouse close), the room button takes the focus instead.
  */
-function applyChatFocus(target: ChatFocus): void {
+function applyChatFocus(target: ChatFocus | { kind: "people" }): void {
   if (target === null) return;
+  if (target.kind === "people") {
+    document.querySelector<HTMLElement>("[data-people-toggle]")?.focus();
+    return;
+  }
   if (target.kind !== "room") {
     document.querySelector<HTMLElement>(`[data-call-chat="${target.kind}"]`)?.focus();
     return;
@@ -511,7 +515,7 @@ export function Shell(props: ShellProps) {
   };
 
   // Where the focus goes after the render that moves the chat (the target may exist only then).
-  const chatFocusRef = useRef<ChatFocus>(null);
+  const chatFocusRef = useRef<ChatFocus | { kind: "people" }>(null);
   useEffect(() => {
     const target = chatFocusRef.current;
     chatFocusRef.current = null;
@@ -589,7 +593,7 @@ export function Shell(props: ShellProps) {
     // Opening beside a chat panel closes the panel as its own X would (a minimize saves the chat's choice).
     if (t.closeChatPanel && layout === "panel") {
       dismissChat();
-      chatFocusRef.current = null;
+      chatFocusRef.current = { kind: "people" };
     }
   };
   const peopleButton =

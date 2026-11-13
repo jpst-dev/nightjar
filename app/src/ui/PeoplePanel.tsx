@@ -46,6 +46,7 @@ export function PeopleToggle({ open, onClick }: { open: boolean; onClick(): void
     <button
       type="button"
       className={`btn icon-btn people-toggle${open ? " lit" : ""}`}
+      data-people-toggle=""
       aria-pressed={open}
       title={label}
       aria-label={label}

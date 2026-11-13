@@ -3108,7 +3108,8 @@ button.chat-img {
    and an auto column, so its containing block spans the grid's padding edges: the video keeps the whole width,
    not just the auto-fill tracks. The video row keeps at least 315 px (16:9 of the 560 px minimum width); a rail
    with more rows than fit scrolls inside the area instead. CSS only: no player remounts. */
-.call-split.with-panel .share-grid.split {
+.call-split.with-panel .share-grid.split,
+.call-split.with-people .share-grid.split {
   grid-template-columns: repeat(auto-fill, 208px);
   grid-template-rows: minmax(315px, 1fr);
   grid-auto-rows: auto;
@@ -3116,15 +3117,18 @@ button.chat-img {
   overflow-y: auto;
   scrollbar-width: thin;
 }
-.call-split.with-panel .share-grid.split::before {
+.call-split.with-panel .share-grid.split::before,
+.call-split.with-people .share-grid.split::before {
   content: "";
   grid-row: 1;
   grid-column: 1 / -1;
 }
-.call-split.with-panel .share-grid.split .share-flow {
+.call-split.with-panel .share-grid.split .share-flow,
+.call-split.with-people .share-grid.split .share-flow {
   display: contents;
 }
-.call-split.with-panel .share-grid.split .share-slot.main {
+.call-split.with-panel .share-grid.split .share-slot.main,
+.call-split.with-people .share-grid.split .share-slot.main {
   grid-row: 1 / 2;
   grid-column: auto;
   inset: 0;

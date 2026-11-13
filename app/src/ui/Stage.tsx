@@ -146,7 +146,7 @@ export function Stage(p: StageProps) {
           <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} />
         ) : (
           // The split is there in every in-call state, so the panel opening or closing never remounts a player.
-          <div className={`call-split${watching ? " watching" : ""}${p.panel !== null ? " with-panel" : ""}`}>
+          <div className={`call-split${watching ? " watching" : ""}${p.panel !== null ? " with-panel" : ""}${p.peopleSplit ? " with-people" : ""}`}>
             <div className={`call-area${watching ? " watching" : p.shareCards.length > 0 ? " railed" : ""}`}>
               <ShareGrid
                 cards={p.shareCards}

@@ -52,3 +52,9 @@ describe("PeopleToggle", () => {
     expect(html).toContain('aria-label="Mostrar pessoas"');
   });
 });
+
+describe("PeopleToggle focus hook", () => {
+  it("carries_the_marker_Shell_focuses_after_the_chat_panel_closes", () => {
+    expect(renderToStaticMarkup(<PeopleToggle open={false} onClick={() => {}} />)).toContain('data-people-toggle=""');
+  });
+});

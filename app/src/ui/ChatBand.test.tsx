@@ -461,7 +461,7 @@ describe("Sidebar focus targets", () => {
 function cssRule(selector: string): Map<string, string> | null {
   const text = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
   for (const [, sel, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (sel!.trim() !== selector) continue;
+    if (!sel!.split(",").some((s) => s.trim() === selector)) continue;
     return new Map(
       body!
         .split(";")
@@ -597,5 +597,26 @@ describe("the people toggle's places", () => {
     });
     expect(html).toContain('<aside class="people-col in-split"></aside></div>');
     expect(stage(null, { inCall: true, channelName: "Sala" })).not.toContain("people-col");
+  });
+});
+
+describe("the rail under the video while the people column is in the split", () => {
+  it("the_split_gets_with_people_only_with_the_column", () => {
+    const withCol = stage(null, {
+      inCall: true,
+      channelName: "Sala",
+      peopleSplit: <aside className="people-col in-split" />,
+    });
+    expect(withCol).toContain("call-split with-people");
+    expect(stage(null, { inCall: true, channelName: "Sala" })).not.toContain("with-people");
+  });
+
+  it("shares_the_with_panel_rail_rules_in_one_selector_list", () => {
+    const people = ".call-split.with-people .share-grid.split";
+    for (const tail of ["", "::before", " .share-flow", " .share-slot.main"]) {
+      expect(cssRule(`${PANEL_GRID}${tail}`)).not.toBeNull();
+      expect(cssRule(`${people}${tail}`)).toEqual(cssRule(`${PANEL_GRID}${tail}`));
+    }
+    expect(cssRule(people)?.get("grid-template-rows")).toBe("minmax(315px, 1fr)");
   });
 });
