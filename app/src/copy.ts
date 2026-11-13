@@ -117,6 +117,7 @@ export const copy = {
       waitingServer: "Aguardando o servidor",
       swapShare: "Trocar o que compartilho",
       stopShare: "Parar de compartilhar",
+      viewers: (names: string) => `Assistindo: ${names}`,
     },
     joinFailed: "Não foi possível entrar na chamada. Tente de novo.",
     muteFailed: "Não foi possível mudar o microfone. Tente de novo.",

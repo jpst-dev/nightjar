@@ -41,6 +41,8 @@ export type StageProps = {
   onLeave(): void;
   share: DockShare;
   onShareAction(action: "start" | "swap" | "stats" | "stop"): void;
+  /** Shown names of the people watching my share (empty: none, or the share is not live). */
+  viewerNames: readonly string[];
   /** Asked for audio but the picker gave none: the share runs video-only. */
   shareAudioMissing: boolean;
   onRestartShare(): void;
@@ -220,6 +222,16 @@ export function Stage(p: StageProps) {
               <Icon name="screen" />
               {p.share.label}
             </button>
+          )}
+          {p.share.kind === "live" && p.viewerNames.length > 0 && (
+            <span
+              className="viewers"
+              title={copy.stage.dock.viewers(p.viewerNames.join(", "))}
+              aria-label={copy.stage.dock.viewers(p.viewerNames.join(", "))}
+            >
+              <Icon name="eye" />
+              {p.viewerNames.length}
+            </span>
           )}
           <span className="dock-sep" aria-hidden="true" />
           <button type="button" className="btn leave" aria-label={copy.stage.dock.leaveLabel} onClick={p.onLeave}>

@@ -166,6 +166,7 @@ const stage = (chat: StageProps["chat"], over: Partial<StageProps> = {}) =>
       onLeave={() => {}}
       share={{ kind: "start", disabled: true, label: "Compartilhar" }}
       onShareAction={() => {}}
+      viewerNames={[]}
       shareAudioMissing={false}
       onRestartShare={() => {}}
       shareCards={[]}
@@ -647,5 +648,22 @@ describe("the rail under the video while the people column is in the split", () 
       expect(cssRule(`${people}${tail}`)).toEqual(cssRule(`${PANEL_GRID}${tail}`));
     }
     expect(cssRule(people)?.get("grid-template-rows")).toBe("minmax(315px, 1fr)");
+  });
+});
+
+describe("share viewers in the dock", () => {
+  const live = { kind: "live" } as unknown as StageProps["share"];
+  const over = (viewerNames: string[], share = live) => ({ inCall: true, channelName: "Sala", share, viewerNames });
+
+  it("shows an eye with the count and the names while my share is live", () => {
+    const html = stage(null, over(["Ana", "Bia"]));
+    expect(html).toMatch(/<span class="viewers" title="Assistindo: Ana, Bia" aria-label="Assistindo: Ana, Bia">/);
+    expect(html).toMatch(/<\/svg>2<\/span>/);
+  });
+
+  it("shows nothing without viewers or without a live share", () => {
+    expect(stage(null, over([]))).not.toContain('class="viewers"');
+    const idle = { kind: "start", disabled: false, label: "Compartilhar" } as StageProps["share"];
+    expect(stage(null, over(["Ana"], idle))).not.toContain('class="viewers"');
   });
 });

@@ -13,7 +13,26 @@ const ALL: CallSound[] = [
   "undeafen",
   "shareStart",
   "shareStop",
+  "viewerJoin",
+  "viewerLeave",
 ];
+
+describe("viewer sounds", () => {
+  it("viewer sounds have patterns in both kinds", () => {
+    for (const s of ["viewerJoin", "viewerLeave"] as const) {
+      expect(notesFor(s)).toHaveLength(2);
+      for (const kind of ["madeira", "poleiro"] as const) {
+        const end = schedulePoleiro(fakeContext().ctx, {} as AudioNode, s, 1, 50, kind);
+        expect(Number.isFinite(end) && end > 1, `${s} ${kind}`).toBe(true);
+      }
+    }
+  });
+
+  it("no two sounds share a pattern", () => {
+    const keys = ALL.map((s) => JSON.stringify(notesFor(s)));
+    expect(new Set(keys).size).toBe(ALL.length);
+  });
+});
 
 describe("notesFor", () => {
   it("is rooted at 440 Hz", () => {

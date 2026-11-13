@@ -1153,6 +1153,17 @@ button.perch-person:hover {
 .dock .btn.live .icon:first-child {
   color: var(--live);
 }
+/* Who watches my share: an eye and the count, next to the share button. */
+.dock .viewers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: var(--t-sm);
+  cursor: default;
+}
 
 /* ---------- menu ---------- */
 .menu-wrap {

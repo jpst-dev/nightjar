@@ -57,6 +57,15 @@ const PATTERNS: Record<CallSound, readonly (readonly [number, number, number])[]
     [14, 0.07, 0.55],
     [7, 0.14, 0.5],
   ],
+  // Someone starts or stops watching my share: softer and higher than join/leave.
+  viewerJoin: [
+    [7, 0, 0.45],
+    [14, 0.08, 0.4],
+  ],
+  viewerLeave: [
+    [14, 0, 0.4],
+    [7, 0.08, 0.35],
+  ],
 };
 
 export function notesFor(sound: CallSound): Note[] {

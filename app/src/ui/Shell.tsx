@@ -31,6 +31,7 @@ import { channelOf, textChannels, voiceChannels, type ServerState } from "../sta
 import { useStore, type Store } from "../state/store";
 import type { UpdateController } from "../update/controller";
 import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound-player";
+import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
 import { withInputFallback } from "../voice/apply-settings";
@@ -169,6 +170,8 @@ export type ShellProps = {
   onUnauthorized(): void;
   /** The PC went idle (true) or active again (false); the app forwards it to the connection. */
   onIdle(idle: boolean): void;
+  /** The shares I watch (user ids); `[]` out of a call. */
+  onWatching(ids: readonly number[]): void;
   onLogout(): void;
   /** The updater: its notice shows on the stage. */
   update: UpdateController;
@@ -180,6 +183,12 @@ function personName(state: ServerState | null, id: number): string {
   const u = state?.users.get(id);
   return u ? shownName(u) : `#${id}`;
 }
+
+/** Shown names of the people watching my share; an id the app does not know shows as `#id`. */
+function viewerNames(state: ServerState): string[] {
+  return state.shareViewers.map((id) => personName(state, id));
+}
+const NO_NAMES: readonly string[] = [];
 
 export function Shell(props: ShellProps) {
   const { session, onUnauthorized, serverStore, onServerMessage } = props;
@@ -246,6 +255,28 @@ export function Shell(props: ShellProps) {
       if (soundTrackerRef.current === tracker) soundTrackerRef.current = null;
     };
   }, [call, settings, session.userId]);
+
+  // Which shares I watch is what the server is told: the watched list of my call, `[]` out of a call. Minimizing,
+  // hiding, full screen and detaching never change it.
+  const { onWatching } = props;
+  const watchedIds = view.watch.watched;
+  useEffect(() => {
+    onWatching(view.status === "idle" ? [] : watchedIds);
+  }, [onWatching, view.status, watchedIds]);
+  // Viewer sounds: `lastViewers` is the last list seen. `hello_ok` sets it without a sound; `share_viewers` plays
+  // `viewerSound` through the call-sound player (so the switch, volume, repeat window and dry run apply).
+  useEffect(() => {
+    let lastViewers: readonly number[] = serverStore.get()?.shareViewers ?? [];
+    return onServerMessage((m) => {
+      if (m.type === "hello_ok") {
+        lastViewers = m.share_viewers ?? [];
+      } else if (m.type === "share_viewers") {
+        const sound = viewerSound(lastViewers, m.user_ids, m.quiet);
+        lastViewers = m.user_ids;
+        if (sound) soundPlayerRef.current?.play(sound);
+      }
+    });
+  }, [onServerMessage, serverStore]);
 
   // One chat and one read poster per login (this Shell); the open chat is the only one with messages.
   const chat = useMemo(
@@ -910,6 +941,7 @@ export function Shell(props: ShellProps) {
           onLeave={leave}
           share={share}
           onShareAction={onShareAction}
+          viewerNames={view.share.status === "live" && state ? viewerNames(state) : NO_NAMES}
           shareAudioMissing={shareAudioMissing && view.share.status === "live"}
           onRestartShare={restartShare}
           shareCards={cards}
