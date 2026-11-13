@@ -75,6 +75,7 @@ started it.
   WebView2's own permission popup for the dev origin (`http://localhost:1420` has no stored grant), which CDP
   cannot answer. It does not touch `getDisplayMedia` (the real picker still opens). Client A uses its own
   WebView2 profile (`%TEMP%\patio-share-harness\webview2-profile`), never the app's real one.
+- `share-clients.ps1` and `ui-shots.ps1` set `NIGHTJAR_SOUNDS_DRY_RUN=1` and `VITE_NIGHTJAR_SOUNDS_DRY_RUN=1` for what they start, so a check never plays a real call sound.
 - `pwsh scripts/measure-call-load.ps1 [-Seconds 60]` prints min/median/max CPU (% of the whole CPU) and private RAM of the running
   app (`patio`) and its WebView2 tree during a call/share (M2). `scripts/measure-idle-ram.ps1` is the idle check.
 - `-MicFileA` / `-MicFileB` play a WAV (looped) as client A's / B's fake microphone

@@ -1,3 +1,4 @@
+mod call_sounds;
 mod notify;
 mod open_url;
 mod ptt;
@@ -62,6 +63,7 @@ pub fn run() {
         // `Always` filters the device events out (we use none), which removes the registration.
         .device_event_filter(DeviceEventFilter::Always)
         .invoke_handler(tauri::generate_handler![
+            call_sounds::call_sounds_dry_run,
             notify::notify_mention,
             open_url::open_url,
             ptt::ptt_set_binding,
