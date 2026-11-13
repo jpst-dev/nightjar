@@ -5,10 +5,12 @@ mod wsh;
 use std::time::{Duration, Instant};
 
 use backend::api::{PresenceState, ServerMessage};
+use backend::presence::PresenceChange;
 use backend::viewers::GRACE;
 use common::{PW, TestApp, WAIT, create_voice, joined, register_admin, webhook};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
+use tokio::sync::broadcast::error::TryRecvError;
 use tokio_tungstenite::tungstenite::Message;
 use wsh::{ws_hello, ws_try_next_raw};
 
@@ -162,6 +164,53 @@ async fn hello_ok_carries_my_viewer_list() {
     // Someone not sharing gets an empty list.
     let (_bia_ws, hello) = connected_with_hello(&app, &bia).await;
     assert!(hello_viewers(&hello).is_empty(), "{hello:?}");
+}
+
+/// The hello's list and its subscription split the updates: one already in the list is
+/// not replayed on the subscription, a later one arrives on it. (Both are taken under the
+/// viewers lock, under which every update is sent, so this holds for concurrent updates
+/// too.)
+#[tokio::test]
+async fn subscribe_with_viewers_never_replays_a_listed_update() {
+    let app = TestApp::spawn().await;
+    let (sharer, v, w, room) = (10, 20, 30, 1);
+    let changes = [
+        PresenceChange::Joined {
+            channel_id: room,
+            user_id: sharer,
+        },
+        PresenceChange::Joined {
+            channel_id: room,
+            user_id: v,
+        },
+        PresenceChange::Joined {
+            channel_id: room,
+            user_id: w,
+        },
+        PresenceChange::ShareStarted {
+            channel_id: room,
+            user_id: sharer,
+        },
+    ];
+    app.state
+        .update_viewers(|x| x.presence_changed(&changes, Instant::now()));
+    app.state
+        .update_viewers(|x| x.set_watching(v, 1, sharer, true, Instant::now()));
+
+    let (mut rx, list) = app.state.subscribe_with_viewers(sharer);
+    assert_eq!(list, vec![v]);
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+
+    app.state
+        .update_viewers(|x| x.set_watching(w, 2, sharer, true, Instant::now()));
+    match rx.try_recv() {
+        Ok(ServerMessage::ShareViewers {
+            user_ids, user_id, ..
+        }) => {
+            assert_eq!((user_id, user_ids), (sharer, vec![v, w]));
+        }
+        other => panic!("expected share_viewers, got {other:?}"),
+    }
 }
 
 #[tokio::test]

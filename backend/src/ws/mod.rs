@@ -349,8 +349,10 @@ async fn handshake<S: WsSink>(
     };
 
     // Subscribe BEFORE reading the snapshot: an event between the two is then seen
-    // twice at worst (clients apply events idempotently), never lost.
-    let hub_rx = state.hub.subscribe();
+    // twice at worst (clients apply events idempotently), never lost. The viewer list is
+    // the exception: it is read in the same step, under the viewers lock, because a
+    // replayed `share_viewers` is not idempotent for the app (it would play a sound).
+    let (hub_rx, share_viewers) = state.subscribe_with_viewers(user.id);
     let db_status = match status::load(&state.pool, user.id).await {
         Ok(status) => status,
         Err(e) => {
@@ -389,7 +391,7 @@ async fn handshake<S: WsSink>(
             server: crate::profile::load_server(&state.pool)
                 .await
                 .map_err(crate::error::ApiError::internal)?,
-            share_viewers: state.read_viewers(|v| v.list_for(user.id)),
+            share_viewers,
         })
     }
     .await;

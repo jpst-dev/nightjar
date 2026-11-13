@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sqlx::SqlitePool;
+use tokio::sync::broadcast;
 
 use crate::api::ServerMessage;
 use crate::auth::rate_limit::Limiter;
@@ -91,6 +92,17 @@ impl AppState {
     pub fn read_viewers<R>(&self, f: impl FnOnce(&Viewers) -> R) -> R {
         let viewers = self.viewers.lock().unwrap_or_else(|e| e.into_inner());
         f(&viewers)
+    }
+
+    /// A hub subscription plus `user_id`'s viewer list, taken together under the viewers
+    /// lock. Every `share_viewers` is sent under that lock, so each one is either already
+    /// in the list or arrives on the subscription, never both: a replayed update would
+    /// make the app play "parou" then "começou".
+    pub fn subscribe_with_viewers(
+        &self,
+        user_id: i64,
+    ) -> (broadcast::Receiver<ServerMessage>, Vec<i64>) {
+        self.read_viewers(|v| (self.hub.subscribe(), v.list_for(user_id)))
     }
 }
 

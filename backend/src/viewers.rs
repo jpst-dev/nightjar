@@ -21,6 +21,9 @@ pub const GRACE: Duration = Duration::from_secs(15);
 pub const QUIET_AFTER_SHARE: Duration = Duration::from_secs(3);
 /// Updates this soon after the server started are quiet.
 pub const QUIET_AFTER_START: Duration = Duration::from_secs(60);
+/// A connection's `watching: true` for a new sharer is ignored once it flags this many
+/// (bounds what a hand-made client can store).
+pub const MAX_FLAGS_PER_CONN: usize = 64;
 
 #[derive(Debug, Default)]
 struct Flags {
@@ -64,6 +67,13 @@ impl Viewers {
         watching: bool,
         now: Instant,
     ) -> Vec<ServerMessage> {
+        let full = self
+            .conns
+            .get(&(viewer, conn))
+            .is_some_and(|f| f.sharers.len() >= MAX_FLAGS_PER_CONN && !f.sharers.contains(&sharer));
+        if watching && full {
+            return Vec::new();
+        }
         // The live connection now speaks for the person about this share: their closed
         // connections stop holding it, so a `false` after a reconnect takes effect at once.
         for ((who, _), flags) in &mut self.conns {
@@ -99,12 +109,14 @@ impl Viewers {
     }
 
     /// Mirrors the voice presence changes (in order) and reports the lists they changed.
+    /// The lists are compared once, after the whole batch: a room that empties at once
+    /// (removed channel, finished room) must not tell a sharer that a viewer left before
+    /// their own share stopped.
     pub fn presence_changed(
         &mut self,
         changes: &[PresenceChange],
         now: Instant,
     ) -> Vec<ServerMessage> {
-        let mut out = Vec::new();
         for change in changes {
             match *change {
                 PresenceChange::Joined {
@@ -135,9 +147,8 @@ impl Viewers {
                     self.shares.remove(&(channel_id, user_id));
                 }
             }
-            out.extend(self.changed(now));
         }
-        out
+        self.changed(now)
     }
 
     /// The people watching `sharer`'s share, ascending by id; empty when not sharing.
@@ -500,6 +511,75 @@ mod tests {
             t0 + secs(120),
         );
         assert_eq!(lists(events), vec![(SHARER, vec![], true)]);
+    }
+
+    /// A removed channel (or finished room) empties in user-id order: a viewer with a
+    /// lower id leaves before the sharer's `ShareStopped`. The sharer gets one quiet `[]`.
+    #[test]
+    fn channel_removal_with_lower_id_viewer_sends_only_quiet_empty() {
+        let t0 = Instant::now();
+        let mut v = Viewers::new(t0);
+        sharing(&mut v, t0);
+        const LOW: i64 = 5;
+        const { assert!(LOW < SHARER) };
+        join(&mut v, ROOM, LOW, t0 + secs(100));
+        assert_eq!(
+            lists(v.set_watching(LOW, 1, SHARER, true, t0 + secs(110))),
+            vec![(SHARER, vec![LOW], false)]
+        );
+        // What `Presence::remove_channel` returns for this room.
+        let events = v.presence_changed(
+            &[
+                Left {
+                    channel_id: ROOM,
+                    user_id: LOW,
+                },
+                ShareStopped {
+                    channel_id: ROOM,
+                    user_id: SHARER,
+                },
+                Left {
+                    channel_id: ROOM,
+                    user_id: SHARER,
+                },
+                Left {
+                    channel_id: ROOM,
+                    user_id: V,
+                },
+            ],
+            t0 + secs(120),
+        );
+        assert_eq!(lists(events), vec![(SHARER, vec![], true)]);
+    }
+
+    #[test]
+    fn flags_per_connection_are_capped() {
+        let t0 = Instant::now();
+        let mut v = Viewers::new(t0);
+        sharing(&mut v, t0);
+        let others: Vec<i64> = (1000..1000 + MAX_FLAGS_PER_CONN as i64).collect();
+        for &other in &others {
+            v.set_watching(V, 1, other, true, t0 + secs(110));
+        }
+        // Full: a new sharer is ignored...
+        assert_eq!(
+            lists(v.set_watching(V, 1, SHARER, true, t0 + secs(111))),
+            none()
+        );
+        assert!(v.list_for(SHARER).is_empty());
+        // ...but another connection of the same person is not affected by this one's cap.
+        assert_eq!(
+            lists(v.set_watching(V, 2, SHARER, true, t0 + secs(112))),
+            vec![(SHARER, vec![V], false)]
+        );
+        v.set_watching(V, 2, SHARER, false, t0 + secs(113));
+        // A flag already held can be re-sent, and a `false` frees a slot.
+        v.set_watching(V, 1, others[0], true, t0 + secs(114));
+        v.set_watching(V, 1, others[0], false, t0 + secs(115));
+        assert_eq!(
+            lists(v.set_watching(V, 1, SHARER, true, t0 + secs(116))),
+            vec![(SHARER, vec![V], false)]
+        );
     }
 
     #[test]
