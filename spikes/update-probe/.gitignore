@@ -1,0 +1,5 @@
+probe.key*
+*.sig
+latest.json
+src-tauri/target/
+src-tauri/gen/
