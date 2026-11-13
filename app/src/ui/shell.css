@@ -1489,7 +1489,8 @@ button.pill:hover {
   font-family: var(--font-text);
   letter-spacing: 0;
 }
-.set-nav button {
+/* The section items only (direct children): the foot's "Procurar atualização" stays a plain `.btn`. */
+.set-nav > button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1502,11 +1503,11 @@ button.pill:hover {
   color: var(--muted);
   cursor: pointer;
 }
-.set-nav button:hover {
+.set-nav > button:hover {
   background: var(--hover);
   color: var(--text);
 }
-.set-nav button[aria-current="page"] {
+.set-nav > button[aria-current="page"] {
   background: var(--raised);
   color: var(--text);
 }

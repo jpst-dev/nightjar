@@ -1,19 +1,23 @@
 // The updater while the app is open: the check every 6 h, "check now", and one install at a time.
-// The Rust side keeps one update and, once downloaded, its bytes; every check replaces the kept update
-// (and drops the bytes), and an install that comes back has used them up. So `ready` tracks whether
-// the bytes are there, and an install without them downloads first.
+// The Rust side keeps one update and, once downloaded, its bytes; a check replaces the kept update (the
+// bytes stay only for the same release), and an install that comes back has used them up. So `ready`
+// tracks whether the bytes are surely there (false after any check), and an install without them
+// downloads first.
 import { createStore } from "../state/store";
 import { RECHECK_MS, type Offer, type UpdateNative } from "./launch";
 import { NOTICE_IDLE, reduceNotice, type NoticeEvent, type NoticeState } from "./notice";
 import type { Tried } from "./tried";
 
-export type UpdateInfo = { enabled: boolean; version: string; notice: NoticeState };
-export type CheckResult = "offer" | "latest" | "failed";
+/** `installing`: an install is under way ("Atualizar agora" on the update-required screen waits). */
+export type UpdateInfo = { enabled: boolean; version: string; notice: NoticeState; installing: boolean };
+/** "download-failed": the check found a version but its download failed; the notice offers it as tried. */
+export type CheckResult = "offer" | "latest" | "failed" | "download-failed";
 export type UpdateController = {
   get(): UpdateInfo;
   subscribe(fn: () => void): () => void;
-  /** Called once with the launch result; starts the 6 h timer when enabled. */
-  start(r: { enabled: boolean; version: string; offer: Offer | null }): void;
+  /** Called once with the launch result; starts the 6 h timer when enabled. When the launch hit a limit
+   *  (a slow connection), one check runs at once in the background. */
+  start(r: { enabled: boolean; version: string; offer: Offer | null; limitHit?: boolean }): void;
   /** Check + download now ("Procurar atualização", "Atualizar agora"). */
   checkNow(): Promise<CheckResult>;
   dispatch(e: NoticeEvent): void; // runs the install when the reducer asks for it
@@ -29,7 +33,7 @@ export function createUpdateController(deps: {
   clearInterval(h: unknown): void;
 }): UpdateController {
   const { native } = deps;
-  const store = createStore<UpdateInfo>({ enabled: false, version: "", notice: NOTICE_IDLE });
+  const store = createStore<UpdateInfo>({ enabled: false, version: "", notice: NOTICE_IDLE, installing: false });
   let timer: unknown = null;
   let checking: Promise<CheckResult> | null = null;
   let installing = false;
@@ -42,6 +46,11 @@ export function createUpdateController(deps: {
     const r = reduceNotice(notice(), e);
     if (r.state !== notice()) store.set({ ...store.get(), notice: r.state });
     return r.install;
+  }
+
+  function setInstalling(v: boolean): void {
+    installing = v;
+    store.set({ ...store.get(), installing: v });
   }
 
   async function runCheck(): Promise<CheckResult> {
@@ -67,7 +76,10 @@ export function createUpdateController(deps: {
       await native.download();
     } catch (e) {
       console.warn("update: download failed", e);
-      return "failed";
+      // The check worked: offer it as tried, so "Baixar o instalador" shows (an install downloads first).
+      // Nothing is saved: an attempt is recorded only right before an install.
+      apply({ type: "offer", offer: { version: found, tried: true } });
+      return "download-failed";
     }
     ready = true;
     apply({ type: "offer", offer: { version: found, tried: false } });
@@ -88,18 +100,24 @@ export function createUpdateController(deps: {
   async function install(): Promise<void> {
     // A check in flight could replace the kept update: let it finish, then install what it left.
     if (checking) await checking;
-    const offer = notice().offer;
+    let offer = notice().offer;
     if (offer === null) return;
-    deps.saveTried({ version: offer.version, at: deps.now() });
     if (!ready) {
+      let got: string;
       try {
-        await native.download();
+        got = await native.download();
       } catch (e) {
         console.warn("update: download failed", e);
         apply({ type: "failed" });
         return;
       }
+      // The Rust side kept a newer release than the notice showed (a check found it): that one installs.
+      if (got !== offer.version) {
+        offer = { version: got, tried: true };
+        apply({ type: "offer", offer });
+      }
     }
+    deps.saveTried({ version: offer.version, at: deps.now() });
     // Whatever happens, the install uses the bytes up.
     ready = false;
     await native.install();
@@ -109,7 +127,7 @@ export function createUpdateController(deps: {
 
   function runInstall(): void {
     if (installing) return;
-    installing = true;
+    setInstalling(true);
     deps
       .afterLeave(install)
       .catch((e: unknown) => {
@@ -117,7 +135,7 @@ export function createUpdateController(deps: {
         apply({ type: "failed" });
       })
       .finally(() => {
-        installing = false;
+        setInstalling(false);
       });
   }
 
@@ -127,7 +145,9 @@ export function createUpdateController(deps: {
     start(r) {
       store.set({ ...store.get(), enabled: r.enabled, version: r.version });
       if (r.offer !== null) apply({ type: "offer", offer: r.offer });
-      if (!r.enabled || timer !== null) return;
+      if (!r.enabled) return;
+      if (r.limitHit === true) void checkNow();
+      if (timer !== null) return;
       timer = deps.setInterval(() => void checkNow(), RECHECK_MS);
     },
     checkNow,

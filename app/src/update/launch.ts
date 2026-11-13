@@ -33,38 +33,41 @@ export function autoInstallAllowed(version: string, tried: Tried | null, now: nu
   return now - tried.at >= RETRY_SAME_VERSION_MS;
 }
 
-type Raced<T> = { ok: true; value: T } | { ok: false };
+type Raced<T> = { ok: true; value: T } | { ok: false; limitHit: boolean };
 
 /** The value, or `{ ok: false }` when the promise rejects or the limit passes first; a late result is dropped. */
 function raceLimit<T>(p: Promise<T>, ms: number, sleep: (ms: number) => Promise<void>): Promise<Raced<T>> {
   return Promise.race([
     p.then(
       (value): Raced<T> => ({ ok: true, value }),
-      (): Raced<T> => ({ ok: false }),
+      (): Raced<T> => ({ ok: false, limitHit: false }),
     ),
-    sleep(ms).then((): Raced<T> => ({ ok: false })),
+    sleep(ms).then((): Raced<T> => ({ ok: false, limitHit: true })),
   ]);
 }
 
+/** `limitHit`: the check or the download was slower than its limit (a slow connection), so the controller
+ *  checks again in the background at once instead of waiting 6 h. */
+export type LaunchResult = { enabled: boolean; version: string; offer: Offer | null; limitHit: boolean };
+
 /** Resolves when the app should go on to its first screen; `offer` is what the notice shows at once. */
-export async function runLaunch(
-  deps: LaunchDeps,
-): Promise<{ enabled: boolean; version: string; offer: Offer | null }> {
+export async function runLaunch(deps: LaunchDeps): Promise<LaunchResult> {
   let status: { enabled: boolean; version: string };
   try {
     status = await deps.status();
   } catch (e) {
     // Never stuck on the launch screen: no answer means no updater.
     console.warn("update: status failed", e);
-    return { enabled: false, version: "", offer: null };
+    return { enabled: false, version: "", offer: null, limitHit: false };
   }
   const { enabled, version } = status;
-  if (!enabled) return { enabled, version, offer: null };
-  const done = (offer: Offer | null) => ({ enabled, version, offer });
+  if (!enabled) return { enabled, version, offer: null, limitHit: false };
+  const done = (offer: Offer | null, limitHit = false): LaunchResult => ({ enabled, version, offer, limitHit });
 
   deps.onPhase({ kind: "checking" });
   const checked = await raceLimit(deps.check(), CHECK_LIMIT_MS, deps.sleep);
-  if (!checked.ok || checked.value === null) return done(null);
+  if (!checked.ok) return done(null, checked.limitHit);
+  if (checked.value === null) return done(null);
   const found = checked.value;
 
   // Tried recently: the later controller downloads it before any install.
@@ -72,7 +75,7 @@ export async function runLaunch(
 
   deps.onPhase({ kind: "updating", version: found });
   const downloaded = await raceLimit(deps.download(), DOWNLOAD_LIMIT_MS, deps.sleep);
-  if (!downloaded.ok) return done(null);
+  if (!downloaded.ok) return done(null, downloaded.limitHit);
 
   deps.saveTried({ version: found, at: deps.now() });
   await deps.install();

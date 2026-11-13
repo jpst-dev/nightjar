@@ -14,6 +14,8 @@
 #                    latest-0.0.2-other-key.json (signed by a second throwaway key made here: must not install)
 # Never a public build: CARGO_ENCODED_RUSTFLAGS must not be set. The built installers are moved out of the
 # shared bundle folder, so no UpdTest installer is left next to the real ones.
+# Quit the real Nightjar from the tray (Sair) first: both builds ship patio.exe.
+# It leaves the UpdTest build in target\release\patio.exe: rebuild the real configuration afterwards.
 param(
   [string]$OutDir = (Join-Path $env:TEMP 'nightjar-updtest'),
   [string]$KeyPath = (Join-Path $PSScriptRoot '..\src-tauri\updtest.key.local')

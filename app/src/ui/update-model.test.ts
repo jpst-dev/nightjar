@@ -13,6 +13,11 @@ describe("afterCheck", () => {
     expect(afterCheck("offer", "settings")).toBe("idle");
     expect(afterCheck("offer", "required")).toBe("idle");
   });
+  it("a_found_version_whose_download_failed_needs_no_line", () => {
+    // The check worked; the notice (with "Baixar o instalador") covers it.
+    expect(afterCheck("download-failed", "settings")).toBe("idle");
+    expect(afterCheck("download-failed", "required")).toBe("idle");
+  });
 });
 
 describe("checkLine", () => {

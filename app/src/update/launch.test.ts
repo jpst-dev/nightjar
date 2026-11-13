@@ -70,7 +70,7 @@ describe("runLaunch", () => {
   it("disabled goes on at once", async () => {
     const t = setup({ status: async () => ({ enabled: false, version: "0.2.0" }) });
     const r = await runLaunch(t.deps);
-    expect(r).toEqual({ enabled: false, version: "0.2.0", offer: null });
+    expect(r).toEqual({ enabled: false, version: "0.2.0", offer: null, limitHit: false });
     expect(t.calls).toEqual([]);
     expect(t.phases).toEqual([]);
   });
@@ -79,7 +79,7 @@ describe("runLaunch", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const t = setup({ status: () => Promise.reject(new Error("no command")) });
     const r = await runLaunch(t.deps);
-    expect(r).toEqual({ enabled: false, version: "", offer: null });
+    expect(r).toEqual({ enabled: false, version: "", offer: null, limitHit: false });
     expect(warn).toHaveBeenCalledWith("update: status failed", expect.any(Error));
     warn.mockRestore();
     expect(t.calls).toEqual([]);
@@ -94,7 +94,7 @@ describe("runLaunch", () => {
       },
     });
     const r = await runLaunch(t.deps);
-    expect(r).toEqual({ enabled: true, version: "0.2.0", offer: null });
+    expect(r).toEqual({ enabled: true, version: "0.2.0", offer: null, limitHit: false });
     expect(t.phases).toEqual([{ kind: "checking" }]);
     expect(t.calls).toEqual(["check"]);
   });
@@ -118,7 +118,7 @@ describe("runLaunch", () => {
   it("a failed check goes on", async () => {
     const t = setup({ check: () => Promise.reject("check_failed") });
     const r = await runLaunch(t.deps);
-    expect(r).toEqual({ enabled: true, version: "0.2.0", offer: null });
+    expect(r).toEqual({ enabled: true, version: "0.2.0", offer: null, limitHit: false });
     expect(t.calls).toEqual([]);
   });
 
@@ -147,7 +147,7 @@ describe("runLaunch", () => {
     await tick();
     expect(t.timers.map((x) => x.ms)).toEqual([CHECK_LIMIT_MS]);
     t.timers[0].fire();
-    expect(await p).toEqual({ enabled: true, version: "0.2.0", offer: null });
+    expect(await p).toEqual({ enabled: true, version: "0.2.0", offer: null, limitHit: true });
   });
 
   it("a check that answers after the limit is ignored", async () => {
@@ -173,7 +173,20 @@ describe("runLaunch", () => {
     t.timers[1].fire();
     const r = await p;
     expect(r.offer).toBeNull();
+    expect(r.limitHit).toBe(true);
     expect(t.saved).toEqual([]);
     expect(t.calls).not.toContain("install");
+  });
+
+  it("a rejection is not a limit hit", async () => {
+    const failed = setup({ download: () => Promise.reject("download_failed") });
+    expect((await runLaunch(failed.deps)).limitHit).toBe(false);
+    const cameBack = setup({ install: async () => {} });
+    expect(await runLaunch(cameBack.deps)).toEqual({
+      enabled: true,
+      version: "0.2.0",
+      offer: { version: "0.3.0", tried: true },
+      limitHit: false,
+    });
   });
 });

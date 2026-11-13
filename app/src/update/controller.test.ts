@@ -127,12 +127,7 @@ describe("update controller", () => {
     t.impl.check = () => Promise.reject("check_failed");
     await t.fire();
     expect(t.c.get()).toBe(before);
-    // A newer version whose download fails does not replace the waiting offer either.
-    t.impl.check = async () => "0.4.0";
-    t.impl.download = () => Promise.reject("download_failed");
-    await t.fire();
-    expect(t.c.get()).toBe(before);
-    expect(t.calls).toEqual(["check", "check", "download"]);
+    expect(t.calls).toEqual(["check"]);
   });
 
   it("checkNow reports latest, offer and failed", async () => {
@@ -143,13 +138,80 @@ describe("update controller", () => {
     expect(t.view()).toBeNull();
     t.impl.check = () => Promise.reject("check_failed");
     await expect(t.c.checkNow()).resolves.toBe("failed");
-    t.impl.check = async () => "0.3.0";
-    t.impl.download = () => Promise.reject("download_failed");
-    await expect(t.c.checkNow()).resolves.toBe("failed");
     expect(t.view()).toBeNull();
-    t.impl.download = async () => "0.3.0";
+    t.impl.check = async () => "0.3.0";
     await expect(t.c.checkNow()).resolves.toBe("offer");
     expect(t.view()).toMatchObject({ kind: "ready", text: "O Nightjar 0.3.0 está pronto." });
+  });
+
+  it("a found version whose download fails offers the download link", async () => {
+    // Periodic tick: the newer version replaces the waiting offer, as tried.
+    const t = setup();
+    t.start({ version: "0.3.0", tried: false });
+    t.impl.check = async () => "0.4.0";
+    t.impl.download = () => Promise.reject("download_failed");
+    await t.fire();
+    expect(t.calls).toEqual(["check", "download"]);
+    expect(t.view()).toEqual({ kind: "ready", text: "O Nightjar 0.4.0 está pronto.", download: true });
+    // Only an install records an attempt (update.v1).
+    expect(t.saved).toEqual([]);
+
+    // checkNow: the check worked, so it is not "failed"; the notice carries the link.
+    const n = setup();
+    n.start();
+    n.impl.download = () => Promise.reject("download_failed");
+    await expect(n.c.checkNow()).resolves.toBe("download-failed");
+    expect(n.view()).toEqual({ kind: "ready", text: "O Nightjar 0.3.0 está pronto.", download: true });
+    expect(n.saved).toEqual([]);
+    // Its install downloads first.
+    n.impl.download = async () => "0.3.0";
+    n.calls.length = 0;
+    n.c.dispatch({ type: "install", inCall: false });
+    await flush();
+    expect(n.calls).toEqual(["afterLeave", "download", "saveTried", "install"]);
+  });
+
+  it("a launch that hit a limit checks once in the background right after start", async () => {
+    const t = setup();
+    t.c.start({ enabled: true, version: "0.2.0", offer: null, limitHit: true });
+    await flush();
+    expect(t.calls).toEqual(["check", "download"]);
+    expect(t.view()).toMatchObject({ kind: "ready", text: "O Nightjar 0.3.0 está pronto." });
+    // Disabled: nothing.
+    const d = setup();
+    d.c.start({ enabled: false, version: "", offer: null, limitHit: true });
+    await flush();
+    expect(d.calls).toEqual([]);
+  });
+
+  it("installing shows while an install runs", async () => {
+    const t = setup(); // its install never settles: the process ends
+    t.start({ version: "0.3.0", tried: false });
+    expect(t.c.get().installing).toBe(false);
+    t.c.dispatch({ type: "install", inCall: false });
+    expect(t.c.get().installing).toBe(true);
+    await flush();
+    expect(t.c.get().installing).toBe(true);
+    // An install that comes back ends it.
+    const b = setup();
+    b.impl.install = async () => {};
+    b.start({ version: "0.3.0", tried: false });
+    b.c.dispatch({ type: "install", inCall: false });
+    await flush();
+    expect(b.c.get().installing).toBe(false);
+  });
+
+  it("an install that downloads a newer kept version records that version", async () => {
+    // A tried 0.3.0 from the launch; the Rust side meanwhile keeps 0.4.0 (a check found it).
+    const t = setup();
+    t.start({ version: "0.3.0", tried: true });
+    t.impl.download = async () => "0.4.0";
+    t.impl.install = async () => {}; // comes back, so the notice shows again
+    t.c.dispatch({ type: "install", inCall: false });
+    await flush();
+    expect(t.calls).toEqual(["afterLeave", "download", "saveTried", "install"]);
+    expect(t.saved).toEqual([{ version: "0.4.0", at: NOW }]);
+    expect(t.view()).toEqual({ kind: "ready", text: "O Nightjar 0.4.0 está pronto.", download: true });
   });
 
   it("install leaves the call, saves the attempt, then installs", async () => {
@@ -182,15 +244,16 @@ describe("update controller", () => {
     t.start({ version: "0.3.0", tried: true });
     t.c.dispatch({ type: "install", inCall: false });
     await flush();
-    expect(t.calls).toEqual(["afterLeave", "saveTried", "download", "install"]);
+    expect(t.calls).toEqual(["afterLeave", "download", "saveTried", "install"]);
 
-    // A failed download there ends as failed: no install, the notice shows again.
+    // A failed download there ends as failed: no install, nothing recorded, the notice shows again.
     const f = setup();
     f.start({ version: "0.3.0", tried: true });
     f.impl.download = () => Promise.reject("download_failed");
     f.c.dispatch({ type: "install", inCall: false });
     await flush();
-    expect(f.calls).toEqual(["afterLeave", "saveTried", "download"]);
+    expect(f.calls).toEqual(["afterLeave", "download"]);
+    expect(f.saved).toEqual([]);
     expect(f.view()).toEqual({ kind: "ready", text: "O Nightjar 0.3.0 está pronto.", download: true });
   });
 
@@ -229,7 +292,7 @@ describe("update controller", () => {
     t.calls.length = 0;
     t.c.dispatch({ type: "install", inCall: false });
     await flush();
-    expect(t.calls).toEqual(["afterLeave", "saveTried", "download", "install"]);
+    expect(t.calls).toEqual(["afterLeave", "download", "saveTried", "install"]);
   });
 
   it("install runs once", async () => {
@@ -272,7 +335,7 @@ describe("update controller", () => {
     t.calls.length = 0;
     t.c.dispatch({ type: "install", inCall: false });
     await flush();
-    expect(t.calls).toEqual(["afterLeave", "saveTried", "download", "install"]);
+    expect(t.calls).toEqual(["afterLeave", "download", "saveTried", "install"]);
   });
 
   it("a newer version replaces the waiting one", async () => {

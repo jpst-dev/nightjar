@@ -274,5 +274,9 @@ group on Windows. Success = voice calls and screen share that work well.
   never touch it.
 - End-to-end checks: `app/scripts/update-check.ps1` with `tauri.updtest.conf.json` (identifier
   `dev.jpst.voiceapp.updtest`, own profile and endpoint).
-- The probe prerelease `probe-0.0.2` stays published until the friend's test, then it is deleted.
+- The probe prerelease `probe-0.0.2` stays published until the friend's test, then it is deleted. The friend-PC probe
+  gate must pass before the first public release (0.2.0).
+- The last tried version is the global `update.v1` (not per server), saved only right before an install.
+- Dev fake: `VITE_NIGHTJAR_UPDATE_FAKE=<version>` fakes an available update in dev builds outside Tauri only (its
+  install only logs).
 - Open (user): native TLS instead of rustls saves 477 793 bytes (2 454 266 vs 2 932 059) but adds crates; not adopted.

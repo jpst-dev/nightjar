@@ -27,8 +27,10 @@ const OFF_ENV: &str = "NIGHTJAR_UPDATER_OFF";
 /// What the NSIS installer leaves next to the installed exe (confirmed by the plan's probe, Task 1);
 /// a build run from `target\release` has none.
 const UNINSTALLER: &str = "uninstall.exe";
-/// Limit for each request of a check and of a download.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Limit for the check's request.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
+/// Limit for the whole download (it covers the body): an installer over a slow connection.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The commands' error codes (the page maps them; no text from here reaches the screen).
 const DISABLED: &str = "disabled";
@@ -101,6 +103,15 @@ fn after_install_error(hook_ran: bool) -> InstallFailure {
     } else {
         InstallFailure::Report
     }
+}
+
+fn download_timeout() -> Duration {
+    DOWNLOAD_TIMEOUT
+}
+
+/// Whether the bytes downloaded for `old` (version, signature) also serve `new`: the same release.
+fn keeps_bytes(old: (&str, &str), new: (&str, &str)) -> bool {
+    old == new
 }
 
 /// The update found by the last check, and its verified bytes once downloaded.
@@ -180,7 +191,8 @@ pub fn updater_status(app: AppHandle, updater: State<'_, Updater>) -> Status {
 }
 
 /// Asks the endpoint for a newer version: its number, or `null`. The answer replaces any update
-/// kept before, and its bytes; a failed check leaves the kept one alone.
+/// kept before; its bytes stay only when it is the same release. A failed check leaves the kept one
+/// alone.
 #[tauri::command]
 pub async fn updater_check(
     app: AppHandle,
@@ -194,7 +206,7 @@ pub async fn updater_check(
     };
     let found = app
         .updater_builder()
-        .timeout(REQUEST_TIMEOUT)
+        .timeout(CHECK_TIMEOUT)
         .on_before_exit(move || before_exit(&hook_app))
         .build()
         .map_err(failed)?
@@ -206,9 +218,18 @@ pub async fn updater_check(
         Some(version) => log(format_args!("found {version}")),
         None => log(format_args!("no update")),
     }
-    *updater.kept() = found.map(|update| Kept {
-        update,
-        bytes: None,
+    let mut kept = updater.kept();
+    let old = kept.take();
+    *kept = found.map(|update| {
+        let bytes = old
+            .filter(|old| {
+                keeps_bytes(
+                    (&old.update.version, &old.update.signature),
+                    (&update.version, &update.signature),
+                )
+            })
+            .and_then(|old| old.bytes);
+        Kept { update, bytes }
     });
     Ok(version)
 }
@@ -217,13 +238,15 @@ pub async fn updater_check(
 #[tauri::command]
 pub async fn updater_download(updater: State<'_, Updater>) -> Result<String, String> {
     updater.gate()?;
-    let update = {
+    let mut update = {
         let kept = updater.kept();
         let Some(kept) = kept.as_ref() else {
             return Err(NO_UPDATE.into());
         };
         kept.update.clone()
     };
+    // The check's builder set its own limit on the update; the download's covers the whole body.
+    update.timeout = Some(download_timeout());
     let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| {
         log(format_args!("download failed: {}", describe(e)));
         DOWNLOAD_FAILED.to_owned()
@@ -232,8 +255,10 @@ pub async fn updater_download(updater: State<'_, Updater>) -> Result<String, Str
     match kept.as_mut() {
         // Still the same release (a check may have run meanwhile).
         Some(kept)
-            if kept.update.version == update.version
-                && kept.update.signature == update.signature =>
+            if keeps_bytes(
+                (&kept.update.version, &kept.update.signature),
+                (&update.version, &update.signature),
+            ) =>
         {
             log(format_args!(
                 "downloaded {}, {} bytes",
@@ -346,6 +371,34 @@ mod tests {
             let needle = ["process", "::", "exit"].concat();
             assert!(!code.contains(&needle), "{name} calls process exit");
         }
+    }
+
+    #[test]
+    fn a_download_gets_far_longer_than_a_check() {
+        // A 20 s cap on the whole download failed every install on a slow connection.
+        assert!(download_timeout() >= Duration::from_secs(300));
+        assert!(download_timeout() > CHECK_TIMEOUT);
+        let src = include_str!("updater.rs").replace("\r\n", "\n");
+        let download = src
+            .split("pub async fn updater_download")
+            .nth(1)
+            .expect("updater_download exists");
+        let body = &download[..download.find("\n}\n").expect("end of updater_download")];
+        assert!(body.contains("update.timeout = Some(download_timeout());"));
+        let check = src
+            .split("pub async fn updater_check")
+            .nth(1)
+            .expect("updater_check exists");
+        let body = &check[..check.find("\n}\n").expect("end of updater_check")];
+        assert!(body.contains(".timeout(CHECK_TIMEOUT)"));
+    }
+
+    #[test]
+    fn a_check_that_finds_the_same_release_keeps_its_bytes() {
+        assert!(keeps_bytes(("0.3.0", "sig-a"), ("0.3.0", "sig-a")));
+        assert!(!keeps_bytes(("0.3.0", "sig-a"), ("0.4.0", "sig-a")));
+        // The same number signed again is another package.
+        assert!(!keeps_bytes(("0.3.0", "sig-a"), ("0.3.0", "sig-b")));
     }
 
     #[test]
