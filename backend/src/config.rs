@@ -11,6 +11,8 @@ pub struct Config {
     pub livekit: LiveKitConfig,
     pub screen_share: ShareConfig,
     pub uploads: UploadsConfig,
+    // Absent section = automatic backups off.
+    pub backup: Option<BackupConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +79,15 @@ pub struct UploadsConfig {
     pub max_bytes: u64,
 }
 
+// Automatic backups: `keep` database copies under `dir`; a new copy when the newest is at
+// least `interval_hours` old.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BackupConfig {
+    pub dir: PathBuf,
+    pub keep: usize,
+    pub interval_hours: u64,
+}
+
 impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Config> {
         let text = std::fs::read_to_string(path)
@@ -92,6 +103,12 @@ impl Config {
         if config.uploads.dir.is_relative() {
             let base = path.parent().unwrap_or_else(|| Path::new(""));
             config.uploads.dir = base.join(&config.uploads.dir);
+        }
+        if let Some(backup) = &mut config.backup
+            && backup.dir.is_relative()
+        {
+            let base = path.parent().unwrap_or_else(|| Path::new(""));
+            backup.dir = base.join(&backup.dir);
         }
         Ok(config)
     }
@@ -146,6 +163,23 @@ impl Config {
         }
         if self.uploads.max_bytes == 0 {
             return Err("uploads.max_bytes must be > 0".into());
+        }
+        if let Some(b) = &self.backup {
+            if b.keep == 0 {
+                return Err("backup.keep must be >= 1".into());
+            }
+            if b.interval_hours == 0 {
+                return Err("backup.interval_hours must be >= 1".into());
+            }
+            if b.dir == self.server.data_dir {
+                return Err("backup.dir must not be the data dir".into());
+            }
+            if b.dir.starts_with(&self.uploads.dir) {
+                return Err("backup.dir must not be inside uploads.dir".into());
+            }
+            if self.uploads.dir.starts_with(&b.dir) {
+                return Err("backup.dir must not contain uploads.dir".into());
+            }
         }
         Ok(())
     }
@@ -250,6 +284,78 @@ mod tests {
         let abs = dir.path().join("abs.toml");
         std::fs::write(&abs, abs_text).unwrap();
         assert_eq!(Config::load(&abs).unwrap().uploads.dir, abs_dir);
+    }
+
+    #[test]
+    fn backup_section_is_optional() {
+        assert!(example().backup.is_none());
+    }
+
+    #[test]
+    fn relative_backup_dir_resolves_against_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!(
+            "{}
+[backup]
+dir = \"./bk\"
+keep = 30
+interval_hours = 24
+",
+            include_str!("../config.example.toml")
+                .replace("api_secret = \"\"", "api_secret = \"x\"")
+        );
+
+        let rel = dir.path().join("rel.toml");
+        std::fs::write(&rel, &text).unwrap();
+        let c = Config::load(&rel).unwrap();
+        assert_eq!(c.backup.unwrap().dir, dir.path().join("./bk"));
+
+        let abs_dir = dir.path().join("abs-bk");
+        let abs_text = text.replace("dir = \"./bk\"", &format!("dir = '{}'", abs_dir.display()));
+        let abs = dir.path().join("abs.toml");
+        std::fs::write(&abs, abs_text).unwrap();
+        assert_eq!(Config::load(&abs).unwrap().backup.unwrap().dir, abs_dir);
+    }
+
+    #[test]
+    fn rejects_invalid_backup_values() {
+        let with = |dir: PathBuf, keep: usize, interval_hours: u64| {
+            let mut c = example();
+            c.backup = Some(BackupConfig {
+                dir,
+                keep,
+                interval_hours,
+            });
+            c
+        };
+        let ok_dir = PathBuf::from("./backups");
+        assert_eq!(with(ok_dir.clone(), 30, 24).validate(), Ok(()));
+        assert_eq!(
+            with(ok_dir.clone(), 0, 24).validate(),
+            Err("backup.keep must be >= 1".to_string())
+        );
+        assert_eq!(
+            with(ok_dir, 30, 0).validate(),
+            Err("backup.interval_hours must be >= 1".to_string())
+        );
+        let data_dir = example().server.data_dir;
+        assert_eq!(
+            with(data_dir, 30, 24).validate(),
+            Err("backup.dir must not be the data dir".to_string())
+        );
+        let inside = example().uploads.dir.join("x");
+        assert_eq!(
+            with(inside, 30, 24).validate(),
+            Err("backup.dir must not be inside uploads.dir".to_string())
+        );
+        let contains_uploads = example().uploads.dir.parent().unwrap().to_path_buf();
+        assert_eq!(
+            with(contains_uploads, 30, 24).validate(),
+            Err("backup.dir must not contain uploads.dir".to_string())
+        );
+        // Siblings (the test stack's layout) are fine.
+        let sibling = example().server.data_dir.join("backups");
+        assert_eq!(with(sibling, 30, 24).validate(), Ok(()));
     }
 
     #[test]

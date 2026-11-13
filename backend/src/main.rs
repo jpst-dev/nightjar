@@ -17,6 +17,8 @@ use tracing_subscriber::EnvFilter;
 struct Cli {
     config: PathBuf,
     reset_password: Option<String>,
+    backup_now: bool,
+    restore: Option<String>,
 }
 
 fn parse_args() -> anyhow::Result<Cli> {
@@ -24,6 +26,8 @@ fn parse_args() -> anyhow::Result<Cli> {
     let mut cli = Cli {
         config: PathBuf::from("config.local.toml"),
         reset_password: None,
+        backup_now: false,
+        restore: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -31,8 +35,21 @@ fn parse_args() -> anyhow::Result<Cli> {
             "--reset-password" => {
                 cli.reset_password = Some(args.next().context("--reset-password needs a username")?)
             }
+            "--backup-now" => cli.backup_now = true,
+            "--restore" => {
+                cli.restore = Some(
+                    args.next()
+                        .context("--restore needs latest or an app-<stamp>.db name")?,
+                )
+            }
             other => anyhow::bail!("unknown argument: {other}"),
         }
+    }
+    let chosen = usize::from(cli.backup_now)
+        + usize::from(cli.restore.is_some())
+        + usize::from(cli.reset_password.is_some());
+    if chosen > 1 {
+        anyhow::bail!("--backup-now, --restore and --reset-password are exclusive");
     }
     Ok(cli)
 }
@@ -51,6 +68,32 @@ async fn main() -> anyhow::Result<()> {
     config
         .validate()
         .map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
+
+    if cli.backup_now {
+        let paths =
+            backend::backup::paths(&config).context("--backup-now needs a [backup] section")?;
+        let keep = config.backup.as_ref().map_or(1, |b| b.keep);
+        let pool = backend::backup::db_copy::open_existing(&config.server.data_dir).await?;
+        let stats = backend::backup::run_once(&pool, &paths, keep, backend::now()).await?;
+        println!("{}", backend::backup::log_line(&stats));
+        return Ok(());
+    }
+
+    if let Some(which) = &cli.restore {
+        let r = backend::backup::restore::restore(&config, which, backend::now()).await?;
+        let uploads_aside = r
+            .uploads_aside
+            .as_ref()
+            .map_or("none".to_string(), |p| p.display().to_string());
+        println!(
+            "restored {}; old database at {}; old uploads at {}; {} uploads restored; start the stack",
+            r.copy,
+            r.db_aside.display(),
+            uploads_aside,
+            r.uploads_restored
+        );
+        return Ok(());
+    }
 
     let pool = backend::db::open(&config.server.data_dir).await?;
     if let Some(username) = &cli.reset_password {
@@ -85,6 +128,7 @@ async fn main() -> anyhow::Result<()> {
     };
     backend::reconcile::spawn(state.clone());
     backend::uploads::spawn_sweeper(state.clone());
+    backend::backup::spawn(state.clone());
 
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
