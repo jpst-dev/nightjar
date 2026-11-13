@@ -14,7 +14,9 @@ WebSocket session check and per-server storage; see "Plan 4 (chat)"); amended 20
 sounds; see "Call sounds" under Voice); amended 2026-11-13 (user decision after M1: a choice of sound type,
 "Madeira" or "Poleiro"; see "Call sounds"); amended 2026-11-13 for plan 5a (user decisions: the updater, a
 public releases-only repository, updating at launch; see "Updater" under Desktop app; builder check done,
-approved by the user the same day)
+approved by the user the same day); amended 2026-11-13 (user decisions: online presence — four statuses with
+automatic away, stored on the server, a right-hand people column, the amber `--away` exception; see "Online
+presence" under Voice; builder check done)
 
 ## Intent and why
 
@@ -838,6 +840,137 @@ session with a listening page, `spikes/call-sounds/index.html` (throwaway, never
   mute/deafen state is visible only to people in the same call (read from the LiveKit
   room). People outside the call see who is in each channel and who is sharing, not
   who is muted.
+
+### Online presence (user-approved 2026-11-13)
+Who in the group is around, in or out of a call, with a status each person picks. Voice presence (above) stays
+as it is and stays LiveKit's; this is a second, separate signal. Market research behind it:
+`docs/research/reports/Análise de mercado apps de voz.md` (2026-11-13; not committed unless the user decides so).
+Mockups (approved, reference only, git-ignored, in the main checkout only):
+`.superpowers/brainstorm/10813-1794544629/content/presence-layout.html` (option B) and `presence-in-call.html`.
+The option B text in the first one ("em chamada, ela e o chat se revezam") is superseded by the rules below:
+they alternate only while a share is watched.
+
+**Intent.** Nightjar is where the friends meet; the genre's member list with a status is one of the essentials
+it still lacks. For a group of 5–20, what counts is "who is around outside a call" next to "who is in which room"
+(which the app already has). Non-goals: activity/game detection, "last seen", custom status text, per-role
+grouping, a status in the room lists of the sidebar, a notification when someone comes online, any click
+action on a person (there are no profiles or DMs yet). Anti-goals: an automatic "away" that marks people
+wrongly while they are clearly there, and an "invisible" that leaks for even an instant.
+
+**Approaches (decided by the user, 2026-11-13).**
+- **A (chosen):** the chosen status goes by REST and is stored on the server; the idle flag goes as a small
+  client message on the WebSocket and belongs to that connection, so it dies with it. With two PCs open, a
+  person is away only when every connection is idle.
+- B: everything by REST (`POST /api/me/idle`). Rejected: idle becomes per person, not per connection (the last
+  PC to speak wins), and the server must clear it when the last connection closes.
+- C: the app computes the final state and stores it. Rejected: an automatic away would be stored as a choice and
+  survive a restart; the server could not tell the two apart.
+- Storage (user, 2026-11-13): on the server, so the status follows the account and survives a restart (not per
+  PC in the app). Position (user, 2026-11-13): a right-hand column that opens and closes (option B), not a
+  section of the left sidebar (option A).
+
+**States.**
+- Chosen status (`UserStatus`): `online` "Disponível", `away` "Ausente", `dnd` "Não perturbe", `invisible`
+  "Invisível". Stored in `users.status` (migration `0007`, approved by the user 2026-11-13:
+  `TEXT NOT NULL DEFAULT 'online'` with a `CHECK` on the four values). Changed only by the person, in the app.
+- What others see (`PresenceState`): `online`, `away`, `dnd`, `offline`. The server computes it:
+  - no open WebSocket connection (one that passed hello) → `offline`;
+  - `invisible` → `offline`;
+  - `dnd` → `dnd`; `away` → `away`;
+  - `online` → `away` when every open connection of the person reported idle, otherwise `online`.
+- **The server never sends `invisible` to anyone else**, in the snapshot or in an event. An invisible person in
+  a voice room still shows in that room (voice presence comes from LiveKit, and hiding it would be a lie); in the
+  column they show offline, as in Discord. Their messages show as always.
+- **Automatic away** (Claude's proposal, accepted by the user): the app reports idle after **10 minutes** without
+  keyboard or mouse input anywhere on the PC (Windows `GetLastInputInfo`; `Win32_UI_Input_KeyboardAndMouse` is
+  already enabled, no new dependency) and reports active again on the first input. **During a call the app never
+  reports idle** (a person in the room is there; game-controller input is not seen by `GetLastInputInfo`). The
+  automatic away only turns `online` into `away`; it never touches `dnd` or `invisible`, and it is never stored.
+  Known limitation: someone playing with a controller outside a call goes away after 10 minutes.
+- **Não perturbe** in the app: no Windows toasts (`shouldNotify` is false while my status is `dnd`). Mention
+  counts, unread dots and call sounds stay. The tray icon does not change.
+
+**Server (Rust).**
+- In-memory registry of open connections per user, each with its idle flag, plus a copy of each connected
+  user's chosen status. It is not the voice `Presence` (`backend/src/presence.rs`); the new module needs a name
+  that does not collide with it. Like voice presence, every change goes through one lock and sends its events
+  to the hub while holding it, so hub order matches change order; never `.await` under it.
+- A connection registers after hello succeeded and after it subscribed to the hub, before the `hello_ok`
+  snapshot is built (the snapshot then includes the person's own presence; the duplicate event is harmless,
+  events are idempotent). It unregisters whenever its loop ends, for every exit (client close, idle timeout,
+  send timeout, `4001`, `4003` resync, hub closed), including a panic or abort of the connection task.
+- `presence_updated { user_id, state }` is broadcast only when a person's `PresenceState` changed.
+- `POST /api/me/status` `{ "status": "<UserStatus>" }` (through `ApiJson`, bad body → `400 invalid_body`,
+  like every JSON route): stores the status, then updates the registry; a `presence_updated` follows if the
+  state others see changed. It also sends `status_updated { user_id, status }`, delivered **only to that
+  person's connections** (filtered in `client_loop`, like `read_updated`, `mention_count` and `mute_updated`),
+  so a second PC follows.
+- Client message after hello: `{"type": "idle", "idle": true|false}`. It is the first client message the server
+  reads after hello (today every frame after hello is ignored); anything else after hello is still ignored.
+- `hello_ok` gains `status` (my chosen status) and `presence: [{ user_id, state }]`, listing only people whose
+  state is not `offline`.
+- A disabled user's connections are closed with `4001` (as today), so they go offline; clients already drop
+  disabled users from every list.
+- A server restart makes everyone offline until their apps reconnect (the registry is memory only).
+- API version stays 1: the change only adds fields, an event, a route and a client message. Apps from before
+  this change ignore the new fields and the unknown event, never send `idle`, and show no column.
+
+**App.**
+- **People column:** 220 px on the right of the stage, opened and closed by a "Pessoas" button in the stage's
+  top right corner (before the chat button in a call). Open on first run; after that the last choice holds,
+  stored on this PC, one value (like the chat's minimized state).
+  - It sits beside the stage's content (out-of-call screen, an open chat, the perch); the stage narrows.
+  - Out of a watched share it always sits beside, also at the window minimum (stage ~424 px with the column; the
+    approved mockups show the out-of-call screen and the perch that way). Claude's call: the visual check at
+    960 × 600 includes the call band with a chat open and the column open; if the band does not fit, that goes
+    to the user before any new layout rule.
+  - **While watching a share** the video keeps the stage: the column opens over the right side of the video,
+    unless the video keeps at least 560 px beside it, in which case it sits beside (the side chat panel's rule).
+    Only one of the two is open at a time: opening the chat closes the column and the other way round.
+    Claude's call on the state: while watching, the column starts closed whatever its saved choice, and nothing
+    done to it during the share changes that saved choice; when the column opens, the chat panel closes as its
+    own close button would (the chat keeps its existing rules). When the watched share ends, the column goes
+    back to its saved choice.
+  - Not shown in full screen. A detached share (PiP) changes nothing.
+  - Like every new layer, it starts below the title strip.
+- **Content:** "Online — N" then "Offline — N", each in name order; I am in the list. `away` and `dnd` count as
+  online. Disabled users never show. A second line under the name: "na <sala>" when the person is in a voice
+  room (the dot already shows the state), otherwise the state's name for `away` / `dnd` ("Ausente",
+  "Não perturbe"); nothing for `online` or offline. Me while invisible: in Offline, second line "Invisível".
+  Offline rows are dimmed. Claude's call: **a row in Offline never shows "na <sala>"**, even when that person
+  is in a voice room (invisible, or a WebSocket that dropped while LiveKit still has them); the room list in the
+  sidebar already shows them there, and the column must not look like it reveals more than "offline".
+- **Status marks** (only in the column and on my avatar in the own-user bar): a mark on the avatar's
+  bottom-right corner, cut out of the avatar with the background color — `online` a filled `--speak` dot; `away`
+  a crescent in a new `--away` token, `#f0b43c`; `dnd` a `--danger` dot with a horizontal bar; offline a hollow
+  `--faint` ring. Shapes differ, so color is never the only cue.
+  - **`--away` is a user exception (user, 2026-11-13):** amber, the color Discord, Teams and others use for
+    away. Its distance from `--accent` (9.1) and `--live` (10.0) is below the 14.8 floor of the color rules; the
+    user chose it over a lilac (`#b48cff`, which passed) and `--muted`, shown side by side. The crescent shape
+    keeps it apart from the accent and the live mark. The gate gets a contrast row (`--away` on `--panel`,
+    graphic, ≥ 3; measured 9.73) and distance rows against `--speak` (19.2) and `--danger` (24.4); the pairs
+    with `--accent` and `--live` stay out of the gate as this recorded exception. `--away` is never text.
+- **Changing my status:** my name in the own-user bar becomes a button that opens a menu (the existing `Menu`):
+  Disponível; Ausente ("entra sozinho após 10 min parado"); Não perturbe ("sem avisos do Windows"); Invisível
+  ("aparece offline para os outros"); the current one is checked. Keyboard reachable.
+- **Own-user bar second line:** out of a call, my state ("Disponível", "Ausente" — also when automatic —
+  "Não perturbe", "Invisível"); in a call, where I am ("Na Sala principal"), as today. The mark on my avatar
+  always shows my state.
+- If `hello_ok` has no `presence` (a server from before this change), the app hides the "Pessoas" button.
+- Event rules: `presence_updated` for a user the app does not know is kept and applied once the user is known
+  (like the reducer's other per-user state); `status_updated` updates my chosen status and the menu.
+
+**Checks.**
+- Test-driven: the registry's state rules (several connections, idle per connection, invisible, dnd, the
+  away-only-from-online rule, unregister on every exit); the own-only filter of `status_updated`; the route's
+  validation; the app's column model (grouping, order, second line, disabled users), the reducer's handling of
+  the new snapshot fields and events, `shouldNotify` under `dnd`, and the idle rules (threshold, never in a call).
+- `node design/tools/contrast.mjs --css app/src/theme/tokens.css` passes with the new `--away` rows (above);
+  `ui/shell-css.test.ts` passes (no gold text, sizes from the tokens).
+- Deploy: migration `0007` with a backup of the definitive database first
+  (`backend\data\main\app.db.<date>-before-0007`), like `0003`–`0006`.
+- M1 with the user (and the group): two or more people, the four states, automatic away, invisible in and out
+  of a call, the column in and out of a call and while watching a share.
 
 ### Screen share
 - Share a whole screen or a single window via WebView2 `getDisplayMedia`.
