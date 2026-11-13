@@ -20,6 +20,8 @@ param(
 $ErrorActionPreference = 'Stop'
 # Agent checks never play a real call sound (Rust command and the vite build read these).
 $env:NIGHTJAR_SOUNDS_DRY_RUN = '1'; $env:VITE_NIGHTJAR_SOUNDS_DRY_RUN = '1'
+# Harness runs never update the app (plan 5a); only update-check.ps1's runs leave it on.
+$env:NIGHTJAR_UPDATER_OFF = '1'
 $appDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $scratch = Join-Path $env:TEMP 'patio-ui-shots'
 $pidFile = Join-Path $scratch 'pids.json'

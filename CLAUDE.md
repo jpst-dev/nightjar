@@ -257,3 +257,26 @@ group on Windows. Success = voice calls and screen share that work well.
   A real sound on the user's PC needs the user's ok.
 - Windows App Control (`os error 4551`) blocks build scripts in a worktree's fresh cargo cache: run the Rust checks and
   the installer build with `CARGO_TARGET_DIR` set to the main checkout's `app\src-tauri\target`.
+
+## Updater (plan 5a)
+- Self-updater (`tauri-plugin-updater =2.14.1`) from the public repo `jpst-dev/nightjar-releases`; endpoint
+  `https://github.com/jpst-dev/nightjar-releases/releases/latest/download/latest.json`. Results, rulings and checks:
+  `docs/plans/2026-11-13-plan-5a-results.md`.
+- The updater acts only in an installed build (`not installed` otherwise); every harness script sets
+  `NIGHTJAR_UPDATER_OFF=1`.
+- The plugin's own exit to run the installer is the one accepted exception to the quit path (leave call, `quit_now`,
+  `app.exit(0)`).
+- Releases are published only by the user with `deploy/release.ps1`; the server goes first. `-BuildOnly` is for anyone.
+- The build remaps the profile path (`CARGO_ENCODED_RUSTFLAGS`, `--remap-path-prefix`); the script refuses a `patio.exe`
+  with `Users\` in it.
+- `serde_json =1.0.154` added (user-approved): `generate_context!` needs it once `tauri.conf.json` has a `plugins` block.
+- The real signing key lives with the user (`%USERPROFILE%\.tauri\nightjar-updater.key`, key id 29CE5FC990244927); agents
+  never touch it.
+- End-to-end checks: `app/scripts/update-check.ps1` with `tauri.updtest.conf.json` (identifier
+  `dev.jpst.voiceapp.updtest`, own profile and endpoint).
+- The probe prerelease `probe-0.0.2` stays published until the friend's test, then it is deleted. The friend-PC probe
+  gate must pass before the first public release (0.2.0).
+- The last tried version is the global `update.v1` (not per server), saved only right before an install.
+- Dev fake: `VITE_NIGHTJAR_UPDATE_FAKE=<version>` fakes an available update in dev builds outside Tauri only (its
+  install only logs).
+- Open (user): native TLS instead of rustls saves 477 793 bytes (2 454 266 vs 2 932 059) but adds crates; not adopted.

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import type { ServerMessage } from "@api/index";
-import { APP_API_VERSION, decideStartup, versionScreenText } from "./boot";
+import { APP_API_VERSION, appIsOutdated, decideStartup, versionScreenText } from "./boot";
 import { copy } from "./copy";
 import { Api } from "./lib/api";
 import { nativeWindowControls } from "./lib/window-controls";
-import { installTray, setCloseToTray } from "./lib/tray";
+import { installTray, runAfterLeave, setCloseToTray } from "./lib/tray";
 import { connectEvents, type ConnectionStatus } from "./lib/ws";
 import {
   clearSession,
@@ -22,6 +23,13 @@ import { Gate } from "./ui/Gate";
 import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
 import { TitleBar } from "./ui/TitleBar";
+import { UpdateGate } from "./ui/UpdateGate";
+import { UpdateNotice } from "./ui/UpdateNotice";
+import { UpdateNow } from "./ui/UpdateNow";
+import { createUpdateController } from "./update/controller";
+import { runLaunch, type LaunchPhase } from "./update/launch";
+import { updateNative } from "./update/native";
+import { loadTried, saveTried } from "./update/tried";
 
 const storage = window.localStorage;
 // Null outside Tauri (browser checks): the title bar then renders nothing.
@@ -38,10 +46,48 @@ function onServerMessage(fn: (m: ServerMessage) => void): () => void {
   };
 }
 
+const updater = updateNative();
+// For the whole life of the page, like serverStore: the notice, "check now" and the 6 h check.
+const updateController = createUpdateController({
+  native: updater,
+  saveTried: (t) => saveTried(storage, t),
+  now: () => Date.now(),
+  afterLeave: runAfterLeave,
+  setInterval: (fn, ms) => window.setInterval(fn, ms),
+  clearInterval: (h) => window.clearInterval(h as number),
+});
+
+// Once per page: StrictMode runs the effect twice in a dev build.
+let launching: Promise<void> | null = null;
+
+/** The launch's update check (and install), then the controller starts. Never rejects. */
+function launchUpdates(onPhase: (p: LaunchPhase) => void): Promise<void> {
+  launching ??= (async () => {
+    if (!isTauri()) {
+      // No launch screen outside Tauri. Only the dev fake is enabled there: check once so its notice shows.
+      const { enabled, version } = await updater.status();
+      updateController.start({ enabled, version, offer: null });
+      if (enabled) void updateController.checkNow();
+      return;
+    }
+    const r = await runLaunch({
+      ...updater,
+      loadTried: () => loadTried(storage),
+      saveTried: (t) => saveTried(storage, t),
+      now: () => Date.now(),
+      onPhase,
+      sleep: (ms) => new Promise<void>((resolve) => window.setTimeout(resolve, ms)),
+    });
+    // A launch that hit a limit (slow connection) passes it on: the controller checks again at once.
+    updateController.start(r);
+  })().catch((e: unknown) => console.warn("update: launch failed", e));
+  return launching;
+}
+
 type Screen =
   | { name: "login"; notice: string | null }
   | { name: "main"; session: Session; username: string | null }
-  | { name: "update-required"; text: string; session: Session; username: string | null };
+  | { name: "update-required"; text: string; appOutdated: boolean; session: Session; username: string | null };
 
 function initialScreen(): Screen {
   const d = decideStartup(loadSession(storage), false);
@@ -53,7 +99,13 @@ function initialScreen(): Screen {
 export function App() {
   const [screen, setScreen] = useState<Screen>(initialScreen);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
-  const session = screen.name === "main" ? screen.session : null;
+  // Inside Tauri the launch screen comes first; nothing connects before it is "done".
+  const [launch, setLaunch] = useState<LaunchPhase | "done">(() => (isTauri() ? { kind: "checking" } : "done"));
+  const session = launch === "done" && screen.name === "main" ? screen.session : null;
+
+  useEffect(() => {
+    void launchUpdates(setLaunch).then(() => setLaunch("done"));
+  }, []);
 
   // The tray's quit works on every screen; the Shell sends later changes of the setting.
   useEffect(() => {
@@ -94,6 +146,7 @@ export function App() {
         setScreen((cur) => ({
           name: "update-required",
           text: versionScreenText(APP_API_VERSION, min, max),
+          appOutdated: appIsOutdated(APP_API_VERSION, min, max),
           session,
           username: cur.name === "main" ? cur.username : null,
         }));
@@ -108,14 +161,17 @@ export function App() {
   }, [session, onUnauthorized]);
 
   let content: ReactElement;
-  if (screen.name === "update-required") {
+  if (launch !== "done") {
+    content = <UpdateGate phase={launch} />;
+  } else if (screen.name === "update-required") {
     content = (
       <Gate>
         <p className="gate-text">{screen.text}</p>
+        {screen.appOutdated && <UpdateNow update={updateController} />}
         <div className="gate-actions">
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn"
             onClick={() => {
               // Back to main: a new connection redoes the version check (hello).
               setStatus("connecting");
@@ -135,6 +191,7 @@ export function App() {
       <LoginScreen
         initialServerUrl={loadSettings(storage).serverUrl}
         notice={screen.notice}
+        top={<UpdateNotice update={updateController} inCall={false} />}
         onServerUrl={(url) => saveSettings(storage, { ...loadSettings(storage), serverUrl: url })}
         onLoggedIn={(s, username) => {
           saveSession(storage, s);
@@ -154,6 +211,7 @@ export function App() {
         onServerMessage={onServerMessage}
         onUnauthorized={onUnauthorized}
         onIdle={(idle) => wsRef.current?.setIdle(idle)}
+        update={updateController}
         onLogout={() => {
           const api = new Api(screen.session.serverUrl, screen.session.token, () => {});
           // Local-first: leave immediately; the server call is best effort.
@@ -168,7 +226,7 @@ export function App() {
   return (
     <>
       {content}
-      <TitleBar wide={screen.name !== "main"} controls={windowControls} />
+      <TitleBar wide={launch !== "done" || screen.name !== "main"} controls={windowControls} />
     </>
   );
 }

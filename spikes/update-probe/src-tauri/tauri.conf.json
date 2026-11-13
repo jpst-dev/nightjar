@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Nightjar Update Probe",
+  "version": "0.0.1",
+  "identifier": "dev.jpst.updateprobe",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      { "label": "main", "title": "Nightjar Update Probe", "width": 700, "height": 500 }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJERUFGQTM3MUJEQ0JBN0QKUldSOXV0d2JOL3JxTGZlZXpGV3kvUmE0L2pJanQ5THYwMXBpbVU3QW9xY2FlU1VvVUkrY3BYS0UK",
+      "endpoints": [
+        "https://github.com/jpst-dev/nightjar-releases/releases/download/probe-0.0.2/latest.json"
+      ],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

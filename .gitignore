@@ -3,6 +3,8 @@ target/
 dist/
 spikes/**/livekit/bin/
 *.local.*
+# The updater end-to-end check's throwaway key (app/scripts/update-check.ps1); *.local.* needs two dots.
+app/src-tauri/updtest.key*
 .env*
 .superpowers/
 backend/data/

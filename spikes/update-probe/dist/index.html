@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Nightjar Update Probe</title>
+<style>
+  body { font: 14px Consolas, monospace; background: #111; color: #ddd; margin: 16px; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h2>Nightjar Update Probe</h2>
+<p>Version: <b id="version">...</b></p>
+<pre id="log"></pre>
+<script>
+  const invoke = window.__TAURI__.core.invoke;
+  invoke("app_version").then((v) => { document.getElementById("version").textContent = v; });
+  async function poll() {
+    try {
+      const lines = await invoke("probe_log");
+      document.getElementById("log").textContent = lines.join("\n");
+    } catch (e) {
+      document.getElementById("log").textContent = "poll error: " + e;
+    }
+  }
+  poll();
+  setInterval(poll, 500);
+</script>
+</body>
+</html>

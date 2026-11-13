@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ShareSettings } from "@api/ShareSettings";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
 import type { SettingsStore } from "../settings/settings";
+import type { UpdateController } from "../update/controller";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { AccountSettings } from "./AccountSettings";
 import { Icon, type IconName } from "./icons";
 import { trapTab, useEscapeLayer } from "./layers";
 import { ShareSettingsSection } from "./ShareSettings";
+import { afterCheck, checkLine, type CheckUi } from "./update-model";
 import { VoiceSettings } from "./VoiceSettings";
 
 type Section = "voice" | "sharing" | "account";
@@ -26,6 +28,8 @@ export type SettingsDialogProps = {
   onLogout(): void;
   /** "Ouvir exemplo" in Voz e áudio. */
   onPreviewSound(): void;
+  /** The version and "Procurar atualização" in the navigation foot. */
+  update: UpdateController;
 };
 
 /** Modal settings: traps Tab, owns Escape while on top, returns focus to its opener. */
@@ -38,11 +42,15 @@ export function SettingsDialog({
   onClose,
   onLogout,
   onPreviewSound,
+  update,
 }: SettingsDialogProps) {
   const [section, setSection] = useState<Section>("voice");
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useEscapeLayer(onClose);
+  const info = useSyncExternalStore(update.subscribe, update.get, update.get);
+  const [checkUi, setCheckUi] = useState<CheckUi>("idle");
+  const checkText = checkLine(checkUi, "settings");
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -88,6 +96,31 @@ export function SettingsDialog({
           {item("voice", copy.settings.voice, "mic")}
           {item("sharing", copy.settings.sharing, "screen")}
           {item("account", copy.settings.account, "user")}
+          {info.version !== "" && (
+            <div className="set-nav-foot">
+              <span className="small">{copy.update.version(info.version)}</span>
+              {info.enabled && (
+                <>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={checkUi === "searching"}
+                    onClick={() => {
+                      setCheckUi("searching");
+                      void update.checkNow().then((r) => setCheckUi(afterCheck(r, "settings")));
+                    }}
+                  >
+                    {copy.update.checkNow}
+                  </button>
+                  {checkText && (
+                    <p className="hint" role="status">
+                      {checkText}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </nav>
         <div className="set-body">
           <header>

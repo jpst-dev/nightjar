@@ -1,0 +1,16 @@
+[package]
+name = "update-probe"
+version = "0.0.1"
+description = "Throwaway self-update probe (plan 5a, task 1). Never reused in the product."
+edition = "2024"
+
+# Not part of any workspace: this is a spike.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+serde_json = "=1.0.154"
+tauri = { version = "=2.12.5", features = [] }
+tauri-plugin-updater = "=2.14.1"

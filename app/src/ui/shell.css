@@ -660,6 +660,10 @@
   align-self: center;
   width: min(560px, 100%);
 }
+/* The update notice renders nothing when there is no update: no empty slot in the gap. */
+.stage-banner:empty {
+  display: none;
+}
 
 /* ---------- out of a call ---------- */
 .home {
@@ -1241,6 +1245,18 @@ button.perch-person:hover {
 .banner-action {
   margin-left: auto;
   align-self: center;
+  display: flex;
+  gap: 8px;
+}
+/* The text keeps a readable width: in a narrow card (the login's update notice) the buttons wrap below it. */
+.banner > span:not(.banner-action) {
+  flex: 1 1 12em;
+}
+.banner:has(> .banner-action) {
+  flex-wrap: wrap;
+}
+.gate-card .banner .btn {
+  height: auto;
 }
 /* ---------- share grid ---------- */
 .live-mark {
@@ -1561,6 +1577,16 @@ button.pill:hover {
   align-content: start;
   gap: 2px;
 }
+.set-nav-foot {
+  margin-top: 12px;
+  padding: 0 10px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.set-nav .set-nav-foot .btn {
+  padding: 6px 10px;
+}
 .set-nav h2 {
   font-size: var(--t-sm);
   color: var(--faint);
@@ -1570,7 +1596,8 @@ button.pill:hover {
   font-family: var(--font-text);
   letter-spacing: 0;
 }
-.set-nav button {
+/* The section items only (direct children): the foot's "Procurar atualização" stays a plain `.btn`. */
+.set-nav > button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1583,11 +1610,11 @@ button.pill:hover {
   color: var(--muted);
   cursor: pointer;
 }
-.set-nav button:hover {
+.set-nav > button:hover {
   background: var(--hover);
   color: var(--text);
 }
-.set-nav button[aria-current="page"] {
+.set-nav > button[aria-current="page"] {
   background: var(--raised);
   color: var(--text);
 }

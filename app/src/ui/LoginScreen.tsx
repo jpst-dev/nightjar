@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AuthResponse } from "@api/AuthResponse";
 import type { SetupStatus } from "@api/SetupStatus";
 import { validateAuthForm, type AuthMode } from "../boot";
@@ -20,9 +20,11 @@ export type LoginScreenProps = {
   notice: string | null;
   onLoggedIn(session: Session, username: string): void;
   onServerUrl(url: string): void;
+  /** Above the error banner (the update notice). */
+  top?: ReactNode;
 };
 
-export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl }: LoginScreenProps) {
+export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl, top }: LoginScreenProps) {
   const [server, setServer] = useState(initialServerUrl ?? "");
   const [serverSaved, setServerSaved] = useState(Boolean(initialServerUrl));
   const [mode, setMode] = useState<AuthMode>("login");
@@ -148,6 +150,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl 
           {tab("register", copy.login.tabRegister)}
         </div>
         {firstAccount && <div className="gate-notice">{copy.login.firstAccount}</div>}
+        {top}
         {error && <Banner text={error} />}
         {serverSaved ? (
           <div className="gate-server">

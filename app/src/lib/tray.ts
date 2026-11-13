@@ -36,6 +36,11 @@ export function setTrayHandlers(h: TrayHandlers): () => void {
   };
 }
 
+/** Leaves the call (2 s limit, as quitting does), then runs `fn`. The updater's install goes this way. */
+export function runAfterLeave(fn: () => Promise<void>): Promise<void> {
+  return quitAfterLeave({ leave: () => handlers?.leave() ?? Promise.resolve(), quitNow: fn });
+}
+
 /** The call state the tray shows (icon, tooltip, mute entry text). */
 export function setTrayState(inCall: boolean, muted: boolean): void {
   if (!isTauri()) return;

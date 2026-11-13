@@ -153,6 +153,7 @@ const stage = (chat: StageProps["chat"], over: Partial<StageProps> = {}) =>
       error={null}
       dropText={null}
       notice={null}
+      updateNotice={null}
       audio={{ micMuted: false, deafened: false, mutedBeforeDeafen: false }}
       pttKey={null}
       getVolume={() => 100}

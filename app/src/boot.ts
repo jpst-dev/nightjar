@@ -21,9 +21,13 @@ export function decideStartup(session: Session | null, unauthorized: boolean): S
  * without telling its range: unknown, so use the generic app text.
  */
 export function versionScreenText(appVersion: number, serverMin: number, serverMax: number): string {
-  if (serverMin === 0 && serverMax === 0) return copy.update.appOutdated;
-  if (appVersion < serverMin) return copy.update.appOutdated;
-  return copy.update.serverOutdated;
+  return appIsOutdated(appVersion, serverMin, serverMax) ? copy.update.appOutdated : copy.update.serverOutdated;
+}
+
+/** True when the app is the side to update (same rule as versionScreenText; 0/0 = unknown range). */
+export function appIsOutdated(appVersion: number, serverMin: number, serverMax: number): boolean {
+  if (serverMin === 0 && serverMax === 0) return true;
+  return appVersion < serverMin;
 }
 
 export type AuthMode = "login" | "register";
