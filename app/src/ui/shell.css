@@ -194,10 +194,11 @@
   height: 24px;
   font-size: 11px;
 }
-/* Status mark (online presence): bottom-right, cut out of the avatar with the surface color (--st-cut; a parent
-   sets it where its background is not --panel). The shapes differ, so color is never the only cue. --away is a
-   graphic only, never text. */
-.st {
+/* Status mark (online presence), the <i class="st st-*"> inside an .avatar: bottom-right, cut out of the avatar with
+   the surface color (--st-cut; a parent sets it where its background is not --panel). Every rule is scoped under
+   .avatar because the Perch's status text is also a .st. The shapes differ, so color is never the only cue.
+   --away is a graphic only, never text. */
+.avatar > .st {
   position: absolute;
   right: -2px;
   bottom: -2px;
@@ -206,34 +207,24 @@
   border-radius: 50%;
   box-shadow: 0 0 0 2.5px var(--st-cut, var(--panel));
 }
-.st-online {
+.avatar > .st-online {
   background: var(--speak);
 }
-.st-away {
-  background: var(--away);
-  box-shadow:
-    0 0 0 2.5px var(--st-cut, var(--panel)),
-    inset -3.5px 3.5px 0 0 var(--st-cut, var(--panel));
+.avatar > .st-away {
+  background:
+    radial-gradient(circle at 30% 30%, var(--st-cut, var(--panel)) 0 34%, transparent 36%),
+    var(--away);
 }
-.st-dnd {
-  background: var(--danger);
+.avatar > .st-dnd {
+  background:
+    linear-gradient(var(--st-cut, var(--panel)), var(--st-cut, var(--panel))) center / 60% 26% no-repeat,
+    var(--danger);
 }
-.st-dnd::after {
-  content: "";
-  position: absolute;
-  left: 2px;
-  right: 2px;
-  top: 4px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--st-cut, var(--panel));
-}
-.st-offline,
-.st-invisible {
-  background: var(--st-cut, var(--panel));
-  box-shadow:
-    0 0 0 2.5px var(--st-cut, var(--panel)),
-    inset 0 0 0 2px var(--faint);
+.avatar > .st-offline,
+.avatar > .st-invisible {
+  background:
+    radial-gradient(circle, var(--st-cut, var(--panel)) 0 40%, transparent 42%),
+    var(--faint);
 }
 .avatar-xl {
   width: 84px;

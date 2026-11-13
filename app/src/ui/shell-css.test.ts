@@ -173,6 +173,14 @@ describe("shell.css", () => {
     expect(sizeOffenders(shellCss)).toEqual([]);
   });
 
+  it("the avatar's status mark rules are scoped under .avatar, never a bare .st (the Perch's text is a .st)", () => {
+    const lines = shellCss.split("\n");
+    expect(lines.filter((l) => /^\.st\b/.test(l))).toEqual([]);
+    const marks = lines.filter((l) => /\.st-(online|away|dnd|offline|invisible)\b/.test(l));
+    expect(marks.length).toBeGreaterThan(0);
+    for (const l of marks) expect(l).toMatch(/^\.avatar > \.st/);
+  });
+
   it("--away is never text", () => {
     expect(awayTextOffenders(shellCss)).toEqual([]);
   });
