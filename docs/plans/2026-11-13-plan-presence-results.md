@@ -224,3 +224,59 @@ checked with `innerWidth`/`innerHeight` each time). Both in "E2E voice" for the 
   `%TEMP%\nightjar-stack-logs\backend-20261113-042341.*.log`): `/health` 200, `/api/setup` 200, LiveKit pid 29040
   still on 7880. `data/main` and `data/e2e` last migration `6 link previews`. `tailscale serve` untouched; no window
   opened, no OS input.
+
+## Re-check after the final fix wave (2026-11-13)
+At `586d9a2`. The fix wave (`fa76a86`, `586d9a2`): below 1096 px the dock reserves the overlay column
+(`.shell.with-people .dock { margin-right: 230px; max-width: calc(100% - 230px) }`), and the overlay's top is
+32 + band 63 + gap 10 + title margin 22 + title row 42 + 8 = **177 px**; plus the Feather credit, the toggle's constant
+`aria-label`, one `.me-bar` block, and `status_updated` sent under the online registry lock (backend).
+
+Same procedure as the re-check above (`ui-shots.ps1 -Start -Clients 2 -Size 960x600`, A = e2e-admin on 9231,
+B = e2e-member on 9232, REST login + `session.v1`, page-only CDP, other sizes by `Browser.setWindowBounds` with the
+page size checked). Shots `f…` in `.superpowers/sdd/2026-11-13-plan-presence/shots/`, each one Read.
+
+| File | Shows | Judgement |
+|---|---|---|
+| `f01-a-960-perch-column-open.png` | my call on the perch, column open | **pass**: dock 276–720 × 526–580 (444 px), column 730–950 × 177–590. Microfone 282–373.8 ("Mic…", accepted), Áudio 377.8–472.6, Compartilhar 476.6–615.2, Sair 632.2–714: all visible and hit themselves, 16 px clear of the column. Exactly the fix wave's geometry. The perch's second avatar still runs partly under the column (overlay trade-off) |
+| `f02-a-1095-perch-column-open.png` (1095×700) | same at 1095 | **pass**: dock 328.8–802.3 (473.5, every label whole), column 865–1085 from 177; Sair ends at 796.3, 68.7 px clear; all four hit themselves |
+| `f03-a-960-in-call-other-room-chat-column.png` | in my call, viewing the "E2E voice 2" room chat, column open | **pass**: band 32–95 (63 px), title row 127–169, X 902–942 × 129–169 visible and hits itself, column top 177: **8 px gap** |
+| `f03b-a-960-in-call-text-channel-column.png` | same, viewing `#geral` | **pass**: same numbers (X 129–169, column 177, X hits itself) |
+| `f04-a-960-out-of-call-column-over.png` | out of a call, column open | **pass**: column 730–950 from 177 (413 px tall); head ends at 80, so a 97 px gap (acceptable, known item d); room rows whole ("ninguém" 220, "Entrar" 58, rows end at 722); toggle 902–942 / 34–74 hits itself; home logo under the column (known) |
+| `f05-a-960-in-call-chat-open-column.png` | my call, my chat open, column open | **pass**, unchanged from `r02`: band 674 with `scrollWidth` = `clientWidth`, `band-where` 74, roost 110 (both avatars), all six band buttons visible and hit themselves; band ends at 95, column from 177 |
+| `f06a-a-1096-in-call-chat-open-column-beside.png` (1096×700) | same at 1096, column beside | as expected, unchanged: column `static` 866–1086; band 580, no overflow; `band-where` 57.7 (text 74), roost 92 of 110, second avatar's ring clipped (known item c) |
+| `f06b-a-1280-in-call-chat-open-column.png` (1280×800) | same at 1280 | **pass**, unchanged: band 764, `band-where` 74, roost 110, column 1050–1270 |
+| `f07-a-960-watching-share-column-split.png`, `f07b-…` | watching B's (fake) screen at 960; column closed on "Assistir" (spec: starts closed while watching), then opened | **pass**: shell without `with-people`, so the dock keeps its full centring (376.3–849.8, all four labels whole); the column is `in-split` (absolute) 720–940 × 84.8–510 and ends 16 px above the dock (526); every dock button visible and hits itself |
+
+### Checks at `586d9a2`
+- From the fix wave report (final tree, before its commits):
+  - backend `cargo fmt --check`, `cargo test` 378 passed / 0 failed, `cargo clippy --all-targets -D warnings`: exit 0;
+  - Tauri `cargo fmt --check`, `cargo test` 112 passed / 0 failed, clippy: exit 0;
+  - app `npm run check` 81 files / 1264 tests passed, `npm run build` exit 0 (usual >500 kB chunk warning);
+  - contrast gate `node design/tools/contrast.mjs --css app/src/theme/tokens.css` exit 0.
+- Re-run here at HEAD `586d9a2`: `npm run check` (app): Test Files 81 passed (81), Tests 1264 passed (1264), exit 0.
+
+### Known items
+- (a) Below 1096 px with the column open, the message action bar (Editar/Apagar), the composer's right end and the
+  home logo sit under the column (the user's trade-off).
+- (b) A stage banner (error/notice) above the under-band chat title row pushes the row down by its height, so its X
+  can still go under the column (rare; the toggle closes the column).
+- (c) At 1096 px with the column beside, the call band's roost is ~34 px short and the second avatar is clipped
+  (fix = hide the "Conectado" text: a design call for the user).
+- (d) Out of a call the gap between the head and the column is ~97 px (80 → 177).
+
+### Stack
+- 07:27:59 check: definitive stack, main's `backend\target\debug\backend.exe --config ...\backend\config.local.toml`
+  pid 20320 on 3100, LiveKit pid 29040 on 7880; no connection to 3100; no headless Edge.
+- Branch backend rebuilt for `586d9a2` (`cargo build`, `CARGO_TARGET_DIR=...\backend\target\agent`, 15.6 s, binary
+  07:28:19) while main's backend ran.
+- 07:28:34 stopped pid 20320 only; 07:28:35 started the branch backend (pid 1436, hidden, logs redirected) on
+  `config.e2e-presence.local.toml` (copy `data/e2e-presence`, at `7 user status`); `/api/setup` 200 at 07:28:36.
+  LiveKit untouched. Backend log: no WARN/ERROR/panic.
+- 07:31:19 both clients left the call; clients and vite stopped (`ui-shots.ps1 -Stop`). One established connection to
+  3100 was counted just before the backend stop (as in the previous re-check; most likely a leftover socket of the
+  killed clients).
+- 07:31:29 stopped the branch backend; 07:31:30 started main's `backend\target\debug\backend.exe --config
+  ...\backend\config.local.toml` (pid 41320, working dir the main checkout, `Start-Process -WindowStyle Hidden`, logs
+  `%TEMP%\nightjar-stack-logs\backend-20261113-073130.*.log`): `/health` 200, `/api/setup` 200, LiveKit pid 29040
+  still on 7880. `data/main` last migration `6 link previews` (no `0007`). Swap length about 3 minutes.
+  `tailscale serve` untouched; no window opened, no OS input.
