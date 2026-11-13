@@ -2027,6 +2027,20 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   gap: 6px;
 }
+/* A user's row can carry three actions: when they and the name don't fit on one line, the actions go to a second
+   line, right-aligned, instead of cutting the name (0.2.2 results, 960 px). The main part asks for its content width,
+   so the break happens only when needed; a name wider than the whole row still ends in an ellipsis. */
+.r.user {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.r.user .main {
+  flex: 1 1 auto;
+}
+.r.user .acts {
+  margin-left: auto;
+}
 .r .sub {
   font-size: var(--t-xs);
   color: var(--muted);

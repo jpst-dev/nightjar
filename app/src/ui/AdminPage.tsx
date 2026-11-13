@@ -512,7 +512,7 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
               </div>
             </li>
           ) : (
-            <li key={u.id} className="r">
+            <li key={u.id} className="r user">
               <div className="main">
                 <Avatar id={u.id} name={shownName(u)} size="sm" photo={photoUrl(serverUrl, u.avatar)} />
                 <span className="nm">{shownName(u)}</span>
