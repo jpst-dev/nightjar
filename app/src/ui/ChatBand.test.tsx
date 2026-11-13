@@ -44,6 +44,10 @@ const band = (over: Pick<Partial<ChatBandProps>, "people"> = {}) =>
 
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 
+// The connection mark as it renders while connected: the dot, then the text in its own span (hidden on a narrow band).
+const NET_OK =
+  '<span role="status" class="net ok" title="Conectado"><i aria-hidden="true"></i><span class="net-text">Conectado</span></span>';
+
 describe("ChatBand out of a call", () => {
   it("band_shows_room_people_and_join", () => {
     const html = band();
@@ -55,7 +59,7 @@ describe("ChatBand out of a call", () => {
     for (const name of ["bia", "cri", "rafa"]) expect(html).toContain(`<span class="sr-only">${name}</span>`);
     expect(html).toContain('aria-label="microfone desligado"');
     // The connection, as the stage head shows it.
-    expect(html).toContain('<span role="status" class="net ok"><i aria-hidden="true"></i>Conectado</span>');
+    expect(html).toContain(NET_OK);
     // Join (with the short label for the minimum width), a separator, then the X.
     const join = html.indexOf("Entrar na chamada");
     const short = html.indexOf(">Entrar<");
@@ -405,7 +409,7 @@ describe("a text channel's title row", () => {
     const icon = html.indexOf(HASH_PATH);
     const name = html.indexOf("<h2>geral</h2>");
     const kind = html.indexOf('<span class="kind">canal de texto</span>');
-    const net = html.indexOf('<span role="status" class="net ok"><i aria-hidden="true"></i>Conectado</span>');
+    const net = html.indexOf(NET_OK);
     const x = html.indexOf('aria-label="Fechar chat"');
     expect(icon).toBeGreaterThan(-1);
     for (const [a, b] of [
@@ -421,7 +425,7 @@ describe("a text channel's title row", () => {
     expect(html).toContain('class="chat-title stage head"');
     // The tone follows the connection, as on the band.
     expect(textTitle({ kindLabel: copy.chat.textChannel, status: { text: "Sem conexão", tone: "danger" } })).toContain(
-      '<span role="status" class="net danger"><i aria-hidden="true"></i>Sem conexão</span>',
+      '<span role="status" class="net danger" title="Sem conexão"><i aria-hidden="true"></i><span class="net-text">Sem conexão</span></span>',
     );
     // A text channel has no call: no join and no people.
     expect(html).not.toContain("Entrar na chamada");
@@ -475,6 +479,25 @@ function cssRule(selector: string): Map<string, string> | null {
 }
 
 const PANEL_GRID = ".call-split.with-panel .share-grid.split";
+
+describe("the connection mark on a narrow band", () => {
+  it("narrow_band_keeps_only_the_dot_while_connected", () => {
+    // Visually hidden (like .sr-only), never display:none: role="status" still reads "Conectado".
+    const hidden = cssRule(".chat-band .net.ok .net-text");
+    expect(hidden?.get("position")).toBe("absolute");
+    expect(hidden?.get("clip-path")).toBe("inset(50%)");
+    expect(hidden?.get("display")).toBeUndefined();
+    // Only inside the band's narrow container query (the one that already shortens "Entrar" and "Sair").
+    const text = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    const at = text.indexOf(".chat-band .net.ok .net-text");
+    const query = text.lastIndexOf("@container", at);
+    expect(text.slice(query, text.indexOf("{", query)).trim()).toBe("@container chat-band (max-width: 760px)");
+    expect(text.slice(query, at)).not.toMatch(/\n\}/);
+    // A problem's text is never hidden.
+    expect(cssRule(".chat-band .net-text")).toBeNull();
+    expect(cssRule(".chat-band .net.danger .net-text")).toBeNull();
+  });
+});
 
 describe("the rail under the video while the panel is open", () => {
   it("the_main_video_fills_its_row_across_the_whole_grid", () => {
