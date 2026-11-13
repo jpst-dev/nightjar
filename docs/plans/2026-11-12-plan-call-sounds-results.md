@@ -81,4 +81,55 @@ In a call with a friend, installer above:
 4. Change the output device (and back to "Padrão do sistema"): the sounds follow.
 5. Whether the friend hears my sounds through my mic (without headphones).
 
+M1 result (user, 2026-11-13, installer from `a394429`): the sounds work. One remark: the sounds seemed to start
+late (see "After M1: the delay"). One request: a choice of sound type (see "Sound type").
+
+## After M1: the delay (2026-11-13)
+Investigated before any change (systematic debugging), all silent: headless Edge 157 (WebView2's engine), a
+temporary profile, nothing scheduled.
+- Opening the output from scratch (new `AudioContext`, `<audio>` playing, `setSinkId("")` settled) took 18–60 ms;
+  `baseLatency` 10 ms, `outputLatency` 32 ms. The tracker and `applyAudio` play at once; "Eu entrei" waits, by design,
+  for "connected" (token, connect, mic publish).
+- A throwaway A/B page (direct `ctx.destination` vs the `<audio>` route, cold vs open output; deleted afterwards):
+  the user heard all four as instant, and the app again as fine. No change made.
+- Finding: `AudioContext.setSinkId` exists in Edge 157. The spec's reason for the `<audio>` route came from the
+  Claude browser pane (Chrome 156); the spec now says so. The route stays.
+
+## Sound type (2026-11-13)
+Plan: `docs/plans/2026-11-13-plan-call-sounds-kind.md`; spec bullet "Sound type". Executed inline, one whole-branch
+review at the end.
+
+| Commit | What |
+|---|---|
+| `6786322` | spec amendment ("Sound type", the output note), plan |
+| `b339241` | setting `callSoundsKind` (`"madeira"` default, `"poleiro"`; anything else loads as `"madeira"`) |
+| `cc2b662` | `schedulePoleiro(…, kind)`: the chirp only for "poleiro"; the player reads the kind with the volume when a sound is asked for |
+| `0f3be01` | "Tipo de som" (Madeira / Poleiro) between the switch and the volume, the chosen option's hint, dimmed while the switch is off |
+
+Ruling: disabled `.seg` buttons are struck through (the style for an unavailable option, share dialog); this row
+instead dims like the volume row (`toggle-row.disabled`) and its buttons drop the strike.
+
+Checks (at `0f3be01`): `npm run check` `Test Files  75 passed (75)`, `Tests  1178 passed (1178)`; `npm run build`
+built; `cargo test` `108 passed; 0 failed`, clippy clean, `cargo fmt --check` exit 0 (Rust through the main
+checkout's `CARGO_TARGET_DIR`: App Control `os error 4551` on the worktree's cache); contrast gate exit 0.
+
+Silent visual check (test stack, `ui-shots.ps1`, dry run): the group shows "Tipo de som" with "Madeira" chosen and
+"Marimba de madeira."; choosing "Poleiro" logs nothing, switches the hint, is stored and survives a reload; "Ouvir
+exemplo" logs `call sound (dry run): otherJoin`; with the switch off both options are disabled and dimmed. The
+definitive stack was restarted afterwards.
+
+Final review (most capable model): ready to merge, no Critical or Important. Deferred minors: with the switch off
+both option labels take the row's colour (only the raised background marks the choice); `poleiro.ts` /
+`schedulePoleiro` keep the name "Poleiro" though they also make "Madeira"; no automated test for the disabled state
+(no component tests in the node test setup).
+
+Installer: `app\src-tauri\target\release\bundle\nsis\Nightjar_0.1.0_x64-setup-call-sounds-0f3be01.exe` in the main
+checkout (1.98 MiB, from `0f3be01`, without the dry-run variables; SHA-256 starts `A07D3F469D7A342E`).
+
+M1 (user): Configurações → Voz e áudio → Sons da chamada:
+1. "Tipo de som" shows "Madeira" chosen (also after updating from the earlier installer).
+2. "Ouvir exemplo" with each type: Madeira without the chirp, Poleiro with it.
+3. In a call, a few sounds with each type (mute/unmute is enough).
+4. Switch off: the choice is dimmed and kept.
+
 M1 result: pending.
