@@ -25,10 +25,16 @@ pub async fn set(
         .execute(&state.pool)
         .await
         .map_err(ApiError::internal)?;
-    state.update_online(|o| o.set_status(user.id, req.status));
-    state.hub.send(ServerMessage::StatusUpdated {
-        status: req.status,
-        user_id: user.id,
+    // `status_updated` goes out under the registry's lock, after the presence events of the
+    // same change: two near-simultaneous POSTs (two PCs) reach the owner in registry order,
+    // so the owner's bar ends on the status the registry kept.
+    state.update_online(|o| {
+        let mut events = o.set_status(user.id, req.status);
+        events.push(ServerMessage::StatusUpdated {
+            status: req.status,
+            user_id: user.id,
+        });
+        events
     });
     Ok(StatusCode::NO_CONTENT)
 }
