@@ -166,3 +166,165 @@ async fn hello_ok_users_carry_profile_fields() {
     assert_eq!(me.display_name.as_deref(), Some("Chefe"));
     assert_eq!(me.avatar, None);
 }
+
+/// A WebP (VP8X) of 256 x 256, padded to `len` bytes.
+fn webp_256(len: usize) -> Vec<u8> {
+    let mut payload = vec![0u8; 4];
+    payload.extend_from_slice(&255u32.to_le_bytes()[..3]);
+    payload.extend_from_slice(&255u32.to_le_bytes()[..3]);
+    payload.resize(len.saturating_sub(20), 7);
+    let mut v = b"RIFF".to_vec();
+    v.extend_from_slice(&(len as u32 - 8).to_le_bytes());
+    v.extend_from_slice(b"WEBP");
+    v.extend_from_slice(b"VP8X");
+    v.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    v.extend_from_slice(&payload);
+    v
+}
+
+async fn patch_server(app: &TestApp, token: &str, body: Value) -> reqwest::Response {
+    app.client
+        .patch(app.url("/api/server"))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn put_icon(app: &TestApp, token: &str, body: Vec<u8>) -> reqwest::Response {
+    app.client
+        .put(app.url("/api/server/icon"))
+        .bearer_auth(token)
+        .header("content-type", "application/octet-stream")
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn delete_icon(app: &TestApp, token: &str) -> reqwest::Response {
+    app.client
+        .delete(app.url("/api/server/icon"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Skips other events until a `ServerUpdated`.
+async fn next_server_updated(ws: &mut wsh::WsStream) -> backend::api::ServerIdentity {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match ws_try_next(ws, left).await {
+            Some(ServerMessage::ServerUpdated { server }) => return server,
+            Some(_) => continue,
+            None => panic!("no server_updated within the timeout"),
+        }
+    }
+}
+
+async fn hello_server(app: &TestApp, token: &str) -> backend::api::ServerIdentity {
+    let (_ws, hello) = ws_hello(app, token, 1).await;
+    let ServerMessage::HelloOk { server, .. } = hello else {
+        panic!("expected hello_ok, got {hello:?}");
+    };
+    server
+}
+
+fn files(app: &TestApp) -> Vec<String> {
+    std::fs::read_dir(&app.state.config.uploads.dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn server_name_set_and_cleared_by_admin() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (mut ws, _) = ws_hello(&app, &admin, 1).await;
+
+    let res = patch_server(&app, &admin, json!({ "name": "  Pátio  " })).await;
+    assert_eq!(res.status(), 204);
+    let server = next_server_updated(&mut ws).await;
+    assert_eq!(server.name.as_deref(), Some("Pátio"));
+    assert_eq!(
+        hello_server(&app, &admin).await.name.as_deref(),
+        Some("Pátio")
+    );
+
+    let res = patch_server(&app, &admin, json!({ "name": null })).await;
+    assert_eq!(res.status(), 204);
+    assert_eq!(next_server_updated(&mut ws).await.name, None);
+    assert_eq!(hello_server(&app, &admin).await.name, None);
+}
+
+#[tokio::test]
+async fn server_name_rules() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    for name in ["\u{202E}x".to_string(), "x".repeat(33)] {
+        let res = patch_server(&app, &admin, json!({ "name": name })).await;
+        assert_eq!(res.status(), 400);
+        let body: Value = res.json().await.unwrap();
+        assert_eq!(body["code"], "invalid_server_name");
+    }
+}
+
+#[tokio::test]
+async fn server_icon_put_and_delete() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (mut ws, _) = ws_hello(&app, &admin, 1).await;
+
+    let res = put_icon(&app, &admin, webp_256(3000)).await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let first = body["icon"].as_str().unwrap().to_string();
+    assert_eq!(
+        next_server_updated(&mut ws).await.icon.as_deref(),
+        Some(first.as_str())
+    );
+    assert_eq!(files(&app), vec![first.clone()]);
+
+    let res = put_icon(&app, &admin, webp_256(4000)).await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let second = body["icon"].as_str().unwrap().to_string();
+    assert_ne!(first, second);
+    next_server_updated(&mut ws).await;
+    assert_eq!(files(&app), vec![second.clone()]);
+    assert_eq!(
+        hello_server(&app, &admin).await.icon.as_deref(),
+        Some(second.as_str())
+    );
+
+    assert_eq!(delete_icon(&app, &admin).await.status(), 204);
+    assert_eq!(next_server_updated(&mut ws).await.icon, None);
+    assert!(files(&app).is_empty());
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profile_images")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    // Idempotent.
+    assert_eq!(delete_icon(&app, &admin).await.status(), 204);
+}
+
+#[tokio::test]
+async fn server_routes_need_admin() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (member, _) = register_member(&app, &admin, "bia").await;
+    assert_eq!(
+        patch_server(&app, &member, json!({ "name": "x" }))
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(put_icon(&app, &member, webp_256(3000)).await.status(), 403);
+    assert_eq!(delete_icon(&app, &member).await.status(), 403);
+    assert!(files(&app).is_empty());
+}

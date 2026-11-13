@@ -382,6 +382,9 @@ async fn handshake<S: WsSink>(
                 .read_online(|o| o.status_of(user.id))
                 .unwrap_or(db_status),
             presence: state.read_online(|o| o.snapshot()),
+            server: crate::profile::load_server(&state.pool)
+                .await
+                .map_err(crate::error::ApiError::internal)?,
         })
     }
     .await;

@@ -431,6 +431,9 @@ pub struct SweepStats {
     pub orphans: usize,
     /// `.part` files older than `SWEEP_AGE_SECS`, left by a backend that died mid-upload.
     pub parts: usize,
+    /// Profile images older than `SWEEP_AGE_SECS` that no avatar and no server icon points at
+    /// (a request dropped between storing the image and committing the swap), rows and files.
+    pub unreferenced: usize,
 }
 
 /// The sweep removes what has been unattached, unrecorded or unfinished for longer
@@ -472,6 +475,22 @@ pub async fn sweep(
         ..SweepStats::default()
     };
     remove_files_async(dir, unattached).await;
+
+    // Same reasoning: a swap that is pointing at one of these holds the write lock, so it
+    // either commits first (the image is referenced) or finds the row gone and fails.
+    let unreferenced: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM profile_images
+         WHERE created_at < ?
+           AND name NOT IN (SELECT avatar FROM users WHERE avatar IS NOT NULL)
+           AND name NOT IN (SELECT icon FROM server_settings WHERE icon IS NOT NULL)
+         RETURNING name",
+    )
+    .bind(cutoff)
+    .fetch_all(pool)
+    .await
+    .context("removing unreferenced profile images")?;
+    stats.unreferenced = unreferenced.len();
+    remove_files_async(dir, unreferenced).await;
 
     // The listing comes before the rows are read: a file renamed in after it is not
     // seen, and one listed here whose row is inserted later is younger than the cutoff.

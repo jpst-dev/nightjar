@@ -92,6 +92,7 @@ describe("read position and unread", () => {
       muted: [],
       status: "online",
       presence: [],
+      server: { name: null, icon: null },
     } as ServerMessage)!;
     expect(callChatDot(s, ROOM, false)).toBe(false);
     // Only what arrives after it counts.
@@ -133,6 +134,7 @@ describe("in-call dot", () => {
       muted: [],
       status: "online",
       presence: [],
+      server: { name: null, icon: null },
     } as ServerMessage)!;
     s = reduce(s, {
       type: "message_created",

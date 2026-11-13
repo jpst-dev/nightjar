@@ -302,3 +302,60 @@ async fn sweep_keeps_profile_images_and_drops_replaced_ones() {
     assert_eq!(image_rows(&app).await, vec![current.clone()]);
     assert_eq!(get_file(&app, &current).await.status(), 200);
 }
+
+#[tokio::test]
+async fn sweep_drops_unreferenced_profile_images() {
+    let app = TestApp::spawn().await;
+    let (token, admin_id) = register_admin(&app).await;
+    let current_avatar = put_ok(&app, &token).await;
+    let icon = app
+        .client
+        .put(app.url("/api/server/icon"))
+        .bearer_auth(&token)
+        .header("content-type", "application/octet-stream")
+        .body(png(3000, 256, 256))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(icon.status(), 200);
+    let icon: Value = icon.json().await.unwrap();
+    let icon = icon["icon"].as_str().unwrap().to_string();
+
+    // Two stored images nothing points at (a request dropped before its swap committed).
+    let old = backend::uploads::new_name().unwrap();
+    let young = backend::uploads::new_name().unwrap();
+    let now = backend::now();
+    for (name, created) in [(&old, now - 2 * 3600), (&young, now - 10 * 60)] {
+        sqlx::query(
+            "INSERT INTO profile_images
+             (name, uploader_id, content_type, size, width, height, created_at)
+             VALUES (?, ?, 'image/png', 1, 256, 256, ?)",
+        )
+        .bind(name)
+        .bind(admin_id)
+        .bind(created)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        std::fs::write(app.state.config.uploads.dir.join(name), b"x").unwrap();
+    }
+    // The stored images are old enough to be swept if they were unreferenced.
+    sqlx::query("UPDATE profile_images SET created_at = ? WHERE name IN (?, ?)")
+        .bind(now - 3 * 3600)
+        .bind(&current_avatar)
+        .bind(&icon)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let stats = backend::uploads::sweep(&app.pool, &app.state.config.uploads.dir, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.unreferenced, 1);
+    assert_eq!(stats.orphans, 0);
+    let mut kept = vec![current_avatar.clone(), icon.clone(), young.clone()];
+    kept.sort();
+    assert_eq!(image_rows(&app).await, kept);
+    assert_eq!(dir_entries(&app), kept);
+}

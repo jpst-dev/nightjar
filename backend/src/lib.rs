@@ -114,6 +114,13 @@ pub fn build_app(state: AppState) -> Router {
                 .delete(profile::delete_avatar)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route("/api/server", patch(profile::update_server))
+        .route(
+            "/api/server/icon",
+            put(profile::put_server_icon)
+                .delete(profile::delete_server_icon)
+                .layer(DefaultBodyLimit::disable()),
+        )
         .route(
             "/api/users/{id}/avatar",
             delete(profile::admin_clear_avatar),

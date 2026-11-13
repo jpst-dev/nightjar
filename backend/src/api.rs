@@ -33,6 +33,22 @@ pub struct UpdateProfileRequest {
     pub display_name: Option<String>,
 }
 
+/// The server's name and icon (a `profile_images` name), both `null` until an admin sets them.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
+pub struct ServerIdentity {
+    #[ts(type = "string | null")]
+    pub name: Option<String>,
+    #[ts(type = "string | null")]
+    pub icon: Option<String>,
+}
+
+/// Body of `PATCH /api/server`. `name: null` (or blank) clears the name.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct UpdateServerRequest {
+    #[ts(type = "string | null")]
+    pub name: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct AuthResponse {
     pub token: String,
@@ -419,6 +435,8 @@ pub enum ServerMessage {
         status: UserStatus,
         // Everyone not offline.
         presence: Vec<UserPresence>,
+        // The server's name and icon.
+        server: ServerIdentity,
     },
     VersionMismatch {
         server_min: u32,
@@ -465,6 +483,9 @@ pub enum ServerMessage {
     },
     UserUpdated {
         user: User,
+    },
+    ServerUpdated {
+        server: ServerIdentity,
     },
     UserDisabled {
         #[ts(type = "number")]
@@ -578,6 +599,8 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     UserPresence::export_all(&cfg).map_err(to_io)?;
     SetStatusRequest::export_all(&cfg).map_err(to_io)?;
     UpdateProfileRequest::export_all(&cfg).map_err(to_io)?;
+    ServerIdentity::export_all(&cfg).map_err(to_io)?;
+    UpdateServerRequest::export_all(&cfg).map_err(to_io)?;
     ClientMessage::export_all(&cfg).map_err(to_io)?;
     ServerMessage::export_all(&cfg).map_err(to_io)?;
     ErrorBody::export_all(&cfg).map_err(to_io)?;

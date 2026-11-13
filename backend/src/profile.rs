@@ -5,7 +5,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use sqlx::{Executor, Sqlite};
 
-use crate::api::{ServerMessage, UpdateProfileRequest, User};
+use crate::api::{ServerIdentity, ServerMessage, UpdateProfileRequest, UpdateServerRequest, User};
 use crate::auth::session::{AdminUser, AuthUser};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -167,14 +167,18 @@ pub async fn put_avatar(
             Ok(Json(user))
         }
         Err(e) => {
-            // The new image never became anyone's avatar: take it back.
-            if let Ok(mut conn) = state.pool.acquire().await {
-                let _ = profile_images::drop_image(&mut conn, &stored.name).await;
-            }
-            profile_images::remove_file_later(&state.config.uploads.dir, &stored.name);
+            discard_stored(&state, &stored.name).await;
             Err(e)
         }
     }
+}
+
+/// Takes back an image that was stored but never became anyone's avatar or the server icon.
+async fn discard_stored(state: &AppState, name: &str) {
+    if let Ok(mut conn) = state.pool.acquire().await {
+        let _ = profile_images::drop_image(&mut conn, name).await;
+    }
+    profile_images::remove_file_later(&state.config.uploads.dir, name);
 }
 
 /// `DELETE /api/me/avatar`: clears the caller's avatar. Idempotent.
@@ -212,6 +216,102 @@ async fn broadcast(state: &AppState, id: i64) -> Result<(), ApiError> {
         .ok_or_else(ApiError::not_found)?;
     state.hub.send(ServerMessage::UserUpdated { user });
     Ok(())
+}
+
+/// The server's name and icon (`server_settings`, the only row).
+pub async fn load_server<'e, E>(db: E) -> Result<ServerIdentity, sqlx::Error>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let (name, icon): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT name, icon FROM server_settings WHERE id = 1")
+            .fetch_one(db)
+            .await?;
+    Ok(ServerIdentity { name, icon })
+}
+
+/// Sends `server_updated` with the server identity as stored now.
+async fn broadcast_server(state: &AppState) -> Result<ServerIdentity, ApiError> {
+    let server = load_server(&state.pool).await.map_err(ApiError::internal)?;
+    state.hub.send(ServerMessage::ServerUpdated {
+        server: server.clone(),
+    });
+    Ok(server)
+}
+
+/// `PATCH /api/server` (admin): sets (or, with `null` or blank, clears) the server name.
+pub async fn update_server(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    ApiJson(req): ApiJson<UpdateServerRequest>,
+) -> Result<StatusCode, ApiError> {
+    let name = clean_name(req.name.as_deref(), "invalid_server_name")?;
+    sqlx::query("UPDATE server_settings SET name = ? WHERE id = 1")
+        .bind(name)
+        .execute(&state.pool)
+        .await
+        .map_err(ApiError::internal)?;
+    broadcast_server(&state).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Points `server_settings.icon` at `new` (or clears it) and drops the image it had, in one
+/// `BEGIN IMMEDIATE` transaction; the old file is removed after the commit. Returns whether
+/// the icon changed.
+async fn swap_icon(state: &AppState, new: Option<&str>) -> Result<bool, ApiError> {
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    let old: Option<String> = sqlx::query_scalar("SELECT icon FROM server_settings WHERE id = 1")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    sqlx::query("UPDATE server_settings SET icon = ? WHERE id = 1")
+        .bind(new)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    if let Some(old) = &old {
+        profile_images::drop_image(&mut tx, old)
+            .await
+            .map_err(ApiError::internal)?;
+    }
+    tx.commit().await.map_err(ApiError::internal)?;
+    if let Some(old) = &old {
+        profile_images::remove_file_later(&state.config.uploads.dir, old);
+    }
+    Ok(old.is_some() || new.is_some())
+}
+
+/// `PUT /api/server/icon` (admin): the raw image as the body, same rules as an avatar.
+/// Replaces the icon, drops the old image and tells every connection.
+pub async fn put_server_icon(
+    State(state): State<AppState>,
+    AdminUser(me): AdminUser,
+    req: Request,
+) -> Result<Json<ServerIdentity>, ApiError> {
+    let stored = profile_images::store(&state, me.id, req).await?;
+    let swapped = swap_icon(&state, Some(&stored.name)).await;
+    match swapped {
+        Ok(_) => Ok(Json(broadcast_server(&state).await?)),
+        Err(e) => {
+            discard_stored(&state, &stored.name).await;
+            Err(e)
+        }
+    }
+}
+
+/// `DELETE /api/server/icon` (admin): clears the icon. Idempotent.
+pub async fn delete_server_icon(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+) -> Result<StatusCode, ApiError> {
+    if swap_icon(&state, None).await? {
+        broadcast_server(&state).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
