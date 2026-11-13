@@ -327,8 +327,25 @@ then answers `no_update` and the notice offers the download by hand).
   - The endpoint answers version 0.2.0.
   - `latest.json`'s url points to the tag's installer, and its signature equals the `.sig` asset.
   - The downloaded installer has the same SHA-256 as the local build.
-- **Next:** the friends install 0.2.0 by hand; then the user publishes 0.2.1 and runs M1. M1 checks that the update
-  arrives by itself on the friend's PC and that the tray shows one icon.
+- **0.2.0 was flagged by Defender:** `Trojan:Win32/Bearfoos.A!ml`, a machine-learning false positive.
+  - The user submitted it to Microsoft.
+  - `release.ps1` now refuses a flagged installer (`dffe2b5`).
+  - The 0.2.0 release was deleted from the releases repo; the code repo keeps the tag.
+- **0.2.1 published** (`517c8d2`, tag pushed). The Defender scan was clean on the published build: 2 936 640 bytes,
+  SHA-256 `5A630BF0…22E7`.
+  - The user downloaded it with no detection and sent it to the friends.
+  - First real update by itself: the user's installed 0.2.0 updated to 0.2.1 at launch.
+- **Seen (user, 2026-11-13): after the update the app seemed to open minimized**, though the user clicked to open it.
+  - Not reproduced. The user prefers to watch for it at the next update.
+  - Everything in the path asks for a normal window. The plugin starts the installer with `SW_SHOW`. Tauri's NSIS
+    `.onInstSuccess` reopens the app with `nsis_tauri_utils::RunAsUser`, which is `ShellExecuteW(..., SW_SHOW)` for a
+    per-user install. Our code never minimizes the window and keeps no window state.
+  - Likely cause: the installer reopens the app after its progress window has closed, so Windows' foreground lock
+    keeps the new window behind the active one (taskbar button flashing) instead of minimizing it.
+  - To tell the two apart: a flashing taskbar button means it was behind; a plain button means it was minimized.
+    `update-check.ps1` plus a read of `GetWindowPlacement` and the foreground window confirms it.
+- **Next:** M1 with 0.2.2 (the friends are on 0.2.1). Check that the update arrives by itself on the friend's PC, that
+  the tray shows one icon, and how the window comes back after the update.
 
 ## Visual checks after the merge (2026-11-13, `main` `5e3f64c`)
 
