@@ -135,7 +135,7 @@ Built: `appIsOutdated` (`boot.ts`), `ui/update-model.ts` (`checkLine`, `afterChe
 the update-required screen (only when the app is the outdated side and the updater is enabled), and
 `.set-nav-foot` in the settings navigation (version, "Procurar atualização", status line).
 
-Visual check: pending (a game was running; no window may be started).
+Visual check: done after the merge (see "Visual checks after the merge").
 
 ## Task 7 — end to end (2026-11-13)
 
@@ -233,6 +233,8 @@ environment: CDP and the dry-run variables worked in it.
   `Cargo.lock` restored with `git checkout --`; the tree is clean and the code is on the default features.
 - The native-TLS build was not run against a real update (no end-to-end check); it would need the Task 7 harness again
   before being adopted.
+- **Decision (2026-11-13, delegated by the user: "faça o que achar melhor"): keep rustls.** It is the tested path, it
+  adds no crates, and it costs 0.48 MB in a 2.9 MB installer.
 
 ### Step 2: what must not be public
 
@@ -267,7 +269,16 @@ UTF-16LE (script in the session scratchpad; sanity: the string `nightjar-release
 
 ### Step 4: idle RAM
 
-Pending (needs the user's ok for a windowed run). Limit 150 MB; 108 MB after 3d.
+Done after the merge (2026-11-13, user's ok: "Pode seguir com tudo que tem pendente"). Before the run there was no game,
+no anti-cheat and no Nightjar; open were Claude, IdleDeck, Windows Settings and the LiveKit terminal. The release
+`patio.exe` was built from `main` `5e3f64c` (updater + presence; 7 515 648 bytes). It ran as client A of
+`share-clients.ps1 -Start -App exe` (own WebView2 profile), logged in as `e2e-member` on the test backend, not in a call,
+and was measured with `measure-idle-ram.ps1 -AttachPid` after at least 60 s:
+
+`samples=23 min=106.4 MB median=107.3 MB max=107.4 MB limit=150 MB -> PASS (verdict on median)` (3d: 108.2 MB).
+
+The backend was swapped only for the run (LiveKit untouched, no rooms before). The definitive backend was then restored
+on `config.local.toml`.
 
 ### Step 5: notes
 
@@ -299,3 +310,19 @@ the plan's behaviour in these points:
 Known (not fixed): `updater_download` always downloads again, even with verified bytes kept for the same release; a
 late launch check that finds a republished signature drops the bytes while the app thinks they are ready (the install
 then answers `no_update` and the notice offers the download by hand).
+
+## Visual checks after the merge (2026-11-13, `main` `5e3f64c`)
+
+Headless: `ui-shots.ps1 -Start` with `VITE_NIGHTJAR_UPDATE_FAKE=0.2.0`, on the test backend. The client logged in as
+`e2e-admin` through the API, with the session written to `session.v1`. Screenshots are in the session scratchpad,
+`vis\`.
+
+| Check | Result |
+|---|---|
+| Notice in the shell, next to the people column (presence), 1280×800 | ✅ "O Nightjar 0.2.0 está pronto." with both buttons on one line |
+| Settings foot (M3) | ✅ "Versão 0.1.0" and "Procurar atualização" with the `.btn` look (background `rgb(26, 30, 51)`, radius 8 px, padding 6 px 10 px); "Procurar atualização" finds the fake offer, no error line |
+| Update-required screen (I2) | ✅ CDP injected a `version_mismatch {server_min: 2, server_max: 2}` into every new WebSocket. The screen reads "Este app precisa ser atualizado para falar com o servidor." It shows the notice ("Reiniciar e atualizar", "Depois"), "Atualizar agora", "Tentar de novo" and "Sair". Both install buttons show, as the final review noted |
+| Share-audio banner with the wrap rule (Task 5 M3), 1280×800 and 960×600 | ✅ Layout only. Chromium's fake screen carries audio, so the banner cannot come up by itself. A copy of the `Banner` markup (text plus one `.btn` "Reiniciar compartilhamento") went under the update notice in `.stage-banner`. At both sizes it is 560×79 px: the text wraps to three lines and the button stays on the right |
+
+Seen in the 960×600 shot, outside this plan: with the people panel open it covers the right end of the stage banners,
+and the dock's "Microfone" is cut to "Mic…". Told to the presence session.

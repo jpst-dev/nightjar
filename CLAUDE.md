@@ -258,7 +258,7 @@ group on Windows. Success = voice calls and screen share that work well.
 - Windows App Control (`os error 4551`) blocks build scripts in a worktree's fresh cargo cache: run the Rust checks and
   the installer build with `CARGO_TARGET_DIR` set to the main checkout's `app\src-tauri\target`.
 
-## Updater (plan 5a)
+## Updater (plan 5a; merged 2026-11-13)
 - Self-updater (`tauri-plugin-updater =2.14.1`) from the public repo `jpst-dev/nightjar-releases`; endpoint
   `https://github.com/jpst-dev/nightjar-releases/releases/latest/download/latest.json`. Results, rulings and checks:
   `docs/plans/2026-11-13-plan-5a-results.md`.
@@ -279,4 +279,7 @@ group on Windows. Success = voice calls and screen share that work well.
 - The last tried version is the global `update.v1` (not per server), saved only right before an install.
 - Dev fake: `VITE_NIGHTJAR_UPDATE_FAKE=<version>` fakes an available update in dev builds outside Tauri only (its
   install only logs).
-- Open (user): native TLS instead of rustls saves 477 793 bytes (2 454 266 vs 2 932 059) but adds crates; not adopted.
+- Decided: the updater keeps the plugin's default rustls. Native TLS would save 477 793 bytes (2 454 266 vs 2 932 059),
+  but it adds crates and has no end-to-end check. The user delegated the call ("faça o que achar melhor", 2026-11-13).
+- Agent checks that need the update screens use the dev fake plus a version_mismatch injected over CDP; no server
+  change is needed (results, "Visual checks after the merge").
