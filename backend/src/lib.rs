@@ -97,6 +97,7 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/api/channels/{id}/read", post(messages::read))
         .route("/api/channels/{id}/mute", post(mutes::set))
+        .route("/api/me/status", post(status::set))
         .route(
             "/api/messages/{id}",
             patch(messages::update).delete(messages::remove),

@@ -189,12 +189,13 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                 Ok(ServerMessage::UserDisabled { user_id: disabled }) if disabled == user_id => {
                     return close_unauthorized(&mut sink, &mut incoming, &cfg).await;
                 }
-                // A read position, a mention count or a mute goes only to its owner's
-                // connections.
+                // A read position, a mention count, a mute or a status goes only to its
+                // owner's connections.
                 Ok(
                     ServerMessage::ReadUpdated { user_id: owner, .. }
                     | ServerMessage::MentionCount { user_id: owner, .. }
-                    | ServerMessage::MuteUpdated { user_id: owner, .. },
+                    | ServerMessage::MuteUpdated { user_id: owner, .. }
+                    | ServerMessage::StatusUpdated { user_id: owner, .. },
                 ) if owner != user_id => {}
                 Ok(msg) => {
                     if let Err(exit) =

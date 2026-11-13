@@ -256,3 +256,89 @@ async fn online_guard_disconnects_on_drop() {
         PresenceState::Offline
     );
 }
+
+async fn post_status(app: &TestApp, token: Option<&str>, body: &Value) -> reqwest::Response {
+    let mut req = app.client.post(app.url("/api/me/status")).json(body);
+    if let Some(token) = token {
+        req = req.bearer_auth(token);
+    }
+    req.send().await.unwrap()
+}
+
+async fn next_status_updated(ws: &mut wsh::WsStream) -> UserStatus {
+    match wsh::ws_try_next(ws, WAIT).await {
+        Some(ServerMessage::StatusUpdated { status, .. }) => status,
+        other => panic!("expected status_updated, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn set_status_round_trip() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (ana, ana_id) = register_member(&app, &admin, "ana").await;
+    let (bia, _) = register_member(&app, &admin, "bia").await;
+    let mut a1 = connected(&app, &ana).await;
+    let mut a2 = connected(&app, &ana).await;
+    let mut b = connected(&app, &bia).await;
+    let mut admin_ws = connected(&app, &admin).await;
+
+    let res = post_status(&app, Some(&ana), &json!({"status": "dnd"})).await;
+    assert_eq!(res.status(), 204);
+    let stored: String = sqlx::query_scalar("SELECT status FROM users WHERE id = ?")
+        .bind(ana_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "dnd");
+    assert_eq!(next_status_updated(&mut a1).await, UserStatus::Dnd);
+    assert_eq!(next_status_updated(&mut a2).await, UserStatus::Dnd);
+    assert_eq!(
+        next_presence(&mut admin_ws, ana_id).await,
+        PresenceState::Dnd
+    );
+    assert!(wsh::ws_try_next(&mut b, QUIET).await.is_none());
+
+    let res = post_status(&app, Some(&ana), &json!({"status": "invisible"})).await;
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        next_presence(&mut admin_ws, ana_id).await,
+        PresenceState::Offline
+    );
+    let res = post_status(&app, Some(&ana), &json!({"status": "online"})).await;
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        next_presence(&mut admin_ws, ana_id).await,
+        PresenceState::Online
+    );
+}
+
+#[tokio::test]
+async fn set_status_rejects_bad_bodies_and_anonymous() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    for body in [json!({"status": "busy"}), json!({})] {
+        let res = post_status(&app, Some(&admin), &body).await;
+        assert_eq!(res.status(), 400, "{body}");
+        let got: Value = res.json().await.unwrap();
+        assert_eq!(got, json!({"code": "invalid_body"}));
+    }
+    let res = post_status(&app, None, &json!({"status": "away"})).await;
+    assert_eq!(res.status(), 401);
+}
+
+#[tokio::test]
+async fn status_survives_a_reconnect() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (ana, ana_id) = register_member(&app, &admin, "ana").await;
+    let mut admin_ws = connected(&app, &admin).await;
+    let res = post_status(&app, Some(&ana), &json!({"status": "away"})).await;
+    assert_eq!(res.status(), 204);
+    let (_ana_ws, hello) = connected_with_hello(&app, &ana).await;
+    assert_eq!(hello_fields(&hello).0, UserStatus::Away);
+    assert_eq!(
+        next_presence(&mut admin_ws, ana_id).await,
+        PresenceState::Away
+    );
+}
