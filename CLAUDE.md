@@ -232,3 +232,15 @@ group on Windows. Success = voice calls and screen share that work well.
     in `notify.rs` keeps it so. The tray "Abrir" keeps `show_main`.
   - Release builds and fresh test binaries hit Windows App Control (`os error 4551`) often: build the installer in a
     fresh `CARGO_TARGET_DIR` and remove the blocked build script, proc-macro DLL or crate output, then build again.
+- 4e (link previews) is merged and deployed (2026-11-12; migration `0006`, backup
+  `backend\data\main\app.db.2026-11-12-before-0006`). Results, rulings and known items:
+  `docs/plans/2026-11-12-plan-4e-results.md`. M1 with the group pending.
+  - The home server now fetches the links people post (from the home IP). The policy in `main.rs` is
+    `FetchPolicy::public()` only, pinned by a guard test; `FetchPolicy::local_test` exists only for the test harness.
+  - TLS: `reqwest` with `rustls-no-provider` plus `rustls` with `ring` (D1 = A, user, 2026-11-12). The feature unifies
+    onto `livekit-api`'s `reqwest`, so `install_crypto_provider()` (`backend/src/lib.rs`) must run before any
+    `reqwest::Client` is built: `main`, `LiveKitMedia::new`, `Fetcher::new` and the test harnesses call it.
+  - The SSRF list (spec "Link previews (4e)") includes `fec0::/10`, `64:ff9b:1::/48` and `::/8` (user, 2026-11-12);
+    embedded IPv4 is judged as IPv4 before `::/8`. A preview's 24 h reuse rewrites the image through `.part` and a
+    rename, never a file-copy call (Windows keeps the old modification time and the hourly sweep would remove it).
+  - Preview failures log `link preview failed: message {id}, host {host}, reason {code}`, never the URL.

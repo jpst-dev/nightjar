@@ -1205,6 +1205,24 @@ WebSocket (server → client):
 - Shown as a card under the message (on a surface tint, no border): site, title (up to 200 characters),
   description (up to 300), the image as a thumbnail. A click opens the link in the system browser.
 - New dependencies (an HTTP client with TLS on the server, probably HTML meta parsing) are asked in the 4e plan.
+- **Decided in the 4e plan (user, 2026-11-12):** `reqwest` with `rustls` and `ring`; no HTML-parsing crate (a small
+  scanner). Results: `docs/plans/2026-11-12-plan-4e-results.md`.
+- **Ownership and reuse (D7).** Each message owns its preview image (its own `uploads` row, purpose `preview`, with
+  the message's id), so deleting the message or the channel removes it like an attachment. A `link_previews` row for
+  the same URL fetched within the last 24 h is reused; `fetched_at` keeps the original fetch's time, so the window
+  never stretches. The reused image is read and written to a new `.part`, then renamed (never a file-copy call: on
+  Windows the copy keeps the old modification time, and the hourly sweep would remove it). Failures are not cached.
+- **The SSRF list (D9).**
+  - Before any request (and every redirect target): `http`/`https` only, no user info, ports 80 and 443 only, and
+    an IP-literal host must be public in any spelling the URL parser normalises.
+  - On every resolution (the resolver the HTTP client connects with): a name with no address, or with any non-public
+    address, is refused as a whole, so the address checked is the address connected to.
+  - Not public: IPv4 `0.0.0.0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`,
+    `192.0.2/24`, `192.168/16`, `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`; IPv6 `::`, `::1`,
+    `::/8`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`, `2001:db8::/32`, `2001::/32`, `100::/64`,
+    `64:ff9b:1::/48`. An IPv4 address embedded in IPv6 (mapped, compatible, NAT64 `64:ff9b::/96`, 6to4) is judged as
+    that IPv4 address, before the `::/8` check.
+  - Redirects are followed by hand, at most 3, each one checked again; no proxy, no cookies, no compression.
 
 ### Out of v1
 Reactions, replies or quotes, "fulano está digitando", pinned messages, search, markdown (plus the existing
