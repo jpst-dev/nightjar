@@ -261,6 +261,13 @@ export const copy = {
       playFailed: "Não foi possível tocar a gravação. Tente de novo.",
     },
   },
+  status: {
+    online: "Disponível",
+    away: "Ausente",
+    dnd: "Não perturbe",
+    invisible: "Invisível",
+    offline: "Offline",
+  },
   account: {
     changePassword: "Alterar senha",
     current: "Senha atual",

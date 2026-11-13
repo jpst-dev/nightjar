@@ -187,11 +187,53 @@
   color: #fff;
   flex: none;
   user-select: none;
+  position: relative;
 }
 .avatar-sm {
   width: 24px;
   height: 24px;
   font-size: 11px;
+}
+/* Status mark (online presence): bottom-right, cut out of the avatar with the surface color (--st-cut; a parent
+   sets it where its background is not --panel). The shapes differ, so color is never the only cue. --away is a
+   graphic only, never text. */
+.st {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2.5px var(--st-cut, var(--panel));
+}
+.st-online {
+  background: var(--speak);
+}
+.st-away {
+  background: var(--away);
+  box-shadow:
+    0 0 0 2.5px var(--st-cut, var(--panel)),
+    inset -3.5px 3.5px 0 0 var(--st-cut, var(--panel));
+}
+.st-dnd {
+  background: var(--danger);
+}
+.st-dnd::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--st-cut, var(--panel));
+}
+.st-offline,
+.st-invisible {
+  background: var(--st-cut, var(--panel));
+  box-shadow:
+    0 0 0 2.5px var(--st-cut, var(--panel)),
+    inset 0 0 0 2px var(--faint);
 }
 .avatar-xl {
   width: 84px;
@@ -468,6 +510,7 @@
   color: var(--danger);
 }
 .me-bar {
+  --st-cut: color-mix(in srgb, var(--bg) 62%, var(--panel));
   display: flex;
   align-items: center;
   gap: 2px;

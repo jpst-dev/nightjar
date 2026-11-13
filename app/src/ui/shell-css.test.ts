@@ -44,6 +44,9 @@ const sizeOffenders = (css: string) =>
 const ACCENT_TEXT = /var\(--(?:accent|chat-mention-me|chat-mention-row)\)/;
 const accentTextOffenders = (css: string) => offenders(css, (_, d) => d.prop === "color" && ACCENT_TEXT.test(d.value));
 
+// --away (amber, a user exception to the distance floor) is a graphic only, never a text color.
+const awayTextOffenders = (css: string) => offenders(css, (_, d) => d.prop === "color" && /var\(--away\)/.test(d.value));
+
 const MAX_MOTION_MS = 200;
 // The canto's @keyframes name: the one animation allowed to run longer.
 const namesCanto = (s: string) => /(^|\s)canto(\s|$)/.test(s);
@@ -123,6 +126,11 @@ describe("the checkers", () => {
     expect(sizeOffenders("@media print { .a { font-size: 13px; } }")).toHaveLength(1);
   });
 
+  it("away: only the color property", () => {
+    expect(awayTextOffenders(".a { background: var(--away); border-color: var(--away); }")).toEqual([]);
+    expect(awayTextOffenders(".a { color: var(--away); }")).toHaveLength(1);
+  });
+
   it("accent: only the color property, only the accent itself", () => {
     expect(accentTextOffenders(".a { accent-color: var(--accent); border-color: var(--accent); }")).toEqual([]);
     expect(accentTextOffenders(".a { color: var(--accent-ink); }")).toEqual([]);
@@ -163,6 +171,10 @@ describe("the checkers", () => {
 describe("shell.css", () => {
   it("font sizes come from the scale", () => {
     expect(sizeOffenders(shellCss)).toEqual([]);
+  });
+
+  it("--away is never text", () => {
+    expect(awayTextOffenders(shellCss)).toEqual([]);
   });
 
   it("the accent is never a text color", () => {

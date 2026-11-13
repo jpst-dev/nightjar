@@ -39,6 +39,7 @@ export const SKINS = {
       live: "#ff8a3d",
       danger: "#f0495c",
       "danger-ink": "#2a050b",
+      away: "#f0b43c",
     },
   },
 };
@@ -97,6 +98,7 @@ export const CONTRAST_CHECKS = [
   { fg: "speak", bg: "bg", min: 3, what: "Halo de quem fala (gráfico)" },
   { fg: "live", bg: "panel", min: 3, what: "Marca de ao vivo (gráfico)" },
   { fg: "accent", bg: "bg", min: 3, what: "Anel de foco (gráfico)" },
+  { fg: "away", bg: "panel", min: 3, what: "Lua de ausente (gráfico)" },
 ];
 
 /** Pairs that must stay apart ("speaking is never the accent or the danger red", and so on). */
@@ -106,4 +108,8 @@ export const DISTANCE_CHECKS = [
   { a: "live", b: "danger", what: "Ao vivo × perigo" },
   { a: "accent", b: "live", what: "Acento × ao vivo" },
   { a: "accent", b: "text", what: "Acento × texto" },
+  // --away x accent (9.1) and --away x live (10.0) are deliberately absent: a recorded user exception
+  // (2026-11-13), spec "Online presence", "Status marks". The crescent shape keeps them apart.
+  { a: "away", b: "speak", what: "Ausente × falando" },
+  { a: "away", b: "danger", what: "Ausente × perigo" },
 ];
