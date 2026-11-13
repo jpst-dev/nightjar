@@ -374,6 +374,9 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            viewers: Arc::new(std::sync::Mutex::new(crate::viewers::Viewers::new(
+                std::time::Instant::now(),
+            ))),
         };
         let app = crate::build_app(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

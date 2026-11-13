@@ -184,6 +184,8 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
       return state; // Task 5
     case "server_updated":
       return state; // Task 5
+    case "share_viewers":
+      return state; // Task 5
     case "user_disabled": {
       const existing = state.users.get(msg.user_id);
       const users = new Map(state.users);

@@ -20,6 +20,7 @@ pub mod state;
 pub mod status;
 pub mod uploads;
 pub mod users;
+pub mod viewers;
 pub mod webhook;
 pub mod ws;
 

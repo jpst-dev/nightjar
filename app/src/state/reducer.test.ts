@@ -43,6 +43,7 @@ function hello(channels: Channel[], voice: Hello["voice"] = []): ServerMessage {
     status: "online",
     presence: [],
     server: { name: null, icon: null },
+    share_viewers: [],
   } as ServerMessage;
 }
 

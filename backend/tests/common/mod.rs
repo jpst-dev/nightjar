@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
@@ -12,6 +12,7 @@ use backend::preview::Previewer;
 use backend::preview::fetch::Limits;
 use backend::preview::guard::FetchPolicy;
 use backend::state::AppState;
+use backend::viewers::{QUIET_AFTER_START, Viewers};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -79,6 +80,13 @@ impl TestApp {
             presence: Default::default(),
             online: Default::default(),
             previews: Arc::new(previews),
+            // Started past the quiet window, so tests see real `quiet` values without
+            // sleeping.
+            viewers: Arc::new(Mutex::new(Viewers::new(
+                Instant::now()
+                    .checked_sub(QUIET_AFTER_START + Duration::from_secs(1))
+                    .unwrap(),
+            ))),
         };
         let app = backend::build_app(state.clone());
 

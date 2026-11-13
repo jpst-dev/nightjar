@@ -410,6 +410,13 @@ pub enum ClientMessage {
     Idle {
         idle: bool,
     },
+    /// This connection has (`true`) or no longer has (`false`) `user_id`'s screen share in
+    /// its watched list.
+    Watching {
+        #[ts(type = "number")]
+        user_id: i64,
+        watching: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -437,6 +444,9 @@ pub enum ServerMessage {
         presence: Vec<UserPresence>,
         // The server's name and icon.
         server: ServerIdentity,
+        // The people watching my screen share, ascending by id (empty when not sharing).
+        #[ts(type = "Array<number>")]
+        share_viewers: Vec<i64>,
     },
     VersionMismatch {
         server_min: u32,
@@ -548,6 +558,17 @@ pub enum ServerMessage {
     /// like `mute_updated`.
     StatusUpdated {
         status: UserStatus,
+        #[serde(skip)]
+        #[ts(skip)]
+        user_id: i64,
+    },
+    /// The people watching `user_id`'s screen share changed (ascending by id). `quiet`:
+    /// play no sound for this update. Sent only to the connections of `user_id`, like
+    /// `status_updated`.
+    ShareViewers {
+        #[ts(type = "Array<number>")]
+        user_ids: Vec<i64>,
+        quiet: bool,
         #[serde(skip)]
         #[ts(skip)]
         user_id: i64,
