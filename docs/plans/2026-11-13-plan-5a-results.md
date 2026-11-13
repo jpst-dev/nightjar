@@ -61,3 +61,22 @@ only briefly. That matches the spec; no change.
 Pending.
 
 GATE: pending (friend's PC)
+
+## Task 2 — Rust: the plugin, the configuration and the four commands (2026-11-13)
+
+- `tauri-plugin-updater =2.14.1` plus `serde_json =1.0.154` as a direct dependency (user-approved, 2026-11-13):
+  `tauri::generate_context!()` emits `::serde_json::Value` paths as soon as `tauri.conf.json` has a `plugins` block.
+  The version was already in `Cargo.lock` through tauri, so it adds no crate. `Cargo.lock`: 455 → 504 packages
+  (the plugin and its dependencies).
+- `cargo test`: 113 passed (5 new in `updater.rs`). `cargo fmt --check` and
+  `cargo clippy --all-targets -- -D warnings`: clean.
+- `npm run tauri build -- --bundles nsis`, with no `TAURI_SIGNING_PRIVATE_KEY` set: built without asking for a key
+  (`bundle.createUpdaterArtifacts` unset). The app was not started.
+
+| Installer | Bytes |
+|---|---|
+| Before (the current installer) | 2 073 286 |
+| With the updater (default features: `rustls-tls`, `system-proxy`, `zip`) | 2 929 695 |
+| Growth | +856 409 (+41 %) |
+
+`patio.exe` is 7 504 896 bytes. The < 15 MB target stands. Task 9 measures the TLS backends.

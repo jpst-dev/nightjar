@@ -5,6 +5,7 @@ mod ptt;
 mod ptt_keys;
 mod tray;
 mod tray_icon;
+mod updater;
 mod window_border;
 
 use tauri::webview::NewWindowResponse;
@@ -57,6 +58,8 @@ pub fn run() {
         // Mention toasts, from Rust only (`notify.rs`): the page gets none of the plugin's
         // permissions and calls our own `notify_mention`.
         .plugin(tauri_plugin_notification::init())
+        // Self-update (`updater.rs`), also from Rust only: the page calls our `updater_*` commands.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // The window library registers for raw keyboard input by default, and while a window of
         // a process registered like that has the focus, Windows does not call that process's own
         // low-level keyboard hook: push-to-talk would stop whenever Nightjar is in front.
@@ -71,7 +74,11 @@ pub fn run() {
             ptt_keys::ptt_key_name,
             tray::tray_set_state,
             tray::set_close_to_tray,
-            tray::quit_now
+            tray::quit_now,
+            updater::updater_status,
+            updater::updater_check,
+            updater::updater_download,
+            updater::updater_install
         ])
         // The X hides to the tray or quits through the page; it never destroys the window.
         .on_window_event(tray::on_window_event)
@@ -92,6 +99,8 @@ pub fn run() {
                     let _ = lost_handle.emit("ptt_hook_lost", ());
                 },
             )?);
+            // Before the window, like push-to-talk: no `updater_*` command can run without it.
+            app.manage(updater::Updater::default());
             // The main window comes from tauri.conf.json (`create: false`) but is built here so it can
             // answer WebView2's new-window request (without a handler WebView2 opens its default popup)
             // and refuse every navigation away from the app.
