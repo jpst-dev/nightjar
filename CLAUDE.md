@@ -283,3 +283,11 @@ group on Windows. Success = voice calls and screen share that work well.
   but it adds crates and has no end-to-end check. The user delegated the call ("faça o que achar melhor", 2026-11-13).
 - Agent checks that need the update screens use the dev fake plus a version_mismatch injected over CDP; no server
   change is needed (results, "Visual checks after the merge").
+- 0.2.0 (published 2026-11-13) is flagged by Defender as `Trojan:Win32/Bearfoos.A!ml`.
+  - It is a machine-learning false positive on an unsigned build: older and same-day builds scan clean.
+  - It was submitted to Microsoft. Don't hand it out.
+  - `release.ps1` now scans every installer with Defender (`defender-scan.mjs`) and refuses a flagged one.
+  - Code signing (Certum Open Source, an individual's certificate) waits for the open-sourcing; Azure Artifact
+    Signing accepts individuals only in the USA and Canada.
+- `release.ps1` runs in Windows PowerShell 5.1: native output (git, gh) is read as UTF-8, or the non-ASCII profile path
+  breaks `CARGO_TARGET_DIR` (os error 5).

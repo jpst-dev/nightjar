@@ -236,7 +236,13 @@ powershell -ExecutionPolicy Bypass -File deploy\release.ps1 -Version X.Y.Z [-Bui
   `npm run tauri build -- --bundles nsis` builds the installer with
   `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$env:USERPROFILE=~`, so the public installer
   does not carry the Windows user name. It refuses a `patio.exe` that still has `Users\` or the
-  profile folder's name in it, then prints the installer's path, size and SHA-256.
+  profile folder's name in it.
+  - It then scans the installer with Microsoft Defender (`app/scripts/release/defender-scan.mjs`: `MpCmdRun`,
+    no remediation, cloud lookups as this PC is set). It stops if the installer is flagged or the scan fails.
+  - Only then does it print the installer's path, size and SHA-256.
+  - The 0.2.0 installer was flagged `Trojan:Win32/Bearfoos.A!ml`, a machine-learning false positive on an
+    unsigned build. Such a file is submitted at https://www.microsoft.com/en-us/wdsi/filesubmission, zipped with
+    the password `infected`. Only a build that scans clean is published.
   `CARGO_TARGET_DIR` is used as set; when unset, the script sets it to the main checkout's
   `app\src-tauri\target` (the default there; in a worktree it avoids App Control's
   `os error 4551` on a fresh cache).
@@ -249,7 +255,8 @@ powershell -ExecutionPolicy Bypass -File deploy\release.ps1 -Version X.Y.Z [-Bui
   `app/scripts/release/latest-json.mjs` writes `latest.json`, the script shows the tag and
   the three files and publishes with `gh release create` only after a `y`, checks that the
   endpoint answers the new version, and offers to commit (`chore(release): X.Y.Z`) and tag
-  here. It never pushes. An agent never runs this part and never holds the key or its password.
+  here. It never pushes. An agent never holds the key or its password. At the user's request, an agent may
+  start the script in the user's terminal; the user then types the password and every answer.
 - Any failure or "N" after the version was set (a build error, a wrong password three times,
   "N" to publishing) prints the changed files and the restore command
   (`git checkout -- <the four files> app/src-tauri/Cargo.lock`); a new run refuses a dirty tree.

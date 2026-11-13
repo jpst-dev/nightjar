@@ -2,7 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File deploy\release.ps1 -Version X.Y.Z [-BuildOnly] [-KeyPath <file>]
 # Two parts:
 #   1. Build (anyone, also an agent, no key): checks, sets the version in the four files under app/,
-#      builds the NSIS installer with the Windows profile path remapped out of the binaries.
+#      builds the NSIS installer with the Windows profile path remapped out of the binaries, and stops if
+#      Microsoft Defender flags the installer.
 #      -BuildOnly stops here (and skips the "on main", gh login and last-release checks).
 #   2. Sign and publish (the user only): first of all (before the version is set and the build),
 #      asks whether the server already accepts the app's API version (the server goes first); after
@@ -185,6 +186,24 @@ try {
         $found += $utf8 + $utf16
     }
     if ($found -gt 0) { throw "patio.exe still carries the Windows profile path ($found matches); do not publish it." }
+
+    # Never hand out an installer this PC's Defender blocks (0.2.0 was flagged Trojan:Win32/Bearfoos.A!ml, a
+    # machine-learning false positive on an unsigned build). Before the hash: a blocked file cannot be read.
+    Step 'Microsoft Defender scan of the installer'
+    node (Join-Path $appDir 'scripts\release\defender-scan.mjs') $installer
+    switch ($LASTEXITCODE) {
+        0 { }
+        3 { throw ('Microsoft Defender flags the installer (above); not published. If it is a false positive, submit it at ' +
+                'https://www.microsoft.com/en-us/wdsi/filesubmission and publish only a build that scans clean.') }
+        4 { throw 'The Microsoft Defender scan failed (above); not published.' }
+        5 { Write-Warning "Microsoft Defender's command-line tool was not found: the installer was not scanned." }
+        default {
+            if (-not (Test-Path $installer)) {
+                throw "The installer is gone after the build: Defender's real-time protection likely quarantined it (see Protection history)."
+            }
+            throw "defender-scan.mjs failed (exit code $LASTEXITCODE)"
+        }
+    }
 
     $item = Get-Item $installer
     $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
