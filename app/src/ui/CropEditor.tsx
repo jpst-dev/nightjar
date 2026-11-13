@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { copy } from "../copy";
 import { OUTPUT_SIZE, MAX_ZOOM, MIN_ZOOM, panBy, sourceRect, zoomTo, type Crop } from "../profile/crop";
+import { createSaveGuard } from "../profile/save-guard";
 import { trapTab, useEscapeLayer } from "./layers";
 
 export type CropMask = "circle" | "rounded";
@@ -48,6 +49,8 @@ export function CropEditor(p: CropEditorProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLCanvasElement>(null);
   const previewRefs = useRef<(HTMLCanvasElement | null)[]>([]);
+  const saveGuard = useRef(createSaveGuard());
+  const [localError, setLocalError] = useState<string | null>(null);
   useEscapeLayer(onCancel);
 
   const pan = (dx: number, dy: number) => setCrop((c) => panBy(c, dx, dy, bitmap.width, bitmap.height, VIEW));
@@ -106,16 +109,30 @@ export function CropEditor(p: CropEditorProps) {
   };
 
   const save = () => {
-    if (p.busy) return;
+    if (p.busy || !saveGuard.current.begin()) return;
+    setLocalError(null);
+    const fail = () => {
+      saveGuard.current.end();
+      setLocalError(copy.errors.unknown("crop"));
+    };
     const out = document.createElement("canvas");
     out.width = OUTPUT_SIZE;
     out.height = OUTPUT_SIZE;
     const ctx = out.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return fail();
     const { sx, sy, sw, sh } = sourceRect(crop, bitmap.width, bitmap.height, VIEW);
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
-    out.toBlob((blob) => blob && p.onSave(blob), "image/webp", 0.9);
+    out.toBlob(
+      (blob) => {
+        if (!blob) return fail();
+        // From here the parent's `busy` guards the button; the slot frees so a failed upload can be retried.
+        p.onSave(blob);
+        saveGuard.current.end();
+      },
+      "image/webp",
+      0.9,
+    );
   };
 
   return (
@@ -171,9 +188,9 @@ export function CropEditor(p: CropEditorProps) {
               onChange={(e) => zoom(Number(e.target.value))}
             />
           </label>
-          {p.error && (
+          {(p.error ?? localError) && (
             <p className="profile-error" role="alert">
-              {p.error}
+              {p.error ?? localError}
             </p>
           )}
         </section>

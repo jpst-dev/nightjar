@@ -23,6 +23,7 @@ import { Banner } from "./Banner";
 import { CropEditor } from "./CropEditor";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
+import { ServerIcon } from "./ServerIcon";
 
 export type AdminPageProps = {
   api: Api;
@@ -161,7 +162,7 @@ export function ServerCard({ api, server, serverUrl }: { api: Api; server: Serve
       </div>
       <div className="server-body">
         <div className="server-icon-row">
-          {icon ? <img className="server-icon" alt="" src={icon} /> : <Logo variant="tile" size={48} />}
+          <ServerIcon src={icon} className="server-icon" fallback={<Logo variant="tile" size={48} />} />
           <div className="server-icon-acts">
             <button type="button" className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
               {t.changeIcon}

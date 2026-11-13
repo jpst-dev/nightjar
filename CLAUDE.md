@@ -303,5 +303,7 @@ group on Windows. Success = voice calls and screen share that work well.
   60 s after the server starts (no sound then). The app sends `watching` from its watched list, not from subscription state.
 - Deploy: migration `0008` needs a database backup first (runbook in the results file). `main` has the backups work that this
   branch lacks; integrate it (needs the user's ok) before deploying.
-- Known visual items (results, "Headless visual checks"): the server icon `img` has no `onError` fallback; at 960 px wide with the
-  people column open the dock with the eye overflows; the compact call band shows no eye.
+- Known visual item (results, "Headless visual checks"): the compact call band shows no eye. The server icon's `onError` fallback
+  (`ServerIcon`) and the dock at 960 px with the eye (tighter padding under 1000 px) were fixed in the final review wave; the
+  dock fix is unchecked by eye. Viewer sounds play only in the app with the live share.
+- Integrating `main` conflicts textually only in `docs/plans/2026-11-07-roadmap.md` (`git merge-tree --write-tree main HEAD`).

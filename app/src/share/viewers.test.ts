@@ -15,6 +15,11 @@ describe("viewerSound", () => {
     expect(viewerSound([1], [1, 2], true)).toBeNull();
     expect(viewerSound([1, 2], [1], true)).toBeNull();
   });
+  it("nothing when this app is not sharing", () => {
+    expect(viewerSound([1], [1, 2], false, false)).toBeNull();
+    expect(viewerSound([1, 2], [1], false, false)).toBeNull();
+    expect(viewerSound([1], [1, 2], false, true)).toBe("viewerJoin");
+  });
   it("nothing when unchanged", () => {
     expect(viewerSound([1, 2], [2, 1], false)).toBeNull();
     expect(viewerSound([], [], false)).toBeNull();

@@ -177,7 +177,6 @@ export type ShellProps = {
   update: UpdateController;
 };
 
-/** Main screen. Mount it keyed by the session: it owns that session's Call. */
 /** A person's shown name for the diagnostics panel: `#id` for someone this client does not know. */
 function personName(state: ServerState | null, id: number): string {
   const u = state?.users.get(id);
@@ -190,6 +189,7 @@ function viewerNames(state: ServerState): string[] {
 }
 const NO_NAMES: readonly string[] = [];
 
+/** Main screen. Mount it keyed by the session: it owns that session's Call. */
 export function Shell(props: ShellProps) {
   const { session, onUnauthorized, serverStore, onServerMessage } = props;
   const state = useStore(props.serverStore);
@@ -264,14 +264,20 @@ export function Shell(props: ShellProps) {
     onWatching(view.status === "idle" ? [] : watchedIds);
   }, [onWatching, view.status, watchedIds]);
   // Viewer sounds: `lastViewers` is the last list seen. `hello_ok` sets it without a sound; `share_viewers` plays
-  // `viewerSound` through the call-sound player (so the switch, volume, repeat window and dry run apply).
+  // `viewerSound` through the call-sound player (so the switch, volume, repeat window and dry run apply). The list
+  // reaches every connection of mine, so only the app with the live share plays; `lastViewers` always follows.
+  const sharingLive = view.share.status === "live";
+  const sharingLiveRef = useRef(sharingLive);
+  useEffect(() => {
+    sharingLiveRef.current = sharingLive;
+  }, [sharingLive]);
   useEffect(() => {
     let lastViewers: readonly number[] = serverStore.get()?.shareViewers ?? [];
     return onServerMessage((m) => {
       if (m.type === "hello_ok") {
         lastViewers = m.share_viewers ?? [];
       } else if (m.type === "share_viewers") {
-        const sound = viewerSound(lastViewers, m.user_ids, m.quiet);
+        const sound = viewerSound(lastViewers, m.user_ids, m.quiet, sharingLiveRef.current);
         lastViewers = m.user_ids;
         if (sound) soundPlayerRef.current?.play(sound);
       }

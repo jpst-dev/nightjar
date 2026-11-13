@@ -3665,6 +3665,18 @@ button.chat-img {
     max-width: calc(100% - 230px);
   }
 }
+/* The bar's room is W - 516 px beside the column (960 px: 444). Its content with my share live and one viewer was
+   464 px, 472 with a two-digit count, and the microphone label was already down to its icon, so "Sair" ran 20 px out.
+   Below 1000 px (472 + 516 = 988 is where it fits again) the items tighten: padding 16 -> 12 px a side on the four
+   buttons (-32 px) and the eye's 6 -> 2 px (-8 px): 40 px back, 10 px to spare at two digits. */
+@media (max-width: 1000px) {
+  .shell.with-people .dock .btn {
+    padding: 0 12px;
+  }
+  .shell.with-people .dock .viewers {
+    padding: 0 2px;
+  }
+}
 
 /* ---------- the "Pessoas" button ---------- */
 /* Same size and place as the chat button: the stage head's corner (a control: raised, an inset line), the band's

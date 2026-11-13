@@ -7,6 +7,7 @@ import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { MenuButton, type MenuItem } from "./Menu";
 import type { ShownState } from "./people-model";
+import { ServerIcon } from "./ServerIcon";
 import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
 
 export type SidebarProps = {
@@ -74,11 +75,7 @@ export function Sidebar(p: SidebarProps) {
   return (
     <aside className="side" aria-label={copy.shell.channels}>
       <div className="side-head" data-tauri-drag-region="deep">
-        {p.server.icon ? (
-          <img className="side-icon" alt="" src={p.server.icon} />
-        ) : (
-          <Logo variant="tile" size={30} />
-        )}
+        <ServerIcon src={p.server.icon} className="side-icon" fallback={<Logo variant="tile" size={30} />} />
         <h2>{p.server.name ?? copy.appName}</h2>
         {p.me.isAdmin && (
           <button
