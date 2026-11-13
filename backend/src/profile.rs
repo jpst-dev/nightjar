@@ -1,6 +1,7 @@
 //! Profiles: a display name (and, later, a photo) per user.
 
-use axum::extract::{Path, State};
+use axum::Json;
+use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use sqlx::{Executor, Sqlite};
 
@@ -8,6 +9,7 @@ use crate::api::{ServerMessage, UpdateProfileRequest, User};
 use crate::auth::session::{AdminUser, AuthUser};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
+use crate::profile_images;
 use crate::state::AppState;
 
 const MAX_NAME_CHARS: usize = 32;
@@ -105,6 +107,100 @@ pub async fn admin_clear_display_name(
         return Err(ApiError::not_found());
     }
     broadcast(&state, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Points `users.avatar` of `id` at `new` (or clears it) and drops the image it had, in one
+/// `BEGIN IMMEDIATE` transaction; the old file is removed after the commit. Returns the user
+/// as stored now and whether the avatar changed. 404 for an unknown user.
+async fn swap_avatar(
+    state: &AppState,
+    id: i64,
+    new: Option<&str>,
+) -> Result<(User, bool), ApiError> {
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    let old: Option<Option<String>> = sqlx::query_scalar("SELECT avatar FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    let old = old.ok_or_else(ApiError::not_found)?;
+    sqlx::query("UPDATE users SET avatar = ? WHERE id = ?")
+        .bind(new)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    if let Some(old) = &old {
+        profile_images::drop_image(&mut tx, old)
+            .await
+            .map_err(ApiError::internal)?;
+    }
+    let user = load_user(&mut *tx, id)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
+    tx.commit().await.map_err(ApiError::internal)?;
+    if let Some(old) = &old {
+        profile_images::remove_file_later(&state.config.uploads.dir, old);
+    }
+    Ok((user, old.is_some() || new.is_some()))
+}
+
+/// `PUT /api/me/avatar`: the raw image as the body (PNG, JPEG or WebP, 256 x 256, at most
+/// 256 KiB). Replaces the caller's avatar, drops the old image and tells every connection.
+pub async fn put_avatar(
+    State(state): State<AppState>,
+    AuthUser(me): AuthUser,
+    req: Request,
+) -> Result<Json<User>, ApiError> {
+    let stored = profile_images::store(&state, me.id, req).await?;
+    match swap_avatar(&state, me.id, Some(&stored.name)).await {
+        Ok((user, _)) => {
+            state
+                .hub
+                .send(ServerMessage::UserUpdated { user: user.clone() });
+            Ok(Json(user))
+        }
+        Err(e) => {
+            // The new image never became anyone's avatar: take it back.
+            if let Ok(mut conn) = state.pool.acquire().await {
+                let _ = profile_images::drop_image(&mut conn, &stored.name).await;
+            }
+            profile_images::remove_file_later(&state.config.uploads.dir, &stored.name);
+            Err(e)
+        }
+    }
+}
+
+/// `DELETE /api/me/avatar`: clears the caller's avatar. Idempotent.
+pub async fn delete_avatar(
+    State(state): State<AppState>,
+    AuthUser(me): AuthUser,
+) -> Result<StatusCode, ApiError> {
+    clear_avatar(&state, me.id).await
+}
+
+/// `DELETE /api/users/{id}/avatar` (admin): removes someone's avatar. Idempotent; 404 for an
+/// unknown user.
+pub async fn admin_clear_avatar(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: i64 = id.parse().map_err(|_| ApiError::not_found())?;
+    clear_avatar(&state, id).await
+}
+
+async fn clear_avatar(state: &AppState, id: i64) -> Result<StatusCode, ApiError> {
+    let (user, changed) = swap_avatar(state, id, None).await?;
+    if changed {
+        state.hub.send(ServerMessage::UserUpdated { user });
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

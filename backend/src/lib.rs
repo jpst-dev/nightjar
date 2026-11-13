@@ -14,6 +14,7 @@ pub mod online;
 pub mod presence;
 pub mod preview;
 pub mod profile;
+pub mod profile_images;
 pub mod reconcile;
 pub mod state;
 pub mod status;
@@ -25,7 +26,7 @@ pub mod ws;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::error::ApiError;
@@ -64,7 +65,13 @@ pub fn build_app(state: AppState) -> Router {
         .collect();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
-        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+        ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE] as [HeaderName; 2]);
 
     Router::new()
@@ -100,6 +107,17 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/channels/{id}/mute", post(mutes::set))
         .route("/api/me/status", post(status::set))
         .route("/api/me/profile", patch(profile::update_me))
+        // The image routes stream the body like `/api/uploads` (see below).
+        .route(
+            "/api/me/avatar",
+            put(profile::put_avatar)
+                .delete(profile::delete_avatar)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/api/users/{id}/avatar",
+            delete(profile::admin_clear_avatar),
+        )
         .route(
             "/api/users/{id}/display-name",
             delete(profile::admin_clear_display_name),
