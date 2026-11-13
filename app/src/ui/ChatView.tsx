@@ -772,6 +772,7 @@ export function ChatView(props: ChatViewProps) {
         inputRef={composerRef}
         users={pickerUsers}
         meId={me.id}
+        serverUrl={serverUrl}
         inCall={inCall}
       />
       {deleting && (

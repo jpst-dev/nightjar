@@ -1,6 +1,7 @@
 // The composer's `@` list model (plan 4d, D8). Pure: indexes are into the string (UTF-16), as a textarea's.
 
 import type { User } from "@api/index";
+import { foldName, shownName } from "../state/people";
 
 const NAME_CHAR = /[A-Za-z0-9_.-]/;
 const LETTER_OR_DIGIT = /[\p{Alphabetic}\p{N}]/u;
@@ -21,11 +22,14 @@ export function mentionQuery(text: string, caret: number): { start: number; quer
   return { start, query: text.slice(i, caret) };
 }
 
-export type PickerItem = { kind: "user"; id: number; username: string; inCall: boolean } | { kind: "everyone" };
+export type PickerItem =
+  | { kind: "user"; id: number; username: string; shown: string; avatar: string | null; inCall: boolean }
+  | { kind: "everyone" };
 
 /**
- * The list for `query`: active users except me whose name starts with it (any case), in name order, at most 8;
- * then "todos" when it starts with the query too.
+ * The list for `query`: active users except me whose login starts with it (any case) or a word of whose shown name
+ * starts with it (any case, accents ignored), in shown-name order, at most 8; then "todos" when it starts with the
+ * query too.
  */
 export function pickerItems(
   query: string,
@@ -34,11 +38,24 @@ export function pickerItems(
   inCall: (id: number) => boolean,
 ): PickerItem[] {
   const q = query.toLowerCase();
+  const fq = foldName(query);
+  const matches = (u: User) =>
+    u.username.toLowerCase().startsWith(q) ||
+    foldName(shownName(u))
+      .split(/\s+/)
+      .some((w) => w.startsWith(fq));
   const items: PickerItem[] = users
-    .filter((u) => !u.disabled && u.id !== meId && u.username.toLowerCase().startsWith(q))
-    .sort((a, b) => a.username.localeCompare(b.username))
+    .filter((u) => !u.disabled && u.id !== meId && matches(u))
+    .sort((a, b) => shownName(a).localeCompare(shownName(b)))
     .slice(0, MAX_USERS)
-    .map((u) => ({ kind: "user", id: u.id, username: u.username, inCall: inCall(u.id) }));
+    .map((u) => ({
+      kind: "user",
+      id: u.id,
+      username: u.username,
+      shown: shownName(u),
+      avatar: u.avatar ?? null,
+      inCall: inCall(u.id),
+    }));
   if ("todos".startsWith(q)) items.push({ kind: "everyone" });
   return items;
 }

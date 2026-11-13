@@ -3390,6 +3390,9 @@ button.chat-img {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.mention-picker-login {
+  color: var(--muted);
+}
 .mention-picker-sub {
   margin-left: auto;
   font-size: var(--t-xs);

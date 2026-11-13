@@ -30,6 +30,7 @@ const renderWith = (over: Partial<ChatComposerProps>) =>
       disabled={false}
       users={users}
       meId={1}
+      serverUrl="http://srv"
       inCall={(id) => id === 2}
       {...over}
     />,
@@ -146,13 +147,13 @@ describe("ChatComposer", () => {
 
   it("picker_renders_the_sketch_list", () => {
     const items: PickerItem[] = [
-      { kind: "user", id: 2, username: "bia", inCall: true },
-      { kind: "user", id: 3, username: "lu", inCall: false },
+      { kind: "user", id: 2, username: "bia", shown: "bia", avatar: null, inCall: true },
+      { kind: "user", id: 3, username: "lu", shown: "Lu Dias", avatar: "lu.webp", inCall: false },
       { kind: "everyone" },
     ];
     const m = copy.chat.mentions;
     const html = renderToStaticMarkup(
-      <MentionPicker items={items} active={0} onPick={() => {}} onActive={() => {}} onClose={() => {}} id="mp" />,
+      <MentionPicker items={items} serverUrl="http://srv" active={0} onPick={() => {}} onActive={() => {}} onClose={() => {}} id="mp" />,
     );
     expect(html).toContain(`>${m.group}<`);
     expect(html).toContain(`>${m.inCall}<`);
@@ -166,14 +167,20 @@ describe("ChatComposer", () => {
     expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
     expect(html).toMatch(/id="mp-0"[^>]*aria-selected="true"/);
     // The order of the sketch: people, the separator, then todos.
-    expect(html.indexOf(">bia<")).toBeLessThan(html.indexOf(">lu<"));
-    expect(html.indexOf(">lu<")).toBeLessThan(html.indexOf("mention-picker-sep"));
+    expect(html.indexOf(">@bia<")).toBeLessThan(html.indexOf(">@lu<"));
+    expect(html.indexOf(">@lu<")).toBeLessThan(html.indexOf("mention-picker-sep"));
     expect(html.indexOf("mention-picker-sep")).toBeLessThan(html.indexOf(`>${m.everyone}<`));
+
+    // The login alone when the shown name is the login; `shown · @login` (and the photo) when it differs.
+    expect(html).toContain('<span class="mention-picker-name"><span class="mention-picker-login">@bia</span></span>');
+    expect(html).toContain('Lu Dias · <span class="mention-picker-login">@lu</span>');
+    expect(html).toContain('src="http://srv/files/lu.webp"');
 
     // Only "todos" matches: no people label and no separator.
     const only = renderToStaticMarkup(
       <MentionPicker
         items={[{ kind: "everyone" }]}
+        serverUrl="http://srv"
         active={0}
         onPick={() => {}}
         onActive={() => {}}
@@ -212,7 +219,7 @@ describe("ChatComposer", () => {
     const html = renderToStaticMarkup(
       <>
         <textarea {...pickerAria("mp", view)} />
-        <MentionPicker items={view!.items} active={view!.active} onPick={pick} onActive={pick} onClose={pick} id="mp" />
+        <MentionPicker items={view!.items} serverUrl="http://srv" active={view!.active} onPick={pick} onActive={pick} onClose={pick} id="mp" />
       </>,
     );
     const field = /<textarea[^>]*>/.exec(html)![0];
@@ -223,8 +230,8 @@ describe("ChatComposer", () => {
     expect(html).toContain('role="listbox" id="mp"');
     expect(html).toMatch(/id="mp-0"[^>]*aria-selected="true"/);
     // `@b` lists bia (in a call) and nobody else; "todos" does not start with "b".
-    expect(html).toContain(">bia<");
-    expect(html).not.toContain(">lu<");
+    expect(html).toContain(">@bia<");
+    expect(html).not.toContain(">@lu<");
     expect(html).not.toContain(`>${copy.chat.mentions.everyone}<`);
 
     // Closed: no list, and the field says so.
