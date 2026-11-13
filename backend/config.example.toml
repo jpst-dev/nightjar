@@ -35,3 +35,9 @@ bitrate_kbps_60 = 8000
 [uploads]
 dir = "./uploads"            # relative to this file's folder; one file per image, no listing
 max_bytes = 26214400         # 25 MiB per image
+
+# Automatic backups (plan 5, docs/superpowers/specs/2026-11-13-server-backups-design.md). Off without this section.
+# [backup]
+# dir = "./backups"      # absolute, or relative to this file's folder; never the data dir or inside uploads.dir
+# keep = 30              # database copies kept
+# interval_hours = 24    # a new copy when the newest one is at least this old

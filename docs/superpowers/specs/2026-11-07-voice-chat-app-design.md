@@ -1420,7 +1420,10 @@ permissions are designed in plan 4.
 ### Operations
 - **SQLite backup:** periodic online backup (SQLite backup API / `VACUUM INTO`) to
   a timestamped file, with retention (e.g. keep 14 daily copies); uploads folder
-  included in the backup routine.
+  included in the backup routine. **Amended 2026-11-13 (user):** daily `VACUUM INTO`
+  from inside the backend, 30 copies kept, uploads copied once each, to a OneDrive
+  folder marked online-only, no encryption, plus `--backup-now` and `--restore`;
+  design: `docs/superpowers/specs/2026-11-13-server-backups-design.md`.
 - **Home PC:** backend and LiveKit must start on boot and restart on failure.
   Neither binary registers itself as a Windows service, so a mechanism is needed
   (**open decision, user to choose** — new tool or dependency):

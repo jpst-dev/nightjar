@@ -258,6 +258,21 @@ group on Windows. Success = voice calls and screen share that work well.
 - Windows App Control (`os error 4551`) blocks build scripts in a worktree's fresh cargo cache: run the Rust checks and
   the installer build with `CARGO_TARGET_DIR` set to the main checkout's `app\src-tauri\target`.
 
+## Server backups (plan 5; merged 2026-11-13 `3871531`, running on the definitive backend since 2026-11-13)
+- Design `docs/superpowers/specs/2026-11-13-server-backups-design.md`; plan and results
+  `docs/plans/2026-11-13-plan-backups.md`, `docs/plans/2026-11-13-plan-backups-results.md`; how-to in `backend/README.md`, "Backups".
+- Decided (user, 2026-11-13): the backend backs up itself (startup + hourly check), daily, 30 copies; `VACUUM INTO` +
+  `quick_check`; uploads copied once each; destination a OneDrive folder marked online-only; no encryption (accepted
+  risk: chat and password/session hashes in the user's OneDrive).
+- `--backup-now` and `--restore` never migrate. Restore never deletes: it renames the database and the uploads dir to
+  `*-before-restore`. Restores by agents run only on the test database.
+- The `[backup]` section is optional; both git-ignored configs have one (definitive: `OneDrive\Nightjar\backups`;
+  test: `./data/e2e/backups`). A marker file ties a backup folder to one data dir: never point both stacks at one folder.
+- Before a migration deploy, `--backup-now` (new binary, beside the running server) can take the place of the manual
+  `app.db.<date>-before-000x` copies; the user decides when to switch.
+- OneDrive was installed on 2026-11-13, only for the backups. The user's Documents, Desktop and Pictures are not in
+  OneDrive and must stay out: the repo lives in `Documents\www`, and moving it changes the data dir and the marker.
+
 ## Updater (plan 5a; merged 2026-11-13)
 - Self-updater (`tauri-plugin-updater =2.14.1`) from the public repo `jpst-dev/nightjar-releases`; endpoint
   `https://github.com/jpst-dev/nightjar-releases/releases/latest/download/latest.json`. Results, rulings and checks:
@@ -301,9 +316,8 @@ group on Windows. Success = voice calls and screen share that work well.
 - Lock order: voice presence lock, then the viewers lock, never the reverse; no `.await` under either.
 - Share viewers (`viewers.rs`): per person, a closed connection lingers 15 s (`GRACE`); `quiet` for 3 s after a share starts and
   60 s after the server starts (no sound then). The app sends `watching` from its watched list, not from subscription state.
-- Deploy: migration `0008` needs a database backup first (runbook in the results file). `main` has the backups work that this
-  branch lacks; integrate it (needs the user's ok) before deploying.
+- Deploy: migration `0008` needs a database backup first (runbook in the results file). `main` (with the backups work) is
+  merged into this branch (user ok, 2026-11-13).
 - Known visual item (results, "Headless visual checks"): the compact call band shows no eye. The server icon's `onError` fallback
   (`ServerIcon`) and the dock at 960 px with the eye (tighter padding under 1000 px) were fixed in the final review wave; the
   dock fix is unchecked by eye. Viewer sounds play only in the app with the live share.
-- Integrating `main` conflicts textually only in `docs/plans/2026-11-07-roadmap.md` (`git merge-tree --write-tree main HEAD`).
