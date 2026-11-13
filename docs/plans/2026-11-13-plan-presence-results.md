@@ -1,0 +1,171 @@
+# Online presence — results
+
+Plan: `docs/plans/2026-11-13-plan-presence.md`. Spec: "Online presence (user-approved 2026-11-13)" in
+`docs/superpowers/specs/2026-11-07-voice-chat-app-design.md`. Branch `feature/presence` (worktree
+`.claude/worktrees/presence`), from `main` at the plan commit `36c0132`. Backend (migration `0007`) and app.
+
+## What was built
+| Commit | What |
+|---|---|
+| `36c0132` | plan |
+| `e4fa23d` | backend: the `online` registry (connections per user, idle per connection, chosen status) and the API types (`UserStatus`, `PresenceState`, `UserPresence`, `presence_updated`, client message `idle`) |
+| `dd476b2` | backend: online presence over the WebSocket (register after hello, unregister on every exit, `hello_ok.status` / `hello_ok.presence`, `idle` frames); migration `0007` (`users.status`) |
+| `665f5a9` | backend: `POST /api/me/status` (`ApiJson`), `status_updated` only to the person's own connections |
+| `ee0a2f4` | app: `ServerState.online`, `myStatus`, `setIdle` on the events connection, the status call |
+| `cba2845` | app + Tauri: automatic away from input idle (`GetLastInputInfo`, 10 min, never in a call); no toasts while "Não perturbe" |
+| `b0239db` | fix: the idle reporter is created in an effect, so StrictMode restarts it |
+| `0f3aba9` | app: `--away` token and the status marks on avatars |
+| `d6a1b42` | fix: mark rules scoped under `.avatar` (Perch's `.st` text untouched); marks match the approved shapes |
+| `00b4b03` | app: people column model (`people-model.ts`) and `PeoplePanel` |
+| `e23fb87` | app: column placement (`people-place.ts`) and the "Pessoas" toggle |
+| `7379ee9` | fix: the column in the split moves the share rail under the video; focus goes to the head toggle after the chat panel closes |
+| `119c69c` | app: status menu in the own-user bar |
+
+Process: subagent-driven; every task had a spec + quality review (all approved; Tasks 5, 6 and 8 after one fix
+round each). The whole-branch review is still to come.
+
+## Notes per task (for the final review)
+- **Task 2 has no captured RED run**: its tests were written after part of the code; the reviewer judged them real.
+- Task 2: my own `presence_updated` also reaches me right after `hello_ok` (the spec calls the duplicate harmless);
+  the test helper `ws_try_next` skips `presence_updated`, `ws_try_next_raw` returns it.
+- Task 5: the Rust input-idle command was not run live by any agent (no app window started); see "Not verified".
+- **Task 8: switching straight from one watched share to another keeps the column open** (it does not "start
+  closed" for the second share). Deferred.
+- Task 9: `Sidebar.me.chosen` (the menu's check follows my chosen status, the bar shows the shown state, which may be
+  the automatic away) and a self-drawn `check` icon (no Feather icon) were accepted in review.
+
+## Checks (2026-11-13, at `119c69c`)
+Rust through the main checkout's target dirs (constraints): backend `CARGO_TARGET_DIR=...\backend\target\agent`,
+Tauri `...\app\src-tauri\target`.
+- Backend `cargo test`: every binary `ok`, **378 passed; 0 failed** (lib `164 passed`, `tests\online.rs` `11 passed`,
+  `ws.rs` `10`, `ws_sessions.rs` `3`, `migrations.rs` `9`, `api_types.rs` `7`, …).
+- Backend `cargo clippy --all-targets -- -D warnings`: clean (exit 0); `cargo fmt --check`: exit 0.
+- Tauri `cargo test`: `test result: ok. 112 passed; 0 failed`; `cargo clippy --all-targets -- -D warnings`: clean;
+  `cargo fmt --check`: exit 0.
+- App `npm run check`: `Test Files  81 passed (81)`, `Tests  1247 passed (1247)` (call sounds merged at 75 / 1178).
+- App `npm run build`: `✓ built in 263ms` (only the old chunk-size warning).
+- Contrast gate (`node design/tools/contrast.mjs --css app/src/theme/tokens.css`): exit 0; new rows
+  `ok 9.73 (min 3) away on panel`, `ok 19.2 (min 14.8) dist away x speak`, `ok 24.4 (min 14.8) dist away x danger`.
+
+## Test stack on a copy of the test database
+The main checkout's `data/e2e` is also used by another session with `main`'s backend, and sqlx refuses a database
+with a migration it does not know, so this branch's backend ran only on a copy (controller's ruling):
+- Copy: `.claude/worktrees/presence/backend/data/e2e-presence/` (`app.db` by `VACUUM INTO` from `data/e2e/app.db`,
+  read-only source, plus a copy of `uploads/`), config `.claude/worktrees/presence/backend/config.e2e-presence.local.toml`
+  (the test config with `data_dir = "./data/e2e-presence"` and `[uploads] dir = "./data/e2e-presence/uploads"`).
+  Both git-ignored, not committed.
+- Before starting: the test stack was up for another session's check (03:29), so nothing was stopped; at 03:46 that
+  session put the definitive stack back. Rooms checked (0 rooms, 0 participants, no connection to 3100), then only the
+  definitive backend was stopped (03:47:22); LiveKit (started by `deploy\start-local.ps1`, pid 22804) kept running.
+- Branch backend (`backend\target\agent\debug\backend.exe`, built from the worktree) started with no window
+  (`Start-Process -WindowStyle Hidden`, logs redirected) on the copied config at 03:47:24.
+- **Migration `0007` on the copy:** `_sqlx_migrations` lists `7 user status success=1`; `users` has
+  `status='online'`. `data/e2e` and `data/main` stay at `6 link previews`.
+- `backend/scripts/e2e.ps1 -Password <e2e password>` against it: **PASS** (exit 0; channel 1 "E2E voice", room
+  `voice-1`, a voice token for e2e-admin and e2e-member).
+- `POST /api/me/status` (e2e-third): `{"status":"bogus"}` → `400 {"code":"invalid_body"}`, `{"nope":1}` → `400
+  {"code":"invalid_body"}`, `{"status":"away"}` → `204`, `{"status":"online"}` → `204`.
+- Backend log: no WARN/ERROR/panic during the run.
+
+## Headless visual check
+`app/scripts/ui-shots.ps1 -Start -Clients 2 -Size 960x600`, then again with `-Size 1280x800` (headless Edge on vite,
+temporary profiles with `--disable-sync --disable-features=msImplicitSignin`, fake mic/camera/screen, sounds dry run).
+A = e2e-admin (CDP 9231), B = e2e-member (9232), logged in by the REST login and `session.v1`. Page scripts only
+(CDP `Runtime.evaluate` and `Input.dispatchMouseEvent` inside the headless pages); nothing reached the OS, no window
+opened. Statuses were set through B's own menu.
+
+Screenshots (not committed, like the neighbouring results files): `.claude/worktrees/presence/.superpowers/sdd/2026-11-13-plan-presence/shots/`
+(git-ignored; they go away with the worktree).
+
+| File | Shows | Judgement |
+|---|---|---|
+| `01-a-out-of-call-column.png` (960) | out of a call, column open: "Online — 2" (e2e-admin, e2e-member, green dots), "Offline — 2" (cri, e2e-third: dimmed, hollow rings) | matches mockup B; **but** the home's room rows collapse "ninguém" to 0 px under "Entrar" (see Findings 2) |
+| `02-a-status-menu-open.png` (960) | the status menu: Disponível, Ausente "entra sozinho após 10 min parado", Não perturbe "sem avisos do Windows", Invisível "aparece offline para os outros", marks per item | items and marks right; **the menu is cut 35 px by the sidebar** (Findings 1) |
+| `03-a-sees-b-away.png`, `03b-b-own-bar-away.png` (960) | A sees B in Online with the amber crescent and "Ausente"; B's bar "Ausente" with the crescent | as spec |
+| `04-a-sees-b-dnd.png` (960) | B with the red dot and bar, "Não perturbe" | as spec |
+| `05-a-sees-b-invisible.png`, `05b-b-own-view-invisible.png` (960) | A: B in Offline (dimmed, no second line), "Online — 1"; B: itself in Offline with "Invisível", bar "Invisível" | as spec |
+| `06-a-in-call-perch-column.png` (960) | in a call on the perch with the column: "Pessoas" before the chat button, rows "na E2E voice", bar "Em E2E voice" | as mockup "1."; the dock's "Microfone" shows as "Mic…" at this width |
+| `07-a-in-call-chat-open-column-960.png`, `07z-band-zoom.png` (crop ×2) | in a call with the room chat open and the column open | **the band does not fit** (Findings 0) |
+| `08-a-in-call-chat-open-column-closed-960.png` (960) | same with the column closed | band fits (674 px, no overflow) |
+| `09-a-perch-b-sharing.png` (960) | B shares (fake screen); A's perch with "Assistir" | — |
+| `10-a-watching-column-closed.png` (960) | A watches: the column starts closed (saved choice open) | as spec |
+| `11-a-watching-column-over-video.png` (960) | column opened while watching: `people-col in-split`, over the right of the video (video 654 px < 560 + column), top 85 px (below the strip) | as mockup "2." |
+| `12-a-watching-chat-opened-column-closed.png` (960) | the chat panel opened: the column closed | as spec |
+| `13-a-watching-column-reopened-chat-closed.png` (960) | the column reopened: the chat panel closed; focus on "Esconder pessoas" | as spec |
+| `14-a-after-watching-column-back.png` (960) | after "Parar de assistir" (column closed during the share): back to the saved choice, open; `peopleOpen` stayed `true` throughout | as spec |
+| `15-a-1280-out-of-call-column.png` (1280) | out of a call with the column | fits, rows complete |
+| `16-b-1280-status-menu-open.png`, `16z-status-menu-zoom.png` | the status menu at 1280 | **same 35 px cut**: the check of the chosen item and the end of "parado" are hidden |
+| `17-a-1280-in-call-perch-column.png` (1280) | perch with the column | as spec |
+| `18-a-1280-in-call-chat-open-column.png` (1280) | band + chat + column | band fits (764 px, no overflow) |
+| `19-a-1280-watching-column-beside.png` (1280) | watching with the column open: beside (video 744 px ≥ 560), share rail under the video | as spec |
+| `20-a-1280-b-invisible-in-call.png`, `20b-b-1280-own-invisible-in-call.png` | B invisible while in the call and sharing: A sees B in Offline with no "na E2E voice" (the sidebar room still lists B); B's bar "Em E2E voice", B's own row "Invisível" | as spec |
+
+Also checked: full screen while watching hides the column (`fullscreenElement` set, no `.people-col`); leaving full
+screen brings it back. Approved mockups rendered for comparison (scratch only): `presence-layout.html`,
+`presence-in-call.html`.
+
+## Findings for the user
+0. **960 × 600, in a call with the room chat open and the column open: the call band does not fit** (spec: "if
+   the band does not fit, that goes to the user before any new layout rule"). No layout was changed. Measured from
+   the DOM (`07-…-960.png`): the stage (and band) is 444 px (padding 16 / 8, gap 18); the controls (`band-ctl`: mic,
+   audio, share, "Sair" icon-only, separator, "Pessoas", chat = 281 px) end at x 726.3 while the band ends at 720,
+   so the **chat button sticks out 6.3 px past the band** (14.3 px past its padding; `scrollWidth` 450 vs 444); the
+   room name and "2 na chamada" are squeezed from 74 px to **0 px** and drawn over the roost (28 px, one avatar
+   cut). For name + one avatar + "Conectado" + the controls the band needs about 532 px: **about 88 px short**.
+   With the column closed (`08-…`) or at 1280 (`18-…`) it fits.
+1. **The status menu is cut by the sidebar at every size**: the menu is 239 px wide from x 62 (right edge 301), and
+   `aside.side` has `overflow: hidden` with its right edge at 266, so 35 px are hidden: **the check on the chosen
+   status is not visible** (`aria-checked` is right) and "entra sozinho após 10 min parado" loses its end
+   (`02-…`, `16z-…`). Spec: "the current one is checked".
+2. At 960 with the column open, the out-of-call screen's room rows (`home-room`, 188 px) give the name 120 px and
+   "Entrar" 58 px, and **"ninguém" gets 0 px** (needs 51) and shows as "ni" under the button (`01-…`). The approved
+   mockup shows "ninguém" in full there.
+3. Minor: at 960 with the column, the perch dock shows "Mic…" for "Microfone" (`06-…`).
+
+## Not verified (M1)
+- The live Rust input-idle command (`GetLastInputInfo`) and the real automatic away after 10 min: no app window was
+  started (headless Edge has no Tauri; the idle reporter does not run there).
+- Gamepad (XInput) input is not seen by `GetLastInputInfo`: outside a call, a controller-only player goes away after
+  10 min (spec's known limitation).
+- "Não perturbe" suppressing real Windows toasts (only the tested `shouldNotify` rule; no toast by agents).
+- Two PCs of the same person (idle per connection; `status_updated` to the second PC) beyond the backend tests.
+- WebView2 rendering (headless Edge 157 here), a detached share (PiP) with the column, and the watched-share overlay
+  in the installed app with the group (it was produced headless here: `11-…`, `19-…`).
+- Switching straight from one watched share to another (Task 8 known item above).
+
+## Deferred minors (for the final review / known items)
+- Task 1: (m1) `set_idle` on an unknown user/connection creates an empty entry (`online.rs` ~420/453); (m2)
+  `no_event_ever_carries_invisible` is trivially true; (m3) `SetStatusRequest` lacks `PartialEq`/`Eq`.
+- Task 2: (m4) `tests/common/ws.rs` `ws_expect_close_within` skips frames whose raw text contains
+  "presence_updated" (parse like `ws_try_next`); (m5) module doc vague; (m6) `idle` frames not rate-limited.
+- Task 3: (m7) two concurrent POSTs from one user can leave the DB and the registry disagreeing until a reconnect
+  (`status.rs` ~68–78; plan sequence); (m8) no test that a same-status POST still sends `status_updated` and no
+  `presence_updated`.
+- Task 4: (m9) no test that an "offline" entry in `hello_ok.presence` is skipped; (m10) no test that `setIdle` after
+  `close()` sends nothing.
+- Task 5: `GetLastInputInfo` always failing → idle grows from app start (`input_idle.rs` 78–94; should be "unknown");
+  `IdleState::start()?` makes the app fail to start if the thread cannot spawn (`lib.rs`); reporter test gaps (stop()
+  then no onIdle; `setInCall(false)` then idle again; a rejected poll keeps polling); gamepad input (above); a reporter
+  stopped after reporting idle leaves the server "away" until the next change (dev StrictMode only).
+- Task 6: the mark is 10 px at every avatar size (mockup 12 px on md; the 84 px perch avatar may need more); the cut
+  colour repeated 3× in the ring rule; the `.st` guard checks only column-0 selector lines.
+- Task 7: no test for my own online entry being "offline"; `roomOf` keeps the last room if a user is in two maps;
+  the sr-only state label sits after the second line ("Ana, na Geral, Ausente"); hand-appended CSS has LF endings in
+  a CRLF-normalised file (normalise before merge).
+- Task 8: the toggle's closed state (`--raised` + inset line) looks like the mockup's open state, and open = hover
+  fill gives no hover feedback; `peopleColumn` still computed on the admin page; redundant `.stage-head .people-toggle`
+  selectors and a doc comment that says "stage's top-right corner" only; switching between watched shares keeps the
+  column open; no Shell-level wiring test (no save while watching; dismiss only when layout is "panel"); the
+  `ChatBand.test` `cssRule` helper now matches selector-list members; the focus effect is untested.
+- Task 9: `MenuButton` with `content` has the accessible name "jp Ausente" ("Mudar status" only in `title`); Shell's
+  location/status/chosen branching untested; a weak `not.toContain("Mudar status</button>")` assertion and
+  `me.chosen` placeholder "online" while the status is null.
+- Task 10 (this check): Findings 0–3 above.
+
+## Stack at the end
+The branch backend was stopped at 03:54:13. The definitive stack is running: LiveKit pid 22804 (started earlier by
+`deploy\start-local.ps1` from the main checkout, never stopped) and the main checkout's
+`backend\target\debug\backend.exe --config backend\config.local.toml` (pid 18960, from 03:54:15), started the way
+`start-local.ps1` starts the backend but with no window (`Start-Process -WindowStyle Hidden`, logs in
+`%TEMP%\nightjar-stack-logs\backend-20261113-035414.*.log`), so no window could take the focus. `/api/setup` 200,
+0 rooms in use. `data/main` has no `0007` (last migration `6 link previews`). `tailscale serve` untouched.
