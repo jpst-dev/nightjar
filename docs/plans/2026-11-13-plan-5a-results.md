@@ -137,6 +137,54 @@ the update-required screen (only when the app is the outdated side and the updat
 
 Visual check: pending (a game was running; no window may be started).
 
+## Task 7 — end to end (2026-11-13)
+
+- `NIGHTJAR_UPDATER_OFF=1` now in `share-clients.ps1`, `ui-shots.ps1` and `measure-idle-ram.ps1` (right before it
+  starts the exe). `ui-shots.ps1 -Start` still loads the login page.
+- Test app: `app/src-tauri/tauri.updtest.conf.json` (`Nightjar UpdTest`, `dev.jpst.voiceapp.updtest`, test pubkey
+  A404B28DA5BBEB85, `http://127.0.0.1:8787/latest.json`, `dangerousInsecureTransportProtocol`). Throwaway key
+  `app/src-tauri/updtest.key.local` (user's ok (d)); root `*.local.*` did not cover it, so `.gitignore` gets
+  `app/src-tauri/updtest.key*`.
+- `app/scripts/release/serve-dir.mjs <dir> <port> [delayMs]`. The delay keeps the launch screen's phases on screen
+  long enough to read over CDP; 1500 ms was used, under the 3 s limit.
+- `app/scripts/update-check.ps1` built 0.0.1 (2 932 109 bytes) and 0.0.2 (2 931 800 bytes) and signed 0.0.2 with
+  `--app-version`. It wrote three manifests: 0.0.2, 0.0.1, and 0.0.2 signed by a second throwaway key it makes in the
+  out folder. It moved the installers out of the shared `bundle\nsis` and started nothing.
+
+The run (user's ok (e)):
+
+- Windows opened on the user's PC from 04:07 to 04:15. Before every start: no anti-cheat and no `patio`. Godot editor
+  and gdUnit4 runs were open; the user said in chat they are not a stop condition.
+- Test stack from 04:06:59 (`config.e2e.local.toml`), e2e-admin through `https://host.tailnet.ts.net`.
+- Every start had `NIGHTJAR_OPEN_URL_DRY_RUN`, `NIGHTJAR_SOUNDS_DRY_RUN` and `NIGHTJAR_NOTIFY_DRY_RUN` set to 1, and
+  `NIGHTJAR_UPDATER_OFF` unset. CDP on 9241 through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`. No injected input; every
+  quit went through `quit-requested`.
+- Prep: 0.0.1 installed with `/S` and no server, e2e-admin logged in, close-to-tray off.
+
+Times below are ms from the process start, read by a CDP text watcher. The app the installer reopens kept the
+environment: CDP and the dry-run variables worked in it.
+
+| # | Expected | Seen | Pass |
+|---|---|---|---|
+| 1 | "Procurando…", "Atualizando para a versão 0.0.2…", reopens; `Versão 0.0.2`; `update.v1` = 0.0.2 | 382 ms "Procurando atualização…", 1916 ms "Atualizando para a versão 0.0.2…", 4315 ms disconnected, 5373 ms the new process (installed exe 0.0.2), 6983 ms the app. stderr: `found 0.0.2`, `downloaded 0.0.2, 2931800 bytes`, `installing`. Server: latest.json, the installer, then the new version's latest.json. Settings foot "Versão 0.0.2"; `update.v1` `{"version":"0.0.2","at":1794553678733}` | ✅ |
+| 2 | Server stopped, reinstalled 0.0.1: first screen in about 3 s; `check failed` | "Procurando…" at 417 ms, the app at 2515 ms. stderr `updater: check failed: error sending request: … tcp connect error: … (os error 10061)`. The `/S` reinstall over 0.0.2 worked (exit 0) | ✅ |
+| 3 | Server empty, then 0.0.2 served, "Procurar atualização": notice; "Reiniciar e atualizar" updates and reopens | At launch `check failed: Could not fetch a valid release JSON from the remote` (404). After the click the notice said "O Nightjar 0.0.2 está pronto. / Reiniciar e atualizar / Depois". After the second click: `found`, `downloaded`, `installing`; disconnected at 846 ms, reconnected at 1843 ms. Installed exe 0.0.2, one new `patio` | ✅ |
+| 4 | `update.v1` = 0.0.2 now, reopen 0.0.1: straight in, notice with "Baixar o instalador"; the click logs the dry run | "Procurando…" only (no "Atualizando"), then the app with "O Nightjar 0.0.2 está pronto. / Reiniciar e atualizar / Depois / Baixar o instalador". The server got only latest.json, no download. stderr `found 0.0.2`, then after the click `open_url (dry run): https://github.com/jpst-dev/nightjar-releases/releases/latest` | ✅ |
+| 5 | Manifest 0.0.1: no notice; "Você já está na versão mais nova." | 0 banners. Settings "Versão 0.0.1 / Procurar atualização / Você já está na versão mais nova.". stderr `no update` twice (launch and the button) | ✅ |
+| 6 | 0.0.2 signed by another key: no install, the app goes on, the step is named | "Atualizando para a versão 0.0.2…" at 1912 ms, the app at 3470 ms. stderr `updater: download failed: The signature was created with a different key than the one provided`. Still 0.0.1, no banner, `update.v1` empty, same process | ✅ |
+| 7 | `target\release\patio.exe`, not installed: `not installed`; no request to the server | (a) The UpdTest 0.0.2 build in target: stderr `updater: not installed`, the server log unchanged (11 lines before and after, with the server serving 0.0.2). (b) The real configuration rebuilt (`tauri build`, 0.1.0; the exe has the GitHub endpoint and not `updtest`), run with `WEBVIEW2_USER_DATA_FOLDER` in the scratch folder: stderr `updater: not installed`, the login screen. The real profile's modification time did not change; no request to the local server | ✅ |
+| 8 | After check 1: one process tree | One `patio.exe` (UpdTest, pid 24216, its parent pid 19844 already gone, presumably the installer) with 8 `msedgewebview2` children, all on the UpdTest profile. The tray icon itself is the user's to see on hover; not checked | ✅ (processes) |
+
+- Seen in 7a: in Tauri the launch screen starts on "Procurando atualização…" before `updater_status` answers. With the
+  updater off, it showed for about 50 ms before the app (393 → 448 ms). Expected from `App.tsx`'s initial state; no
+  change.
+- After the run:
+  - `uninstall.exe /S` (exit 0) removed the install folder. The test profile `%LOCALAPPDATA%\dev.jpst.voiceapp.updtest`
+    (test session) was deleted.
+  - Server stopped and the scratch folder removed. No UpdTest installer is left in `bundle\nsis`.
+  - `target\release\patio.exe` is the real configuration again.
+  - Definitive stack started again at 04:12:21: `/health` 200, `config.local.toml`.
+
 ## Task 8 — release tooling (2026-11-13)
 
 - `app/scripts/release/set-version.mjs` (with `--current`) and `latest-json.mjs`, Node built-ins only; 15 tests in

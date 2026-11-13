@@ -63,6 +63,8 @@ if ($AttachPid -gt 0) {
   $name = [IO.Path]::GetFileNameWithoutExtension($ExePath)
   $running = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
   if ($running.Count -gt 0) { throw "A '$name' process is already running (pid $($running.Id -join ', ')); close it first." }
+  # A measurement never updates the app (plan 5a), not even when -ExePath points at an installed build.
+  $env:NIGHTJAR_UPDATER_OFF = '1'
   $started = Start-Process -FilePath (Resolve-Path $ExePath) -PassThru
   $rootId = $started.Id
 }
