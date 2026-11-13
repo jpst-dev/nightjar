@@ -460,3 +460,50 @@ describe("shell.css", () => {
     ).toBe(true);
   });
 });
+
+/** The rules inside every `@media (max-width: 1095px) { ... }` block (the people column's breakpoint). */
+function narrowRules(css: string): Rule[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out: Rule[] = [];
+  for (const m of text.matchAll(/@media \(max-width: 1095px\) \{/g)) {
+    let depth = 1;
+    let i = m.index! + m[0].length;
+    const start = i;
+    while (depth > 0 && i < text.length) {
+      if (text[i] === "{") depth++;
+      else if (text[i] === "}") depth--;
+      i++;
+    }
+    out.push(...parse(text.slice(start, i - 1)));
+  }
+  return out;
+}
+
+describe("the people column in a narrow window (user, 2026-11-13, after the 960 px check)", () => {
+  const narrow = narrowRules(shellCss);
+  const decl = (rule: Rule | undefined, prop: string) => rule?.declarations.find((d) => d.prop === prop)?.value;
+
+  it("below_1096px_the_shell_keeps_two_columns", () => {
+    const rule = narrow.find((r) => r.selectors.includes(".shell.with-people"));
+    expect(decl(rule, "grid-template-columns")).toBe("256px minmax(0, 1fr)");
+  });
+
+  it("below_1096px_the_column_is_a_layer_over_the_stage_under_the_head_and_the_strip", () => {
+    const rule = narrow.find((r) => r.selectors.length === 1 && r.selectors[0] === ".shell > .people-col");
+    expect(decl(rule, "position")).toBe("fixed");
+    // Starts below the title strip and the head / band (the toggle and the chat button stay reachable).
+    expect(decl(rule, "top")).toMatch(/var\(--titlebar-h\)/);
+    expect(decl(rule, "right")).toBe("10px");
+    expect(decl(rule, "bottom")).toBe("10px");
+    expect(decl(rule, "margin-top")).toBe("0");
+    // Below the strip's 20.
+    expect(Number(decl(rule, "z-index"))).toBeLessThan(20);
+    expect(Number(decl(rule, "z-index"))).toBeGreaterThan(0);
+  });
+
+  it("the_over_look_is_shared_with_the_in_split_column", () => {
+    const rule = narrow.find((r) => r.selectors.includes(".people-col.in-split"));
+    expect(rule?.selectors).toContain(".shell > .people-col");
+    expect(decl(rule, "box-shadow")).toContain("0 16px 40px #0008");
+  });
+});

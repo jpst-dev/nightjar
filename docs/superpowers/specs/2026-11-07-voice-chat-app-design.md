@@ -16,7 +16,8 @@ sounds; see "Call sounds" under Voice); amended 2026-11-13 (user decision after 
 public releases-only repository, updating at launch; see "Updater" under Desktop app; builder check done,
 approved by the user the same day); amended 2026-11-13 (user decisions: online presence — four statuses with
 automatic away, stored on the server, a right-hand people column, the amber `--away` exception; see "Online
-presence" under Voice; builder check done)
+presence" under Voice; builder check done); amended 2026-11-13 (user decision after the 960 px check: below
+1096 px the people column opens over the stage instead of beside it; see "Online presence")
 
 ## Intent and why
 
@@ -920,10 +921,12 @@ wrongly while they are clearly there, and an "invisible" that leaks for even an 
   top right corner (before the chat button in a call). Open on first run; after that the last choice holds,
   stored on this PC, one value (like the chat's minimized state).
   - It sits beside the stage's content (out-of-call screen, an open chat, the perch); the stage narrows.
-  - Out of a watched share it always sits beside, also at the window minimum (stage ~424 px with the column; the
-    approved mockups show the out-of-call screen and the perch that way). Claude's call: the visual check at
-    960 × 600 includes the call band with a chat open and the column open; if the band does not fit, that goes
-    to the user before any new layout rule.
+  - Out of a watched share it sits beside the stage in a window 1096 px wide or more (the approved mockups).
+    **Below 1096 px it opens over the right side of the stage instead, 220 px wide, so the stage keeps its full
+    width** (user, 2026-11-13, after the 960 px check: beside the stage at 960 px the call band's room name was
+    squeezed to nothing and the room rows' "ninguém" lost its width). The overlay starts below the title strip and
+    the head / band (the people toggle and the chat button stay reachable) and never covers the sidebar; it is the
+    same 1096 px breakpoint as the watched-share column below.
   - **While watching a share** the video keeps the stage: the column opens over the right side of the video,
     unless the video keeps at least 560 px beside it, in which case it sits beside (the side chat panel's rule).
     Only one of the two is open at a time: opening the chat closes the column and the other way round.

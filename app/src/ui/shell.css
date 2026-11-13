@@ -3553,16 +3553,34 @@ button.chat-img {
 .people-col.in-split {
   margin-left: 10px;
 }
+/* Below the same 1096 px the shell-level column also goes over the stage's right side instead of beside it, so the
+   stage keeps its full width (user, 2026-11-13, after the 960 px check): a layer of the window, 220 px, starting below
+   the title strip and the head / band (about 80 px of them) so the toggle and the chat button stay reachable. Its
+   z-index is under the strip's 20 and under the band's 4 (the band's share menu opens over it). */
 @media (max-width: 1095px) {
+  .people-col.in-split,
+  .shell > .people-col {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent),
+      0 16px 40px #0008;
+  }
   .people-col.in-split {
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
     margin-left: 0;
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent),
-      0 16px 40px #0008;
+  }
+  .shell.with-people {
+    grid-template-columns: 256px minmax(0, 1fr);
+  }
+  .shell > .people-col {
+    position: fixed;
+    top: calc(var(--titlebar-h) + 80px);
+    right: 10px;
+    bottom: 10px;
+    margin-top: 0;
+    z-index: 3;
   }
 }
 
