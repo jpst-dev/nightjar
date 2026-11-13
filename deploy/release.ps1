@@ -94,6 +94,10 @@ $savedEnv = @{}
 foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_ENCODED_RUSTFLAGS', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD') {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
+# git and gh write UTF-8. Windows PowerShell 5.1 decodes native output with the console code page (850 on a
+# pt-BR system), which turns a non-ASCII profile path into a wrong CARGO_TARGET_DIR (os error 5). Restored below.
+$savedOutputEncoding = [Console]::OutputEncoding
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 
 $versionChanged = $false
 $published = $false
@@ -272,4 +276,5 @@ try {
     foreach ($name in $savedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process')
     }
+    [Console]::OutputEncoding = $savedOutputEncoding
 }
