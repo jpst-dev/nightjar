@@ -50,6 +50,7 @@ describe("settings", () => {
       chatOpenInCall: false,
       callSounds: true,
       callSoundsVolume: 50,
+      callSoundsKind: "madeira",
     });
   });
 
@@ -101,6 +102,22 @@ describe("settings", () => {
     expect(load({ callSoundsVolume: -5 }).callSoundsVolume).toBe(0);
     expect(load({ callSoundsVolume: "x" }).callSoundsVolume).toBe(50);
     expect(load({ callSounds: "no" }).callSounds).toBe(true);
+  });
+
+  it("call sound kind defaults to madeira", () => {
+    expect(defaultSettings.callSoundsKind).toBe("madeira");
+    expect(loadSettings(fakeStorage()).callSoundsKind).toBe("madeira");
+  });
+
+  it("call sound kind loads poleiro and falls back to madeira on anything else", () => {
+    const s = fakeStorage();
+    const kind = (v: unknown) => {
+      s.setItem("settings.v1", JSON.stringify({ callSoundsKind: v }));
+      return loadSettings(s).callSoundsKind;
+    };
+    expect(kind("poleiro")).toBe("poleiro");
+    expect(kind("madeira")).toBe("madeira");
+    for (const v of ["x", 1, null, true]) expect(kind(v)).toBe("madeira");
   });
 
   it("pttBinding accepts a key or a mouse button and rejects anything else", () => {
@@ -192,6 +209,7 @@ describe("settings", () => {
       chatOpenInCall: false,
       callSounds: true,
       callSoundsVolume: 50,
+      callSoundsKind: "madeira",
     });
     saveSettings(s, loaded);
     const written = JSON.parse(s.map.get("settings.v1")!) as Record<string, unknown>;

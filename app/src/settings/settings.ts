@@ -4,6 +4,9 @@ export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export type NoiseMode = "off" | "standard" | "strong";
 
+/** The call sounds' type: "madeira" is the marimba alone, "poleiro" adds a short chirp at the end. */
+export type CallSoundKind = "madeira" | "poleiro";
+
 /** Push-to-talk binding; same JSON shape as the Rust side (`vk` is a Windows virtual-key code, 1-255). */
 export type PttBinding = { kind: "key"; vk: number } | { kind: "mouse"; button: "x1" | "x2" | "middle" };
 
@@ -31,6 +34,8 @@ export type Settings = {
   callSounds: boolean;
   /** Volume of those tones, 0-100 %. */
   callSoundsVolume: number;
+  /** Which sound those tones use. */
+  callSoundsKind: CallSoundKind;
 };
 
 export type Session = { serverUrl: string; token: string; userId: number };
@@ -54,6 +59,7 @@ export const defaultSettings: Settings = {
   chatOpenInCall: false,
   callSounds: true,
   callSoundsVolume: 50,
+  callSoundsKind: "madeira",
 };
 
 const SETTINGS_KEY = "settings.v1";
@@ -131,6 +137,7 @@ export function loadSettings(storage: StorageLike): Settings {
     chatOpenInCall: bool(r.chatOpenInCall, d.chatOpenInCall),
     callSounds: bool(r.callSounds, d.callSounds),
     callSoundsVolume: Math.round(num(r.callSoundsVolume, d.callSoundsVolume, 0, 100)),
+    callSoundsKind: r.callSoundsKind === "madeira" || r.callSoundsKind === "poleiro" ? r.callSoundsKind : d.callSoundsKind,
   };
 }
 
