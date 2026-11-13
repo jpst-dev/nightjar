@@ -4,10 +4,12 @@
 #   1. Build (anyone, also an agent, no key): checks, sets the version in the four files under app/,
 #      builds the NSIS installer with the Windows profile path remapped out of the binaries.
 #      -BuildOnly stops here (and skips the "on main", gh login and last-release checks).
-#   2. Sign and publish (the user only): asks whether the server already accepts the app's API
-#      version (the server goes first), signs with the key's password typed at the prompt, writes
+#   2. Sign and publish (the user only): first of all (before the version is set and the build),
+#      asks whether the server already accepts the app's API version (the server goes first); after
+#      the build, signs with the key's password typed at the prompt (up to three tries), writes
 #      latest.json, publishes to jpst-dev/nightjar-releases only after a "y", then offers to commit
 #      and tag here. Never pushes.
+# Any failure or "N" after the version files were changed prints them and the restore command.
 # See backend/README.md, "Releasing the app".
 param(
     [Parameter(Mandatory = $true)][string]$Version,
@@ -21,6 +23,8 @@ $appDir = Join-Path $root 'app'
 $releasesRepo = 'jpst-dev/nightjar-releases'
 $endpoint = "https://github.com/$releasesRepo/releases/latest/download/latest.json"
 $versionFiles = @('app/package.json', 'app/package-lock.json', 'app/src-tauri/tauri.conf.json', 'app/src-tauri/Cargo.toml')
+# Cargo rewrites patio's version in Cargo.lock during the build.
+$restoreCommand = 'git checkout -- ' + ($versionFiles -join ' ') + ' app/src-tauri/Cargo.lock'
 
 function Step([string]$text) { Write-Output "== $text" }
 function Assert-Exit([string]$what) {
@@ -42,6 +46,45 @@ function Get-TextCount([string]$latin1, [string]$needle, [System.Text.Encoding]$
     }
     return $count
 }
+# After the version files were changed: what changed and how to go back (or, once published, to commit).
+function Write-RecoveryHint([bool]$published) {
+    Write-Output ''
+    Write-Output 'The version files were changed by this run:'
+    git -C $root status --porcelain | ForEach-Object { Write-Output "  $_" }
+    if ($published) {
+        Write-Output "The release is already published: do not restore them. Commit and tag here (from $root):"
+        Write-Output "  git commit -am `"chore(release): $Version`""
+        Write-Output "  git tag v$Version"
+    } else {
+        Write-Output "A new run stops at 'The working tree is not clean' until they are restored. From ${root}:"
+        Write-Output "  $restoreCommand"
+    }
+}
+# Signs the installer; up to $tries password prompts (signing only reads the installer, so a retry is safe).
+# The password goes only into the child's environment, cleared after each try.
+function Invoke-Signing([string]$installer, [string]$keyPath, [string]$version, [int]$tries = 3) {
+    for ($try = 1; $try -le $tries; $try++) {
+        $secure = Read-Host 'Password of the signing key' -AsSecureString
+        $plain = [System.Net.NetworkCredential]::new('', $secure).Password
+        $secure.Dispose()
+        if (-not $plain) { Write-Warning "Empty password (try $try of $tries)."; continue }
+        $code = $null
+        try {
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $plain
+            Push-Location $appDir
+            try {
+                npm run tauri signer sign -- -f $keyPath --app-version $version $installer
+                $code = $LASTEXITCODE
+            } finally { Pop-Location }
+        } finally {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+            $plain = $null
+        }
+        if ($code -eq 0) { return }
+        Write-Warning "tauri signer sign failed (exit code $code; try $try of $tries). A wrong password is the usual cause."
+    }
+    throw "Signing failed $tries times; nothing signed."
+}
 
 if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw "Version must be x.y.z (got '$Version')" }
 $tag = "v$Version"
@@ -52,6 +95,8 @@ foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_ENCODED_RUSTFLAGS', 'TAURI_SIGNING_
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 
+$versionChanged = $false
+$published = $false
 try {
     # ---------------------------------------------------------------- 1. Build
     Step "checks for $tag"
@@ -77,9 +122,19 @@ try {
         } else {
             Write-Output "no vX.Y.Z release in $releasesRepo yet"
         }
+
+        # The server goes first. Asked before anything changes, so a "N" leaves the tree clean.
+        $apiLine = Select-String -Path (Join-Path $appDir 'src\boot.ts') -Pattern '^export const APP_API_VERSION = (\d+);' | Select-Object -First 1
+        if (-not $apiLine) { throw 'APP_API_VERSION not found in app/src/boot.ts' }
+        $apiVersion = $apiLine.Matches[0].Groups[1].Value
+        Write-Output "APP_API_VERSION of this app: $apiVersion"
+        if (-not (Confirm-Yes "Is the server already accepting API version ${apiVersion}?")) {
+            throw "Stopped before any change: deploy a server that accepts API version $apiVersion first, then run again."
+        }
     }
 
     Step "setting the version to $Version"
+    $versionChanged = $true
     Push-Location $appDir
     try {
         if ($current) { node scripts/release/set-version.mjs $Version --current $current }
@@ -137,45 +192,23 @@ try {
         $changed = @(git -C $root status --porcelain); Assert-Exit 'git status'
         Write-Output '-BuildOnly: stopped after the build. Changed files:'
         $changed | ForEach-Object { Write-Output "  $_" }
-        Write-Output ("Restore them with: git checkout -- " + ($versionFiles -join ' ') + ' app/src-tauri/Cargo.lock')
+        Write-Output "Restore them with: $restoreCommand"
+        $versionChanged = $false
         return
     }
 
-    # ---------------------------------------------------------------- 2. The server goes first
-    $apiLine = Select-String -Path (Join-Path $appDir 'src\boot.ts') -Pattern '^export const APP_API_VERSION = (\d+);' | Select-Object -First 1
-    if (-not $apiLine) { throw 'APP_API_VERSION not found in app/src/boot.ts' }
-    $apiVersion = $apiLine.Matches[0].Groups[1].Value
-    Write-Output "APP_API_VERSION of this app: $apiVersion"
-    if (-not (Confirm-Yes "Is the server already accepting API version ${apiVersion}?")) {
-        throw 'Stopped: deploy a server that accepts this API version first. Nothing was signed or published.'
-    }
-
-    # ---------------------------------------------------------------- 3. Sign
+    # ---------------------------------------------------------------- 2. Sign
+    # (The server question was asked in the opening checks, before anything changed.)
     Step 'signing'
     if (-not (Test-Path $KeyPath)) { throw "Signing key not found: $KeyPath" }
     if ($env:TAURI_SIGNING_PRIVATE_KEY) { throw 'TAURI_SIGNING_PRIVATE_KEY is set in this shell; remove it so only -KeyPath signs.' }
     $sig = "$installer.sig"
     if (Test-Path $sig) { Remove-Item $sig }
-    $secure = Read-Host 'Password of the signing key' -AsSecureString
-    $plain = [System.Net.NetworkCredential]::new('', $secure).Password
-    if (-not $plain) { throw 'Empty password; nothing signed.' }
-    try {
-        # Only through the child's environment; never on a command line, in a file or in the output.
-        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $plain
-        Push-Location $appDir
-        try {
-            npm run tauri signer sign -- -f $KeyPath --app-version $Version $installer
-            Assert-Exit 'tauri signer sign'
-        } finally { Pop-Location }
-    } finally {
-        Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
-        $plain = $null
-        $secure.Dispose()
-    }
+    Invoke-Signing $installer $KeyPath $Version
     if (-not (Test-Path $sig)) { throw "Signature not found: $sig" }
     Write-Output "signature: $sig"
 
-    # ---------------------------------------------------------------- 4. latest.json and publish
+    # ---------------------------------------------------------------- 3. latest.json and publish
     $latest = Join-Path (Split-Path $installer -Parent) 'latest.json'
     if (Test-Path $latest) { Remove-Item $latest }
     $assetUrl = "https://github.com/$releasesRepo/releases/download/$tag/Nightjar_${Version}_x64-setup.exe"
@@ -195,10 +228,11 @@ try {
     Write-Output 'latest.json:'
     Get-Content $latest | ForEach-Object { Write-Output "  $_" }
     if (-not (Confirm-Yes "Publish to ${releasesRepo}?")) {
-        throw 'Not published. The signed files stay in the bundle folder; the version files stay changed.'
+        throw 'Not published. The signed files stay in the bundle folder.'
     }
     gh release create $tag --repo $releasesRepo $installer $sig $latest --title "Nightjar $Version" --notes "Nightjar $Version" --latest
     Assert-Exit 'gh release create'
+    $published = $true
 
     # GitHub's download redirect can lag a little behind the release.
     $served = $null
@@ -220,7 +254,7 @@ try {
         Write-Warning "Published, but $endpoint answers '$served' instead of $Version. Check the release on GitHub."
     }
 
-    # ---------------------------------------------------------------- 5. Commit and tag here
+    # ---------------------------------------------------------------- 4. Commit and tag here
     if (Confirm-Yes "Commit and tag $tag here?") {
         git -C $root commit -am "chore(release): $Version"; Assert-Exit 'git commit'
         git -C $root tag $tag; Assert-Exit 'git tag'
@@ -228,6 +262,12 @@ try {
     } else {
         Write-Output ('Not committed. The version files are still changed: ' + ($versionFiles -join ', ') + ' (and app/src-tauri/Cargo.lock).')
     }
+} catch {
+    # Any failure or "N" after set-version: say what changed and how to recover, then fail as before.
+    if ($versionChanged) {
+        try { Write-RecoveryHint $published } catch { Write-Warning "Could not list the changed files: $($_.Exception.Message)" }
+    }
+    throw
 } finally {
     foreach ($name in $savedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process')

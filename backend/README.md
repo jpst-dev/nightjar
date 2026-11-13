@@ -223,7 +223,8 @@ powershell -ExecutionPolicy Bypass -File deploy\release.ps1 -Version X.Y.Z [-Bui
 
 - **The server goes first.** The app cannot go back to an older version, so a server that
   accepts the app's `APP_API_VERSION` (`app/src/boot.ts`) is deployed before that app
-  version is published. The script shows the API version and asks before signing.
+  version is published. Without `-BuildOnly`, the script shows the API version and asks first,
+  before it changes anything or builds; a "N" leaves the tree clean.
 - **The signing key** is the user's: `$env:USERPROFILE\.tauri\nightjar-updater.key`
   (the default `-KeyPath`), password-protected, outside the repository; its public key is in
   `app/src-tauri/tauri.conf.json` (`plugins.updater`). The backup is the user's.
@@ -243,9 +244,14 @@ powershell -ExecutionPolicy Bypass -File deploy\release.ps1 -Version X.Y.Z [-Bui
   `git checkout -- …`). It skips the "on `main`", `gh auth status` and last-release checks;
   the clean-tree and `app/package.json` checks stay.
 - **Part 2, sign and publish (only the user runs it):** the key's password is typed at a
-  prompt and passed to `tauri signer sign` only through that child's environment; then
+  prompt (up to three tries) and passed to `tauri signer sign` only through that child's
+  environment; then
   `app/scripts/release/latest-json.mjs` writes `latest.json`, the script shows the tag and
   the three files and publishes with `gh release create` only after a `y`, checks that the
   endpoint answers the new version, and offers to commit (`chore(release): X.Y.Z`) and tag
   here. It never pushes. An agent never runs this part and never holds the key or its password.
+- Any failure or "N" after the version was set (a build error, a wrong password three times,
+  "N" to publishing) prints the changed files and the restore command
+  (`git checkout -- <the four files> app/src-tauri/Cargo.lock`); a new run refuses a dirty tree.
+  After a successful publish it says to commit them instead.
 - A bad release is fixed by publishing a higher version.
