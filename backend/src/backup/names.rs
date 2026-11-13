@@ -89,10 +89,9 @@ pub fn marker_name(data_dir: &Path) -> std::io::Result<String> {
     ))
 }
 
-/// Creates the backup folder and tags it with this data dir's marker; refuses
-/// a folder already tagged by another data dir.
-pub fn ensure_marker(backup_dir: &Path, data_dir: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(backup_dir)?;
+/// Read-only: refuses a backup folder tagged by another data dir; returns
+/// whether this data dir's own marker is present. Creates nothing.
+pub fn check_marker(backup_dir: &Path, data_dir: &Path) -> anyhow::Result<bool> {
     let ours = marker_name(data_dir)?;
     let mut found_ours = false;
     for entry in std::fs::read_dir(backup_dir)? {
@@ -108,8 +107,15 @@ pub fn ensure_marker(backup_dir: &Path, data_dir: &Path) -> anyhow::Result<()> {
             }
         }
     }
-    if !found_ours {
-        std::fs::File::create(backup_dir.join(ours))?;
+    Ok(found_ours)
+}
+
+/// Creates the backup folder and tags it with this data dir's marker; refuses
+/// a folder already tagged by another data dir.
+pub fn ensure_marker(backup_dir: &Path, data_dir: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(backup_dir)?;
+    if !check_marker(backup_dir, data_dir)? {
+        std::fs::File::create(backup_dir.join(marker_name(data_dir)?))?;
     }
     Ok(())
 }

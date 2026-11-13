@@ -17,22 +17,6 @@ pub struct RestoreReport {
     pub uploads_restored: usize,
 }
 
-/// Refuses a backup folder tagged by another data dir. Unlike a backup run it
-/// never creates the marker (or the folder).
-fn check_marker(backup_dir: &Path, data_dir: &Path) -> anyhow::Result<()> {
-    let ours = names::marker_name(data_dir)?;
-    for entry in std::fs::read_dir(backup_dir)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        if name.starts_with("nightjar-backup-") && name.ends_with(".marker") && name != ours {
-            bail!(
-                "backup folder belongs to another data dir: {}",
-                backup_dir.display()
-            );
-        }
-    }
-    Ok(())
-}
-
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(suffix);
@@ -45,7 +29,8 @@ pub async fn restore(config: &Config, which: &str, now: i64) -> anyhow::Result<R
     if !paths.backup_dir.is_dir() {
         bail!("backup folder not found: {}", paths.backup_dir.display());
     }
-    check_marker(&paths.backup_dir, &paths.data_dir)?;
+    // Read-only: unlike a backup run, restore never creates the marker.
+    names::check_marker(&paths.backup_dir, &paths.data_dir)?;
 
     let bind = &config.server.bind;
     match std::net::TcpListener::bind(bind) {
