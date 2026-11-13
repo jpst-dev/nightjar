@@ -11,8 +11,9 @@ cargo run --manifest-path backend/Cargo.toml -- --config <path to config.toml>
 ```
 
 - CLI arguments: `--config <path>` (without it the backend reads `config.local.toml`
-  in the current directory) and `--reset-password <username>`. Any other argument is
-  an error.
+  in the current directory), `--reset-password <username>`, `--backup-now` and
+  `--restore <latest|app-<stamp>.db>` (see "Backups"; the last three are exclusive). Any
+  other argument is an error.
 - `--reset-password <username>` sets a new random 16-character temporary password
   (`[A-Za-z0-9]`), deletes that user's sessions (so the user's open app connections are
   closed with code 4001, back to login, within 20 s: every connection re-checks its
@@ -123,6 +124,64 @@ a network error (a reset on Windows) instead of the "too large" message.
 **Files are served without login** at `/files/{name}` (the name is 128 random bits; there is
 no listing). At home only the tailnet reaches them. **On a VPS anyone with the link can reach
 them from the internet**: this is reviewed when the move to a VPS happens.
+
+### `[backup]` (optional)
+
+| Key | Example | Meaning |
+|---|---|---|
+| `dir` | `./backups` | Backup folder: `db\app-<UTC stamp>.db` copies and `uploads\<name>` images. Relative paths resolve against the config file's folder. Never the data dir, never inside `uploads.dir`. |
+| `keep` | `30` | Database copies kept (>= 1). |
+| `interval_hours` | `24` | A new copy when the newest one is at least this old (>= 1). |
+
+Without the section backups are off (startup logs `backups off: no [backup] section`). See "Backups".
+
+## Backups
+
+Design: `docs/superpowers/specs/2026-11-13-server-backups-design.md`.
+
+**What a run does** (at startup, then checked every hour; a run when the newest copy is
+`interval_hours` old or there is none):
+
+1. `VACUUM INTO` a local temp file in the data dir (a consistent copy while the server runs),
+   `PRAGMA quick_check` on it, then copy it into `<dir>\db\app-<stamp>.db` through a `.part` file and
+   a rename.
+2. Copy each upload that is not in `<dir>\uploads` yet (uploads never change, so each is copied once).
+3. Keep the newest `keep` copies. A backup image is deleted only when it was first seen missing from
+   the server before the oldest kept copy was taken (no kept copy can refer to it); the dates live in
+   `<data_dir>\backup-state.json`.
+4. Log `backup done: db app-<stamp>.db (<bytes> bytes), <n> new uploads, pruned <a> db copies and <b> uploads`,
+   or `backup failed: <error>` (tried again on the next hourly check).
+
+A run never reads a backup file (it only lists, writes and deletes), so OneDrive's online-only files stay
+in the cloud. An empty `nightjar-backup-<id>.marker` ties the folder to one data dir; a run or a restore
+for another data dir refuses (`backup folder belongs to another data dir`), so the test and the definitive
+stacks can never prune each other's copies. Stale `.part` / `backup-*.tmp.db` files (older than 1 h) are
+removed by the next run.
+
+**Where they go:** definitive stack `C:\Users\<user>\OneDrive\Nightjar\backups` (mark the folder
+"Liberar espaço" in Explorer, or `attrib +U -P <folder>`: new files are uploaded and then kept only in the
+cloud); test stack `./data/e2e/backups` (local, never OneDrive).
+
+**Before a migration deploy:** `backend.exe --config <config> --backup-now` takes a copy at once and
+prints the `backup done:` line. It is safe beside the running server and never runs migrations, so the
+new binary can take the copy before the old server is stopped.
+
+**Restore** (test it on the test stack first; never on the definitive data without the user):
+
+1. Stop the stack (`deploy\stop-local.ps1`).
+2. `backend.exe --config <config> --restore latest` (or `--restore app-<stamp>.db`; `dir <backup dir>\db`
+   lists them). It refuses while anything listens on `server.bind`, checks the copy, then:
+   - renames `app.db` (and `-wal` / `-shm`) to `app.db.<stamp>-before-restore[-wal|-shm]`;
+   - renames the uploads dir to `uploads.<stamp>-before-restore` (images posted after the copy stay there);
+   - puts the copy in place and copies every backup image into a new uploads dir.
+   It prints `restored <copy>; old database at ...; old uploads at ...; <n> uploads restored; start the stack`.
+   Nothing is deleted; going back is renaming the two `-before-restore` items back.
+3. Start the stack. Migrations bring an older copy up to date; the upload sweep removes the images the
+   restored database does not know (after an hour). A copy made by a newer backend than the binary fails
+   at start with the migration error: restore with the matching binary.
+
+A restore reads the copy from OneDrive, so the PC must be online. Checked end to end on the test database
+on 2026-11-13 (`docs/plans/2026-11-13-plan-backups-results.md`).
 
 ## LiveKit keys and webhook
 
