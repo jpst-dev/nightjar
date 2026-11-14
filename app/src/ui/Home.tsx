@@ -6,7 +6,7 @@ import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
 import { createAwayGrace, withoutMe, type HomeRoom, type HomeView } from "./home-model";
 import { Logo } from "./Logo";
-import { dismissMicNudge, shouldShowMicNudge } from "./mic-nudge";
+import { micNudgeAction, micNudgeFocusTarget, shouldShowMicNudge } from "./mic-nudge";
 
 export type HomeProps = {
   view: HomeView;
@@ -109,8 +109,8 @@ function storageOrNull(): Storage | null {
 
 /**
  * One-time pointer to "Testar microfone" after the first login on this PC (`mic-nudge.ts`).
- * Starts nothing by itself; either button ends it for good. "Agora não" hands the focus to the
- * home's main button, so it never falls to the page.
+ * Starts nothing by itself; either button ends it for good and hands the focus to the home's main
+ * button (`micNudgeAction`), so it never falls to the page.
  */
 export function MicNudge({ onOpenSettings, initiallyShown }: { onOpenSettings(): void; initiallyShown?: boolean }) {
   const [shown, setShown] = useState(() => {
@@ -120,11 +120,13 @@ export function MicNudge({ onOpenSettings, initiallyShown }: { onOpenSettings():
   });
   const ref = useRef<HTMLDivElement>(null);
   if (!shown) return null;
-  const end = () => {
-    const s = storageOrNull();
-    if (s !== null) dismissMicNudge(s);
-    setShown(false);
-  };
+  const act = (kind: "open" | "dismiss") =>
+    micNudgeAction(kind, {
+      storage: storageOrNull(),
+      focusMain: () => micNudgeFocusTarget<HTMLElement>(ref.current?.closest(".home-text"))?.focus(),
+      hide: () => setShown(false),
+      onOpenSettings,
+    });
   return (
     <div className="home-nudge" ref={ref}>
       <Banner
@@ -132,25 +134,10 @@ export function MicNudge({ onOpenSettings, initiallyShown }: { onOpenSettings():
         text={copy.home.micNudge.text}
         action={
           <>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                end();
-                onOpenSettings();
-              }}
-            >
+            <button type="button" className="btn" onClick={() => act("open")}>
               {copy.home.micNudge.open}
             </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                const main = ref.current?.closest(".home-text")?.querySelector<HTMLElement>(".home-main");
-                end();
-                main?.focus();
-              }}
-            >
+            <button type="button" className="btn" onClick={() => act("dismiss")}>
               {copy.home.micNudge.dismiss}
             </button>
           </>

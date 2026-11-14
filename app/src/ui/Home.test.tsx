@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../copy";
 import { Home, HomeAway, MicNudge } from "./Home";
 import type { HomeRoom } from "./home-model";
+import { MIC_NUDGE_KEY } from "./mic-nudge";
 
 const noop = () => {};
 const rooms: HomeRoom[] = [
@@ -65,9 +66,55 @@ describe("MicNudge", () => {
     expect(html).toContain(copy.home.micNudge.dismiss);
     expect(html).toContain('class="home-nudge"');
     expect(html.match(/<button/g)).toHaveLength(2);
+    // One main action on the home: the nudge's buttons are plain.
+    expect(html).not.toContain("btn-primary");
   });
 
   it("renders nothing when not pending (no storage here)", () => {
     expect(renderToStaticMarkup(<MicNudge onOpenSettings={noop} />)).toBe("");
+  });
+});
+
+describe("Home with a pending mic nudge", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const pending = () => {
+    const m = new Map([[MIC_NUDGE_KEY, "pending"]]);
+    vi.stubGlobal("window", {
+      localStorage: { getItem: (k: string) => m.get(k) ?? null, setItem: () => {}, removeItem: () => {} },
+    });
+  };
+  const [primary, other] = rooms as [HomeRoom, HomeRoom];
+
+  it("shows it above the headline in the rooms view", () => {
+    pending();
+    const html = renderToStaticMarkup(
+      <Home
+        view={{ kind: "rooms", headline: "h", line: null, primary, others: [other] }}
+        onJoin={noop}
+        onOpenAdmin={noop}
+        onOpenSettings={noop}
+      />,
+    );
+    expect(html).toContain(copy.home.micNudge.text);
+    expect(html.indexOf('class="home-nudge"')).toBeLessThan(html.indexOf("<h1>"));
+    expect(html).toContain("home-main");
+  });
+
+  it("shows it in the no-rooms view", () => {
+    pending();
+    const html = renderToStaticMarkup(
+      <Home view={{ kind: "no-rooms", isAdmin: true }} onJoin={noop} onOpenAdmin={noop} onOpenSettings={noop} />,
+    );
+    expect(html).toContain(copy.home.micNudge.text);
+    expect(html).toContain(copy.home.noRooms);
+  });
+
+  it("never on the away home", () => {
+    pending();
+    const html = renderToStaticMarkup(
+      <Home view={{ kind: "away", status: "offline", rooms }} onJoin={noop} onOpenAdmin={noop} onOpenSettings={noop} />,
+    );
+    expect(html).not.toContain(copy.home.micNudge.text);
+    expect(renderToStaticMarkup(<HomeAway rooms={rooms} />)).not.toContain(copy.home.micNudge.text);
   });
 });

@@ -29,3 +29,22 @@ export function shouldShowMicNudge(storage: StorageLike): boolean {
 export function dismissMicNudge(storage: StorageLike): void {
   safeSetItem(storage, MIC_NUDGE_KEY, "done");
 }
+
+/** Where the focus goes when the nudge ends: the home's main button (join or "Criar sala"), if any. */
+export function micNudgeFocusTarget<E>(home: { querySelector(selector: string): E | null } | null | undefined): E | null {
+  return home?.querySelector(".home-main") ?? null;
+}
+
+/**
+ * Either button ends the nudge for good. The focus moves to the main button first, so it never falls to
+ * the page when the clicked button unmounts, and Configurações returns the focus there when it closes.
+ */
+export function micNudgeAction(
+  kind: "open" | "dismiss",
+  deps: { storage: StorageLike | null; focusMain(): void; hide(): void; onOpenSettings(): void },
+): void {
+  deps.focusMain();
+  if (deps.storage !== null) dismissMicNudge(deps.storage);
+  deps.hide();
+  if (kind === "open") deps.onOpenSettings();
+}

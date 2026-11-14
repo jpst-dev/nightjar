@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MIC_NUDGE_KEY, dismissMicNudge, noteAppStart, shouldShowMicNudge } from "./mic-nudge";
+import { MIC_NUDGE_KEY, dismissMicNudge, micNudgeAction, micNudgeFocusTarget, noteAppStart, shouldShowMicNudge } from "./mic-nudge";
 
 function mem(init: Record<string, string> = {}) {
   const m = new Map(Object.entries(init));
@@ -66,5 +66,50 @@ describe("mic nudge", () => {
     expect(() => noteAppStart(bad)).not.toThrow();
     expect(shouldShowMicNudge(bad)).toBe(false);
     expect(() => dismissMicNudge(bad)).not.toThrow();
+  });
+});
+
+describe("mic nudge actions", () => {
+  function run(kind: "open" | "dismiss") {
+    const s = mem({ [MIC_NUDGE_KEY]: "pending" });
+    const calls: string[] = [];
+    micNudgeAction(kind, {
+      storage: s,
+      focusMain: () => calls.push("focus"),
+      hide: () => calls.push("hide"),
+      onOpenSettings: () => calls.push("open"),
+    });
+    return { s, calls };
+  }
+
+  it("either click stores done", () => {
+    for (const kind of ["open", "dismiss"] as const) {
+      const { s } = run(kind);
+      expect(s.map.get(MIC_NUDGE_KEY)).toBe("done");
+      expect(shouldShowMicNudge(s)).toBe(false);
+    }
+  });
+
+  it("Abrir focuses the home's main button, then opens Configurações (the dialog returns focus there)", () => {
+    expect(run("open").calls).toEqual(["focus", "hide", "open"]);
+  });
+
+  it("Agora não focuses the main button and opens nothing", () => {
+    expect(run("dismiss").calls).toEqual(["focus", "hide"]);
+  });
+
+  it("the focus target is the home's main button, or none", () => {
+    const main = { id: "main" };
+    const seen: string[] = [];
+    const root = {
+      querySelector: (sel: string) => {
+        seen.push(sel);
+        return main;
+      },
+    };
+    expect(micNudgeFocusTarget(root)).toBe(main);
+    expect(seen).toEqual([".home-main"]);
+    expect(micNudgeFocusTarget({ querySelector: () => null })).toBeNull();
+    expect(micNudgeFocusTarget(null)).toBeNull();
   });
 });
