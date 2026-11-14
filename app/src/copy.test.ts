@@ -70,6 +70,10 @@ describe("copy", () => {
     expect(copy.chat.openWithMentions("Jogatina", 150)).toBe("Abrir chat de Jogatina, 150 menções");
   });
 
+  it("chat_open_with_unread", () => {
+    expect(copy.chat.openWithUnread("Jogatina")).toBe("Abrir chat de Jogatina, mensagens não lidas");
+  });
+
   it("maps the chat's error codes", () => {
     expect(copy.errors.byCode.empty_message).toBe("A mensagem está vazia.");
     expect(copy.errors.byCode.message_too_long).toBe("A mensagem passa de 4.000 caracteres.");

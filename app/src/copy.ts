@@ -574,6 +574,8 @@ export const copy = {
     /** The room chat button's name while it carries my mention count (its aria-label hides the pill's text). */
     openWithMentions: (room: string, n: number) =>
       `Abrir chat de ${room}, ${n === 1 ? "1 menção" : `${n} menções`}`, // provisional
+    /** The room chat button's name while it carries the unread dot (its aria-label hides the dot). */
+    openWithUnread: (room: string) => `Abrir chat de ${room}, mensagens não lidas`, // provisional
     minimize: "Minimizar chat", // provisional
     close: "Fechar chat", // provisional
     // Images (plan 4b); all provisional, reviewed by the user at use.
