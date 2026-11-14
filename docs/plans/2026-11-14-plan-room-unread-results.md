@@ -31,6 +31,17 @@ Task 6 (review) for the orchestrator.
 - `npm run check` (`tsc --noEmit && vitest run`): `Test Files  110 passed (110)`, `Tests  1697 passed (1697)`.
 - `npm run build`: `✓ built in 297ms` (only the existing >500 kB chunk warning).
 
+## Review fixes
+
+- Four model tests (with `reduce`): history before my first read position, `read_updated` at the latest, `hello_ok`
+  after a reconnect, and my room with the chat minimized (`callChatBadge(...).dot` and the row dot). The `.has-dot` guard
+  now also pins `padding: 0 4px 0 6px`. A comment on why the room dot is `aria-hidden`. All are guards: they passed on
+  the first run. The history test asserts **no** dot, not the dot the review asked for. With no saved read position,
+  `readPosition` falls back to the newest message, and the spec says that history from before my first position never
+  counts. A first run that expected the dot failed: `AssertionError: expected false to be true // Object.is equality`.
+- Checks: `npm run check`: `Test Files  110 passed (110)`, `Tests  1701 passed (1701)`; `npm run build`:
+  `✓ built in 285ms`.
+
 ## Left for QA (Task 5)
 
 All of Task 5 is open: the headless shots on the test stack (out of a call, in a call, mention, mute, delete, 960x600)

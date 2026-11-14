@@ -280,6 +280,7 @@ describe("shell.css", () => {
     expect(decls(dot)).toContainEqual({ prop: "opacity", value: "1" });
     expect(decls(dot)).toContainEqual({ prop: "width", value: "auto" });
     expect(decls(dot)).toContainEqual({ prop: "gap", value: "4px" });
+    expect(decls(dot)).toContainEqual({ prop: "padding", value: "0 4px 0 6px" });
     expect(at(dot)).toBeGreaterThan(at(".chan-row:hover .chan-chat"));
     expect(decls(".chan-row:has(.has-dot)")).toContainEqual({ prop: "padding-right", value: "6px" });
     // A muted room dims the dot (the rule comes after the dot's own).

@@ -186,6 +186,7 @@ export function Sidebar(p: SidebarProps) {
                 {ch.mentions > 0 ? (
                   <MentionPill count={ch.mentions} />
                 ) : (
+                  // aria-hidden, unlike the text row's sr-only dot: this button's aria-label already says it.
                   ch.unread && <i className="dot" aria-hidden="true" />
                 )}
               </button>
