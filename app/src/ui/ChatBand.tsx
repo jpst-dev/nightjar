@@ -1,15 +1,14 @@
 import type { ReactNode } from "react";
 import { copy } from "../copy";
-import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { MenuButton } from "./Menu";
 import { SHARE_MENU, type DockShare, type SidebarPerson, type Tone } from "./shell-model";
-import { DeafenButton, MentionPill, MicButton } from "./Sidebar";
+import { DeafenButton, MentionPill, MicButton, type ShownAudio } from "./Sidebar";
 
 /** My call's controls on the band, in place of "Entrar na chamada" and the X. */
 export type CallBandControls = {
-  audio: Audio;
+  audio: ShownAudio;
   share: DockShare;
   onToggleMute(): void;
   onToggleDeafen(): void;

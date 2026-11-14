@@ -536,6 +536,14 @@
 .person .icon-off .icon {
   color: var(--danger);
 }
+.icon-off.server,
+.icon-off.server .icon {
+  color: var(--danger);
+}
+/* A control the server locks: it keeps its place in the Tab order but looks inactive. */
+.btn[aria-disabled="true"] {
+  cursor: not-allowed;
+}
 .me-bar {
   --st-cut: color-mix(in srgb, var(--bg) 62%, var(--panel));
   position: relative;

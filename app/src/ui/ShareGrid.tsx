@@ -16,6 +16,8 @@ export type ShareGridProps = {
   getShareVolume(userId: number): number;
   onShareVolume(userId: number, pct: number): void;
   onWatch(userId: number): void;
+  /** Receiving is blocked by the server: "Assistir" is disabled. */
+  receiveBlocked: boolean;
   onUnwatch(userId: number): void;
   onFocus(userId: number): void;
   /** The share shown in video picture-in-picture (null = none). */
@@ -47,7 +49,7 @@ export function ShareGrid(p: ShareGridProps) {
 
   const render = (c: ShareCard, compact: boolean) => {
     if (c.isMe) return <SelfCard track={p.previewTrack} hidden={p.windowHidden} />;
-    if (!c.watched) return <ShareTeaser card={c} onWatch={() => p.onWatch(c.id)} />;
+    if (!c.watched) return <ShareTeaser card={c} blocked={p.receiveBlocked} onWatch={() => p.onWatch(c.id)} />;
     // The detached share stays this same player (its <video> is in the PiP), also while the
     // share is briefly gone in the grace period.
     const isDetached = c.id === p.detachedId;
@@ -88,7 +90,7 @@ export function ShareGrid(p: ShareGridProps) {
   );
 }
 
-function ShareTeaser({ card, onWatch }: { card: ShareCard; onWatch(): void }) {
+function ShareTeaser({ card, blocked, onWatch }: { card: ShareCard; blocked: boolean; onWatch(): void }) {
   return (
     <div className="share-card teaser">
       <div className="teaser-row">
@@ -99,7 +101,13 @@ function ShareTeaser({ card, onWatch }: { card: ShareCard; onWatch(): void }) {
           {copy.share.live}
         </span>
       </div>
-      <button type="button" className="btn" onClick={onWatch}>
+      <button
+        type="button"
+        className="btn"
+        disabled={blocked}
+        title={blocked ? copy.moderation.serverDeafened : undefined}
+        onClick={onWatch}
+      >
         {copy.share.watch}
       </button>
     </div>

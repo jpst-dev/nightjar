@@ -2,6 +2,8 @@ import { copy } from "../copy";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import type { PersonRow } from "./people-model";
+import { statusMarks } from "./shell-model";
+import { StatusMarks } from "./Sidebar";
 
 function Group({ title, rows, offline }: { title: string; rows: PersonRow[]; offline: boolean }) {
   return (
@@ -15,6 +17,9 @@ function Group({ title, rows, offline }: { title: string; rows: PersonRow[]; off
               <span className="people-name">{r.name}</span>
               {r.line !== null && <span className="people-line">{r.line}</span>}
             </span>
+            <StatusMarks
+              marks={statusMarks({ micMuted: false, deafened: false, serverMuted: r.serverMuted, serverDeafened: r.serverDeafened }).icons}
+            />
             <span className="sr-only">{copy.status[r.shown]}</span>
           </li>
         ))}

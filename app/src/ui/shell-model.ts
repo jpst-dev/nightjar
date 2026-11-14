@@ -77,13 +77,14 @@ function isSpeaking(p: { speaking: boolean; micMuted: boolean } | undefined): bo
  * With push-to-talk on, my own speaking ring follows the talk state (`true` = key held or in
  * its release time, not muted) instead of the voice level. While the mic is held (the others
  * hear silence) the ring is off either way. `null` (push-to-talk off, not held) or a call I am
- * not in yet leaves the view unchanged.
+ * not in yet leaves the view unchanged. While the server blocks my mic (`micBlocked`) the ring is off whatever
+ * else says.
  */
-export function withMySpeaking(call: CallView, meId: number, talk: boolean | null): CallView {
+export function withMySpeaking(call: CallView, meId: number, talk: boolean | null, micBlocked = false): CallView {
   const mine = call.participants.get(meId);
-  if (!mine || (talk === null && !call.micHeld)) return call;
+  if (!mine || (talk === null && !call.micHeld && !micBlocked)) return call;
   const participants = new Map(call.participants);
-  participants.set(meId, { ...mine, speaking: !call.micHeld && talk === true });
+  participants.set(meId, { ...mine, speaking: !micBlocked && !call.micHeld && talk === true });
   return { ...call, participants };
 }
 

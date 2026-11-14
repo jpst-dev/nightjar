@@ -12,15 +12,23 @@ export type ShareDialogProps = {
   codec: ShareCodec;
   onCodec(c: ShareCodec): void;
   onStart(o: SharePrefs): void;
+  /** The server blocks receiving (server deafen): the audio checkbox is off and locked, a start sends no audio. */
+  audioBlocked: boolean;
   /** Must be stable (it is the dialog's Escape layer). */
   onClose(): void;
 };
 
+/** The options a start sends: share audio is never asked for while the server blocks it. */
+export function startPrefs(p: SharePrefs, audioBlocked: boolean): SharePrefs {
+  return audioBlocked ? { ...p, includeAudio: false } : p;
+}
+
 /** Share options before the Windows picker opens. Same modal behavior as SettingsDialog. */
-export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: ShareDialogProps) {
+export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose, audioBlocked }: ShareDialogProps) {
   const [fps, setFps] = useState<Fps>(prefs.fps);
   const [contentHint, setContentHint] = useState<ContentHint>(prefs.contentHint);
-  const [includeAudio, setIncludeAudio] = useState(prefs.includeAudio);
+  const [chosenAudio, setIncludeAudio] = useState(prefs.includeAudio);
+  const includeAudio = chosenAudio && !audioBlocked;
   const dialogRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
   useEscapeLayer(onClose);
@@ -122,8 +130,13 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: 
           </div>
         </section>
         <section>
-          <label className="check-row">
-            <input type="checkbox" checked={includeAudio} onChange={(e) => setIncludeAudio(e.target.checked)} />
+          <label className="check-row" title={audioBlocked ? copy.moderation.serverMuted : undefined}>
+            <input
+              type="checkbox"
+              checked={includeAudio}
+              disabled={audioBlocked}
+              title={audioBlocked ? copy.moderation.serverMuted : undefined}
+              onChange={(e) => setIncludeAudio(e.target.checked)} />
             <span>{copy.share.includeAudio}</span>
           </label>
           {includeAudio && <p className="hint">{copy.share.audioHint}</p>}
@@ -137,7 +150,7 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: 
             ref={startRef}
             type="button"
             className="btn btn-primary"
-            onClick={() => onStart({ fps, contentHint, includeAudio })}
+            onClick={() => onStart(startPrefs({ fps, contentHint, includeAudio }, audioBlocked))}
           >
             {copy.share.choose}
           </button>

@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
-import type { Audio } from "../voice/call-state";
 import { Banner } from "./Banner";
 import { Home } from "./Home";
 import type { HomeView } from "./home-model";
@@ -10,7 +9,7 @@ import { MenuButton } from "./Menu";
 import { Perch } from "./Perch";
 import { ShareGrid } from "./ShareGrid";
 import { SHARE_MENU, stageMeta, type DockShare, type ShareCard, type Tile, type Tone } from "./shell-model";
-import { DeafenButton, MicButton } from "./Sidebar";
+import { DeafenButton, MicButton, type ShownAudio } from "./Sidebar";
 
 export type StageProps = {
   inCall: boolean;
@@ -25,7 +24,9 @@ export type StageProps = {
   notice: string | null;
   /** The update notice (`UpdateNotice`), after the note; null when there is none. */
   updateNotice: ReactNode | null;
-  audio: Audio;
+  audio: ShownAudio;
+  /** Receiving is blocked (server deafen): "Assistir" is disabled. */
+  receiveBlocked?: boolean;
   /** Push-to-talk key name while push-to-talk is on (the mic pill says to hold it); else null. */
   pttKey: string | null;
   getVolume(userId: number): number;
@@ -155,6 +156,7 @@ export function Stage(p: StageProps) {
                 getShareVolume={p.getShareVolume}
                 onShareVolume={setShareVolume}
                 onWatch={p.onWatch}
+                receiveBlocked={p.receiveBlocked === true}
                 onUnwatch={p.onUnwatch}
                 onFocus={p.onFocusShare}
                 detachedId={p.detachedId}

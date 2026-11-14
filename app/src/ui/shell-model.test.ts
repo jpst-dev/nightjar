@@ -947,3 +947,15 @@ describe("shown names and photos", () => {
     ]);
   });
 });
+
+describe("withMySpeaking while my mic is server-blocked", () => {
+  it("my ring is off whatever the gate or push-to-talk say, the others' stay", () => {
+    const call = inCall(10, { 1: { speaking: true, micMuted: false }, 2: { speaking: true, micMuted: false } });
+    for (const talk of [null, true, false]) {
+      const v = withMySpeaking(call, 1, talk, true);
+      expect(v.participants.get(1)?.speaking).toBe(false);
+      expect(v.participants.get(2)?.speaking).toBe(true);
+    }
+    expect(call.participants.get(1)?.speaking).toBe(true);
+  });
+});

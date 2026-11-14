@@ -23,7 +23,7 @@ export type SidebarProps = {
    */
   me: { id: number; name: string; photo: string | null; isAdmin: boolean; status: ShownState | null; chosen: UserStatus };
   location: { text: string; inCall: boolean };
-  audio: Audio;
+  audio: ShownAudio;
   /** The room whose chat is on screen: its row is marked (its chat button is not kept lit). */
   openChatId: number | null;
   onJoin(channelId: number): void;
@@ -152,11 +152,7 @@ export function Sidebar(p: SidebarProps) {
                         <Icon name="screen" size={15} label={copy.shell.sharing} />
                       </span>
                     )}
-                    {statusMarks(person).icons.map(({ name, server }) => (
-                      <span key={name} className={server ? "icon-off server" : "icon-off"}>
-                        <Icon name={name} size={15} label={name === "micOff" ? copy.shell.micOff : copy.shell.audioOff} />
-                      </span>
-                    ))}
+                    <StatusMarks marks={statusMarks(person).icons} />
                   </li>
                 ))}
               </ul>
@@ -272,18 +268,41 @@ function rowMenu(ch: { id: number; name: string; muted: boolean }, onSetMute: (c
   );
 }
 
-/** Mic toggle; with `label` it is the dock pill, otherwise an icon button. */
-export function MicButton(p: { audio: Audio; onClick(): void; className: string; label?: string }) {
+/** The mute marks of one person; a server mark is red and says the server did it. */
+export function StatusMarks({ marks }: { marks: { name: "micOff" | "headOff"; server: boolean }[] }) {
+  return marks.map(({ name, server }) => {
+    const label = server
+      ? name === "micOff"
+        ? copy.moderation.serverMuted
+        : copy.moderation.serverDeafened
+      : name === "micOff"
+        ? copy.shell.micOff
+        : copy.shell.audioOff;
+    return (
+      <span key={name} className={server ? "icon-off server" : "icon-off"}>
+        <Icon name={name} size={15} label={label} />
+      </span>
+    );
+  });
+}
+
+/** What the audio buttons show: the effective state, and which control the server locks. */
+export type ShownAudio = Pick<Audio, "micMuted" | "deafened"> & { mutedBeforeDeafen?: boolean; micLocked?: boolean; audioLocked?: boolean };
+
+/** Mic toggle; with `label` it is the dock pill, otherwise an icon button. Locked: focusable, click does nothing. */
+export function MicButton(p: { audio: ShownAudio; onClick(): void; className: string; label?: string }) {
   const off = p.audio.micMuted;
-  const action = off ? copy.shell.unmuteMic : copy.shell.muteMic;
+  const locked = p.audio.micLocked === true;
+  const action = locked ? copy.moderation.serverMuted : off ? copy.shell.unmuteMic : copy.shell.muteMic;
   return (
     <button
       type="button"
       className={`${p.className}${off ? " off" : ""}`}
       aria-pressed={p.label ? !off : undefined}
+      aria-disabled={locked ? true : undefined}
       title={action}
       aria-label={p.label ? undefined : action}
-      onClick={p.onClick}
+      onClick={locked ? undefined : p.onClick}
     >
       <Icon name={off ? "micOff" : "mic"} />
       {p.label && <span className="btn-label">{p.label}</span>}
@@ -291,17 +310,19 @@ export function MicButton(p: { audio: Audio; onClick(): void; className: string;
   );
 }
 
-export function DeafenButton(p: { audio: Audio; onClick(): void; className: string; label?: string }) {
+export function DeafenButton(p: { audio: ShownAudio; onClick(): void; className: string; label?: string }) {
   const off = p.audio.deafened;
-  const action = off ? copy.shell.undeafen : copy.shell.deafen;
+  const locked = p.audio.audioLocked === true;
+  const action = locked ? copy.moderation.serverDeafened : off ? copy.shell.undeafen : copy.shell.deafen;
   return (
     <button
       type="button"
       className={`${p.className}${off ? " off" : ""}`}
       aria-pressed={p.label ? !off : undefined}
+      aria-disabled={locked ? true : undefined}
       title={action}
       aria-label={p.label ? undefined : action}
-      onClick={p.onClick}
+      onClick={locked ? undefined : p.onClick}
     >
       <Icon name={off ? "headOff" : "head"} />
       {p.label && <span className="btn-label">{p.label}</span>}

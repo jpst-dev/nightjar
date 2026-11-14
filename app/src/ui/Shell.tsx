@@ -33,7 +33,8 @@ import type { UpdateController } from "../update/controller";
 import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound-player";
 import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
-import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
+import { applyMuteFailure, type Audio } from "../voice/call-state";
+import { effectiveAudio, guardToggle, serverBlock, type ServerBlock } from "../voice/moderation";
 import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
@@ -381,6 +382,20 @@ export function Shell(props: ShellProps) {
   const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
   const audioRef = useRef(audio);
   audioRef.current = audio;
+  // What the server forces on me (set from my user record below). My own `audio` is never touched by it: the call,
+  // the push-to-talk, the tray and the buttons get `effectiveAudio(audio, block)`.
+  const blockRef = useRef<ServerBlock>({ mic: false, receive: false });
+  // What the call was last given, so a block that changes alone is pushed once.
+  const sentRef = useRef({ micMuted: false, deafened: false });
+  const pushAudio = useCallback(
+    (a: Audio) => {
+      const e = effectiveAudio(a, blockRef.current);
+      sentRef.current = { micMuted: e.micMuted, deafened: e.deafened };
+      call.setMicMuted(e.micMuted);
+      call.setDeafened(e.deafened);
+    },
+    [call],
+  );
   // The one mute/deafen path (dock and tray). The ref is updated at once, so a second toggle
   // before the next render starts from this one.
   const applyAudio = useCallback(
@@ -389,20 +404,24 @@ export function Shell(props: ShellProps) {
       const sound = audioSound(audioRef.current, next);
       audioRef.current = next;
       setAudio(next);
-      call.setMicMuted(next.micMuted);
-      call.setDeafened(next.deafened);
+      pushAudio(next);
       if (sound) soundPlayerRef.current?.play(sound);
     },
-    [call],
+    [pushAudio],
+  );
+  // Every toggle goes through the lock: a control the server locks changes nothing.
+  const toggleAudio = useCallback(
+    (kind: "mute" | "deafen") => applyAudio(guardToggle(audioRef.current, blockRef.current, kind)),
+    [applyAudio],
   );
   // Tray: "Sair" leaves this call before quitting; its mute is the dock's mute.
   useEffect(
     () =>
       setTrayHandlers({
         leave: () => call.leave(),
-        toggleMute: () => applyAudio(toggleMute(audioRef.current)),
+        toggleMute: () => toggleAudio("mute"),
       }),
-    [call, applyAudio],
+    [call, toggleAudio],
   );
   const [error, setError] = useState<string | null>(null);
   // Push-to-talk (Tauri only): an effect, so StrictMode's second mount gets its own controller.
@@ -410,15 +429,13 @@ export function Shell(props: ShellProps) {
   useEffect(() => {
     if (!isTauri()) return;
     const p = createPtt({ ...nativePttDeps(), settings, setTalk: (open) => call.setTalk(open) });
-    p.setMuted(audioRef.current.micMuted);
+    p.setMuted(effectiveAudio(audioRef.current, blockRef.current).micMuted);
     setPtt(p);
     return () => {
       p.dispose();
       setPtt(null);
     };
   }, [call, settings]);
-  // Muted always wins over push-to-talk (deafen mutes too).
-  useEffect(() => ptt?.setMuted(audio.micMuted), [ptt, audio.micMuted]);
   // The native hooks exist only during a call (connecting included); leaving removes them.
   const pttInCall = view.status !== "idle";
   useEffect(() => ptt?.setInCall(pttInCall), [ptt, pttInCall]);
@@ -431,7 +448,9 @@ export function Shell(props: ShellProps) {
         audioRef.current = next;
         setAudio(next);
         // A deafen whose mute failed is undone as well (see applyMuteFailure).
-        call.setDeafened(next.deafened);
+        const e = effectiveAudio(next, blockRef.current);
+        sentRef.current = { micMuted: e.micMuted, deafened: e.deafened };
+        call.setDeafened(e.deafened);
         // A cancelled deafen is said out loud: the user pressed "desligar áudio".
         const cancelledDeafen = prevAudio.deafened && !next.deafened;
         setError(cancelledDeafen ? copy.stage.muteFailedDeafen : copy.stage.muteFailed);
@@ -473,6 +492,16 @@ export function Shell(props: ShellProps) {
     avatar: null,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
+  const block = serverBlock(me);
+  blockRef.current = block;
+  const eff = effectiveAudio(audio, block);
+  // A server mute or deafen that comes or goes on its own reaches the call and the push-to-talk here.
+  useEffect(() => {
+    const e = effectiveAudio(audioRef.current, { mic: block.mic, receive: block.receive });
+    if (e.micMuted !== sentRef.current.micMuted || e.deafened !== sentRef.current.deafened) pushAudio(audioRef.current);
+  }, [pushAudio, block.mic, block.receive]);
+  // Muted always wins over push-to-talk (deafen and a server block mute too).
+  useEffect(() => ptt?.setMuted(eff.micMuted), [ptt, eff.micMuted]);
   // Automatic "Ausente": one reporter per Shell; a call never counts as idle.
   const onIdleRef = useRef(props.onIdle);
   onIdleRef.current = props.onIdle;
@@ -492,11 +521,12 @@ export function Shell(props: ShellProps) {
     inCallRef.current = inCall;
     idleReporterRef.current?.setInCall(inCall);
   }, [inCall]);
-  useEffect(() => setTrayState(inCall, audio.micMuted), [inCall, audio.micMuted]);
+  useEffect(() => setTrayState(inCall, eff.micMuted), [inCall, eff.micMuted]);
   useEffect(() => () => setTrayState(false, false), []);
   useEffect(() => setCloseToTray(settingsValue.closeToTray), [settingsValue.closeToTray]);
   // With push-to-talk on, my speaking ring shows the talk state.
-  const shown = withMySpeaking(view, me.id, pttView.talk);
+  // A server-blocked mic never lights the ring.
+  const shown = withMySpeaking(view, me.id, pttView.talk, block.mic);
   const shareSettings = state?.share ?? null;
   const shareDialogOpen = shareDialogFor !== null && shareDialogFor === view.channelId && view.status !== "idle";
   if (shareDialogFor !== null && !shareDialogOpen) setShareDialogFor(null);
@@ -740,7 +770,7 @@ export function Shell(props: ShellProps) {
   };
 
   // One ShownRead for both lists: the chat on screen (a text channel or a room) shows no count while it counts as read.
-  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: audio.deafened }, shownRead, session.serverUrl) : null;
+  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: eff.deafened }, shownRead, session.serverUrl) : null;
   const textRows = state ? sidebarTextChannels(state, shownRead) : [];
   const callStatus = stageStatus(props.status, view.status);
   const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
@@ -769,10 +799,10 @@ export function Shell(props: ShellProps) {
       />
     ) : null;
   const callControls: CallBandControls = {
-    audio,
+    audio: eff,
     share,
-    onToggleMute: () => applyAudio(toggleMute(audio)),
-    onToggleDeafen: () => applyAudio(toggleDeafen(audio)),
+    onToggleMute: () => toggleAudio("mute"),
+    onToggleDeafen: () => toggleAudio("deafen"),
     onShareAction,
     onLeave: leave,
     chatLit: mineShown,
@@ -952,12 +982,12 @@ export function Shell(props: ShellProps) {
             ? { text: copy.status[myShown(state)], inCall: false }
             : meLocation(state, view, channelMemo.current)
         }
-        audio={audio}
+        audio={eff}
         openChatId={shownId}
         onJoin={join}
         onOpenChat={onOpenChat}
-        onToggleMute={() => applyAudio(toggleMute(audio))}
-        onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
+        onToggleMute={() => toggleAudio("mute")}
+        onToggleDeafen={() => toggleAudio("deafen")}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
         onEditProfile={() => setProfileOpen(true)}
@@ -982,17 +1012,18 @@ export function Shell(props: ShellProps) {
           inCall={inCall}
           channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
           status={callStatus}
-          tiles={state ? stageTiles(state, shown, me.id, audio.deafened, session.serverUrl) : []}
+          tiles={state ? stageTiles(state, shown, me.id, eff.deafened, session.serverUrl) : []}
           error={error}
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
           updateNotice={<UpdateNotice update={props.update} inCall={inCall} />}
-          audio={audio}
+          audio={eff}
+          receiveBlocked={block.receive || !view.server.receiveAllowed}
           pttKey={pttDockKey(pttView)}
           getVolume={(id) => getVolume(perServer, id)}
           onVolume={(id, pct) => call.setVolume(id, pct)}
-          onToggleMute={() => applyAudio(toggleMute(audio))}
-          onToggleDeafen={() => applyAudio(toggleDeafen(audio))}
+          onToggleMute={() => toggleAudio("mute")}
+          onToggleDeafen={() => toggleAudio("deafen")}
           onLeave={leave}
           share={share}
           onShareAction={onShareAction}
@@ -1032,6 +1063,7 @@ export function Shell(props: ShellProps) {
           codec={effectiveCodec(settingsValue.shareCodec, shareSettings)}
           onCodec={(c) => settings.save({ ...settings.get(), shareCodec: c })}
           onStart={startShare}
+          audioBlocked={block.mic || !view.server.micAllowed}
           onClose={closeShareDialog}
         />
       )}

@@ -4,7 +4,7 @@ import type { SidebarChannel, SidebarTextChannel } from "./shell-model";
 import { MenuButton } from "./Menu";
 import { copy } from "../copy";
 import type { CallRowProps } from "./CallRow";
-import { Sidebar, TextChannelRow, type SidebarProps } from "./Sidebar";
+import { MicButton, Sidebar, TextChannelRow, type SidebarProps } from "./Sidebar";
 
 // The drawings, as icons.tsx has them: the crossed bell (muted) and the ⋯ (the row menu).
 const BELL_OFF_PATH = '<path d="M8.5 5.2A6 6 0 0 1 18 10v4l1.5 2.5M6 9.5V14l-1.5 2.5h10M10 20h4M3 3l18 18"></path>';
@@ -386,5 +386,63 @@ describe("call row", () => {
     const tag = new RegExp(`<button[^>]*aria-label="${copy.stage.dock.sharing}"[^>]*>`).exec(h)?.[0];
     expect(tag).toContain('aria-haspopup="menu"');
     expect(tag).toMatch(/class="[^"]*\blive\b/);
+  });
+});
+
+describe("Sidebar server marks and locked buttons", () => {
+  const person = (over: Partial<SidebarChannel["people"][number]>) => ({
+    id: 2,
+    name: "ana",
+    photo: null,
+    screenSharing: false,
+    speaking: false,
+    micMuted: false,
+    deafened: false,
+    serverMuted: false,
+    serverDeafened: false,
+    localMuted: false,
+    ...over,
+  });
+  const withPeople = (p: SidebarChannel["people"]) => html({ channels: [{ ...room, people: p }] });
+
+  it("marks a server-muted person with a red mic and the server label", () => {
+    const h = withPeople([person({ serverMuted: true })]);
+    expect(h).toContain('<span class="icon-off server">');
+    expect(h).toContain(`aria-label="${copy.moderation.serverMuted}"`);
+  });
+
+  it("marks a server-deafened person with a red headphone and the server label", () => {
+    const h = withPeople([person({ serverDeafened: true })]);
+    expect(h).toContain('<span class="icon-off server">');
+    expect(h).toContain(`aria-label="${copy.moderation.serverDeafened}"`);
+  });
+
+  it("keeps the ordinary label for an ordinary mute", () => {
+    const h = withPeople([person({ micMuted: true })]);
+    expect(h).toContain('<span class="icon-off">');
+    expect(h).not.toContain(copy.moderation.serverMuted);
+  });
+
+  it("a locked mic button stays focusable, aria-disabled, with the server tooltip", () => {
+    const h = html({ audio: { micMuted: true, deafened: false, mutedBeforeDeafen: false, micLocked: true } });
+    const tag = /<button[^>]*title="Silenciado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
+    expect(tag).toContain('aria-disabled="true"');
+    expect(tag).not.toMatch(/sdisabled=/);
+  });
+
+  it("a locked audio button says the server turned the audio off", () => {
+    const h = html({ audio: { micMuted: true, deafened: true, mutedBeforeDeafen: false, micLocked: true, audioLocked: true } });
+    const tag = /<button[^>]*title="Áudio desativado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
+    expect(tag).toContain('aria-disabled="true"');
+  });
+
+  it("a locked button's click does nothing", () => {
+    let clicks = 0;
+    const el = MicButton({ audio: { micMuted: true, deafened: false, micLocked: true }, onClick: () => clicks++, className: "btn" });
+    (el.props as { onClick?(): void }).onClick?.();
+    expect(clicks).toBe(0);
+    const open = MicButton({ audio: { micMuted: false, deafened: false }, onClick: () => clicks++, className: "btn" });
+    (open.props as { onClick(): void }).onClick();
+    expect(clicks).toBe(1);
   });
 });

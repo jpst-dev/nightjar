@@ -15,6 +15,9 @@ export type PersonRow = {
   photo: string | null;
   shown: ShownState;
   line: string | null;
+  /** Admin server mute / server deafen, for the marks. */
+  serverMuted: boolean;
+  serverDeafened: boolean;
 };
 
 /** My own shown state: "invisible" when I chose it, else what the server shows for me (online by default). */
@@ -45,7 +48,7 @@ export function peopleColumn(s: ServerState, serverUrl = ""): { online: PersonRo
     } else if (shown === "invisible") {
       line = copy.status.invisible;
     }
-    (isOnline ? online : offline).push({ id: u.id, name: shownName(u), login: u.username, photo: photoUrl(serverUrl, u.avatar), shown, line });
+    (isOnline ? online : offline).push({ id: u.id, name: shownName(u), login: u.username, photo: photoUrl(serverUrl, u.avatar), shown, line, serverMuted: u.server_muted, serverDeafened: u.server_deafened });
   }
   const byName = (a: PersonRow, b: PersonRow) => a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" });
   return { online: online.sort(byName), offline: offline.sort(byName) };

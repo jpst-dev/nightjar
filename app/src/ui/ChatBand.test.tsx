@@ -720,3 +720,29 @@ describe("share viewers in the dock", () => {
     expect(stage(null, over(["Ana"], idle))).not.toContain('class="viewers"');
   });
 });
+describe("Stage locks", () => {
+  const teaser = {
+    id: 2, name: "ana", photo: null, watched: false, focused: false, isMe: false, sharing: true, audio: false,
+  };
+  const inCallStage = (over: Partial<StageProps>) =>
+    stage(null, { inCall: true, channelName: "Sala", shareCards: [teaser], ...over });
+
+  it("dock mic and audio buttons stay in the Tab order but announce the server lock", () => {
+    const h = inCallStage({ audio: { micMuted: true, deafened: true, mutedBeforeDeafen: false, micLocked: true, audioLocked: true } });
+    const mic = /<button[^>]*title="Silenciado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
+    const aud = /<button[^>]*title="Áudio desativado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
+    for (const tag of [mic, aud]) {
+      expect(tag).toContain('aria-disabled="true"');
+      expect(tag).not.toMatch(/sdisabled=/);
+    }
+  });
+
+  it("Assistir is disabled with the server tooltip while receiving is blocked", () => {
+    const blocked = inCallStage({ receiveBlocked: true });
+    const tag = /<button[^>]*>(?=Assistir)/.exec(blocked)?.[0] ?? "";
+    expect(tag).toContain('disabled=""');
+    expect(tag).toContain('title="Áudio desativado no servidor"');
+    const open = /<button[^>]*>(?=Assistir)/.exec(inCallStage({}))?.[0] ?? "";
+    expect(open).not.toContain("disabled");
+  });
+});
