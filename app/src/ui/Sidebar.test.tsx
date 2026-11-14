@@ -11,7 +11,7 @@ const BELL_OFF_PATH = '<path d="M8.5 5.2A6 6 0 0 1 18 10v4l1.5 2.5M6 9.5V14l-1.5
 const MORE_SVG =
   '<circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle>';
 
-const room: SidebarChannel = { id: 1, name: "Geral", here: false, people: [], mentions: 0, muted: false };
+const room: SidebarChannel = { id: 1, name: "Geral", here: false, people: [], mentions: 0, muted: false, unread: false };
 const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChannel => ({
   name: `canal-${over.id}`,
   open: false,
@@ -191,6 +191,51 @@ describe("Sidebar", () => {
     expect(plain).not.toContain("has-count");
     expect(plain).not.toContain("mention-count");
     expect(plain).toContain('aria-label="Abrir chat de Jogatina"');
+  });
+
+  const roomChat = (h: string) => /<button[^>]*data-room-chat="1"[^>]*>.*?<\/button>/.exec(h)?.[0] ?? "";
+  const roomBtn = (h: string) => /<button[^>]*data-room="1"[^>]*>.*?<\/button>/.exec(h)?.[0] ?? "";
+  const classes = (tag: string) => /class="([^"]*)"/.exec(tag)![1]!.split(" ");
+
+  it("room_chat_button_shows_the_dot", () => {
+    const h = html({ channels: [{ ...room, unread: true }] });
+    const chat = roomChat(h);
+    expect(classes(chat)).toContain("has-dot");
+    expect(chat).toContain('<i class="dot" aria-hidden="true"></i>');
+    expect(chat).toContain('aria-label="Abrir chat de Geral, mensagens não lidas"');
+    expect(chat).toContain('title="Abrir chat de Geral"');
+    const button = roomBtn(h);
+    expect(classes(button)).toContain("unread");
+    expect(button).not.toContain("dot");
+  });
+
+  it("room_chat_count_replaces_the_dot", () => {
+    const h = html({ channels: [{ ...room, unread: true, mentions: 3 }] });
+    const chat = roomChat(h);
+    expect(classes(chat)).toContain("has-count");
+    expect(classes(chat)).not.toContain("has-dot");
+    expect(chat).not.toContain('class="dot"');
+    expect(chat).toContain('aria-label="Abrir chat de Geral, 3 menções"');
+    expect(classes(roomBtn(h))).toContain("unread");
+  });
+
+  it("muted_room_keeps_a_dim_dot", () => {
+    const h = html({ channels: [{ ...room, unread: true, muted: true }] });
+    const chat = roomChat(h);
+    expect(classes(chat)).toContain("has-dot");
+    expect(classes(chat)).toContain("muted");
+    const button = roomBtn(h);
+    expect(classes(button)).not.toContain("unread");
+    expect(button).toContain(BELL_OFF_PATH);
+  });
+
+  it("read_room_has_no_dot", () => {
+    const h = html({ channels: [room] });
+    const chat = roomChat(h);
+    expect(chat).not.toContain("has-dot");
+    expect(chat).not.toContain('class="dot"');
+    expect(classes(roomBtn(h))).not.toContain("unread");
+    expect(chat).toContain('aria-label="Abrir chat de Geral"');
   });
 
   it("muted_room_row_shows_the_bell", () => {

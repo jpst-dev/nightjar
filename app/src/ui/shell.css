@@ -373,7 +373,8 @@
 .chan.unread .name {
   font-weight: 600;
 }
-.chan .dot {
+.chan .dot,
+.chan-chat .dot {
   position: relative;
   width: 8px;
   height: 8px;
@@ -381,14 +382,16 @@
   background: var(--text);
   flex: none;
 }
-/* A muted channel (plan 4d): the row in --faint, its dot too, the name never bold, the crossed bell after it. */
+/* A muted channel (plan 4d): the row in --faint, its dot too (also in a room's chat button), the name never bold,
+   the crossed bell after it. */
 .chan.muted {
   color: var(--faint);
 }
 .chan.muted .name {
   font-weight: 500;
 }
-.chan.muted .dot {
+.chan.muted .dot,
+.chan-chat.muted .dot {
   background: var(--faint);
 }
 .chan-mute {
@@ -417,8 +420,8 @@
    only the ⋯). The row carries the hover and open looks, so they run under the tools too. The tools take no width
    and no opacity until the row is hovered or holds the keyboard focus (not display or visibility, so Tab still
    reaches them from either side); a mouse click leaves no visible focus, so they do not stay shown after it. While
-   a row menu is open they stay, so the menu does not move. A room's chat button with a mention count always shows.
-   While a room's chat is open the row is marked, not the button. */
+   a row menu is open they stay, so the menu does not move. A room's chat button with a mention count or the unread
+   dot always shows. While a room's chat is open the row is marked, not the button. */
 .chan-row {
   position: relative;
   display: flex;
@@ -471,7 +474,8 @@
   width: 28px;
   opacity: 1;
 }
-.chan-row .chan-chat.has-count {
+.chan-row .chan-chat.has-count,
+.chan-row .chan-chat.has-dot {
   width: auto;
   padding: 0 4px 0 6px;
   gap: 4px;
@@ -480,7 +484,8 @@
 .chan-row:hover,
 .chan-row:has(:focus-visible),
 .chan-row:has([aria-expanded="true"]),
-.chan-row:has(.has-count) {
+.chan-row:has(.has-count),
+.chan-row:has(.has-dot) {
   padding-right: 6px;
 }
 .chan-chat:hover,

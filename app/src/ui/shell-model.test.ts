@@ -3,6 +3,7 @@ import type { Channel, ServerMessage, User } from "@api/index";
 import { copy } from "../copy";
 import { contrast, oklch } from "../theme/color-math";
 import tokensCss from "../theme/tokens.css?raw";
+import { callChatBadge } from "../chat/read-state";
 import { reduce, type PresenceInfo, type ServerState } from "../state/reducer";
 import type { ShareState } from "../share/session";
 import { NO_WATCH } from "../share/watching";
@@ -309,6 +310,121 @@ describe("sidebarChannels", () => {
   it("is not here when the call is idle", () => {
     const model = sidebarChannels(state(), { ...idle, channelId: 10 });
     expect(model[0]!.here).toBe(false);
+  });
+
+  const unreadRoom = (): ServerState => {
+    const s = state();
+    s.latest = new Map([[10, 5]]);
+    s.reads = new Map([[10, 3]]);
+    return s;
+  };
+  const roomDot = (s: ServerState, call: CallView = idle, shown: ShownRead = null, id = 10) =>
+    sidebarChannels(s, call, null, shown).find((c) => c.id === id)!.unread;
+
+  it("room_row_dot_follows_the_read_position", () => {
+    expect(roomDot(unreadRoom())).toBe(true);
+    const read = unreadRoom();
+    read.reads = new Map([[10, 5]]);
+    expect(roomDot(read)).toBe(false);
+    const empty = unreadRoom();
+    empty.latest = new Map();
+    expect(roomDot(empty)).toBe(false);
+  });
+
+  it("room_row_dot_is_off_on_the_chat_on_screen_that_counts_as_read", () => {
+    const s = unreadRoom();
+    expect(roomDot(s, idle, { id: 10, countsAsRead: true })).toBe(false);
+    expect(roomDot(s, idle, { id: 10, countsAsRead: false })).toBe(true);
+    expect(roomDot(s, idle, { id: 11, countsAsRead: true })).toBe(true);
+  });
+
+  it("my_room_row_dot_in_a_call", () => {
+    const s = unreadRoom();
+    const call = inCall(10, { 1: { speaking: false, micMuted: false } });
+    expect(roomDot(s, call, null)).toBe(true);
+    expect(roomDot(s, call, { id: 10, countsAsRead: true })).toBe(false);
+  });
+
+  it("muted_room_keeps_unread_and_drops_the_count", () => {
+    const s = unreadRoom();
+    s.muted = new Set([10]);
+    s.mentions = new Map([[10, 2]]);
+    const row = sidebarChannels(s, idle).find((c) => c.id === 10)!;
+    expect([row.unread, row.mentions]).toEqual([true, 0]);
+  });
+
+  it("my_own_message_lights_no_room_dot", () => {
+    const s = state();
+    s.latest = new Map([[10, 5]]);
+    s.reads = new Map([[10, 5]]);
+    const mine = reduce(s, {
+      type: "message_created",
+      message: { id: 6, channel_id: 10, author_id: 1, client_id: "c6", body: "oi", created_at: 0 },
+    } as ServerMessage)!;
+    expect(roomDot(mine)).toBe(false);
+  });
+
+  it("deleting_the_unread_message_clears_the_room_dot", () => {
+    const s = unreadRoom();
+    const deleted = reduce(s, {
+      type: "message_deleted",
+      channel_id: 10,
+      message_id: 5,
+      latest_message_id: 3,
+    } as ServerMessage)!;
+    expect(roomDot(deleted)).toBe(false);
+  });
+
+  it("history_before_my_first_read_position_lights_no_room_dot", () => {
+    // No read position for the room yet: the position falls back to the newest message (spec: history from before
+    // my first position never counts).
+    const s = state();
+    const theirs = reduce(s, {
+      type: "message_created",
+      message: { id: 4, channel_id: 10, author_id: 2, client_id: "c4", body: "oi", created_at: 0 },
+    } as ServerMessage)!;
+    expect(theirs.reads.has(10)).toBe(false);
+    expect(roomDot(theirs)).toBe(false);
+  });
+
+  it("read_updated_at_the_latest_clears_the_room_dot", () => {
+    const read = reduce(unreadRoom(), {
+      type: "read_updated",
+      channel_id: 10,
+      last_read_message_id: 5,
+    } as ServerMessage)!;
+    expect(roomDot(read)).toBe(false);
+  });
+
+  it("hello_ok_after_a_reconnect_recomputes_the_room_dot", () => {
+    const s = unreadRoom();
+    const hello = (lastRead: number) =>
+      ({
+        type: "hello_ok",
+        api_version: 1,
+        user: s.me,
+        users: [...s.users.values()],
+        channels: [...s.channels.values()],
+        voice: [],
+        share: s.share,
+        reads: [{ channel_id: 10, last_read_message_id: lastRead }],
+        latest: [{ channel_id: 10, message_id: 9 }],
+        mentions: [],
+        muted: [],
+        status: "online",
+        presence: [],
+        server: { name: null, icon: null },
+        share_viewers: [],
+      }) as ServerMessage;
+    expect(roomDot(reduce(s, hello(4))!)).toBe(true);
+    expect(roomDot(reduce(s, hello(9))!)).toBe(false);
+  });
+
+  it("my_room_with_the_chat_minimized_lights_the_corner_and_the_row", () => {
+    const s = unreadRoom();
+    const call = inCall(10, { 1: { speaking: false, micMuted: false } });
+    expect(callChatBadge(s, 10, false).dot).toBe(true);
+    expect(roomDot(s, call, null)).toBe(true);
   });
 });
 
