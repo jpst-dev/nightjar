@@ -355,13 +355,29 @@ export function StatusMarks({ marks }: { marks: { name: "micOff" | "headOff"; se
 }
 
 /** What the audio buttons show: the effective state, and which control the server locks. */
-export type ShownAudio = Pick<Audio, "micMuted" | "deafened"> & { mutedBeforeDeafen?: boolean; micLocked?: boolean; audioLocked?: boolean };
+export type ShownAudio = Pick<Audio, "micMuted" | "deafened"> & {
+  mutedBeforeDeafen?: boolean;
+  micLocked?: boolean;
+  audioLocked?: boolean;
+  /** Listen-only: no Mic in the call; the button is off but not locked (a click retries). */
+  micMissing?: boolean;
+};
 
-/** Mic toggle; with `label` it is the dock pill, otherwise an icon button. Locked: focusable, click does nothing. */
+/**
+ * Mic toggle; with `label` it is the dock pill, otherwise an icon button. Locked: focusable, click does nothing.
+ * Missing (listen-only, not locked): off, says so, and the click retries the mic.
+ */
 export function MicButton(p: { audio: ShownAudio; onClick(): void; className: string; label?: string }) {
   const off = p.audio.micMuted;
   const locked = p.audio.micLocked === true;
-  const action = locked ? copy.moderation.serverMuted : off ? copy.shell.unmuteMic : copy.shell.muteMic;
+  const missing = !locked && p.audio.micMissing === true;
+  const action = locked
+    ? copy.moderation.serverMuted
+    : missing
+      ? copy.shell.noMic
+      : off
+        ? copy.shell.unmuteMic
+        : copy.shell.muteMic;
   return (
     <button
       type="button"

@@ -12,10 +12,12 @@ import {
 } from "../settings/settings";
 import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
+import { micProblem, type MicProblem } from "../voice/mic-problem";
 import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
+import { micProblemMeterText } from "./shell-model";
 import { createCaptureGuard, type CaptureGuard } from "./capture-guard";
 import { limitCapture } from "./capture-limit";
 import { useEscapeLayer } from "./layers";
@@ -33,7 +35,7 @@ import {
   type DeviceInfo,
 } from "./settings-model";
 
-type Preview = { state: "starting" } | { state: "on"; mic: Mic } | { state: "failed" };
+type Preview = { state: "starting" } | { state: "on"; mic: Mic } | { state: "failed"; problem: MicProblem };
 
 /**
  * "Voz e áudio". Every change is saved (settings store) and applied live: to the call's Mic
@@ -177,7 +179,7 @@ export function VoiceSettings({
         m.onInputLost((lost) => {
           if (!alive) return;
           if (lost) onFallback({ ...settings.get(), inputDeviceId: null });
-          else setPreview({ state: "failed" });
+          else setPreview({ state: "failed", problem: "failed" });
         });
         // One listener per preview Mic: "Forte" that could not load RNNoise.
         m.onNoiseFallback(() => {
@@ -187,8 +189,8 @@ export function VoiceSettings({
         setPreview({ state: "on", mic: m });
         refreshDevices(); // labels appear once capture is allowed
       })
-      .catch(() => {
-        if (alive) setPreview({ state: "failed" });
+      .catch((e: unknown) => {
+        if (alive) setPreview({ state: "failed", problem: micProblem(e) });
       });
     return () => {
       alive = false;
@@ -213,12 +215,15 @@ export function VoiceSettings({
   };
 
   const manual = s.gateMode === "manual";
+  // In a listen-only call (no Mic) the cause, not "waiting for the call" forever.
   const meterNote = !idle
     ? mic
       ? null
-      : copy.voiceSettings.meterWaiting
+      : view.micProblem
+        ? micProblemMeterText(view.micProblem)
+        : copy.voiceSettings.meterWaiting
     : preview?.state === "failed"
-      ? copy.voiceSettings.meterUnavailable
+      ? micProblemMeterText(preview.problem)
       : preview?.state === "on"
         ? null
         : copy.voiceSettings.meterStarting;

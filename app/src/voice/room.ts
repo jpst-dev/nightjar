@@ -34,6 +34,7 @@ import {
 } from "../share/watching";
 import { dropReason, effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, type DropReason } from "./call-state";
 import type { Mic } from "./mic";
+import { micProblem, type MicProblem } from "./mic-problem";
 import { createSpeakingMonitor, type SpeakingMonitor } from "./speaking-monitor";
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
@@ -88,6 +89,11 @@ export type CallView = {
   micHeld: boolean;
   /** My LiveKit permissions (server mute / server deafen); media follows them, not the `User` flags. */
   server: ServerPermissions;
+  /**
+   * Why I am in the call without a Mic (listen-only); null while idle, while the Mic starts and
+   * while it runs. Runtime state only: never saved.
+   */
+  micProblem: MicProblem | null;
 };
 
 /**
@@ -152,6 +158,12 @@ export class Call {
   private watchState: Watch = NO_WATCH;
   private windowHidden = false;
   private lastDrop: DropReason | null = null;
+  /** Listen-only: why the Mic is missing in the current call (see `CallView.micProblem`). */
+  private micProblemValue: MicProblem | null = null;
+  /** A mic retry while it runs (one at a time). */
+  private micRetry: Promise<boolean> | null = null;
+  /** Counts writes of `micMuted`: a retry puts its mute back only if its own write is still the last one. */
+  private muteWrites = 0;
   /** Last logged share subscription per user id ("video=... audio=..."). */
   private readonly subLogged = new Map<number, string>();
   private readonly speakingMonitor: SpeakingMonitor;
@@ -214,12 +226,20 @@ export class Call {
     this.channelId = channelId;
     this.status = "connecting";
     this.lastDrop = null;
+    this.micProblemValue = null;
     this.resetWatch();
     const teardown = this.teardownRoom(); // detaches the old room synchronously
     this.emit();
     await teardown;
     if (!this.seq.isCurrent(ticket)) return;
 
+    // The Mic starts with the token and the connect (a running one is reused). This promise never
+    // rejects: a failed start lands the join listen-only. A failed or superseded join releases the
+    // Mic as before (the catch below, `leave`, or the newer join that reuses it).
+    const micStart = this.ensureMic().then(
+      (mic) => ({ mic, problem: null }),
+      (e: unknown) => ({ mic: null, problem: micProblem(e) }),
+    );
     let room: Room | null = null;
     try {
       // Fresh token on every (re)join.
@@ -244,7 +264,7 @@ export class Call {
       // Participants already in the room raise no TrackPublished.
       this.applySubscriptions(room);
 
-      const mic = await this.ensureMic();
+      const started = await micStart;
       const go = publishDecision({
         roomConnected: room.state === ConnectionState.Connected,
         ticketCurrent: this.seq.isCurrent(ticket),
@@ -257,6 +277,12 @@ export class Call {
       // The catch below disconnects, releases the Mic (ticket still current) and rethrows.
       if (go === "abort-release") throw new Error("room disconnected before publish");
 
+      // A Mic that stopped since its start (input lost) is not published either.
+      const mic = started.mic !== null && this.micValue === started.mic ? started.mic : null;
+      if (!mic) {
+        this.micProblemValue = started.problem ?? "failed";
+        console.info(`call: joined listen-only (${this.micProblemValue})`);
+      }
       this.room = room;
       if (this.pendingRoom === room) this.pendingRoom = null;
       // Deafen may have changed while this room was not yet current.
@@ -265,11 +291,11 @@ export class Call {
         await room.switchActiveDevice("audiooutput", this.outputDeviceId).catch(() => false);
       }
       // A mute from a previous room disabled the track; never leak audio before mute applies.
-      mic.track.enabled = !this.micMuted;
+      if (mic) mic.track.enabled = !this.micMuted;
       // Server-muted: listen only (LiveKit refuses the publish and the join would fail). The Mic
       // keeps running for "Testar microfone" and for the publish when the permission returns.
       this.readPermissions(room);
-      if (this.serverMic) {
+      if (mic && this.serverMic) {
         const joining = room;
         const pub = await joining.localParticipant
           .publishTrack(mic.track, { source: Track.Source.Microphone, dtx: true })
@@ -281,7 +307,11 @@ export class Call {
             return null;
           });
         if (!this.seq.isCurrent(ticket)) return; // superseded: the newer op tore the room down
-        if (pub) {
+        if (pub && this.micValue !== mic) {
+          // The Mic stopped during the publish (input lost, `dropMic`): take it down, listen-only.
+          if (pub.track) void joining.localParticipant.unpublishTrack(pub.track, false).catch(() => {});
+          this.micProblemValue = "failed";
+        } else if (pub) {
           this.micTrack = pub.track ?? null;
           if (this.micMuted) await this.micTrack?.mute();
           if (!this.seq.isCurrent(ticket)) return;
@@ -307,6 +337,7 @@ export class Call {
       // A join that fails while current (e.g. the room dropped before it became current)
       // must not leave the Mic capturing.
       if (shouldReleaseMic({ kind: "join-failed", ticketCurrent: true })) this.releaseMic();
+      this.micProblemValue = null;
       this.channelId = null;
       this.status = "idle";
       this.resetPermissions();
@@ -320,6 +351,7 @@ export class Call {
     this.seq.cancel();
     this.channelId = null;
     this.status = "idle";
+    this.micProblemValue = null;
     this.resetWatch();
     const micPromise = this.micPromise;
     this.micPromise = null;
@@ -345,6 +377,69 @@ export class Call {
     return this.shareSession.stop("user");
   }
 
+  /**
+   * Listen-only: starts the Mic again and publishes it with `muted`; resolves once the publish is
+   * done (true) or the retry gave up (false). While server-muted nothing is published: the Mic waits,
+   * as on a server-muted join (true). Only in a connected call that has a `micProblem`; otherwise
+   * false and nothing changes. Every false puts the Call's mute back (unless anything wrote it since).
+   * A failed start records the new cause; a failed publish releases the Mic ("failed"). A Mic that
+   * arrives after a leave, switch or drop is never published by the retry (leave and a drop stop it;
+   * a switch's join adopts it as its own start, with the mute from before). One retry at a time.
+   */
+  retryMic(muted: boolean): Promise<boolean> {
+    if (this.micRetry) return this.micRetry;
+    const room = this.room;
+    if (!room || this.status !== "connected" || this.micProblemValue === null) return Promise.resolve(false);
+    const before = this.micMuted;
+    this.micMuted = muted;
+    const mine = ++this.muteWrites;
+    // Never a mute a later write set (setMicMuted, a newer retry in the next call while this one was orphaned).
+    const giveUp = (): false => {
+      if (this.muteWrites === mine) this.micMuted = before;
+      return false;
+    };
+    const run = (async (): Promise<boolean> => {
+      let mic: Mic;
+      try {
+        mic = await this.ensureMic();
+      } catch (e) {
+        if (this.room !== room) return giveUp();
+        this.micProblemValue = micProblem(e);
+        giveUp();
+        console.info(`call: mic retry failed (${this.micProblemValue})`);
+        this.emit();
+        return false;
+      }
+      const stale = () => this.room !== room || this.micValue !== mic;
+      if (stale()) return giveUp();
+      if (this.serverMic) {
+        // After a publish still in flight (an older Mic's), then this Mic's own.
+        if (this.micRepublish) await this.micRepublish;
+        if (stale()) return giveUp();
+        if (!this.micPublished(room)) await this.republishMic(room);
+        if (stale()) return giveUp();
+        // Refused, room not connected, or its mute failed and it was taken down; a block meanwhile is not a failure.
+        if (this.serverMic && !this.micPublished(room)) {
+          this.micTrack = null;
+          this.releaseMic();
+          this.micProblemValue = "failed";
+          giveUp();
+          console.info("call: mic retry could not publish the mic");
+          this.emit();
+          return false;
+        }
+      }
+      this.micProblemValue = null;
+      console.info("call: mic retry started the mic");
+      this.emit();
+      return true;
+    })().finally(() => {
+      if (this.micRetry === run) this.micRetry = null;
+    });
+    this.micRetry = run;
+    return run;
+  }
+
   /** Called with the real mute state when a mute/unmute of the published mic failed. */
   onMicMuteFailed(fn: (muted: boolean) => void): () => void {
     this.muteFailedListeners.add(fn);
@@ -355,6 +450,7 @@ export class Call {
 
   setMicMuted(b: boolean): void {
     this.micMuted = b;
+    this.muteWrites++;
     const track = this.micTrack;
     if (track) {
       const request = ++this.muteRequest;
@@ -365,6 +461,7 @@ export class Call {
           if (request !== this.muteRequest || this.micTrack !== track) return;
           // Never show a state others don't get (e.g. an open mic they cannot hear).
           this.micMuted = track.isMuted;
+          this.muteWrites++;
           for (const fn of [...this.muteFailedListeners]) fn(this.micMuted);
         })
         .finally(() => this.emit());
@@ -467,6 +564,18 @@ export class Call {
     );
   }
 
+  /** The Mic stopped working mid-call: unpublish it, stop it, and stay in the call listen-only. */
+  private dropMic(): void {
+    const room = this.room;
+    const track = this.micTrack;
+    this.micTrack = null;
+    if (room && track) void room.localParticipant.unpublishTrack(track, false).catch(() => {});
+    this.releaseMic();
+    if (this.status !== "idle") this.micProblemValue = "failed";
+    console.info("call: mic lost, listen-only");
+    this.emit();
+  }
+
   private ensureMic(): Promise<Mic> {
     if (!this.micPromise) {
       // The talk state goes in before anyone gets the Mic, so before it is published.
@@ -487,6 +596,10 @@ export class Call {
           m.onGate(() => {
             if (this.micValue === m && !this.micMuted) this.emit();
           });
+          // The device went away with no fallback: listen-only, never a silent open mic.
+          m.onInputLost((fallback) => {
+            if (fallback === null && this.micValue === m) this.dropMic();
+          });
           this.emit(); // `mic` changed: the settings dialog applies its settings to it
         },
         () => {
@@ -505,8 +618,9 @@ export class Call {
     this.room = null;
     this.micTrack = null;
     this.pendingRoom = null;
-    // A republish into the old room still running checks `this.room` and keeps nothing.
+    // A republish into the old room still running checks `this.room` and keeps nothing (a retry too).
     this.micRepublish = null;
+    this.micRetry = null;
     this.resetPermissions();
     this.removeDetectors();
     // The share goes before the room does (also cancels a picker still open).
@@ -562,11 +676,15 @@ export class Call {
     this.emit();
   }
 
-  /** Publishes the running Mic again (permission back), once, with the person's own mute choice. */
-  private republishMic(room: Room): void {
+  /**
+   * Publishes the running Mic again (permission back), once, with the person's own mute choice.
+   * Returns the flight (the one already running, or a resolved promise when there is nothing to do).
+   */
+  private republishMic(room: Room): Promise<void> {
     const mic = this.micValue;
-    if (this.micRepublish || !mic || this.room !== room || this.status === "connecting") return;
-    if (room.state !== ConnectionState.Connected) return;
+    if (this.micRepublish) return this.micRepublish;
+    if (!mic || this.room !== room || this.status === "connecting") return Promise.resolve();
+    if (room.state !== ConnectionState.Connected) return Promise.resolve();
     const seen = this.permEvents;
     const run: Promise<void> = (async () => {
       // As in join: never leak audio before the mute applies.
@@ -576,7 +694,12 @@ export class Call {
           source: Track.Source.Microphone,
           dtx: true,
         });
-        // Left, switched, the Mic stopped or blocked again meanwhile: teardown / LiveKit handle that publication.
+        // The Mic stopped meanwhile (input lost) in this same room: nothing else takes its publication down.
+        if (this.room === room && this.micValue !== mic && pub.track) {
+          await room.localParticipant.unpublishTrack(pub.track, false).catch(() => {});
+          return;
+        }
+        // Left, switched or blocked again meanwhile: teardown / LiveKit handle that publication.
         if (this.room !== room || this.micValue !== mic || !this.serverMic) return;
         const track = pub.track ?? null;
         this.micTrack = track;
@@ -605,6 +728,7 @@ export class Call {
       this.emit();
     });
     this.micRepublish = run;
+    return run;
   }
 
   /** `micTrack` is still LiveKit's mic publication in `room`. */
@@ -855,9 +979,11 @@ export class Call {
           this.releaseMic();
         }
         this.lastDrop = dropReason(reason);
+        this.micProblemValue = null;
         this.room = null;
         this.micTrack = null;
         this.micRepublish = null;
+        this.micRetry = null;
         this.seq.cancel();
         this.channelId = null;
         this.status = "idle";
@@ -879,7 +1005,8 @@ export class Call {
         if (id === null) continue;
         const pub = p.getTrackPublication(Track.Source.Microphone);
         const sharePub = p.getTrackPublication(Track.Source.ScreenShare);
-        const micMuted = pub?.isMuted ?? false;
+        // No mic publication (listen-only, mid-join, server-muted) is shown muted.
+        const micMuted = pub ? pub.isMuted : true;
         const detector = this.detectors.get(id);
         participants.set(id, {
           // From the received audio (speaking-monitor), not the server's speaker updates.
@@ -893,7 +1020,7 @@ export class Call {
       const local = room.localParticipant;
       const localId = userIdOf(local.identity);
       if (localId !== null) {
-        const micMuted = this.micTrack?.isMuted ?? this.micMuted;
+        const micMuted = this.micValue === null ? true : (this.micTrack?.isMuted ?? this.micMuted);
         participants.set(localId, {
           // My mic's gate (with push-to-talk, `withMySpeaking` draws the talk state instead).
           speaking: !micMuted && (this.micValue?.gateOpen ?? false),
@@ -915,6 +1042,7 @@ export class Call {
       micHeld: this.micHeld,
       server:
         this.status === "idle" ? ALLOWED : { micAllowed: this.serverMic, receiveAllowed: this.serverReceive },
+      micProblem: this.status === "idle" ? null : this.micProblemValue,
     };
   }
 

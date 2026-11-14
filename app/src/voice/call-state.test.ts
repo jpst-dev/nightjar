@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DisconnectReason } from "livekit-client";
-import { applyMuteFailure, dropReason, effectiveVolume, JoinSequencer, publishDecision, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
+import { applyMuteFailure, dropReason, effectiveVolume, JoinSequencer, publishDecision, retryAudio, shouldReleaseMic, toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 const base: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
 
@@ -61,6 +61,19 @@ describe("call-state", () => {
     expect(effectiveVolume(50, false, false)).toBe(0.5);
     expect(effectiveVolume(150, true, true)).toBe(0);
     expect(effectiveVolume(150, true, false)).toBe(0);
+  });
+});
+
+describe("retryAudio", () => {
+  it("retryAudio_turns_the_mic_on_but_never_undeafens", () => {
+    expect(retryAudio({ micMuted: true, deafened: false, mutedBeforeDeafen: false })).toEqual({
+      micMuted: false,
+      deafened: false,
+      mutedBeforeDeafen: false,
+    });
+    expect(retryAudio(base)).toEqual(base);
+    const deaf: Audio = { micMuted: true, deafened: true, mutedBeforeDeafen: false };
+    expect(retryAudio(deaf)).toBe(deaf);
   });
 });
 

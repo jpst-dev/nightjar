@@ -19,7 +19,9 @@ import {
   initials,
   joinAction,
   joinErrorText,
+  listenOnlyNotice,
   meLocation,
+  micProblemMeterText,
   moveAction,
   rememberChannel,
   shareCards,
@@ -95,6 +97,7 @@ const viewExtras = {
   lastDrop: null,
   micHeld: false,
   server: { micAllowed: true, receiveAllowed: true },
+  micProblem: null,
 };
 const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare, ...viewExtras };
 function inCall(
@@ -541,13 +544,44 @@ describe("joinErrorText", () => {
     expect(joinErrorText({ kind: "unreachable" })).toBe(copy.connection.unreachable);
   });
 
-  it("maps microphone errors", () => {
-    expect(joinErrorText(new DOMException("x", "NotAllowedError"))).toBe(copy.stage.micDenied);
-    expect(joinErrorText(new DOMException("x", "NotFoundError"))).toBe(copy.stage.micMissing);
+  it("has no microphone texts (a join no longer fails on the mic)", () => {
+    expect(joinErrorText(new DOMException("x", "NotFoundError"))).toBe(copy.stage.joinFailed);
   });
 
   it("falls back to a generic message", () => {
     expect(joinErrorText(new Error("boom"))).toBe(copy.stage.joinFailed);
+  });
+});
+
+describe("listen-only texts", () => {
+  it("listen_only_notice_per_cause", () => {
+    expect(listenOnlyNotice("missing")).toBe(
+      "Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone.",
+    );
+    expect(listenOnlyNotice("blocked")).toBe(
+      "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone. Depois clique no microfone.",
+    );
+    expect(listenOnlyNotice("failed")).toBe(
+      "Você entrou só para ouvir: não foi possível ligar o microfone. Clique no microfone para tentar de novo.",
+    );
+  });
+
+  it("meter_text_per_cause", () => {
+    expect(micProblemMeterText("missing")).toBe("Nenhum microfone encontrado. Conecte um para medir o nível.");
+    expect(micProblemMeterText("blocked")).toBe(
+      "O acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone.",
+    );
+    expect(micProblemMeterText("failed")).toBe("Não foi possível ligar o microfone para medir o nível.");
+  });
+
+  it("the_other_listen_only_texts_are_the_spec_ones", () => {
+    expect(copy.stage.listenOnly.lost).toBe(
+      "O microfone parou de funcionar. Você continua na chamada só para ouvir; clique no microfone para tentar de novo.",
+    );
+    expect(copy.stage.listenOnly.back).toBe("Microfone conectado. Os outros já podem ouvir você.");
+    expect(copy.stage.listenOnly.backMuted).toBe("Microfone conectado. Você continua silenciado.");
+    expect(copy.stage.dock.noMic).toBe("Sem microfone");
+    expect(copy.shell.noMic).toBe("Sem microfone. Clique para tentar de novo.");
   });
 });
 
