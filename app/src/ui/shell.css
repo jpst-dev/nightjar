@@ -2338,6 +2338,9 @@ input[type="range"]::-webkit-slider-thumb {
 .r.reset-result .sub {
   flex-basis: 100%;
 }
+.reset-pw {
+  user-select: text;
+}
 .r.empty-row {
   color: var(--muted);
   display: block;

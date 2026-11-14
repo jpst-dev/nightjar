@@ -181,12 +181,13 @@ describe("AdminPage users card", () => {
     expect(h).toContain("Senha temporária de Bia:");
     expect(h).toContain('<span class="code reset-pw">Abc123def456GHI7</span>');
     expect(h).toContain("Ela aparece só agora. Mande para a pessoa; ela troca em Configurações → Conta.");
-    expect(h).toContain(">Copiar</button>");
+    expect(h).toContain('<span aria-live="polite">Copiar</span></button>');
+    expect(h.match(/aria-live/g)).toHaveLength(1);
     expect(h).toContain(">Fechar</button>");
     const copied = renderToStaticMarkup(
       <ResetResultRow name="Bia" password="x" copied onCopy={() => {}} onClose={() => {}} />,
     );
-    expect(copied).toContain(">Copiado</button>");
+    expect(copied).toContain('<span aria-live="polite">Copiado</span></button>');
     expect(copy.admin.users.reset).toBe("Redefinir senha");
   });
 });

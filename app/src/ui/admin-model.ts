@@ -105,6 +105,68 @@ export function resetPasswordErrorText(e: unknown): string {
   return adminErrorText(e);
 }
 
+/** A confirm row open on a user: "Desativar" or "Redefinir senha". */
+export type UserConfirm = { kind: "disable" | "reset"; id: number };
+/** The one-time reset result; it lives only in this state and is dropped on "Fechar". */
+export type ResetResult = { id: number; name: string; password: string };
+/** The users card's rows state: at most one confirm row, at most one shown password. */
+export type UsersPanel = { confirm: UserConfirm | null; result: ResetResult | null; copied: boolean };
+export type UsersPanelEvent =
+  | { type: "ask"; kind: UserConfirm["kind"]; id: number }
+  | { type: "cancel" }
+  | { type: "disabled" }
+  | { type: "reset_done"; id: number; name: string; password: string }
+  | { type: "close_result" }
+  | { type: "copied" }
+  | { type: "copy_expired" }
+  /** The active users' ids after a store change. */
+  | { type: "active"; ids: number[] };
+
+export const USERS_PANEL_IDLE: UsersPanel = { confirm: null, result: null, copied: false };
+
+/**
+ * The users card's transitions. Any confirm drops a shown password; so does "Fechar" and its
+ * person leaving the active list (disabled meanwhile). Unchanged input returns the same object.
+ */
+export function usersPanel(s: UsersPanel, ev: UsersPanelEvent): UsersPanel {
+  switch (ev.type) {
+    case "ask":
+      return { confirm: { kind: ev.kind, id: ev.id }, result: null, copied: false };
+    case "cancel":
+    case "disabled":
+      return { ...s, confirm: null };
+    case "reset_done":
+      return { confirm: null, result: { id: ev.id, name: ev.name, password: ev.password }, copied: false };
+    case "close_result":
+      return { ...s, result: null, copied: false };
+    case "copied":
+      return s.result === null ? s : { ...s, copied: true };
+    case "copy_expired":
+      return s.copied ? { ...s, copied: false } : s;
+    case "active": {
+      const ids = new Set(ev.ids);
+      const dropConfirm = s.confirm !== null && !ids.has(s.confirm.id);
+      const dropResult = s.result !== null && !ids.has(s.result.id);
+      if (!dropConfirm && !dropResult) return s;
+      return {
+        confirm: dropConfirm ? null : s.confirm,
+        result: dropResult ? null : s.result,
+        copied: dropResult ? false : s.copied,
+      };
+    }
+  }
+}
+
+/** Writes the temporary password (only on the "Copiar" click); null when copied, else the failure text. */
+export async function copyResetPassword(password: string, write: (text: string) => Promise<void>): Promise<string | null> {
+  try {
+    await write(password);
+    return null;
+  } catch {
+    return copy.admin.users.resetCopyFailed;
+  }
+}
+
 /** The server-name field after a `server_updated`: it follows the server only while nobody has edited it. */
 export function nextTypedName(typed: string, prevServer: string, nextServer: string): string {
   return typed === prevServer ? nextServer : typed;
