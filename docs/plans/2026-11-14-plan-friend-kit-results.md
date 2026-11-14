@@ -248,3 +248,33 @@ clipboard.
 In line with the spec and the house rules: the accent is never text (gold only on the primary buttons and the focus
 ring), hint sizes come from `--t-xs`, no new borders, the "Recebeu um convite?" line reads like "Trocar" (muted,
 underlined), and the invites hint aligns with the field labels.
+
+## QA fixes (2026-11-14, manager's decisions on the QA findings)
+
+| Finding | Commit | What |
+|---|---|---|
+| 2, 3 | `a9b692f` fix(app): sign-up hints name the problem; an empty repeat is flagged and focused | A forbidden character now reads `copy.login.usernameBadChars` ("Sem acento, espaço ou outro símbolo: …"), a bad length `copy.login.usernameBadLength` ("Precisa ter de 3 a 32 caracteres: …"): the text changes, so the polite live region announces it and the signal is not colour alone. `registerHints` takes `touched.submitted`; after a submit an empty repeat (with a password typed) gets the hint "Repita a senha." and `aria-invalid`, and `accountErrorField` sends the focus to the repeat field |
+| 1, 5, 6 | `157c7d6` fix(app): steady gate scrollbar and invite copy button; accept the gate scroll | Decision 1 (orquestrador, provisional): accept the scroll; the `@media (max-height: 792px)` breakpoint is unchanged and its comment now says the button no longer shows in every state. `.gate { scrollbar-gutter: stable }`. The invite row's copy button is `.btn.copy-invite` (`min-width: 8.5em`, centred), so "Copiado" does not shrink it |
+| 1, 2, 3 | `12870ca` docs: friend kit spec records the QA decisions | spec "N5": the measurement, the accepted scroll, the two new hint texts and the empty-repeat behaviour |
+
+Left as it is (manager): finding 4, the banner repeating the rule shown under the field.
+
+RED lines:
+
+```text
+ FAIL  src/ui/auth-rules.test.ts > auth rules > a broken username rule changes the text, not only the colour
+AssertionError: expected 1 to be 3 // Object.is equality
+ FAIL  src/ui/auth-rules.test.ts > auth rules > an empty repeat is flagged after a submit only
+AssertionError: expected null to deeply equal { text: 'Repita a senha.', bad: true }
+TypeError: accountErrorField is not a function
+```
+
+Checks after the fixes (verbatim):
+
+- `npm run check`: `Test Files  108 passed (108)` / `Tests  1633 passed (1633)` (exit 0)
+- `npm run build`: `✓ built in 410ms` (exit 0; the pre-existing chunk-size warning only)
+- `node design/tools/contrast.mjs --css app/src/theme/tokens.css`: exit 0, `ok    5.01  (min 4.5)  danger on panel`
+
+Not checked visually after these fixes (headless re-run not done here): the two longer username texts wrap to two lines
+at the 380 px card width, as the rule text already did; the `8.5em` minimum (about 119 px at 14 px) was sized from QA's
+115 px measurement of "Copiar convite". A quick look at both in the next headless run is enough.
