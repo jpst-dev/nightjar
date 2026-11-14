@@ -7,6 +7,7 @@ import type { ConnectionStatus } from "../lib/ws";
 import type { ShareState } from "../share/session";
 import { photoUrl, shownName } from "../state/people";
 import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
+import type { MicProblem } from "../voice/mic-problem";
 import type { PttView } from "../voice/ptt";
 import type { CallStatus, CallView } from "../voice/room";
 import type { MenuItem } from "./Menu";
@@ -473,11 +474,24 @@ function isAppError(e: unknown): e is AppError {
 
 export function joinErrorText(e: unknown): string {
   if (isAppError(e)) return messageFor(e);
-  if (e instanceof DOMException) {
-    if (e.name === "NotAllowedError" || e.name === "SecurityError") return copy.stage.micDenied;
-    if (e.name === "NotFoundError") return copy.stage.micMissing;
-  }
   return copy.stage.joinFailed;
+}
+
+/** The stage notice of a call joined (or left) without a working mic. */
+export function listenOnlyNotice(p: MicProblem): string {
+  return copy.stage.listenOnly[p];
+}
+
+/** The note under the meter when there is no Mic to measure. */
+export function micProblemMeterText(p: MicProblem): string {
+  switch (p) {
+    case "missing":
+      return copy.voiceSettings.meterMissing;
+    case "blocked":
+      return copy.voiceSettings.meterBlocked;
+    case "failed":
+      return copy.voiceSettings.meterUnavailable;
+  }
 }
 
 export function initials(name: string): string {
