@@ -189,6 +189,7 @@ const stage = (chat: StageProps["chat"], over: Partial<StageProps> = {}) =>
       home={{ kind: "no-rooms", isAdmin: false }}
       onJoin={() => {}}
       onOpenAdmin={() => {}}
+      onOpenSettings={() => {}}
       chat={chat}
       panel={null}
       corner={null}

@@ -80,6 +80,7 @@ export type StageProps = {
   peopleSplit?: ReactNode;
   onJoin(channelId: number): void;
   onOpenAdmin(): void;
+  onOpenSettings(): void;
 };
 
 export function Stage(p: StageProps) {
@@ -155,7 +156,7 @@ export function Stage(p: StageProps) {
         {p.chat !== null ? (
           p.chat.view
         ) : !p.inCall ? (
-          <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} />
+          <Home view={p.home} onJoin={p.onJoin} onOpenAdmin={p.onOpenAdmin} onOpenSettings={p.onOpenSettings} />
         ) : (
           // The split is there in every in-call state, so the panel opening or closing never remounts a player.
           <div className={`call-split${watching ? " watching" : ""}${p.panel !== null ? " with-panel" : ""}${p.peopleSplit ? " with-people" : ""}`}>

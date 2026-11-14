@@ -19,6 +19,7 @@ import { migrateToServerStorage } from "./settings/server-storage";
 import { createStore } from "./state/store";
 import { reduce, type ServerState } from "./state/reducer";
 import { installDropGuard } from "./ui/file-drag";
+import { noteAppStart } from "./ui/mic-nudge";
 import { Gate } from "./ui/Gate";
 import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
@@ -37,6 +38,8 @@ const storage = window.localStorage;
 const windowControls = nativeWindowControls();
 // Before initialScreen() first reads the storage; runs on every start (it finishes over two).
 migrateToServerStorage(storage);
+// Before any login saves settings.v1 or session.v1: a fresh PC gets the one-time mic nudge.
+noteAppStart(storage);
 const serverStore = createStore<ServerState | null>(null);
 // Every server message, after the store has it (the Shell's chat follows them).
 const serverListeners = new Set<(m: ServerMessage) => void>();
