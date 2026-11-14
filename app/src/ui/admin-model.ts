@@ -1,5 +1,5 @@
 // View models and REST calls for the admin page (pure / transport-injected).
-import type { Channel, CreateInviteRequest, Invite, User } from "@api/index";
+import type { Channel, CreateInviteRequest, Invite, ResetPasswordResponse, User } from "@api/index";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
 import { shownName } from "../state/people";
@@ -89,6 +89,20 @@ export function imageUploadErrorText(e: unknown): string {
   return isAppError(e) && e.kind === "api" && e.code === "upload_too_large"
     ? copy.profile.errors.uploadTooLarge
     : adminErrorText(e);
+}
+
+/**
+ * A password reset's error: an older server has no route (404/405; an unknown id is not told
+ * apart, since the list comes from the store and users are never deleted).
+ */
+export function resetPasswordErrorText(e: unknown): string {
+  const t = copy.admin.users;
+  if (isAppError(e) && e.kind === "api") {
+    if (e.status === 404 || e.status === 405) return t.resetServerTooOld;
+    if (e.code === "cannot_reset_admin") return t.resetAdminCannot;
+    if (e.code === "user_disabled") return t.resetDisabled;
+  }
+  return adminErrorText(e);
 }
 
 /** The server-name field after a `server_updated`: it follows the server only while nobody has edited it. */
@@ -194,5 +208,11 @@ export class AdminApi {
 
   async enableUser(id: number): Promise<void> {
     await this.api.post<void>(`/api/users/${id}/enable`);
+  }
+
+  /** Resets a member's password; the temporary password is shown once and kept nowhere else. */
+  async resetPassword(id: number): Promise<string> {
+    const res = await this.api.post<ResetPasswordResponse>(`/api/users/${id}/reset-password`);
+    return res.temporary_password;
   }
 }

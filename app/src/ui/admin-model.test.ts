@@ -15,6 +15,7 @@ import {
   inviteUsesText,
   nextTypedName,
   parseInviteForm,
+  resetPasswordErrorText,
   splitUsers,
   type AdminTransport,
 } from "./admin-model";
@@ -371,5 +372,39 @@ describe("nextTypedName", () => {
   it("an_echo_before_my_save_returns_keeps_the_untrimmed_text", () => {
     // The server broadcasts before it answers: the field still has the spaces, which the save's own end trims.
     expect(nextTypedName(" Ninho ", "Os Amigos", "Ninho")).toBe(" Ninho ");
+  });
+});
+
+describe("password reset (audit A1)", () => {
+  it("posts without a body and returns the temporary password", async () => {
+    const { t, calls } = fakeTransport({
+      "POST /api/users/4/reset-password": { temporary_password: "Abc123def456GHI7" },
+    });
+    expect(await new AdminApi(t).resetPassword(4)).toBe("Abc123def456GHI7");
+    expect(calls).toEqual([["POST", "/api/users/4/reset-password"]]);
+  });
+
+  it("an older server (404 or 405) is told to update", () => {
+    for (const status of [404, 405]) {
+      const code = status === 404 ? "not_found" : "method_not_allowed";
+      expect(resetPasswordErrorText({ kind: "api", status, code })).toBe(
+        "O servidor ainda não tem essa opção. Atualize o servidor.",
+      );
+    }
+  });
+
+  it("names the refusals", () => {
+    expect(resetPasswordErrorText({ kind: "api", status: 409, code: "cannot_reset_admin" })).toBe(
+      "A senha de um admin não pode ser redefinida por aqui.",
+    );
+    expect(resetPasswordErrorText({ kind: "api", status: 409, code: "user_disabled" })).toBe(
+      "Reative a pessoa antes de redefinir a senha.",
+    );
+  });
+
+  it("other errors read like the rest of the page", () => {
+    const e = { kind: "api", status: 403, code: "forbidden" };
+    expect(resetPasswordErrorText(e)).toBe(adminErrorText(e));
+    expect(resetPasswordErrorText({ kind: "unreachable" })).toBe(adminErrorText({ kind: "unreachable" }));
   });
 });

@@ -468,9 +468,22 @@ export const copy = {
         `Desativar ${name}? A pessoa sai da chamada e não consegue mais entrar.`,
       disabledTitle: "Desativados",
       enable: "Reativar",
-      hint: "Desativar encerra as sessões da pessoa e tira ela da chamada na hora. O nome continua reservado. Senha esquecida: rode",
+      hint: 'Desativar encerra as sessões da pessoa e tira ela da chamada na hora. O nome continua reservado. "Redefinir senha" gera uma senha temporária para a pessoa. Esqueceu a sua senha de admin? Rode',
       resetFlag: "--reset-password",
       hintEnd: "no PC do servidor.",
+      // Password reset from the app (audit A1; orquestrador, provisional, 2026-11-14)
+      reset: "Redefinir senha",
+      confirmReset: (name: string) =>
+        `Redefinir a senha de ${name}? A pessoa sai de todas as sessões e só entra de novo com a senha temporária.`,
+      resetResult: (name: string) => `Senha temporária de ${name}:`,
+      resetOnce: "Ela aparece só agora. Mande para a pessoa; ela troca em Configurações → Conta.",
+      resetCopy: "Copiar",
+      resetCopied: "Copiado",
+      resetCopyFailed: "Não foi possível copiar. Selecione a senha e use Ctrl+C.",
+      resetClose: "Fechar",
+      resetServerTooOld: "O servidor ainda não tem essa opção. Atualize o servidor.",
+      resetAdminCannot: "A senha de um admin não pode ser redefinida por aqui.",
+      resetDisabled: "Reative a pessoa antes de redefinir a senha.",
     },
   },
   // Windows notification for a mention (plan 4d; provisional)
