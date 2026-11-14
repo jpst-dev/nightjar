@@ -104,6 +104,11 @@ const IN_THE_FLOW = [
   "chan-more",
   "chan-mute",
   "mention-count",
+  "person",
+  "people-row",
+  "pm-group",
+  "pm-item",
+  "pm-check",
 ];
 
 const flowBorderOffenders = (css: string) =>
@@ -432,6 +437,22 @@ describe("shell.css", () => {
       .find((r) => r.selectors.includes(".scrim"))
       ?.declarations.find((d) => d.prop === "padding-top")?.value;
     expect(top?.startsWith("calc(var(--titlebar-h) + ")).toBe(true);
+  });
+
+  it("the_person_menu_is_a_fixed_layer_below_the_strip_and_the_dialogs", () => {
+    const decl = (selector: string, prop: string) =>
+      parse(shellCss)
+        .find((r) => r.selectors.includes(selector) && r.declarations.some((x) => x.prop === prop))
+        ?.declarations.find((x) => x.prop === prop)?.value;
+    // Fixed, so no scroll container clips it; its default top and its height keep it under the strip.
+    expect(decl(".person-pop", "position")).toBe("fixed");
+    expect(decl(".person-pop", "top")).toMatch(/var\(--titlebar-h\)/);
+    expect(decl(".person-pop", "max-height")).toMatch(/var\(--titlebar-h\)/);
+    expect(Number(decl(".person-pop", "z-index"))).toBeLessThan(Number(decl(".scrim", "z-index")));
+    expect(Number(decl(".person-pop", "z-index"))).toBeLessThan(Number(decl(".titlebar", "z-index")));
+    // My own "Silenciado para mim" mark and the moderation items: grey, and the danger red (never the gold).
+    expect(decl(".icon-local", "color")).toBe("var(--faint)");
+    expect(decl(".pm-check.danger", "color")).toBe("var(--danger)");
   });
 
   it("the_close_button_reaches_the_corner", () => {

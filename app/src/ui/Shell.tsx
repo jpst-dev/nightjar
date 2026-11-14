@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { ReadRequest, ServerMessage } from "@api/index";
 import { createChatReader, type ChatReader } from "../chat/chat-reader";
@@ -17,7 +17,7 @@ import type { ConnectionStatus, TimerLike } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
 import { serverStorage } from "../settings/server-storage";
-import { getShareVolume, getVolume } from "../settings/volumes";
+import { getShareVolume, getVolume, isLocallyMuted } from "../settings/volumes";
 import {
   effectiveCodec,
   encodingFor,
@@ -92,6 +92,11 @@ import { useEscapeLayer } from "./layers";
 import { myShown, peopleColumn } from "./people-model";
 import { peopleToggle, peopleUnderHead, peopleView, watchOpenAfter } from "./people-place";
 import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
+import { personActions } from "./person-actions";
+import { personMenu, type PersonAnchor } from "./person-menu-model";
+import { PersonMenu } from "./PersonMenu";
+import { ProfileCard } from "./ProfileCard";
+import type { MentionRequest } from "./ChatComposer";
 import { Sidebar } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
 import { UpdateNotice } from "./UpdateNotice";
@@ -480,6 +485,52 @@ export function Shell(props: ShellProps) {
   const closeStats = useCallback(() => setStatsFor(null), []);
   const [shareAudioMissing, setShareAudioMissing] = useState(false);
   const settingsValue = useSyncExternalStore(settings.subscribe, settings.get);
+  // Volumes and "Silenciar para mim" are stored outside React (per server): a change re-renders through this tick.
+  const [prefsTick, bumpPrefs] = useReducer((n: number) => n + 1, 0);
+  const localMuted = useMemo(() => {
+    void prefsTick;
+    const seen = new Map<number, boolean>();
+    return (id: number) => {
+      let v = seen.get(id);
+      if (v === undefined) seen.set(id, (v = isLocallyMuted(perServer, id)));
+      return v;
+    };
+  }, [perServer, prefsTick]);
+  // The person menu: whose, the list that opened it (only that row or tile shows it open), and the menu or the
+  // profile card in its place. The menu reads the person from state on every render, so the server boxes follow
+  // `user_updated`, not the request.
+  const [personOpen, setPersonOpen] = useState<{
+    id: number;
+    from: "side" | "perch" | "people";
+    anchor: PersonAnchor;
+    view: "menu" | "profile";
+  } | null>(null);
+  const personOpenerRef = useRef<HTMLElement | null>(null);
+  const openPerson = (from: "side" | "perch" | "people") => (id: number, anchor: PersonAnchor) => {
+    personOpenerRef.current = anchor.el;
+    // A second click on the opener closes it (a right-click moves it to the pointer).
+    setPersonOpen((o) =>
+      o !== null && o.id === id && o.anchor.el === anchor.el && anchor.point === null
+        ? null
+        : { id, from, anchor, view: "menu" },
+    );
+  };
+  // Back to the opener, unless the close moved the focus somewhere (a click elsewhere, "Mencionar").
+  const closePerson = useCallback(() => {
+    setPersonOpen(null);
+    const opener = personOpenerRef.current;
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (opener?.isConnected && (a === null || a === document.body)) opener.focus();
+    }, 0);
+  }, []);
+  // A person who leaves the list the menu came from (left the room, the call, went offline) takes it with them.
+  useEffect(() => {
+    if (personOpen !== null && !personOpen.anchor.el.isConnected) closePerson();
+  });
+  const actions = useMemo(() => personActions(api), [api]);
+  // "Mencionar": each new seq inserts `@login ` into the composer of the chat on screen.
+  const [mention, setMention] = useState<MentionRequest | undefined>(undefined);
 
   const me = state?.me ?? {
     id: session.userId,
@@ -685,7 +736,8 @@ export function Shell(props: ShellProps) {
   };
   const peopleButton =
     peopleAvailable && !showAdmin ? <PeopleToggle open={shownPeople !== "none"} onClick={onPeopleToggle} /> : null;
-  const peopleRows = state !== null && shownPeople !== "none" ? peopleColumn(state, session.serverUrl) : null;
+  const peopleRows =
+    state !== null && shownPeople !== "none" ? peopleColumn(state, session.serverUrl, localMuted) : null;
   const peopleBeside = peopleRows !== null && shownPeople === "beside" && !showAdmin;
   const onOpenChat = (channelId: number) => {
     setPage("stage");
@@ -770,7 +822,9 @@ export function Shell(props: ShellProps) {
   };
 
   // One ShownRead for both lists: the chat on screen (a text channel or a room) shows no count while it counts as read.
-  const channels = state ? sidebarChannels(state, shown, { id: me.id, deafened: eff.deafened }, shownRead, session.serverUrl) : null;
+  const channels = state
+    ? sidebarChannels(state, shown, { id: me.id, deafened: eff.deafened }, shownRead, session.serverUrl, localMuted)
+    : null;
   const textRows = state ? sidebarTextChannels(state, shownRead) : [];
   const callStatus = stageStatus(props.status, view.status);
   const share = dockShare(view.share, shareSettings !== null && view.status !== "connecting");
@@ -796,6 +850,7 @@ export function Shell(props: ShellProps) {
         serverUrl={session.serverUrl}
         windowHidden={windowHidden}
         takeComposerFocus={takeComposerFocus}
+        mention={mention}
       />
     ) : null;
   const callControls: CallBandControls = {
@@ -932,6 +987,80 @@ export function Shell(props: ShellProps) {
       <CallChatButton place="corner" lit={false} dot={chatBadge.dot} count={chatBadge.count} onClick={onMyChat} />
     ) : null;
 
+  // The person menu (or its profile card), for the person as the server has them now; a disabled or unknown person
+  // closes it.
+  const menuPerson = personOpen !== null ? state?.users.get(personOpen.id) : undefined;
+  if (personOpen !== null && (menuPerson === undefined || menuPerson.disabled)) setPersonOpen(null);
+  const openIn = (from: "side" | "perch" | "people") => (personOpen?.from === from ? personOpen.id : null);
+  let personLayer = null;
+  if (personOpen !== null && menuPerson !== undefined && !menuPerson.disabled && state !== null) {
+    const id = menuPerson.id;
+    const room = channelOf(state, id);
+    const failed = (what: string) => (e: unknown) => {
+      console.warn(`person menu: ${what} failed`, e);
+      setError(copy.personMenu.actionFailed);
+    };
+    personLayer =
+      personOpen.view === "profile" ? (
+        <ProfileCard
+          key={`profile-${id}`}
+          person={menuPerson}
+          photo={photoUrl(session.serverUrl, menuPerson.avatar)}
+          shown={id === me.id ? myShown(state) : (state.online.get(id) ?? "offline")}
+          anchor={personOpen.anchor}
+          onClose={closePerson}
+        />
+      ) : (
+        <PersonMenu
+          key={`menu-${id}`}
+          model={personMenu({
+            me,
+            person: menuPerson,
+            inVoice: room !== null,
+            // Share audio is only known for the people in my call.
+            sharingWithAudio: cards.some((c) => c.id === id && c.sharing && c.audio),
+            chatOnScreen: shownView !== null,
+            otherVoiceRooms: voiceChannels(state)
+              .filter((c) => c.id !== room)
+              .map((c) => ({ id: c.id, name: c.name })),
+          })}
+          person={menuPerson}
+          anchor={personOpen.anchor}
+          volume={getVolume(perServer, id)}
+          shareVolume={getShareVolume(perServer, id)}
+          localMuted={localMuted(id)}
+          onVolume={(pct) => {
+            call.setVolume(id, pct);
+            bumpPrefs();
+          }}
+          onShareVolume={(pct) => {
+            call.setShareVolume(id, pct);
+            bumpPrefs();
+          }}
+          onLocalMute={(on) => {
+            call.setLocalMute(id, on);
+            bumpPrefs();
+          }}
+          onProfile={() => setPersonOpen((o) => (o === null ? o : { ...o, view: "profile" }))}
+          onMention={() => {
+            setMention((m) => ({ login: menuPerson.username, seq: (m?.seq ?? 0) + 1 }));
+            closePerson();
+          }}
+          onMove={(channelId) => {
+            closePerson();
+            actions.move(id, channelId).catch(failed("move"));
+          }}
+          onServerMute={(on) => void actions.setServerMuted(id, on).catch(failed("server mute"))}
+          onServerDeafen={(on) => void actions.setServerDeafened(id, on).catch(failed("server deafen"))}
+          onDisconnect={() => {
+            closePerson();
+            actions.disconnect(id).catch(failed("disconnect"));
+          }}
+          onClose={closePerson}
+        />
+      );
+  }
+
   return (
     <div
       className={`shell${peopleBeside ? " with-people" : ""}${
@@ -995,6 +1124,8 @@ export function Shell(props: ShellProps) {
         onSetMute={(channelId, muted) =>
           api.setMute(channelId, muted).catch((e: unknown) => console.warn("mute: set failed", e))
         }
+        openPersonId={openIn("side")}
+        onOpenPerson={openPerson("side")}
       />
       {showAdmin ? (
         <AdminPage
@@ -1012,7 +1143,7 @@ export function Shell(props: ShellProps) {
           inCall={inCall}
           channelName={inCall ? callChannelName(state, view, channelMemo.current) : null}
           status={callStatus}
-          tiles={state ? stageTiles(state, shown, me.id, eff.deafened, session.serverUrl) : []}
+          tiles={state ? stageTiles(state, shown, me.id, eff.deafened, session.serverUrl, localMuted) : []}
           error={error}
           dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
           notice={notice}
@@ -1020,8 +1151,8 @@ export function Shell(props: ShellProps) {
           audio={eff}
           receiveBlocked={block.receive || !view.server.receiveAllowed}
           pttKey={pttDockKey(pttView)}
-          getVolume={(id) => getVolume(perServer, id)}
-          onVolume={(id, pct) => call.setVolume(id, pct)}
+          openPersonId={openIn("perch")}
+          onOpenPerson={openPerson("perch")}
           onToggleMute={() => toggleAudio("mute")}
           onToggleDeafen={() => toggleAudio("deafen")}
           onLeave={leave}
@@ -1034,7 +1165,10 @@ export function Shell(props: ShellProps) {
           windowHidden={view.windowHidden}
           previewTrack={call.shareSession.previewTrack()}
           getShareVolume={(id) => getShareVolume(perServer, id)}
-          onShareVolume={(id, pct) => call.setShareVolume(id, pct)}
+          onShareVolume={(id, pct) => {
+            call.setShareVolume(id, pct);
+            bumpPrefs();
+          }}
           onFocusShare={(id) => call.focus(id)}
           shareTracks={view.shareTracks}
           onWatch={(id) => call.watch(id)}
@@ -1050,11 +1184,21 @@ export function Shell(props: ShellProps) {
           corner={corner}
           peopleToggle={peopleButton}
           peopleSplit={
-            peopleRows !== null && shownPeople === "split" ? <PeoplePanel rows={peopleRows} className="in-split" /> : null
+            peopleRows !== null && shownPeople === "split" ? (
+              <PeoplePanel
+                rows={peopleRows}
+                className="in-split"
+                openPersonId={openIn("people")}
+                onOpenPerson={openPerson("people")}
+              />
+            ) : null
           }
         />
       )}
-      {peopleBeside && peopleRows !== null && <PeoplePanel rows={peopleRows} />}
+      {peopleBeside && peopleRows !== null && (
+        <PeoplePanel rows={peopleRows} openPersonId={openIn("people")} onOpenPerson={openPerson("people")} />
+      )}
+      {personLayer}
       {shownId !== null && esc !== null && <ChatEscape onEscape={onChatEscape} />}
       {shareDialogOpen && shareSettings && (
         <ShareDialog

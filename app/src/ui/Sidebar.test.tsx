@@ -39,6 +39,8 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onSetStatus: () => {},
   onEditProfile: () => {},
   call: null,
+  openPersonId: null,
+  onOpenPerson: () => {},
   ...over,
 });
 
@@ -444,5 +446,76 @@ describe("Sidebar server marks and locked buttons", () => {
     const open = MicButton({ audio: { micMuted: false, deafened: false }, onClick: () => clicks++, className: "btn" });
     (open.props as { onClick(): void }).onClick();
     expect(clicks).toBe(1);
+  });
+});
+
+describe("Sidebar person rows", () => {
+  const ana = {
+    id: 2,
+    name: "ana",
+    photo: null,
+    screenSharing: false,
+    speaking: false,
+    micMuted: false,
+    deafened: false,
+    serverMuted: false,
+    serverDeafened: false,
+    localMuted: false,
+  };
+  const withAna = (over: Partial<SidebarProps> = {}, person = ana): SidebarProps => ({
+    ...props(over),
+    channels: [{ ...room, people: [person] }],
+  });
+  type PersonButton = {
+    props: {
+      onClick(e: unknown): void;
+      onContextMenu(e: unknown): void;
+      onKeyDown(e: unknown): void;
+    };
+  };
+  const personButton = (p: SidebarProps) =>
+    findAll(Sidebar(p), "button").find((b) => (b.props as { "data-person"?: number })["data-person"] === 2) as
+      | PersonButton
+      | undefined;
+
+  it("a person row is a button that opens a dialog", () => {
+    const h = renderToStaticMarkup(<Sidebar {...withAna()} />);
+    const tag = /<button[^>]*data-person="2"[^>]*>/.exec(h)?.[0] ?? "";
+    expect(tag).toContain('type="button"');
+    expect(tag).toContain('class="person"');
+    expect(tag).toContain('aria-haspopup="dialog"');
+    expect(tag).toContain('aria-expanded="false"');
+    expect(renderToStaticMarkup(<Sidebar {...withAna({ openPersonId: 2 })} />)).toMatch(
+      /<button[^>]*data-person="2"[^>]*aria-expanded="true"/,
+    );
+  });
+
+  it("click and contextmenu open the menu", () => {
+    const opened: [number, unknown][] = [];
+    const b = personButton(withAna({ onOpenPerson: (id, anchor) => opened.push([id, anchor]) }))!;
+    const el = {};
+    b.props.onClick({ currentTarget: el });
+    let prevented = 0;
+    b.props.onContextMenu({ currentTarget: el, clientX: 12, clientY: 34, button: 2, preventDefault: () => prevented++ });
+    expect(prevented).toBe(1);
+    expect(opened).toEqual([
+      [2, { el, point: null }],
+      [2, { el, point: { x: 12, y: 34 } }],
+    ]);
+  });
+
+  it("Shift+F10 opens it", () => {
+    const opened: number[] = [];
+    const b = personButton(withAna({ onOpenPerson: (id) => opened.push(id) }))!;
+    b.props.onKeyDown({ key: "F10", shiftKey: true, currentTarget: {}, preventDefault: () => {} });
+    b.props.onKeyDown({ key: "ContextMenu", shiftKey: false, currentTarget: {}, preventDefault: () => {} });
+    expect(opened).toEqual([2, 2]);
+  });
+
+  it("a person I muted for myself shows the grey mark", () => {
+    const h = renderToStaticMarkup(<Sidebar {...withAna({}, { ...ana, localMuted: true })} />);
+    expect(h).toContain('<span class="icon-local">');
+    expect(h).toContain('aria-label="Silenciado para mim"');
+    expect(renderToStaticMarkup(<Sidebar {...withAna()} />)).not.toContain("Silenciado para mim");
   });
 });

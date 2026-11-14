@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 
 const rows = {
-  online: [{ id: 2, name: "Ana", login: "ana", photo: null, shown: "away" as const, line: "na Geral", serverMuted: false, serverDeafened: false }],
+  online: [{ id: 2, name: "Ana", login: "ana", photo: null, shown: "away" as const, line: "na Geral", serverMuted: false, serverDeafened: false, localMuted: false }],
   offline: [
-    { id: 3, name: "Bia", login: "bia", photo: null, shown: "offline" as const, line: null, serverMuted: false, serverDeafened: false },
-    { id: 4, name: "Caio", login: "caio", photo: null, shown: "offline" as const, line: null, serverMuted: false, serverDeafened: false },
+    { id: 3, name: "Bia", login: "bia", photo: null, shown: "offline" as const, line: null, serverMuted: false, serverDeafened: false, localMuted: false },
+    { id: 4, name: "Caio", login: "caio", photo: null, shown: "offline" as const, line: null, serverMuted: false, serverDeafened: false, localMuted: false },
   ],
 };
 
@@ -26,9 +26,20 @@ describe("PeoplePanel", () => {
     expect(html).toContain('<span class="sr-only">Offline</span>');
   });
 
-  it("has no buttons or links", () => {
-    expect(html).not.toContain("<button");
+  it("each person is a button that opens their dialog; no links", () => {
+    expect(html.match(/<button type="button" class="people-row[^"]*"[^>]*aria-haspopup="dialog"/g)).toHaveLength(3);
     expect(html).not.toContain("<a ");
+    expect(renderToStaticMarkup(<PeoplePanel rows={rows} openPersonId={3} />)).toMatch(
+      /<button[^>]*data-person="3"[^>]*aria-expanded="true"/,
+    );
+  });
+
+  it("a person I muted for myself shows the grey mark", () => {
+    const muted = { online: [{ ...rows.online[0]!, localMuted: true }], offline: [] };
+    const h = renderToStaticMarkup(<PeoplePanel rows={muted} />);
+    expect(h).toContain('<span class="icon-local">');
+    expect(h).toContain('aria-label="Silenciado para mim"');
+    expect(html).not.toContain("Silenciado para mim");
   });
 
   it("takes an extra class", () => {
@@ -62,7 +73,7 @@ describe("PeopleToggle focus hook", () => {
 
 describe("PeoplePanel server marks", () => {
   const marked = (over: object) => ({
-    online: [{ id: 2, name: "Ana", login: "ana", photo: null, shown: "online" as const, line: null, serverMuted: false, serverDeafened: false, ...over }],
+    online: [{ id: 2, name: "Ana", login: "ana", photo: null, shown: "online" as const, line: null, serverMuted: false, serverDeafened: false, localMuted: false, ...over }],
     offline: [],
   });
 

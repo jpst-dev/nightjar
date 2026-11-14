@@ -111,6 +111,8 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
       onSetStatus={() => {}}
       onEditProfile={() => {}}
       call={null}
+      openPersonId={null}
+      onOpenPerson={() => {}}
       {...over}
     />,
   );
@@ -161,8 +163,8 @@ const stage = (chat: StageProps["chat"], over: Partial<StageProps> = {}) =>
       updateNotice={null}
       audio={{ micMuted: false, deafened: false, mutedBeforeDeafen: false }}
       pttKey={null}
-      getVolume={() => 100}
-      onVolume={() => {}}
+      openPersonId={null}
+      onOpenPerson={() => {}}
       onToggleMute={() => {}}
       onToggleDeafen={() => {}}
       onLeave={() => {}}

@@ -4,6 +4,7 @@ import { copy } from "../copy";
 import type { User } from "@api/index";
 import { pickerView, type PickerItem } from "../chat/mention-picker";
 import {
+  applyMention,
   ChatComposer,
   composerKey,
   counterLabel,
@@ -263,5 +264,43 @@ describe("ChatComposer", () => {
     expect(k("ArrowDown", false)).toBe("default");
     expect(k("Tab", false)).toBe("default");
     expect(fieldKey({ key: "Enter", shiftKey: false, isComposing: false }, false, " ", false)).toBe("block");
+  });
+});
+
+describe("Mencionar (the person menu)", () => {
+  const field = (start: number, end = start) => {
+    const f = { selectionStart: start, selectionEnd: end, focused: 0, focus: () => void f.focused++ };
+    return f;
+  };
+
+  it("a new mention.seq inserts @bob and focuses", () => {
+    const drafts: string[] = [];
+    const f = field(3);
+    const r = applyMention(f, null, { login: "bob", seq: 1 }, "oi ", (t) => drafts.push(t));
+    expect(drafts).toEqual(["oi @bob "]);
+    expect(f.focused).toBe(1);
+    expect(r).toEqual({ seen: 1, caret: 8 });
+  });
+
+  it("the same seq twice inserts once", () => {
+    const drafts: string[] = [];
+    const f = field(0);
+    const first = applyMention(f, null, { login: "bob", seq: 4 }, "", (t) => drafts.push(t));
+    const again = applyMention(f, first.seen, { login: "bob", seq: 4 }, "@bob ", (t) => drafts.push(t));
+    expect(drafts).toEqual(["@bob "]);
+    expect(f.focused).toBe(1);
+    expect(again).toEqual({ seen: 4, caret: null });
+  });
+
+  it("no mention does nothing", () => {
+    const drafts: string[] = [];
+    expect(applyMention(field(0), null, undefined, "", (t) => drafts.push(t))).toEqual({ seen: null, caret: null });
+    expect(drafts).toEqual([]);
+  });
+
+  it("inserts at the caret, apart from a word before it", () => {
+    const drafts: string[] = [];
+    applyMention(field(2), null, { login: "bob", seq: 1 }, "oivem", (t) => drafts.push(t));
+    expect(drafts).toEqual(["oi @bob vem"]);
   });
 });

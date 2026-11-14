@@ -18,6 +18,8 @@ export type PersonRow = {
   /** Admin server mute / server deafen, for the marks. */
   serverMuted: boolean;
   serverDeafened: boolean;
+  /** I muted this person's voice just for me. */
+  localMuted: boolean;
 };
 
 /** My own shown state: "invisible" when I chose it, else what the server shows for me (online by default). */
@@ -27,7 +29,11 @@ export function myShown(s: ServerState): ShownState {
 }
 
 /** The people column: enabled users only, split into Online and Offline, each sorted by shown name (pt-BR). */
-export function peopleColumn(s: ServerState, serverUrl = ""): { online: PersonRow[]; offline: PersonRow[] } {
+export function peopleColumn(
+  s: ServerState,
+  serverUrl = "",
+  localMuted: (id: number) => boolean = () => false,
+): { online: PersonRow[]; offline: PersonRow[] } {
   const roomOf = new Map<number, string>();
   for (const [channelId, members] of s.presence) {
     const name = s.channels.get(channelId)?.name;
@@ -48,7 +54,7 @@ export function peopleColumn(s: ServerState, serverUrl = ""): { online: PersonRo
     } else if (shown === "invisible") {
       line = copy.status.invisible;
     }
-    (isOnline ? online : offline).push({ id: u.id, name: shownName(u), login: u.username, photo: photoUrl(serverUrl, u.avatar), shown, line, serverMuted: u.server_muted, serverDeafened: u.server_deafened });
+    (isOnline ? online : offline).push({ id: u.id, name: shownName(u), login: u.username, photo: photoUrl(serverUrl, u.avatar), shown, line, serverMuted: u.server_muted, serverDeafened: u.server_deafened, localMuted: localMuted(u.id) });
   }
   const byName = (a: PersonRow, b: PersonRow) => a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" });
   return { online: online.sort(byName), offline: offline.sort(byName) };

@@ -75,7 +75,7 @@ describe("peopleColumn", () => {
     const s = state({ myStatus: "invisible", online: [[1, "online"]] });
     const c = peopleColumn(s);
     expect(c.online).toEqual([]);
-    expect(c.offline).toEqual([{ id: 1, name: "Me", login: "Me", photo: null, shown: "invisible", line: "Invisível", serverMuted: false, serverDeafened: false }]);
+    expect(c.offline).toEqual([{ id: 1, name: "Me", login: "Me", photo: null, shown: "invisible", line: "Invisível", serverMuted: false, serverDeafened: false, localMuted: false }]);
   });
 
   it("disabled users never listed", () => {
@@ -114,5 +114,12 @@ describe("peopleColumn server flags", () => {
     expect(rows.find((r) => r.id === 2)).toMatchObject({ serverMuted: true, serverDeafened: false });
     expect(rows.find((r) => r.id === 3)).toMatchObject({ serverMuted: false, serverDeafened: true });
     expect(rows.find((r) => r.id === 1)).toMatchObject({ serverMuted: false, serverDeafened: false });
+  });
+
+  it("marks the people I muted for myself", () => {
+    const s = state({ users: [user(2, "Ana"), user(3, "Bia")], online: [[2, "online"], [3, "online"]] });
+    const rows = peopleColumn(s, "", (id) => id === 3).online;
+    expect(rows.find((r) => r.id === 3)?.localMuted).toBe(true);
+    expect(rows.find((r) => r.id === 2)?.localMuted).toBe(false);
   });
 });

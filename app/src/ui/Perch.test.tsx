@@ -20,11 +20,8 @@ const render = (t: Tile, over: Partial<PerchProps> = {}) =>
   renderToStaticMarkup(
     <Perch
       tiles={[t]}
-      getVolume={() => 100}
-      onVolume={() => {}}
-      shareCards={[]}
-      getShareVolume={() => 100}
-      onShareVolume={() => {}}
+      openPersonId={null}
+      onOpenPerson={() => {}}
       windowHidden={false}
       strip={false}
       {...over}
@@ -50,5 +47,21 @@ describe("Perch", () => {
     expect(render(muted, { strip: true })).toContain('<span class="sr-only">microfone desligado</span>');
     expect(render(muted, { strip: false })).not.toContain("sr-only");
     expect(render(tile({ speaking: true }), { strip: true })).not.toContain("sr-only");
+  });
+
+  it("every tile, mine too, is a button that opens the person's dialog", () => {
+    for (const t of [tile({}), tile({ isMe: true })]) {
+      const html = render(t);
+      expect(html).toMatch(/<button type="button" class="perch-person"[^>]*aria-haspopup="dialog"/);
+      expect(html).toContain('aria-expanded="false"');
+    }
+    expect(render(tile({}), { openPersonId: 2 })).toContain('class="perch-person open"');
+  });
+
+  it("a person I muted for myself shows the grey mark", () => {
+    const html = render(tile({ localMuted: true }));
+    expect(html).toContain('class="perch-badge local"');
+    expect(html).toContain('aria-label="Silenciado para mim"');
+    expect(render(tile({}))).not.toContain("Silenciado para mim");
   });
 });

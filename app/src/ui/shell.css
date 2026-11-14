@@ -540,6 +540,26 @@
 .icon-off.server .icon {
   color: var(--danger);
 }
+/* "Silenciado para mim": my own choice, grey (never the danger red). */
+.icon-local,
+.person .icon-local .icon {
+  color: var(--faint);
+}
+/* A person under a room is a button (it opens their menu) that keeps the row's look. */
+button.person {
+  width: 100%;
+  font: inherit;
+  font-size: var(--t-sm);
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+button.person:hover,
+button.person[aria-expanded="true"] {
+  background: var(--hover);
+}
 /* A control the server locks: it keeps its place in the Tab order but looks inactive. */
 .btn[aria-disabled="true"] {
   cursor: not-allowed;
@@ -974,7 +994,6 @@
   background: linear-gradient(90deg, transparent, var(--branch) 14%, var(--branch) 86%, transparent);
 }
 .perch-slot {
-  position: relative;
   flex: none;
   width: 124px;
 }
@@ -1017,6 +1036,11 @@ button.perch-person:hover {
   background: var(--raised);
   color: var(--danger);
   box-shadow: 0 0 0 2px var(--bg);
+}
+/* "Silenciado para mim": on the avatar's other side, grey. */
+.perch-badge.local {
+  left: -2px;
+  color: var(--faint);
 }
 .perch-person .nm {
   margin-top: 18px;
@@ -1089,16 +1113,8 @@ button.perch-person:hover {
 .call-area.watching .perch-person .live-mark {
   display: none;
 }
-/* Static, so the popover is placed by .perch-place: the strip's scroll would clip it. */
 .call-area.watching .perch-slot {
-  position: static;
   width: auto;
-}
-/* Centred on .perch-place, so the shift that keeps it inside the perch does not apply. */
-.call-area.watching .pop {
-  top: auto;
-  bottom: calc(100% + 8px);
-  transform: translateX(-50%);
 }
 /* Relative: its .sr-only status is then cut by the strip's scroll instead of widening the stage. */
 .call-area.watching .perch-person {
@@ -1139,7 +1155,6 @@ button.perch-person:hover {
 }
 
 /* ---------- floating surfaces: entrance ---------- */
-/* `translate`, not `transform`: .pop is centered with its own transform. */
 @keyframes float-in {
   from {
     opacity: 0;
@@ -1147,41 +1162,166 @@ button.perch-person:hover {
   }
 }
 
-/* ---------- volume popover ---------- */
-.pop {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(calc(-50% + var(--pop-shift, 0px)));
+/* ---------- person menu and profile card ---------- */
+/* Fixed in the window, so no scroll container (the channel list, the people column, the perch strip) clips it.
+   PersonMenu.tsx places it (--pp-x / --pp-y) inside the window and below the title strip; z-index under the
+   dialogs' 10 and the strip's 20. */
+.person-pop {
+  position: fixed;
+  left: var(--pp-x, 8px);
+  top: var(--pp-y, calc(var(--titlebar-h) + 8px));
+  z-index: 9;
   width: 260px;
-  z-index: 5;
+  max-height: calc(100vh - var(--titlebar-h) - 16px);
+  overflow-y: auto;
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  padding: 14px;
-  box-shadow: 0 12px 32px #0008;
+  padding: 6px;
+  box-shadow: 0 16px 40px #0008;
   animation: float-in 160ms ease-out;
   display: grid;
-  gap: 12px;
+  gap: 6px;
 }
-.pop h3 {
-  font-size: var(--t-md);
+.pm-group {
+  display: grid;
+  gap: 2px;
+}
+.pm-group + .pm-group {
+  padding-top: 6px;
+  box-shadow: 0 -1px 0 var(--line);
+}
+.pm-name {
   margin: 0;
+  padding: 6px 10px 4px;
+  font-size: var(--t-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.pop .row {
+.pm-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: var(--t-sm);
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.pm-item:hover {
+  background: var(--hover);
+}
+.pm-item:focus-visible {
+  outline-offset: -3px;
+}
+.pm-item .icon {
+  flex: none;
+  color: var(--muted);
+}
+/* "Mover para ›": the chevron points right, and down while the rooms show. */
+.pm-chev {
+  display: grid;
+  margin-left: auto;
+}
+.pm-chev .icon {
+  rotate: -90deg;
+  transition: rotate 120ms ease-out;
+}
+.pm-move[aria-expanded="true"] .pm-chev .icon {
+  rotate: 0deg;
+}
+.pm-rooms {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 16px;
+}
+.person-pop .row {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 4px 10px;
   align-items: center;
+  padding: 4px 10px;
   font-size: var(--t-sm);
 }
-.pop .row input {
+.person-pop .row input {
   grid-column: 1 / -1;
   width: 100%;
 }
-.pop output {
+.person-pop output {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+.person-pop .hint {
+  padding: 2px 10px 4px;
+}
+.pm-check {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--t-sm);
+}
+.pm-check:hover {
+  background: var(--hover);
+}
+/* The three moderation items: the danger red, never the gold. --hover is too light under the danger text. */
+.pm-check.danger,
+.pm-item.danger,
+.pm-item.danger .icon {
+  color: var(--danger);
+}
+.pm-check.danger input {
+  accent-color: var(--danger);
+}
+.pm-check.danger:hover,
+.pm-item.danger:hover {
+  background: var(--danger-hover);
+}
+.pm-check:has(input:disabled) {
+  cursor: not-allowed;
+}
+/* The profile card: the photo large, the name, @login and the status, centred; the X in the corner. */
+.profile-card {
+  --st-cut: var(--raised);
+  justify-items: center;
+  gap: 2px;
+  padding: 18px 14px 16px;
+  text-align: center;
+}
+.profile-card .avatar {
+  margin-bottom: 10px;
+}
+.profile-card .avatar > .st {
+  right: 4px;
+  bottom: 4px;
+  width: 16px;
+  height: 16px;
+  box-shadow: 0 0 0 3px var(--st-cut);
+}
+.profile-card-x {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.profile-card-name {
+  margin: 0;
+  max-width: 100%;
+  font-size: var(--t-lg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-card-login {
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+.profile-card-status {
+  font-size: var(--t-xs);
+  color: var(--muted);
 }
 .scale {
   grid-column: 1 / -1;
@@ -3733,6 +3873,22 @@ button.chat-img {
   padding: 4px 10px;
   min-width: 0;
   font-size: var(--t-sm);
+}
+/* Each person is a button (it opens their menu) that keeps the row's look. */
+button.people-row {
+  width: 100%;
+  font: inherit;
+  font-size: var(--t-sm);
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+button.people-row:hover,
+button.people-row[aria-expanded="true"] {
+  background: var(--hover);
 }
 .people-text {
   display: flex;

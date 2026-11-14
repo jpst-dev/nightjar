@@ -8,6 +8,7 @@ import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { MenuButton, type MenuItem } from "./Menu";
 import type { ShownState } from "./people-model";
+import { personTrigger, type OpenPerson } from "./person-menu-model";
 import { ServerIcon } from "./ServerIcon";
 import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
 
@@ -40,6 +41,10 @@ export type SidebarProps = {
   onEditProfile(): void;
   /** My call's row on top of my bar; null out of a call. */
   call: CallRowProps | null;
+  /** The person whose menu this list opened (their row shows it open); null when none. */
+  openPersonId: number | null;
+  /** A click, a right-click or the context-menu keys on a person under a room open their menu. */
+  onOpenPerson: OpenPerson;
 };
 
 const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
@@ -144,15 +149,25 @@ export function Sidebar(p: SidebarProps) {
             {ch.people.length > 0 && (
               <ul className="people">
                 {ch.people.map((person) => (
-                  <li key={person.id} className="person">
-                    <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} photo={person.photo} />
-                    <span className="nm">{person.name}</span>
-                    {person.screenSharing && (
-                      <span className="icon-live">
-                        <Icon name="screen" size={15} label={copy.shell.sharing} />
-                      </span>
-                    )}
-                    <StatusMarks marks={statusMarks(person).icons} />
+                  <li key={person.id}>
+                    <button
+                      type="button"
+                      className="person"
+                      data-person={person.id}
+                      aria-haspopup="dialog"
+                      aria-expanded={p.openPersonId === person.id}
+                      {...personTrigger(person.id, p.onOpenPerson)}
+                    >
+                      <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} photo={person.photo} />
+                      <span className="nm">{person.name}</span>
+                      {person.screenSharing && (
+                        <span className="icon-live">
+                          <Icon name="screen" size={15} label={copy.shell.sharing} />
+                        </span>
+                      )}
+                      {person.localMuted && <LocalMuteMark />}
+                      <StatusMarks marks={statusMarks(person).icons} />
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -265,6 +280,15 @@ function rowMenu(ch: { id: number; name: string; muted: boolean }, onSetMute: (c
       items={ch.muted ? UNMUTE : MUTE}
       onSelect={(action) => onSetMute(ch.id, action === "mute")}
     />
+  );
+}
+
+/** A person I muted for myself ("Silenciar para mim"): a grey crossed bell, never the danger red. */
+export function LocalMuteMark() {
+  return (
+    <span className="icon-local">
+      <Icon name="bellOff" size={15} label={copy.personMenu.localMuted} />
+    </span>
   );
 }
 
