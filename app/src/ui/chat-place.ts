@@ -1,5 +1,6 @@
-// Where a room's chat sits (spec "Chat structure"): the stage out of a call; in a call under my call's band or,
-// while watching a share, in the side panel. Pure: Shell keeps the place in state and renders the layout.
+// Where a room's chat sits (spec "Chat structure"): the stage out of a call; in a call my room's chat sits under my
+// call's band, another chat has its own head (no band), and while watching a share any chat is in the side panel.
+// Pure: Shell keeps the place in state and renders the layout.
 
 /**
  * `open`: a chat opened from a room row's button (out of a call, the stage's chat; in a call, another room's
@@ -8,7 +9,7 @@
  */
 export type ChatPlace = { open: number | null; inCallOpen: boolean; call: number | null };
 
-export type ChatLayout = "none" | "stage" | "stage-under-band" | "panel";
+export type ChatLayout = "none" | "stage" | "stage-under-band" | "stage-in-call" | "panel";
 
 export type ChatPlaceView = {
   inCall: boolean;
@@ -36,7 +37,8 @@ export function myChatShown(v: ChatPlaceView): boolean {
 export function chatLayout(v: ChatPlaceView & { watching: boolean }): ChatLayout {
   if (shownChat(v) === null) return "none";
   if (!v.inCall) return "stage";
-  return v.watching ? "panel" : "stage-under-band";
+  if (v.watching) return "panel";
+  return myChatShown(v) ? "stage-under-band" : "stage-in-call";
 }
 
 /**
@@ -88,8 +90,8 @@ export function withoutDeletedChat(place: ChatPlace, exists: (channelId: number)
   return place.open !== null && !exists(place.open) ? { ...place, open: null } : place;
 }
 
-/** What the user did: a room row's chat button, my room's chat button (corner or band), or X / Esc. */
-export type ChatInput = { kind: "row"; channelId: number } | { kind: "my-chat" } | { kind: "dismiss" };
+/** What the user did: a room row's chat button, my room's chat button (corner or band), "back to call" (another chat's head), or X / Esc. */
+export type ChatInput = { kind: "row"; channelId: number } | { kind: "my-chat" } | { kind: "back-to-call" } | { kind: "dismiss" };
 
 /** Where the focus goes after the step: a room's chat button in the list, the corner or the band's chat button. */
 export type ChatFocus = { kind: "room"; channelId: number } | { kind: "corner" } | { kind: "band" } | null;
@@ -112,6 +114,11 @@ export function chatStep(place: ChatPlace, input: ChatInput, c: { inCall: boolea
     if (!c.inCall || c.myRoomId === null) return { place, save: null, focus: null };
     if (myChatShown(v)) return { place: { ...place, open: null, inCallOpen: false }, save: false, focus: { kind: "corner" } };
     return { place: { ...place, open: null, inCallOpen: true }, save: true, focus: { kind: "band" } };
+  }
+  if (input.kind === "back-to-call") {
+    // The head button of another chat: in a call it closes that chat (another room's or a text channel), back to the call.
+    if (!c.inCall || place.open === null) return { place, save: null, focus: null };
+    return { place: { ...place, open: null }, save: null, focus: null };
   }
   const esc = escAction(v);
   if (esc === "close") {

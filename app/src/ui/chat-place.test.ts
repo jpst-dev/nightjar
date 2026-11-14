@@ -139,13 +139,13 @@ describe("the chat in a call", () => {
     expect(row.place).toEqual(place);
   });
 
-  it("another_rooms_chat_sits_under_my_band", () => {
+  it("another_chat_in_a_call_has_no_band", () => {
     for (const mine of [false, true]) {
       const place = joinedPlace(NO_CHAT, ROOM, mine);
       const other = chatStep(place, { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM)).place;
       const v = viewOf(other, ROOM);
       expect(shownChat(v)).toBe(OTHER_ROOM);
-      expect(chatLayout(v)).toBe("stage-under-band");
+      expect(chatLayout(v)).toBe("stage-in-call");
       // The band's button is not lit (it leads to my room's chat).
       expect(myChatShown(v)).toBe(false);
       // X or Esc goes back to the perch, not to my room's chat.
@@ -157,6 +157,29 @@ describe("the chat in a call", () => {
       expect(shownChat(viewOf(toMine, ROOM))).toBe(ROOM);
       expect(myChatShown(viewOf(toMine, ROOM))).toBe(true);
     }
+  });
+
+  it("a_text_channel_in_a_call_has_no_band", () => {
+    const place = joinedPlace(NO_CHAT, ROOM, true);
+    const text = chatStep(place, { kind: "row", channelId: TEXT }, ctx(ROOM)).place;
+    expect(chatLayout(viewOf(text, ROOM))).toBe("stage-in-call");
+    expect(chatLayout({ ...viewOf(text, ROOM), watching: true })).toBe("panel");
+  });
+
+  it("back_to_call_closes_only_another_chat", () => {
+    const mine = joinedPlace(NO_CHAT, ROOM, true);
+    // My room's chat open, or the perch: nothing changes (same object).
+    expect(chatStep(mine, { kind: "back-to-call" }, ctx(ROOM)).place).toBe(mine);
+    const perch = joinedPlace(NO_CHAT, ROOM, false);
+    expect(chatStep(perch, { kind: "back-to-call" }, ctx(ROOM)).place).toBe(perch);
+    // Another chat: it closes, nothing is saved, no focus move.
+    const other = chatStep(mine, { kind: "row", channelId: OTHER_ROOM }, ctx(ROOM)).place;
+    const back = chatStep(other, { kind: "back-to-call" }, ctx(ROOM));
+    expect(back).toEqual({ place: { ...other, open: null }, save: null, focus: null });
+    expect(chatLayout(viewOf(back.place, ROOM))).toBe("none");
+    // Out of a call: nothing.
+    const out = { open: OTHER_ROOM, inCallOpen: false, call: null };
+    expect(chatStep(out, { kind: "back-to-call" }, { inCall: false, myRoomId: null }).place).toBe(out);
   });
 
   it("watching_puts_any_chat_in_the_panel", () => {
