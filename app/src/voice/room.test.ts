@@ -49,11 +49,19 @@ const fake = vi.hoisted(() => {
     /** Share publications, in publish order; each wraps its own LocalTrack. */
     sharePubs: { trackSid: string; track: { mst: unknown; sender: object } | undefined }[] = [];
     unpublished: unknown[] = [];
+    /** Every mic publish: the MediaStreamTrack and its `enabled` at that moment. */
+    micPublishes: { mst: { enabled: boolean }; enabled: boolean }[] = [];
     localParticipant = {
       identity: "1",
       isSpeaking: false,
+      /** LiveKit's ParticipantPermission (undefined = no restriction); tests set it. */
+      permissions: undefined as { canPublishSources: number[]; canSubscribe: boolean } | undefined,
       publishTrack: async (mst: unknown, opts?: { source?: string }) => {
-        if (opts?.source === "microphone") return this.pub;
+        if (opts?.source === "microphone") {
+          const m = mst as { enabled: boolean };
+          this.micPublishes.push({ mst: m, enabled: m.enabled });
+          return this.pub;
+        }
         const pub = { trackSid: `TR_${this.sharePubs.length}`, track: { mst, sender: {} } };
         this.sharePubs.push(pub);
         return pub;
@@ -99,6 +107,7 @@ const fake = vi.hoisted(() => {
 });
 
 vi.mock("livekit-client", () => ({
+  AudioPresets: { musicHighQualityStereo: {} },
   ConnectionState: { Connected: "connected" },
   DisconnectReason: new Proxy({}, { get: (_t, k) => String(k) }),
   Room: fake.FakeRoom,
@@ -106,10 +115,12 @@ vi.mock("livekit-client", () => ({
   Track: {
     Source: { Microphone: "microphone", ScreenShare: "screen_share", ScreenShareAudio: "screen_share_audio" },
     Kind: { Audio: "audio" },
+    // The proto ids LiveKit uses in `canPublishSources` (probe: 2/3/4).
+    sourceToProto: (s: string) => ({ microphone: 2, screen_share: 3, screen_share_audio: 4 })[s] ?? 0,
   },
 }));
 
-import { Call, type CallView } from "./room";
+import { Call, micAllowed, receiveAllowed, type CallView } from "./room";
 import type { Mic } from "./mic";
 import type { SpeakingMonitor } from "./speaking-monitor";
 import { withMySpeaking } from "../ui/shell-model";
@@ -994,5 +1005,252 @@ describe("speaking ring", () => {
     room.emit("TrackSubscribed", remoteAudio("screen_share_audio"), pubs.screen_share_audio, remote);
     expect(entries).toHaveLength(1); // the mic's only
     expect(speaking(call, 2)).toBe(false);
+  });
+});
+
+describe("server permissions (LiveKit)", () => {
+  const MIC = 2;
+  const SCREEN = 3;
+  const SHARE_AUDIO = 4;
+  type FakeRoom = InstanceType<typeof fake.FakeRoom>;
+
+  /** As LiveKit: the participant's permissions change, then the event passes the previous ones. */
+  function setPermissions(room: FakeRoom, canPublishSources: number[], canSubscribe = true) {
+    const prev = room.localParticipant.permissions;
+    room.localParticipant.permissions = { canPublishSources, canSubscribe };
+    room.emit("ParticipantPermissionsChanged", prev, room.localParticipant);
+  }
+
+  /** A capture with a video and a share-audio track. */
+  function captureWithAudio() {
+    const track = (kind: string) => ({
+      kind,
+      label: "",
+      getSettings: () => ({}),
+      contentHint: "",
+      stopped: false,
+      stop() {
+        this.stopped = true;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    const video = track("video");
+    const audio = track("audio");
+    const stream = { getVideoTracks: () => [video], getAudioTracks: () => [audio], getTracks: () => [video, audio] };
+    return { video, audio, stream: stream as unknown as MediaStream };
+  }
+
+  it("idle_view_allows_everything", () => {
+    const { call } = setup();
+    expect(call.current.server).toEqual({ micAllowed: true, receiveAllowed: true });
+  });
+
+  it("join_without_mic_permission_connects_listen_only", async () => {
+    const { call } = setup();
+    const room = await joined(call, (r) => {
+      r.localParticipant.permissions = { canPublishSources: [SCREEN], canSubscribe: true };
+    });
+    expect(call.current.status).toBe("connected");
+    expect(room.micPublishes).toHaveLength(0);
+    expect(call.current.server).toEqual({ micAllowed: false, receiveAllowed: true });
+    // The Mic still runs ("Testar microfone", a later publish).
+    expect(call.mic).not.toBeNull();
+    await call.leave();
+    expect(call.current.server).toEqual({ micAllowed: true, receiveAllowed: true });
+  });
+
+  it("an_empty_source_list_allows_the_mic", async () => {
+    const { call } = setup();
+    const room = await joined(call, (r) => {
+      r.localParticipant.permissions = { canPublishSources: [], canSubscribe: true };
+    });
+    expect(room.micPublishes).toHaveLength(1);
+    expect(call.current.server.micAllowed).toBe(true);
+  });
+
+  it("a_listen_only_join_publishes_the_mic_when_the_permission_arrives", async () => {
+    const { call } = setup();
+    const room = await joined(call, (r) => {
+      r.localParticipant.permissions = { canPublishSources: [SCREEN], canSubscribe: true };
+    });
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO]);
+    await tick();
+    expect(room.micPublishes).toHaveLength(1);
+    expect(room.micPublishes[0]!.mst).toBe(call.mic!.track);
+    expect(call.current.server.micAllowed).toBe(true);
+  });
+
+  it("losing_mic_permission_keeps_the_mic_and_forgets_the_publication", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    const lost = room.pub.track!;
+    setPermissions(room, [SCREEN]);
+    await tick();
+    expect(call.current.server.micAllowed).toBe(false);
+    expect(call.mic).not.toBeNull();
+    // LiveKit unpublished it: a mute now reaches the Mic's track, not the dropped publication.
+    call.setMicMuted(true);
+    await tick();
+    expect(lost.isMuted).toBe(false);
+    expect(call.mic!.track.enabled).toBe(false);
+    expect(call.current.participants.get(1)?.micMuted).toBe(true);
+    // Nothing is unpublished locally (LiveKit already did it).
+    expect(room.unpublished).toEqual([]);
+  });
+
+  it("regaining_mic_permission_republishes_the_mic_once_and_keeps_mute", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    call.setMicMuted(true);
+    await tick();
+    setPermissions(room, [SCREEN]);
+    await tick();
+    room.pub = new fake.FakePub();
+    // Repeated events (and the in-flight publish) give one publish.
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO]);
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO]);
+    await tick();
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO]);
+    await tick();
+    expect(room.micPublishes).toHaveLength(2);
+    // Never leaks audio: disabled before the publish, muted after it.
+    expect(room.micPublishes[1]!.enabled).toBe(false);
+    expect(room.pub.isMuted).toBe(true);
+    expect(call.current.participants.get(1)?.micMuted).toBe(true);
+    // The new publication is the one a later unmute reaches.
+    call.setMicMuted(false);
+    await tick();
+    expect(room.pub.isMuted).toBe(false);
+  });
+
+  it("regaining_mic_permission_unmuted_publishes_an_open_mic", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    setPermissions(room, [SCREEN]);
+    await tick();
+    room.pub = new fake.FakePub();
+    setPermissions(room, []);
+    await tick();
+    expect(room.micPublishes).toHaveLength(2);
+    expect(room.micPublishes[1]!.enabled).toBe(true);
+    expect(room.pub.isMuted).toBe(false);
+  });
+
+  it("a_failed_republish_is_logged_not_thrown", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { call } = setup();
+    const room = await joined(call, (r) => {
+      r.localParticipant.permissions = { canPublishSources: [SCREEN], canSubscribe: true };
+    });
+    room.localParticipant.publishTrack = async () => {
+      throw new Error("insufficient permissions");
+    };
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO]);
+    await tick();
+    expect(warn).toHaveBeenCalled();
+    expect(call.current.status).toBe("connected");
+  });
+
+  it("a_republish_that_finishes_after_leave_keeps_nothing", async () => {
+    const { call } = setup();
+    const room = await joined(call, (r) => {
+      r.localParticipant.permissions = { canPublishSources: [SCREEN], canSubscribe: true };
+    });
+    let finish!: () => void;
+    room.localParticipant.publishTrack = (mst: unknown) =>
+      new Promise((resolve) => {
+        room.micPublishes.push({ mst: mst as { enabled: boolean }, enabled: true });
+        finish = () => resolve(room.pub);
+      });
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO]);
+    await tick();
+    expect(room.micPublishes).toHaveLength(1);
+    await call.leave();
+    finish();
+    await tick();
+    expect(call.current).toMatchObject({ status: "idle", server: { micAllowed: true, receiveAllowed: true } });
+    // The mute reaches no publication of the old room.
+    call.setMicMuted(true);
+    await tick();
+    expect(room.pub.isMuted).toBe(false);
+  });
+
+  it("losing_mic_permission_mid_call_drops_share_audio", async () => {
+    const { video, audio, stream } = captureWithAudio();
+    const { call } = setup(async () => stream);
+    const room = await joined(call);
+    expect(await call.startShare({ ...shareStart, includeAudio: true })).toBe("live");
+    expect(call.current.share.audio).toBe(true);
+    const drop = vi.spyOn(call.shareSession, "dropAudio");
+    // LiveKit already unpublished it server side: a local unpublish may fail.
+    room.localParticipant.unpublishTrack = async () => {
+      throw new Error("track not found");
+    };
+    setPermissions(room, [SCREEN]);
+    await tick();
+    expect(drop).toHaveBeenCalledTimes(1);
+    expect(call.current.share).toMatchObject({ status: "live", audio: false });
+    expect(audio.stopped).toBe(true);
+    expect(video.stopped).toBe(false);
+    // The permission returning does not bring a running share's audio back.
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO]);
+    await tick();
+    expect(call.current.share).toMatchObject({ status: "live", audio: false });
+    expect(room.sharePubs).toHaveLength(2);
+  });
+
+  it("losing_receive_permission_resets_watch_and_blocks_watch", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const pubs = { microphone: fakePub(), screen_share: fakePub(), screen_share_audio: fakePub() };
+    const { call } = setup();
+    const room = await joined(call, (r) => r.remoteParticipants.set("PA_2", fakeRemote(pubs)));
+    call.watch(2);
+    expect(pubs.screen_share.isDesired).toBe(true);
+    setPermissions(room, [SCREEN], false);
+    expect(call.current.server).toEqual({ micAllowed: false, receiveAllowed: false });
+    expect(call.current.watch.watched).toEqual([]);
+    // Explicitly unsubscribed: LiveKit resubscribes whatever stays desired on an undeafen.
+    expect(pubs.screen_share.isDesired).toBe(false);
+    expect(pubs.screen_share_audio.isDesired).toBe(false);
+    expect(pubs.microphone.isDesired).toBe(true);
+    call.watch(2);
+    expect(call.current.watch.watched).toEqual([]);
+    expect(pubs.screen_share.isDesired).toBe(false);
+    // After an undeafen nothing is re-watched on its own; "Assistir" works again.
+    setPermissions(room, [MIC, SCREEN, SHARE_AUDIO], true);
+    expect(call.current.watch.watched).toEqual([]);
+    expect(pubs.screen_share.isDesired).toBe(false);
+    call.watch(2);
+    expect(call.current.watch.watched).toEqual([2]);
+  });
+
+  it("a_dropped_call_resets_the_server_view", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    setPermissions(room, [SCREEN], false);
+    expect(call.current.server).toEqual({ micAllowed: false, receiveAllowed: false });
+    room.emit("Disconnected", "SERVER_SHUTDOWN");
+    expect(call.current.server).toEqual({ micAllowed: true, receiveAllowed: true });
+  });
+
+  it("another_participants_permission_change_is_ignored", async () => {
+    const { call } = setup();
+    const room = await joined(call);
+    room.localParticipant.permissions = { canPublishSources: [SCREEN], canSubscribe: false };
+    room.emit("ParticipantPermissionsChanged", undefined, { identity: "2" });
+    expect(call.current.server).toEqual({ micAllowed: true, receiveAllowed: true });
+  });
+});
+
+describe("micAllowed / receiveAllowed", () => {
+  it("an_empty_or_missing_list_allows_every_source", () => {
+    expect(micAllowed(undefined)).toBe(true);
+    expect(micAllowed([])).toBe(true);
+    expect(micAllowed([2, 3])).toBe(true);
+    expect(micAllowed([3, 4])).toBe(false);
+    expect(receiveAllowed(undefined)).toBe(true);
+    expect(receiveAllowed(true)).toBe(true);
+    expect(receiveAllowed(false)).toBe(false);
   });
 });

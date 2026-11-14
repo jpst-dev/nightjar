@@ -223,6 +223,22 @@ export class ShareSession<P> {
     return done;
   }
 
+  /**
+   * Ends the live share's audio only (server mute): the audio capture track is stopped and
+   * unpublished, the state says `audio: false`, the video goes on. LiveKit may have unpublished
+   * it already, so a failed unpublish is ignored. The share never gets its audio back.
+   */
+  async dropAudio(): Promise<void> {
+    const cap = this.cur;
+    if (!cap || this.stateValue.status !== "live" || cap.audioPub === null) return;
+    const pub = cap.audioPub;
+    cap.audioPub = null;
+    cap.audio?.stop();
+    this.set({ ...this.stateValue, audio: false });
+    this.deps.log.add("audio dropped");
+    await this.deps.unpublish(pub).catch(() => {});
+  }
+
   private async unpublishAll(cap: Capture<P>, prev: Promise<void> | null): Promise<void> {
     for (const pub of [cap.videoPub, cap.audioPub]) {
       if (pub !== null) await this.deps.unpublish(pub).catch(() => {});

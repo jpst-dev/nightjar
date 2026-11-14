@@ -87,7 +87,14 @@ function state(presence: Record<number, Record<number, PresenceInfo>> = {}): Ser
 }
 
 const idleShare: ShareState = { status: "idle", codec: null, audio: false };
-const viewExtras = { watch: NO_WATCH, shareTracks: new Map(), windowHidden: false, lastDrop: null, micHeld: false };
+const viewExtras = {
+  watch: NO_WATCH,
+  shareTracks: new Map(),
+  windowHidden: false,
+  lastDrop: null,
+  micHeld: false,
+  server: { micAllowed: true, receiveAllowed: true },
+};
 const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare, ...viewExtras };
 function inCall(
   channelId: number,

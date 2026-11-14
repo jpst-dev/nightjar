@@ -409,3 +409,50 @@ describe("ShareSession stall watchdog", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("ShareSession.dropAudio", () => {
+  it("dropAudio_keeps_video", async () => {
+    const { session, pickers, published, unpublished } = setup();
+    const c = fakeStream(true);
+    const result = session.start(opts());
+    pickers[0]!.resolve(c.stream);
+    expect(await result).toBe("live");
+    const [videoPub, audioPub] = published;
+    await session.dropAudio();
+    expect(session.state).toEqual({ status: "live", codec: "av1", audio: false });
+    expect(unpublished).toEqual([audioPub]);
+    expect(c.audio!.stops).toBe(1);
+    expect(c.video.stops).toBe(0);
+    expect(session.videoSender()).toBe(videoPub!.sender);
+    // A later stop unpublishes only the video.
+    await session.stop("user");
+    expect(unpublished).toEqual([audioPub, videoPub]);
+    expect(session.state.status).toBe("idle");
+  });
+
+  it("dropAudio_tolerates_a_track_already_gone", async () => {
+    const { session, deps, pickers } = setup();
+    const c = fakeStream(true);
+    const result = session.start(opts());
+    pickers[0]!.resolve(c.stream);
+    await result;
+    deps.unpublish.mockRejectedValueOnce(new Error("track not found"));
+    await expect(session.dropAudio()).resolves.toBeUndefined();
+    expect(session.state).toMatchObject({ status: "live", audio: false });
+  });
+
+  it("dropAudio_without_share_audio_does_nothing", async () => {
+    const { session, deps, pickers } = setup();
+    await session.dropAudio(); // idle
+    const c = fakeStream(false);
+    const result = session.start(opts({ includeAudio: false }));
+    pickers[0]!.resolve(c.stream);
+    await result;
+    const changes = vi.fn();
+    session.onChange(changes);
+    await session.dropAudio();
+    expect(deps.unpublish).not.toHaveBeenCalled();
+    expect(changes).not.toHaveBeenCalled();
+    expect(session.state).toMatchObject({ status: "live", audio: false });
+  });
+});

@@ -38,6 +38,24 @@ import { createSpeakingMonitor, type SpeakingMonitor } from "./speaking-monitor"
 
 export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
 
+/** What LiveKit lets me do in the call (my participant's permissions); both true when idle. */
+export type ServerPermissions = { micAllowed: boolean; receiveAllowed: boolean };
+
+const ALLOWED: ServerPermissions = { micAllowed: true, receiveAllowed: true };
+
+/** An empty or missing `canPublishSources` allows every source (LiveKit's rule). */
+function sourceAllowed(sources: number[] | undefined, source: Track.Source): boolean {
+  return !sources || sources.length === 0 || sources.includes(Track.sourceToProto(source));
+}
+
+export function micAllowed(sources: number[] | undefined): boolean {
+  return sourceAllowed(sources, Track.Source.Microphone);
+}
+
+export function receiveAllowed(canSubscribe: boolean | undefined): boolean {
+  return canSubscribe ?? true;
+}
+
 export type CallParticipant = {
   speaking: boolean;
   micMuted: boolean;
@@ -63,6 +81,8 @@ export type CallView = {
   lastDrop: DropReason | null;
   /** The others hear silence from me while "Testar microfone" plays; false whenever the Mic stops. */
   micHeld: boolean;
+  /** My LiveKit permissions (server mute / server deafen); media follows them, not the `User` flags. */
+  server: ServerPermissions;
 };
 
 /**
@@ -111,6 +131,11 @@ export class Call {
   private channelId: number | null = null;
   private status: CallStatus = "idle";
   private micMuted = false;
+  /** The current room's permissions, as last read from its local participant. */
+  private serverMic = true;
+  private serverReceive = true;
+  /** A mic publish after the permission came back, while it runs (one at a time). */
+  private micRepublish: Promise<void> | null = null;
   /** Push-to-talk state for the Mic's gate (see `Mic.setTalk`); null = push-to-talk off. */
   private talk: boolean | null = null;
   private micHeld = false;
@@ -229,16 +254,23 @@ export class Call {
       }
       // A mute from a previous room disabled the track; never leak audio before mute applies.
       mic.track.enabled = !this.micMuted;
-      const pub = await room.localParticipant.publishTrack(mic.track, {
-        source: Track.Source.Microphone,
-        dtx: true,
-      });
-      if (!this.seq.isCurrent(ticket)) return; // superseded: the newer op tore the room down
-      this.micTrack = pub.track ?? null;
-      if (this.micMuted) await this.micTrack?.mute();
-      if (!this.seq.isCurrent(ticket)) return;
+      // Server-muted: listen only (LiveKit refuses the publish and the join would fail). The Mic
+      // keeps running for "Testar microfone" and for the publish when the permission returns.
+      this.readPermissions(room);
+      if (this.serverMic) {
+        const pub = await room.localParticipant.publishTrack(mic.track, {
+          source: Track.Source.Microphone,
+          dtx: true,
+        });
+        if (!this.seq.isCurrent(ticket)) return; // superseded: the newer op tore the room down
+        this.micTrack = pub.track ?? null;
+        if (this.micMuted) await this.micTrack?.mute();
+        if (!this.seq.isCurrent(ticket)) return;
+      }
       this.status = "connected";
       void room.startAudio().catch(() => {});
+      // A permission change while connecting was left to here.
+      this.syncPermissions(room);
       this.emit();
     } catch (e) {
       if (room) {
@@ -257,6 +289,7 @@ export class Call {
       if (shouldReleaseMic({ kind: "join-failed", ticketCurrent: true })) this.releaseMic();
       this.channelId = null;
       this.status = "idle";
+      this.resetPermissions();
       this.emit();
       throw e;
     }
@@ -367,8 +400,9 @@ export class Call {
     if (p && this.room) this.applyVolume(this.room, p);
   }
 
-  /** Starts watching `userId`'s share ("Assistir") and focuses it. */
+  /** Starts watching `userId`'s share ("Assistir") and focuses it. Nothing while server-deafened. */
   watch(userId: number): void {
+    if (!this.serverReceive) return;
     this.setWatch(watchShare(this.watchState, userId));
   }
 
@@ -449,6 +483,9 @@ export class Call {
     this.room = null;
     this.micTrack = null;
     this.pendingRoom = null;
+    // A republish into the old room still running checks `this.room` and keeps nothing.
+    this.micRepublish = null;
+    this.resetPermissions();
     this.removeDetectors();
     // The share goes before the room does (also cancels a picker still open).
     const shareGone = this.shareSession.stop("room-teardown");
@@ -466,6 +503,66 @@ export class Call {
     }
     await room.disconnect(false).catch(() => {});
     await pendingGone;
+  }
+
+  /** Reads my permissions from `room`'s local participant (no media action). */
+  private readPermissions(room: Room): void {
+    const perm = room.localParticipant.permissions;
+    this.serverMic = micAllowed(perm?.canPublishSources);
+    this.serverReceive = receiveAllowed(perm?.canSubscribe);
+  }
+
+  private resetPermissions(): void {
+    this.serverMic = true;
+    this.serverReceive = true;
+  }
+
+  /**
+   * Media follows my LiveKit permissions (probe, LiveKit 1.13.11). Mic blocked: LiveKit has
+   * unpublished the mic and the share audio itself, so the Call forgets the mic publication
+   * (the Mic keeps running) and the share drops its audio. Mic allowed again: LiveKit restores
+   * nothing, so the mic is published again (a running share's audio is not). Receive blocked:
+   * every share is unwatched and explicitly unsubscribed (LiveKit resubscribes whatever is still
+   * desired on an undeafen; the person clicks "Assistir" again). Only for the current room once
+   * the join is done (the join reads the permissions itself and calls this when it ends).
+   */
+  private syncPermissions(room: Room): void {
+    if (this.room !== room || this.status === "connecting") return;
+    const sources = room.localParticipant.permissions?.canPublishSources;
+    this.readPermissions(room);
+    if (!this.serverMic) this.micTrack = null;
+    else if (!this.micTrack) this.republishMic(room);
+    if (!sourceAllowed(sources, Track.Source.ScreenShareAudio) && this.shareSession.state.audio) {
+      void this.shareSession.dropAudio();
+    }
+    if (!this.serverReceive) this.setWatch(NO_WATCH);
+    this.emit();
+  }
+
+  /** Publishes the running Mic again (permission back), once, with the person's own mute choice. */
+  private republishMic(room: Room): void {
+    const mic = this.micValue;
+    if (this.micRepublish || !mic || room.state !== ConnectionState.Connected) return;
+    const run: Promise<void> = (async () => {
+      // As in join: never leak audio before the mute applies.
+      mic.track.enabled = !this.micMuted;
+      try {
+        const pub = await room.localParticipant.publishTrack(mic.track, {
+          source: Track.Source.Microphone,
+          dtx: true,
+        });
+        // Left, switched, the Mic stopped or blocked again meanwhile: teardown / LiveKit handle that publication.
+        if (this.room !== room || this.micValue !== mic || !this.serverMic) return;
+        this.micTrack = pub.track ?? null;
+        if (this.micMuted) await this.micTrack?.mute();
+      } catch (e) {
+        console.warn("call: mic republish failed", e);
+      }
+    })().finally(() => {
+      if (this.micRepublish === run) this.micRepublish = null;
+      if (this.room === room) this.emit();
+    });
+    this.micRepublish = run;
   }
 
   /** Starts the speaking detector of a remote mic track (replacing an older one of that user). */
@@ -669,6 +766,10 @@ export class Call {
       })
       .on(RoomEvent.TrackMuted, refresh)
       .on(RoomEvent.TrackUnmuted, refresh)
+      // Server mute / deafen: LiveKit passes the previous permissions; the new ones are on the participant.
+      .on(RoomEvent.ParticipantPermissionsChanged, (_prev: unknown, participant: unknown) => {
+        if (participant === room.localParticipant) this.syncPermissions(room);
+      })
       // A resume (SignalReconnecting) may escalate to a full reconnect (Reconnecting).
       .on(RoomEvent.SignalReconnecting, () => {
         if (!mine()) return;
@@ -685,6 +786,8 @@ export class Call {
         this.status = "connected";
         this.pruneLeft(room);
         this.applySubscriptions(room);
+        // A republish waits for a connected room; a change during the reconnect is applied here.
+        this.syncPermissions(room);
         this.emit();
       })
       .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
@@ -702,10 +805,12 @@ export class Call {
         this.lastDrop = dropReason(reason);
         this.room = null;
         this.micTrack = null;
+        this.micRepublish = null;
         this.seq.cancel();
         this.channelId = null;
         this.status = "idle";
         this.resetWatch();
+        this.resetPermissions();
         // Capture tracks stopped; the unpublish into the dead room is a no-op.
         void this.shareSession.stop("disconnected");
         this.emit();
@@ -756,6 +861,8 @@ export class Call {
       windowHidden: this.windowHidden,
       lastDrop: this.lastDrop,
       micHeld: this.micHeld,
+      server:
+        this.status === "idle" ? ALLOWED : { micAllowed: this.serverMic, receiveAllowed: this.serverReceive },
     };
   }
 
