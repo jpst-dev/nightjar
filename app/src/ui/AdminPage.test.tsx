@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Channel } from "@api/index";
+import type { Channel, User } from "@api/index";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
 import { AdminPage, ServerCard } from "./AdminPage";
@@ -61,6 +61,29 @@ describe("AdminPage channel cards", () => {
     expect(copy.admin.textChannels.confirmDelete("geral")).toBe(
       "Apagar #geral? O histórico do chat será apagado junto.",
     );
+  });
+});
+
+describe("AdminPage users card", () => {
+  it("user_rows_carry_the_wrapping_class", () => {
+    const users = [
+      { id: 1, username: "ana", display_name: "Ana Maria", avatar: "a.webp", is_admin: true, disabled: false },
+      { id: 2, username: "bia", display_name: null, avatar: null, is_admin: false, disabled: false },
+    ] as unknown as User[];
+    const h = renderToStaticMarkup(
+      <AdminPage
+        api={{} as Api}
+        textChannels={[]}
+        voiceChannels={[]}
+        users={users}
+        server={{ name: null, icon: null }}
+        serverUrl=""
+        inCall={false}
+        onClose={() => {}}
+      />,
+    );
+    const rows = card(h, "admin-users").match(/<li class="[^"]*"/g) ?? [];
+    expect(rows).toEqual(['<li class="r user"', '<li class="r user"']);
   });
 });
 

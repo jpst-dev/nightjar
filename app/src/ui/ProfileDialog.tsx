@@ -5,7 +5,7 @@ import type { AppError } from "../lib/errors";
 import type { Api } from "../lib/api";
 import { pickImage } from "../profile/pick-image";
 import { photoUrl, shownName } from "../state/people";
-import { adminErrorText } from "./admin-model";
+import { adminErrorText, imageUploadErrorText } from "./admin-model";
 import { Avatar } from "./Avatar";
 import { CropEditor } from "./CropEditor";
 import { trapTab, useEscapeLayer } from "./layers";
@@ -73,7 +73,7 @@ export function ProfileDialog(p: ProfileDialogProps) {
       await p.api.putImage("/api/me/avatar", blob);
       closeCrop();
     } catch (e) {
-      setPhotoError(adminErrorText(e));
+      setPhotoError(imageUploadErrorText(e));
     } finally {
       setBusy(false);
     }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { copy } from "../copy";
-import { OUTPUT_SIZE, MAX_ZOOM, MIN_ZOOM, panBy, sourceRect, zoomTo, type Crop } from "../profile/crop";
+import { OUTPUT_SIZE, MAX_ZOOM, MIN_ZOOM, cropKey, panBy, sourceRect, zoomTo, type Crop } from "../profile/crop";
 import { createSaveGuard } from "../profile/save-guard";
 import { trapTab, useEscapeLayer } from "./layers";
 
@@ -26,7 +26,6 @@ const PREVIEWS = [
   { name: "md", size: 32 },
   { name: "xl", size: 84 },
 ] as const;
-const KEY_PAN = 8;
 const KEY_ZOOM = 0.25;
 
 function draw(canvas: HTMLCanvasElement | null, bitmap: ImageBitmap, crop: Crop) {
@@ -74,24 +73,11 @@ export function CropEditor(p: CropEditorProps) {
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (dialogRef.current) trapTab(dialogRef.current, e);
     if (e.target !== viewRef.current) return;
-    // An arrow moves the image the way the key points.
-    const arrows: Record<string, [number, number]> = {
-      ArrowLeft: [-KEY_PAN, 0],
-      ArrowRight: [KEY_PAN, 0],
-      ArrowUp: [0, -KEY_PAN],
-      ArrowDown: [0, KEY_PAN],
-    };
-    const a = arrows[e.key];
-    if (a) {
-      e.preventDefault();
-      pan(a[0], a[1]);
-    } else if (e.key === "+" || e.key === "=") {
-      e.preventDefault();
-      zoom((c) => c.zoom + KEY_ZOOM);
-    } else if (e.key === "-" || e.key === "_") {
-      e.preventDefault();
-      zoom((c) => c.zoom - KEY_ZOOM);
-    }
+    const action = cropKey(e);
+    if (!action) return;
+    e.preventDefault();
+    if ("pan" in action) pan(action.pan[0], action.pan[1]);
+    else zoom((c) => c.zoom + action.zoom * KEY_ZOOM);
   };
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {

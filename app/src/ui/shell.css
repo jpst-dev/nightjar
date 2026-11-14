@@ -2027,6 +2027,20 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   gap: 6px;
 }
+/* A user's row can carry three actions: when they and the name don't fit on one line, the actions go to a second
+   line, right-aligned, instead of cutting the name (0.2.2 results, 960 px). The main part asks for its content width,
+   so the break happens only when needed; a name wider than the whole row still ends in an ellipsis. */
+.r.user {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.r.user .main {
+  flex: 1 1 auto;
+}
+.r.user .acts {
+  margin-left: auto;
+}
 .r .sub {
   font-size: var(--t-xs);
   color: var(--muted);
@@ -3664,6 +3678,30 @@ button.chat-img {
   .shell.with-people .dock {
     margin-right: 230px;
     max-width: calc(100% - 230px);
+  }
+  /* The call leaves that room too, or the share cards and the perch's right side sit under the column and a click on
+     "Assistir" lands on it (0.2.2 results, "Pending"). The split is inside the stage body's 10 px side padding, so
+     220 px gives the dock's 10 px gap. The perch then measures the narrower width and splits its people over more
+     branches; the cards go under it, centred and wrapping, so the perch keeps the whole width (user, 2026-11-13). */
+  .shell.with-people .call-split {
+    margin-right: 220px;
+  }
+  /* The perch and the cards stay together, centred as one block, the cards just under the perch. */
+  .shell.with-people .call-area.railed {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-content: center;
+  }
+  .shell.with-people .call-area.railed .share-grid {
+    grid-area: 2 / 1;
+    align-self: start;
+    position: relative;
+  }
+  .shell.with-people .call-area.railed .share-flow {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
   }
 }
 /* The bar's room is W - 516 px beside the column (960 px: 444). Its content with my share live and one viewer was

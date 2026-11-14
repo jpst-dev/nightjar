@@ -6,8 +6,10 @@ import {
   adminErrorText,
   applyInviteChange,
   channelNameError,
+  imageUploadErrorText,
   inviteExpiryText,
   inviteUsesText,
+  nextTypedName,
   parseInviteForm,
   splitUsers,
   type AdminTransport,
@@ -318,5 +320,34 @@ describe("invite changes that fail", () => {
   it("applyInviteChange does not add an invite twice", () => {
     const created = invite({ code: "NEW" });
     expect(applyInviteChange([created], { list: null, added: created, removed: null, error: null })).toEqual([created]);
+  });
+});
+
+describe("imageUploadErrorText", () => {
+  it("names_the_server_limit_on_a_413", () => {
+    expect(imageUploadErrorText({ kind: "api", status: 413, code: "upload_too_large" })).toBe(
+      copy.profile.errors.uploadTooLarge,
+    );
+  });
+
+  it("falls_back_to_the_admin_text_otherwise", () => {
+    const other = { kind: "api", status: 415, code: "unsupported_media_type" };
+    expect(imageUploadErrorText(other)).toBe(adminErrorText(other));
+    expect(imageUploadErrorText(new Error("boom"))).toBe(adminErrorText(new Error("boom")));
+  });
+});
+
+describe("nextTypedName", () => {
+  it("an_untouched_field_follows_the_server", () => {
+    expect(nextTypedName("Os Amigos", "Os Amigos", "Ninho")).toBe("Ninho");
+  });
+
+  it("a_half_typed_name_is_kept", () => {
+    expect(nextTypedName("Os Ami", "Os Amigos", "Ninho")).toBe("Os Ami");
+  });
+
+  it("an_echo_before_my_save_returns_keeps_the_untrimmed_text", () => {
+    // The server broadcasts before it answers: the field still has the spaces, which the save's own end trims.
+    expect(nextTypedName(" Ninho ", "Os Amigos", "Ninho")).toBe(" Ninho ");
   });
 });
