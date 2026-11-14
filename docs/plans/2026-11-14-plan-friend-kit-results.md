@@ -135,3 +135,46 @@ back at the end (`deploy/stop-local.ps1`, `deploy/start-local.ps1`).
 - Merge, the release, and the real install on a friend's clean PC (audit N3).
 - Merge note: `feature/listen-only` also edits `app/src/copy.ts`; this branch only touched the `login` and `admin.invites`
   sections, and appended one section at the end of `CLAUDE.md`.
+
+## Review fixes (2026-11-14, after the manager's review; nothing blocking)
+
+| # | Commit | What |
+|---|---|---|
+| 7 | `c040ab9` refactor(app): RELEASES_URL in a plain module | `app/src/update/releases.ts`; `UpdateNotice.tsx` and `invite-message.ts` import it (closes the known item about pulling the component's imports) |
+| 3 | `a093632` docs: neutral username example in the friend guide | `docs/releases-repo/README.md`: `jose` / `josé`. Internal docs and tests keep their examples (not public) |
+| 5, 6 | `546f32a` feat(app): judge sign-up rules before any request; ask for the repeat | `accountFormError` in `boot.ts` (all rules but the invite one; `validateAuthForm` builds on it); `LoginScreen` runs it before `checkServer()`, so a broken rule sends no `GET /api/setup` and no register; an empty repeat says `copy.login.repeatMissing` ("Repita a senha.") |
+| 2 | `cbb4de6` fix(app): sign-up hints beside their labels, as live regions | each field is a `.field-group` (label + hint sibling); hints have `aria-live="polite"` and stay mounted on "Criar conta" (empty while silent: `.field-hint:not(:empty)` takes the 5 px / 3 px spacing). Closes the `<p>`-in-`<label>` known item |
+| 1, 4 | `75d9684` fix(app): an invite that expires on screen can no longer be copied | `copyInviteMessage` (`invite-message.ts`) re-checks `expires_at` at click time (`copy.admin.invites.copyExpired`: "Esse convite venceu. Gere um novo.") and reports a clipboard failure; `InviteList` extracted and exported from `AdminPage.tsx`; the invites card re-renders every 30 s (`INVITE_TICK_MS`) so an expiring row turns "vencido" and disabled |
+
+Tests added: `LoginScreen.test.tsx` (static markup: first-start tab and field order, hints as siblings with `aria-live`,
+saved address on "Entrar" with the invite line and no rules); `AdminPage.test.tsx` (`InviteList`: "Copiar convite" label,
+newest first, `disabled` on an expired row, "Copiado", loading/empty); `invite-message.test.ts` (expired refused without a
+write, clipboard failure, the whole message written); `boot.test.ts` (`accountFormError`, empty repeat).
+
+RED lines:
+
+```text
+ FAIL  src/boot.test.ts > validateAuthForm > register_empty_repeat_asks_for_it
+AssertionError: expected 'As senhas não são iguais.' to be undefined // Object.is equality
+TypeError: accountFormError is not a function
+TypeError: copyInviteMessage is not a function
+Error: Element type is invalid: expected a string (for built-in components) or a class/function (for composite components) but got: undefined.
+ FAIL  src/ui/LoginScreen.test.tsx > LoginScreen > hints sit beside their labels, tied by aria-describedby and live
+```
+
+(One more LoginScreen failure in that first run was a bug in the test itself, an HTML-escaped `</button>` in the
+lookup. The test was fixed, not the code.)
+
+Checks after the fixes (verbatim):
+
+- `npm run check`: `Test Files  108 passed (108)` / `Tests  1630 passed (1630)` (exit 0)
+- `npm run build`: `✓ built in 294ms` (exit 0; the pre-existing chunk-size warning only)
+- `node design/tools/contrast.mjs --css app/src/theme/tokens.css`: exit 0, `ok    5.01  (min 4.5)  danger on panel`
+- Guide scan (`ts\.net`, dotted IPs, `joao`/`joão`) over `docs/releases-repo/README.md`: no match.
+
+Notes:
+
+- With a bad server address *and* a broken rule, the banner now shows the rule first (the address is checked only after the
+  rules pass). Login with empty fields also sends nothing now (it used to `GET /api/setup` first).
+- For QA: also check that a screen reader (or the accessibility tree over CDP) announces the hint changes, and that the
+  empty password/repeat hints add no visible gap at 960x600.
