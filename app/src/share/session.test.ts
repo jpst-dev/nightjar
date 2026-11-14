@@ -52,6 +52,8 @@ function setup() {
   let nextId = 1;
   /** What the fake sender reports; tests move the counters. */
   const probe = { source: 0, encoded: 0, active: true };
+  /** The server's share-audio permission (server mute blocks it); tests flip it. */
+  const perm = { audio: true };
   const pickers: ReturnType<typeof deferred<MediaStream>>[] = [];
   const published: Pub[] = [];
   const unpublished: Pub[] = [];
@@ -83,10 +85,11 @@ function setup() {
     }),
     senderOf: (pub: Pub) => pub.sender,
     sid: (pub: Pub) => `TR_${pub.id}`,
+    audioAllowed: () => perm.audio,
     log: new ShareLog(),
   };
   const session = new ShareSession<Pub>(deps);
-  return { session, deps, pickers, published, unpublished, probe };
+  return { session, deps, pickers, published, unpublished, probe, perm };
 }
 
 const opts = (o: Partial<ShareStart> = {}): ShareStart => ({
@@ -453,6 +456,102 @@ describe("ShareSession.dropAudio", () => {
     await session.dropAudio();
     expect(deps.unpublish).not.toHaveBeenCalled();
     expect(changes).not.toHaveBeenCalled();
+    expect(session.state).toMatchObject({ status: "live", audio: false });
+  });
+});
+
+describe("ShareSession and the share-audio permission", () => {
+  it("a_block_while_the_picker_is_open_gives_a_video_only_share", async () => {
+    const { session, pickers, published, perm } = setup();
+    const c = fakeStream(true);
+    const result = session.start(opts());
+    perm.audio = false; // server mute while the picker is open
+    pickers[0]!.resolve(c.stream);
+    expect(await result).toBe("live");
+    expect(published.map((p) => p.track)).toEqual([c.video]);
+    expect(session.state).toEqual({ status: "live", codec: "av1", audio: false });
+    expect(c.audio!.stops).toBe(1);
+  });
+
+  it("a_block_between_the_video_and_the_audio_publish_skips_the_audio", async () => {
+    const { session, deps, pickers, published, perm } = setup();
+    const publish = deps.publish.getMockImplementation()!;
+    deps.publish.mockImplementation(async (track, o) => {
+      const pub = await publish(track, o);
+      perm.audio = false; // lands right after the video publish
+      return pub;
+    });
+    const c = fakeStream(true);
+    const result = session.start(opts());
+    pickers[0]!.resolve(c.stream);
+    expect(await result).toBe("live");
+    expect(published.map((p) => p.track)).toEqual([c.video]);
+    expect(session.state).toMatchObject({ status: "live", audio: false });
+    expect(c.audio!.stops).toBe(1);
+  });
+
+  it("an_audio_publish_refused_by_a_block_keeps_the_video", async () => {
+    const { session, deps, pickers, published, perm } = setup();
+    const publish = deps.publish.getMockImplementation()!;
+    deps.publish.mockImplementation(async (track, o) => {
+      if ((track as unknown as FakeTrack).kind === "audio") {
+        perm.audio = false;
+        throw new Error("insufficient permissions");
+      }
+      return publish(track, o);
+    });
+    const c = fakeStream(true);
+    const result = session.start(opts());
+    pickers[0]!.resolve(c.stream);
+    expect(await result).toBe("live");
+    expect(published.map((p) => p.track)).toEqual([c.video]);
+    expect(session.state).toMatchObject({ status: "live", audio: false });
+    expect(c.video.stops).toBe(0);
+    expect(c.audio!.stops).toBe(1);
+  });
+
+  it("an_audio_publish_that_fails_while_allowed_still_fails_the_share", async () => {
+    const { session, deps, pickers } = setup();
+    const publish = deps.publish.getMockImplementation()!;
+    deps.publish.mockImplementation(async (track, o) => {
+      if ((track as unknown as FakeTrack).kind === "audio") throw new Error("network");
+      return publish(track, o);
+    });
+    const c = fakeStream(true);
+    const result = session.start(opts());
+    pickers[0]!.resolve(c.stream);
+    await expect(result).rejects.toThrow("network");
+    expect(session.state.status).toBe("idle");
+  });
+
+  it("an_audio_publish_done_just_before_a_block_is_dropped_once_live", async () => {
+    const { session, deps, pickers, published, unpublished, perm } = setup();
+    const publish = deps.publish.getMockImplementation()!;
+    deps.publish.mockImplementation(async (track, o) => {
+      const pub = await publish(track, o);
+      if ((track as unknown as FakeTrack).kind === "audio") perm.audio = false;
+      return pub;
+    });
+    const c = fakeStream(true);
+    const result = session.start(opts());
+    pickers[0]!.resolve(c.stream);
+    expect(await result).toBe("live");
+    await tick();
+    expect(session.state).toMatchObject({ status: "live", audio: false });
+    expect(unpublished).toEqual([published[1]]);
+    expect(c.audio!.stops).toBe(1);
+  });
+
+  it("a_start_while_blocked_asks_the_picker_for_no_audio", async () => {
+    const { session, deps, pickers, published, perm } = setup();
+    perm.audio = false;
+    const c = fakeStream(false);
+    const result = session.start(opts({ includeAudio: true }));
+    expect(deps.getDisplayMedia.mock.calls[0]![0].audio).toBe(false);
+    pickers[0]!.resolve(c.stream);
+    // Not "audio-missing": the picker gave what was asked; the dialog shows the block.
+    expect(await result).toBe("live");
+    expect(published.map((p) => p.track)).toEqual([c.video]);
     expect(session.state).toMatchObject({ status: "live", audio: false });
   });
 });

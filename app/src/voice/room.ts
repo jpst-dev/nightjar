@@ -136,6 +136,8 @@ export class Call {
   private serverReceive = true;
   /** A mic publish after the permission came back, while it runs (one at a time). */
   private micRepublish: Promise<void> | null = null;
+  /** Counts permission syncs: a republish that saw one meanwhile checks its result again. */
+  private permEvents = 0;
   /** Push-to-talk state for the Mic's gate (see `Mic.setTalk`); null = push-to-talk off. */
   private talk: boolean | null = null;
   private micHeld = false;
@@ -175,6 +177,11 @@ export class Call {
       },
       senderOf: ({ track }) => track.sender ?? null,
       sid: ({ sid }) => sid,
+      // Read live from LiveKit: a start that overlaps a server mute must see it at once.
+      audioAllowed: () => {
+        const perm = this.room?.localParticipant.permissions;
+        return sourceAllowed(perm?.canPublishSources, Track.Source.ScreenShareAudio);
+      },
       log: this.shareLog,
     });
     this.view = this.buildView();
@@ -258,14 +265,22 @@ export class Call {
       // keeps running for "Testar microfone" and for the publish when the permission returns.
       this.readPermissions(room);
       if (this.serverMic) {
-        const pub = await room.localParticipant.publishTrack(mic.track, {
-          source: Track.Source.Microphone,
-          dtx: true,
-        });
+        const joining = room;
+        const pub = await joining.localParticipant
+          .publishTrack(mic.track, { source: Track.Source.Microphone, dtx: true })
+          .catch((e: unknown) => {
+            // A server mute that landed after the read: LiveKit refuses the publish; join listen-only.
+            if (!this.seq.isCurrent(ticket)) throw e;
+            this.readPermissions(joining);
+            if (this.serverMic) throw e;
+            return null;
+          });
         if (!this.seq.isCurrent(ticket)) return; // superseded: the newer op tore the room down
-        this.micTrack = pub.track ?? null;
-        if (this.micMuted) await this.micTrack?.mute();
-        if (!this.seq.isCurrent(ticket)) return;
+        if (pub) {
+          this.micTrack = pub.track ?? null;
+          if (this.micMuted) await this.micTrack?.mute();
+          if (!this.seq.isCurrent(ticket)) return;
+        }
       }
       this.status = "connected";
       void room.startAudio().catch(() => {});
@@ -351,6 +366,8 @@ export class Call {
     } else if (this.micValue) {
       // Not published: keep the track state consistent for the next publish.
       this.micValue.track.enabled = !b;
+      // Allowed but unpublished (a mute that failed after a republish took it down): unmuting publishes it.
+      if (!b && this.room && this.serverMic) this.republishMic(this.room);
     }
     this.emit();
   }
@@ -528,6 +545,7 @@ export class Call {
    */
   private syncPermissions(room: Room): void {
     if (this.room !== room || this.status === "connecting") return;
+    this.permEvents++;
     const sources = room.localParticipant.permissions?.canPublishSources;
     this.readPermissions(room);
     if (!this.serverMic) this.micTrack = null;
@@ -542,7 +560,9 @@ export class Call {
   /** Publishes the running Mic again (permission back), once, with the person's own mute choice. */
   private republishMic(room: Room): void {
     const mic = this.micValue;
-    if (this.micRepublish || !mic || room.state !== ConnectionState.Connected) return;
+    if (this.micRepublish || !mic || this.room !== room || this.status === "connecting") return;
+    if (room.state !== ConnectionState.Connected) return;
+    const seen = this.permEvents;
     const run: Promise<void> = (async () => {
       // As in join: never leak audio before the mute applies.
       mic.track.enabled = !this.micMuted;
@@ -553,16 +573,39 @@ export class Call {
         });
         // Left, switched, the Mic stopped or blocked again meanwhile: teardown / LiveKit handle that publication.
         if (this.room !== room || this.micValue !== mic || !this.serverMic) return;
-        this.micTrack = pub.track ?? null;
-        if (this.micMuted) await this.micTrack?.mute();
+        const track = pub.track ?? null;
+        this.micTrack = track;
+        if (this.micMuted && track) {
+          await track.mute().catch(async (e: unknown) => {
+            console.warn("call: mute failed", e);
+            if (this.micTrack !== track) return;
+            // Never show a state others don't get: the person chose mute, so the mic goes away again
+            // (silent, shown muted); the next unmute publishes it.
+            this.micTrack = null;
+            await room.localParticipant.unpublishTrack(track, false).catch(() => {});
+          });
+        }
       } catch (e) {
         console.warn("call: mic republish failed", e);
       }
     })().finally(() => {
       if (this.micRepublish === run) this.micRepublish = null;
-      if (this.room === room) this.emit();
+      if (this.room !== room) return;
+      // A block and an unblock during the flight: the publish may have been refused, or LiveKit may
+      // have dropped what it accepted. Checked once per flight that saw a permission event.
+      if (seen !== this.permEvents && this.serverMic && !this.micPublished(room)) {
+        this.micTrack = null;
+        this.republishMic(room);
+      }
+      this.emit();
     });
     this.micRepublish = run;
+  }
+
+  /** `micTrack` is still LiveKit's mic publication in `room`. */
+  private micPublished(room: Room): boolean {
+    const track = this.micTrack;
+    return track !== null && room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track === track;
   }
 
   /** Starts the speaking detector of a remote mic track (replacing an older one of that user). */
