@@ -524,7 +524,12 @@ export function InviteList({
         </span>
       </div>
       <div className="acts">
-        <button type="button" className="btn" disabled={inv.expires_at <= now} onClick={() => onCopy(inv)}>
+        <button
+          type="button"
+          className="btn copy-invite"
+          disabled={inv.expires_at <= now}
+          onClick={() => onCopy(inv)}
+        >
           {copied === inv.code ? t.copied : t.copyInvite}
         </button>
         <button type="button" className="btn btn-danger" disabled={busy} onClick={() => onRevoke(inv.code)}>
