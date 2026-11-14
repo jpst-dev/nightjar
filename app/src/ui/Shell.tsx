@@ -34,7 +34,7 @@ import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound
 import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
-import { applyNoiseMode, withInputFallback } from "../voice/apply-settings";
+import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { Call } from "../voice/room";
@@ -200,11 +200,12 @@ export function Shell(props: ShellProps) {
     const settings = createSettingsStore(storage);
     // Volumes and share choices are keyed by user id, which is per server.
     const perServer = serverStorage(storage, session.serverUrl);
-    // Settings are read at join time, so a change before the next join applies. A saved
+    // Settings are read at join time, so a change before the next join applies; one made while the Mic
+    // starts is applied to it once it resolves. A saved
     // mic that is gone falls back to the system default (saved, so an open settings dialog
     // sees it too) with a notice.
     const start = () =>
-      withInputFallback(settings.get(), startMic, (fb) => {
+      startMicCaughtUp(settings, startMic, (fb) => {
         settings.save(fb);
         setNotice(copy.voiceSettings.deviceGone);
       }).then((m) => {
@@ -913,7 +914,7 @@ export function Shell(props: ShellProps) {
           inCall
             ? {
                 status: callRowStatus(props.status, view.status),
-                announce: layout === "stage-in-call",
+                announce: showAdmin || layout === "stage-in-call",
                 room: callChannelName(state, view, channelMemo.current) ?? "",
                 share,
                 noiseMode: settingsValue.noiseMode,
@@ -925,7 +926,8 @@ export function Shell(props: ShellProps) {
                 onNoiseMode: (m) => {
                   applyNoiseMode(settings, call.mic, m).catch((e: unknown) => {
                     console.warn("noise: apply failed", e);
-                    setError(copy.voiceSettings.inputFailed);
+                    // Like the dialog: a pick that is no longer the saved mode says nothing.
+                    if (settings.get().noiseMode === m) setError(copy.voiceSettings.inputFailed);
                   });
                 },
                 onLeave: leave,

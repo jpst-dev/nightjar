@@ -9,6 +9,7 @@ import {
   isMissingDevice,
   lateFallback,
   rampGain,
+  startMicCaughtUp,
   withInputFallback,
   type MicControls,
 } from "./apply-settings";
@@ -309,5 +310,58 @@ describe("applyNoiseMode", () => {
     const store = storeOf(base);
     await applyNoiseMode(store, null, "off");
     expect(store.get().noiseMode).toBe("off");
+  });
+});
+
+describe("startMicCaughtUp", () => {
+  const storeOf = (s: Settings) => {
+    let cur = s;
+    return { get: () => cur, set: (n: Settings) => (cur = n) };
+  };
+
+  it("a noise mode picked while the mic starts reaches that mic", async () => {
+    const mic = fakeMic();
+    const store = storeOf(base);
+    const run = vi.fn(async (_s: Settings) => {
+      store.set({ ...store.get(), noiseMode: "strong" });
+      return mic;
+    });
+    await expect(startMicCaughtUp(store, run, vi.fn())).resolves.toBe(mic);
+    expect(run).toHaveBeenCalledWith(base);
+    expect(mic.setNoiseMode).toHaveBeenCalledWith("strong");
+  });
+
+  it("nothing changed while starting: no calls on the mic", async () => {
+    const mic = fakeMic();
+    const store = storeOf(base);
+    await startMicCaughtUp(store, async () => mic, vi.fn());
+    expect(mic.setNoiseMode).not.toHaveBeenCalled();
+    expect(mic.setInput).not.toHaveBeenCalled();
+    expect(mic.calls).toEqual([]);
+  });
+
+  it("compares with the fallback settings the mic was started with", async () => {
+    const mic = fakeMic();
+    const store = storeOf(base);
+    const run = vi.fn(async (s: Settings) => {
+      if (s.inputDeviceId !== null) throw overconstrained();
+      return mic;
+    });
+    await startMicCaughtUp(store, run, (fb) => store.set(fb));
+    expect(mic.calls).toEqual([]);
+  });
+
+  it("a failed catch-up still returns the mic", async () => {
+    const mic = fakeMic();
+    vi.mocked(mic.setNoiseMode).mockRejectedValue(new Error("boom"));
+    const store = storeOf(base);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(
+      startMicCaughtUp(store, async () => {
+        store.set({ ...store.get(), noiseMode: "strong" });
+        return mic;
+      }, vi.fn()),
+    ).resolves.toBe(mic);
+    warn.mockRestore();
   });
 });

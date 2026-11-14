@@ -96,6 +96,34 @@ export async function withInputFallback<T>(
 }
 
 /**
+ * Starts a Mic from the current settings (with the missing-device fallback) and, once it
+ * resolves, applies what changed in the settings meanwhile (a noise pick made while it was
+ * starting). The difference is taken against the settings the Mic was actually started with,
+ * the fallback ones if it fell back. A failed catch-up is logged; the Mic is still returned.
+ */
+export async function startMicCaughtUp<M extends MicControls>(
+  store: Pick<SettingsStore, "get">,
+  run: (s: Settings) => Promise<M>,
+  onFallback: (s: Settings) => void,
+): Promise<M> {
+  let startedWith = store.get();
+  const mic = await withInputFallback(
+    startedWith,
+    (s) => {
+      startedWith = s;
+      return run(s);
+    },
+    onFallback,
+  );
+  try {
+    await applyToMic(mic, startedWith, store.get());
+  } catch (e) {
+    console.warn("mic: catch-up after start failed", e);
+  }
+  return mic;
+}
+
+/**
  * A missing-device fallback found after whoever asked went away (settings dialog closed
  * while its preview Mic was starting): the current settings without the missing device,
  * or null when another device was picked meanwhile.
