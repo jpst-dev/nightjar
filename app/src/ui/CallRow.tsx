@@ -31,7 +31,9 @@ export function CallRow(p: CallRowProps) {
           <i aria-hidden="true" />
           <span className="call-net-text">{p.status.text}</span>
         </span>
-        <button type="button" className="call-room" title={copy.shell.callRow.backToCall} onClick={p.onBackToCall}>
+        <button type="button" className="call-room" title={copy.shell.callRow.backToCall}
+          aria-label={`${copy.shell.callRow.backToCall}: ${p.room}`}
+          onClick={p.onBackToCall}>
           {p.room}
         </button>
       </div>

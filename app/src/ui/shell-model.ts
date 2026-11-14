@@ -397,6 +397,7 @@ export function callRowStatus(
   const row = copy.shell.callRow;
   let text: string = row.connected;
   if (ws === "offline") text = row.offline;
+  else if (ws === "connecting") text = row.serverConnecting;
   else if (call === "connecting") text = row.connecting;
   else if (call === "reconnecting") text = row.reconnecting;
   return { text, full, tone };

@@ -104,6 +104,29 @@ Out-of-call comparisons: `08-a-1280-text-channel-out-of-call` (toggle 944–984 
 
 No product code was changed in this task.
 
+## Final review fixes
+
+- **Heads and bands (Important 1 and 2).** `.chat-title .call-chat { margin-left: auto }`, with
+  `.people-toggle + .call-chat` and `.call-chat + .chat-title-x` at 0; `.band-where + .band-ctl, .band-roost + .band-ctl
+  { margin-left: auto }`. Measured with the real `shell.css` in headless Edge (temporary profile, sync off), rows of
+  900 and 600 px: in a text head the toggle, my chat button and the X end 104/56/8 px from the right edge (with no
+  toggle, 56/8; the plain X and the out-of-call head with the net mark are unchanged, 8 and 56/8); an in-call band
+  without the net mark ends its controls at the right (X 8 px from the edge), and the band with the net mark is
+  unchanged (X 8, the people toggle 151).
+- **A noise pick while the Mic starts (Important 3).** `startMicCaughtUp` (`voice/apply-settings.ts`) remembers the
+  settings the Mic really started with (the fallback ones after a fallback) and applies the difference to the live
+  settings once it resolves; a failed catch-up is logged and the Mic is still returned. Shell's start path uses it.
+- **Short status while the server connects (4).** Ruling: the call row's short text is "Conectando..." (the tooltip stays
+  "Conectando ao servidor..."): `copy.shell.callRow.serverConnecting`.
+- **A failed noise pick from the bar (5).** Ruling: the `inputFailed` notice shows only if the failed pick is still the
+  saved mode (the dialog's stale check); the console warning stays.
+- Polish: the admin page announces the connection in a call; the room button's accessible name is "Voltar para a
+  chamada: {room}"; the Sidebar test pins `title={status.full}`; stale comments fixed (the 177 px value is unchanged);
+  the unread dot has no ring in a text head (the button has no fill there; measured `box-shadow: none`, the hover ring
+  still matches the hover fill).
+- Left as is and sent to the user: the import cycle `CallRow` -> `Stage` (`SHARE_MENU`), a refactor outside this
+  branch's scope.
+
 ## Pending
 
 - The review fix wave (findings 1 and 2, and the review's other items), then a re-check of both heads.

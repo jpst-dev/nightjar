@@ -40,7 +40,8 @@ export type ChatBandProps = BandRoom & {
 } & ({ call?: undefined; onJoin(): void; onClose(): void; callChat?: ReactNode } | { call: CallBandControls });
 
 /**
- * The room on a band above its chat (sketch chat-mensagens.html): who is there and the connection. Out of a call
+ * The room on a band above its chat (sketch chat-mensagens.html): who is there, and the connection when `status` is
+ * given (not in a call: my call row announces it there). Out of a call
  * (frame 3) it ends in "Entrar na chamada" and the X; in my call (frame 1) the call shrinks to it, with mic, audio,
  * share, "Sair" and my room's chat button, lit while that chat is open.
  */
@@ -186,7 +187,7 @@ export type ChatTitleProps = {
   variant: "stage" | "panel";
   /** The chat icon (a room's chat, the default) or the # (a text channel). */
   icon?: "chat" | "hash";
-  /** "canal de texto", after the name: only on a text channel's row out of a call. */
+  /** "canal de texto", after the name: only on a text channel's head (out of a call or in one). */
   kindLabel?: string;
   /** The connection, as the band shows it: only on a text channel's row out of a call (no band above it). */
   status?: { text: string; tone: Tone };
@@ -199,9 +200,9 @@ export type ChatTitleProps = {
 };
 
 /**
- * A chat's title row: another room's chat or a text channel under my call's band (`stage`), any chat in the side
- * panel (`panel`), or a text channel's chat out of a call (`stage`, with `kindLabel` and `status`; sketch frame 8).
- * The icon, the title, the kind and the connection when given, and the X.
+ * A chat's title row: a text channel's head on the stage (`stage`, with `kindLabel`; out of a call it also has
+ * `status`, in one it has `callChat`; sketch frame 8), or any chat in the side panel (`panel`). The icon, the
+ * title, the kind and the connection when given, the people toggle, my room's chat button and the X.
  */
 export function ChatTitle(p: ChatTitleProps) {
   const size = p.variant === "panel" ? 16 : 18;

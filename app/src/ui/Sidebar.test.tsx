@@ -336,7 +336,7 @@ describe("Sidebar head", () => {
 
 describe("call row", () => {
   const CALL: CallRowProps = {
-    status: { text: "Conectado", full: "Conectado", tone: "ok" },
+    status: { text: "Conectado", full: "Conectado ao servidor", tone: "ok" },
     announce: false,
     room: "Sala principal",
     share: { kind: "start", disabled: false, label: "Compartilhar" },
@@ -363,9 +363,9 @@ describe("call row", () => {
     };
     const order = [
       at("call-row"),
-      at('title="Conectado"'),
+      at('title="Conectado ao servidor"'),
       at(">Conectado<"),
-      at(`title="${copy.shell.callRow.backToCall}"`),
+      at(`aria-label="${copy.shell.callRow.backToCall}: Sala principal"`),
       at("Sala principal"),
       at('aria-label="Compartilhar"'),
       at(`aria-label="${copy.voiceSettings.noise}: Padrão"`),

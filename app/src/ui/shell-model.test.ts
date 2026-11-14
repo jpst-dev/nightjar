@@ -494,6 +494,11 @@ describe("callRowStatus", () => {
       full: "Reconectando à chamada...",
       tone: "muted",
     });
+    expect(callRowStatus("connecting", "connected")).toEqual({
+      text: "Conectando...",
+      full: "Conectando ao servidor...",
+      tone: "muted",
+    });
     expect(callRowStatus("offline", "connected")).toEqual({
       text: "Sem conexão",
       full: "Sem conexão com o servidor. Tentando de novo...",

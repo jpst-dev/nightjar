@@ -68,6 +68,7 @@ export const copy = {
       connected: "Conectado",
       connecting: "Entrando...",
       reconnecting: "Reconectando...",
+      serverConnecting: "Conectando...",
       offline: "Sem conexão",
       backToCall: "Voltar para a chamada",
     },
