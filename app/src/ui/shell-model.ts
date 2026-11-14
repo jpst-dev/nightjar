@@ -386,6 +386,23 @@ export function stageStatus(ws: ConnectionStatus, call: CallStatus): { text: str
 }
 
 /**
+ * Call row status under the channel list: a short text, with the full stage text and tone kept
+ * for the title and colour.
+ */
+export function callRowStatus(
+  ws: ConnectionStatus,
+  call: CallStatus,
+): { text: string; full: string; tone: Tone } {
+  const { text: full, tone } = stageStatus(ws, call);
+  const row = copy.shell.callRow;
+  let text: string = row.connected;
+  if (ws === "offline") text = row.offline;
+  else if (call === "connecting") text = row.connecting;
+  else if (call === "reconnecting") text = row.reconnecting;
+  return { text, full, tone };
+}
+
+/**
  * Stage header count: the people in the call or, while watching, the screens that are live.
  * Null while nobody is on the list yet (just after joining), instead of "0 na chamada".
  */

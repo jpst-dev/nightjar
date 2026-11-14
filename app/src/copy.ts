@@ -62,6 +62,15 @@ export const copy = {
     testBuild: (commit: string) => `TESTE · ${commit}`,
   },
   shell: {
+    // Call row under the channel list (plan call-row; provisional)
+    callRow: {
+      label: "Chamada",
+      connected: "Conectado",
+      connecting: "Entrando...",
+      reconnecting: "Reconectando...",
+      offline: "Sem conexão",
+      backToCall: "Voltar para a chamada",
+    },
     voiceChannels: "Canais de voz",
     textChannels: "Canais de texto", // provisional
     channels: "Canais", // provisional

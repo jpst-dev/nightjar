@@ -27,6 +27,7 @@ import {
   sidebarChannels,
   sidebarTextChannels,
   stageMeta,
+  callRowStatus,
   stageStatus,
   statusMarks,
   stageTiles,
@@ -476,6 +477,27 @@ describe("stageStatus", () => {
     expect(stageStatus("online", "reconnecting")).toEqual({
       text: copy.stage.call.reconnecting,
       tone: "muted",
+    });
+  });
+});
+
+describe("callRowStatus", () => {
+  it("call_row_status_is_short_with_the_full_text_kept", () => {
+    expect(callRowStatus("online", "connected")).toEqual({ text: "Conectado", full: "Conectado", tone: "ok" });
+    expect(callRowStatus("online", "connecting")).toEqual({
+      text: "Entrando...",
+      full: "Entrando na chamada...",
+      tone: "muted",
+    });
+    expect(callRowStatus("online", "reconnecting")).toEqual({
+      text: "Reconectando...",
+      full: "Reconectando à chamada...",
+      tone: "muted",
+    });
+    expect(callRowStatus("offline", "connected")).toEqual({
+      text: "Sem conexão",
+      full: "Sem conexão com o servidor. Tentando de novo...",
+      tone: "danger",
     });
   });
 });
