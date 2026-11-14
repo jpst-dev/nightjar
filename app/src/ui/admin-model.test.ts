@@ -7,7 +7,11 @@ import {
   applyInviteChange,
   channelNameError,
   imageUploadErrorText,
+  INVITE_DEFAULTS,
+  INVITE_HOURS,
+  INVITE_USES,
   inviteExpiryText,
+  invitesNewestFirst,
   inviteUsesText,
   nextTypedName,
   parseInviteForm,
@@ -50,6 +54,22 @@ describe("splitUsers", () => {
 
   it("is empty for no users", () => {
     expect(splitUsers([])).toEqual({ active: [], disabled: [] });
+  });
+});
+
+describe("invite list and defaults", () => {
+  it("invites newest first", () => {
+    const list = [invite({ created_at: 1, code: "B" }), invite({ created_at: 3, code: "A" }), invite({ created_at: 3, code: "C" })];
+    const before = list.map((i) => i.code);
+    expect(invitesNewestFirst(list).map((i) => i.code)).toEqual(["A", "C", "B"]);
+    expect(list.map((i) => i.code)).toEqual(before);
+  });
+  it("defaults sit within the form limits", () => {
+    expect(INVITE_DEFAULTS.uses).toBeGreaterThanOrEqual(INVITE_USES.min);
+    expect(INVITE_DEFAULTS.uses).toBeLessThanOrEqual(INVITE_USES.max);
+    expect(INVITE_DEFAULTS.hours).toBeGreaterThanOrEqual(INVITE_HOURS.min);
+    expect(INVITE_DEFAULTS.hours).toBeLessThanOrEqual(INVITE_HOURS.max);
+    expect(INVITE_DEFAULTS).toEqual({ uses: 1, hours: 168 });
   });
 });
 

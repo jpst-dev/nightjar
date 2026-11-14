@@ -634,6 +634,12 @@ release script.
 - Channels: several text channels and several voice channels, created by an admin.
 - Accounts: username + password; joining requires an **invite link/code** generated
   by an admin. The first user created becomes admin.
+- **New-friend kit (2026-11-14; provisional, orquestrador):** design
+  `docs/superpowers/specs/2026-11-14-friend-kit-design.md`. "Copiar convite" copies a ready pt-BR message (server
+  address from the app's origin, code, uses left, deadline, download and guide links, steps); the address travels only
+  in that message (user, 2026-11-14). The login card opens on "Criar conta" on a first start and shows the username and
+  password rules up front, with "Repita a senha". The public guide is the draft `docs/releases-repo/README.md` (no IP,
+  no tailnet name; the user publishes it in `jpst-dev/nightjar-releases`). Onboarding uses node sharing (below).
 - **User management (plan 3, milestone a; user decisions 2026-11-08):**
   - **Remove = disable, never delete** (`invites.created_by` has no `ON DELETE` and
     foreign keys are on; plan 4 messages/uploads will reference authors). Migration
