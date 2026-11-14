@@ -677,7 +677,8 @@ release script.
   - **Login race (orquestrador, provisional, 2026-11-14):** Argon2 runs outside any lock; the session insert's
     `BEGIN IMMEDIATE` transaction re-reads the stored hash and the disabled flag and refuses with `401
     invalid_credentials` when the hash changed or the account was disabled since the verify, so a reset or password
-    change that commits meanwhile leaves no session. Design: `docs/superpowers/specs/2026-11-14-login-race-design.md`.
+    change that commits meanwhile leaves no session. The own password change re-checks the same way (and its session)
+    and never overwrites a reset that committed meanwhile. Design: `docs/superpowers/specs/2026-11-14-login-race-design.md`.
   - Claude's call: the API version stays 1 (no client has been released yet).
 
 ### Voice (must be excellent from v1)

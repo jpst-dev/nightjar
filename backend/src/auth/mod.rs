@@ -206,6 +206,23 @@ async fn create_session_if_unchanged(
     Ok(Some(token))
 }
 
+/// Test seam for the races above: one SQL statement (`?` = the user's id) that `login` and
+/// `change_password` run right after Argon2 verified, i.e. inside the window the re-checks close.
+/// Thread-local, so it reaches only the server task of a current-thread `#[tokio::test]`.
+#[cfg(test)]
+pub(crate) mod race_probe {
+    thread_local! {
+        pub static AFTER_VERIFY: std::cell::Cell<Option<&'static str>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    pub async fn run(pool: &sqlx::SqlitePool, user_id: i64) {
+        if let Some(sql) = AFTER_VERIFY.with(|c| c.take()) {
+            sqlx::query(sql).bind(user_id).execute(pool).await.unwrap();
+        }
+    }
+}
+
 pub async fn login(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -239,7 +256,8 @@ pub async fn login(
         state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
     }
-    state.limiter.record_success(&req.username);
+    #[cfg(test)]
+    race_probe::run(&state.pool, row.id).await;
     // Only after the password verified, so this does not reveal that the account exists.
     if row.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
@@ -256,6 +274,8 @@ pub async fn login(
     )
     .await?
     .ok_or_else(invalid)?;
+    // Only once the session exists, so a refused login never clears the failure count.
+    state.limiter.record_success(&req.username);
     Ok(Json(AuthResponse {
         token,
         user: User {
@@ -302,6 +322,7 @@ pub async fn change_password(
         .fetch_one(&state.pool)
         .await
         .map_err(ApiError::internal)?;
+    let verified_hash = current.clone();
     if !password::verify(req.current_password, current).await? {
         state.limiter.record_failure(ip, Some(&user.username));
         return Err(ApiError::new(
@@ -309,33 +330,75 @@ pub async fn change_password(
             "invalid_credentials",
         ));
     }
-    state.limiter.record_success(&user.username);
+    #[cfg(test)]
+    race_probe::run(&state.pool, user.id).await;
     // Hash before taking the write lock so other writers don't queue behind Argon2.
     let new_hash = password::hash(req.new_password).await?;
     // AuthUser already proved the header holds a valid token.
     let token_hash = session::bearer_token(&headers)
         .map(session::hash_token)
         .ok_or_else(ApiError::unauthorized)?;
+    replace_own_password_if_unchanged(&state.pool, user.id, &verified_hash, &new_hash, &token_hash)
+        .await?;
+    // Only once the change is written, so a refused change never clears the failure count.
+    state.limiter.record_success(&user.username);
+    Ok(StatusCode::NO_CONTENT)
+}
 
-    let mut tx = state
-        .pool
+/// The change-password write: replaces the hash and deletes the caller's other sessions, only if
+/// the caller's session still exists (`401 unauthorized` otherwise) and the account still holds
+/// `verified_hash` (`401 invalid_credentials` otherwise), read in the write's own transaction.
+/// An admin reset or `--reset-password` that commits after the verify is never overwritten
+/// (spec `2026-11-14-login-race-design.md`).
+async fn replace_own_password_if_unchanged(
+    pool: &sqlx::SqlitePool,
+    user_id: i64,
+    verified_hash: &str,
+    new_hash: &str,
+    token_hash: &[u8],
+) -> Result<(), ApiError> {
+    let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(ApiError::internal)?;
+    // Dropping `tx` on a refusal rolls back the (empty) transaction.
+    let session_live: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE token_hash = ? AND user_id = ?)",
+    )
+    .bind(token_hash)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
+    if !session_live {
+        return Err(ApiError::unauthorized());
+    }
+    let current: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+    if current.as_deref() != Some(verified_hash) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+        ));
+    }
     sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
-        .bind(&new_hash)
-        .bind(user.id)
+        .bind(new_hash)
+        .bind(user_id)
         .execute(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
     sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
-        .bind(user.id)
+        .bind(user_id)
         .bind(token_hash)
         .execute(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
     tx.commit().await.map_err(ApiError::internal)?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 pub async fn me(AuthUser(user): AuthUser) -> Json<User> {
@@ -585,5 +648,198 @@ mod tests {
             .unwrap()
             .expect("live session");
         assert_eq!(user.id, id);
+    }
+
+    async fn insert_session(pool: &sqlx::SqlitePool, user_id: i64, raw: &str) {
+        sqlx::query(
+            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, 0, ?)",
+        )
+        .bind(super::session::hash_token(raw))
+        .bind(user_id)
+        .bind(crate::now() + 3600)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn stored_hash(pool: &sqlx::SqlitePool, id: i64) -> String {
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn password_change_refuses_a_hash_changed_since_verify() {
+        let (_dir, pool, id) = race_pool().await;
+        insert_session(&pool, id, "mine").await;
+        insert_session(&pool, id, "other").await;
+        let token_hash = super::session::hash_token("mine");
+        // The change verified the old hash; an admin reset committed "hash-now" meanwhile.
+        let err = super::replace_own_password_if_unchanged(
+            &pool,
+            id,
+            "hash-before",
+            "hash-new",
+            &token_hash,
+        )
+        .await
+        .expect_err("a stale hash was overwritten");
+        assert_eq!(
+            (err.status.as_u16(), err.code),
+            (401, "invalid_credentials")
+        );
+        assert_eq!(stored_hash(&pool, id).await, "hash-now");
+        assert_eq!(session_rows(&pool).await, 2);
+    }
+
+    #[tokio::test]
+    async fn password_change_refuses_a_deleted_session() {
+        let (_dir, pool, id) = race_pool().await;
+        insert_session(&pool, id, "other").await;
+        let token_hash = super::session::hash_token("mine");
+        let err = super::replace_own_password_if_unchanged(
+            &pool,
+            id,
+            "hash-now",
+            "hash-new",
+            &token_hash,
+        )
+        .await
+        .expect_err("a change without a live session went through");
+        assert_eq!((err.status.as_u16(), err.code), (401, "unauthorized"));
+        assert_eq!(stored_hash(&pool, id).await, "hash-now");
+        assert_eq!(session_rows(&pool).await, 1);
+    }
+
+    #[tokio::test]
+    async fn password_change_with_the_verified_hash_replaces_it() {
+        let (_dir, pool, id) = race_pool().await;
+        insert_session(&pool, id, "mine").await;
+        insert_session(&pool, id, "other").await;
+        let token_hash = super::session::hash_token("mine");
+        super::replace_own_password_if_unchanged(&pool, id, "hash-now", "hash-new", &token_hash)
+            .await
+            .unwrap();
+        assert_eq!(stored_hash(&pool, id).await, "hash-new");
+        assert!(
+            super::session::lookup(&pool, "mine")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            super::session::lookup(&pool, "other")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    // Wiring: over HTTP, with the account changed between Argon2's verify and the write
+    // (`race_probe`). A handler that skips its re-check fails these.
+
+    impl Harness {
+        async fn post(&self, path: &str, token: Option<&str>, body: Value) -> (u16, Value) {
+            let mut req = self.client.post(format!("{}{path}", self.base)).json(&body);
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            let res = req.send().await.unwrap();
+            (res.status().as_u16(), res.json().await.unwrap_or_default())
+        }
+    }
+
+    fn after_verify(sql: &'static str) {
+        super::race_probe::AFTER_VERIFY.with(|c| c.set(Some(sql)));
+    }
+
+    #[tokio::test]
+    async fn login_refuses_when_the_hash_changes_after_verify() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        let before = session_rows(&h.pool).await;
+        after_verify("UPDATE users SET password_hash = 'reset-meanwhile' WHERE id = ?");
+        let (status, body) = h
+            .post(
+                "/api/auth/login",
+                None,
+                json!({ "username": "ana", "password": PW }),
+            )
+            .await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (401, Some("invalid_credentials"))
+        );
+        assert_eq!(session_rows(&h.pool).await, before, "a session was created");
+    }
+
+    #[tokio::test]
+    async fn login_refuses_when_disabled_after_verify() {
+        let h = spawn().await;
+        assert_eq!(h.register("ana", None).await.0, 201);
+        let before = session_rows(&h.pool).await;
+        after_verify("UPDATE users SET disabled_at = 1 WHERE id = ?");
+        let (status, body) = h
+            .post(
+                "/api/auth/login",
+                None,
+                json!({ "username": "ana", "password": PW }),
+            )
+            .await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (401, Some("invalid_credentials"))
+        );
+        assert_eq!(session_rows(&h.pool).await, before, "a session was created");
+    }
+
+    #[tokio::test]
+    async fn password_change_refuses_when_reset_after_verify() {
+        let h = spawn().await;
+        let (_, body) = h.register("ana", None).await;
+        let token = body["token"].as_str().unwrap().to_string();
+        after_verify("UPDATE users SET password_hash = 'reset-meanwhile' WHERE id = ?");
+        let (status, body) = h
+            .post(
+                "/api/me/password",
+                Some(&token),
+                json!({ "current_password": PW, "new_password": "brand-new-password" }),
+            )
+            .await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (401, Some("invalid_credentials"))
+        );
+        let hash: String = sqlx::query_scalar("SELECT password_hash FROM users")
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+        assert_eq!(hash, "reset-meanwhile", "the reset was overwritten");
+    }
+
+    #[tokio::test]
+    async fn password_change_refuses_when_the_session_goes_after_verify() {
+        let h = spawn().await;
+        let (_, body) = h.register("ana", None).await;
+        let token = body["token"].as_str().unwrap().to_string();
+        after_verify("DELETE FROM sessions WHERE user_id = ?");
+        let (status, body) = h
+            .post(
+                "/api/me/password",
+                Some(&token),
+                json!({ "current_password": PW, "new_password": "brand-new-password" }),
+            )
+            .await;
+        assert_eq!((status, body["code"].as_str()), (401, Some("unauthorized")));
+        let (status, _) = h
+            .post(
+                "/api/auth/login",
+                None,
+                json!({ "username": "ana", "password": PW }),
+            )
+            .await;
+        assert_eq!(status, 200, "the old password no longer works");
     }
 }
