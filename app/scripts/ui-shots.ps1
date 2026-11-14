@@ -1,12 +1,14 @@
 # Headless clients for UI checks: screenshots with no window at all, so nothing takes the focus on the PC.
 #
-#   pwsh app/scripts/ui-shots.ps1 -Start [-Clients 1|2] [-Size 1280x800|960x600] [-ReducedMotion]
+#   pwsh app/scripts/ui-shots.ps1 -Start [-Clients 1|2] [-Size 1280x800|960x600] [-ReducedMotion] [-KeepMicNudge]
 #   pwsh app/scripts/ui-shots.ps1 -Stop
 #   node app/scripts/cdp.mjs <port> screenshot <out.png>
 #
 # Client A answers CDP on port 9231, client B on 9232: Edge --headless=new on http://localhost:1420, each with its
 # own temporary profile (every -Start begins logged out). Fake mic and camera; getDisplayMedia returns Chromium's
 # fake screen with no picker.
+# New profiles would get the one-time "Testar microfone" nudge after the login on every shot: -Start marks it done
+# (micNudge.v1 = "done" over CDP). -KeepMicNudge leaves it alone, for a check of the nudge itself.
 # -Start starts vite only if port 1420 is free, records what it started and returns to the shell.
 # -Stop closes only the process trees recorded in the scratch dir: never other Edge windows, an installed Nightjar
 # or a vite this script did not start.
@@ -15,7 +17,8 @@ param(
   [switch]$Stop,
   [ValidateSet(1, 2)][int]$Clients = 1,
   [ValidateSet('1280x800', '960x600')][string]$Size = '1280x800',
-  [switch]$ReducedMotion
+  [switch]$ReducedMotion,
+  [switch]$KeepMicNudge
 )
 $ErrorActionPreference = 'Stop'
 # Agent checks never play a real call sound (Rust command and the vite build read these).
@@ -49,6 +52,22 @@ function Stop-Recorded {
     Write-Host 'nothing recorded'
   }
   Remove-Item (Join-Path $scratch 'profile-*') -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The app shows the nudge while micNudge.v1 is "pending" (app/src/ui/mic-nudge.ts), read when the home mounts; a nudge
+# already on screen goes away only with a reload. Template literals keep the JS free of quotes for the native call.
+function Set-MicNudgeDone([int]$port) {
+  $cdp = Join-Path $PSScriptRoot 'cdp.mjs'
+  $js = '(() => { localStorage.setItem(`micNudge.v1`, `done`); if (!document.querySelector(`.home-nudge`)) return `seeded`; ' +
+    'setTimeout(() => location.reload(), 0); return `reloading`; })()'
+  $raw = & node $cdp $port eval $js
+  if ($LASTEXITCODE -ne 0) { throw "could not mark the mic nudge done on CDP port $port" }
+  if ((($raw | Select-Object -Last 1) | ConvertFrom-Json) -eq 'reloading') {
+    $back = 'document.readyState === `complete` && localStorage.getItem(`micNudge.v1`) === `done` && ' +
+      '!document.querySelector(`.home-nudge`)'
+    & node $cdp $port wait $back 15000 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the page on CDP port $port did not come back without the mic nudge" }
+  }
 }
 
 if ($Stop) { Stop-Recorded; if (-not $Start) { return } }
@@ -118,6 +137,7 @@ try {
     }
     $page = (& node (Join-Path $PSScriptRoot 'cdp.mjs') $port eval '`${innerWidth}x${innerHeight}`' | ConvertFrom-Json)
     if ($page -ne $Size) { throw "client on port $port has a $page page instead of $Size" }
+    if (-not $KeepMicNudge) { Set-MicNudgeDone $port }
   }
 } catch {
   Stop-Recorded
@@ -125,5 +145,5 @@ try {
 }
 
 Write-Host "Client A: CDP port 9231$(if ($Clients -eq 2) { '; client B: CDP port 9232' })"
-Write-Host "Size $Size, reduced motion: $([bool]$ReducedMotion), vite: $(if ($viteStarted) { 'started here' } else { 'already running, left alone' })"
+Write-Host "Size $Size, reduced motion: $([bool]$ReducedMotion), mic nudge: $(if ($KeepMicNudge) { 'kept' } else { 'marked done' }), vite: $(if ($viteStarted) { 'started here' } else { 'already running, left alone' })"
 Write-Host "Stop: pwsh app/scripts/ui-shots.ps1 -Stop (logs: $scratch)"
