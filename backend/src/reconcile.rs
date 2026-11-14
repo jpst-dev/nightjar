@@ -1,6 +1,6 @@
 //! Periodic reconcile of in-memory presence against LiveKit (the source of truth).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
@@ -9,7 +9,7 @@ use tracing::{debug, info, warn};
 
 use crate::api::ChannelKind;
 use crate::channels;
-use crate::media::{channel_id_from_room, room_name};
+use crate::media::{VoicePermission, channel_id_from_room, room_name};
 use crate::state::AppState;
 
 pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
@@ -59,6 +59,16 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
             }
         };
 
+    // Server mute / deafen: a permission that differs from the stored flags is corrected.
+    let blocked: HashMap<i64, VoicePermission> =
+        match crate::moderation::blocked_users(&state.pool).await {
+            Ok(map) => map,
+            Err(e) => {
+                warn!("reconcile: reading voice flags failed: {e:#}");
+                HashMap::new()
+            }
+        };
+
     // 4. Replace each voice channel's presence with LiveKit's view.
     for (&id, &generation) in voice_ids.iter().zip(&generations) {
         let room = room_name(id);
@@ -79,6 +89,17 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
                         {
                             warn!(
                                 "reconcile: removing disabled user {user} from {room} failed: {e:#}"
+                            );
+                        }
+                        let desired = blocked.get(&user).copied().unwrap_or(VoicePermission::FULL);
+                        if p.permission != desired
+                            && let Err(e) = state
+                                .media
+                                .set_permission(&room, &p.identity, desired)
+                                .await
+                        {
+                            warn!(
+                                "reconcile: set permission for user {user} in {room} failed: {e:#}"
                             );
                         }
                         participants.push((user, p.sid, p.screen_sharing));

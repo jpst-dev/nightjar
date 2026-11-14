@@ -1,7 +1,10 @@
 //! Admin voice moderation: server mute / deafen (enforced by the media server).
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use sqlx::SqlitePool;
 use tracing::{info, warn};
 
 use crate::api::{ServerMessage, VoiceModerationRequest};
@@ -31,6 +34,21 @@ pub(crate) async fn apply_permission(state: &AppState, user_id: i64, perm: Voice
             warn!("voice moderation: set permission for user {user_id} in {room} failed: {e:#}");
         }
     }
+}
+
+/// The permission every user with a server flag set must have (others are not listed).
+pub(crate) async fn blocked_users(
+    pool: &SqlitePool,
+) -> anyhow::Result<HashMap<i64, VoicePermission>> {
+    let rows: Vec<(i64, bool, bool)> = sqlx::query_as(
+        "SELECT id, server_muted, server_deafened FROM users          WHERE server_muted = 1 OR server_deafened = 1",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, muted, deafened)| (id, voice_permission(muted, deafened)))
+        .collect())
 }
 
 /// Sets or clears the server mute / deafen of a user. Only the given fields change.

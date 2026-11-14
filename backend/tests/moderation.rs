@@ -4,7 +4,7 @@ mod wsh;
 
 use backend::api::ServerMessage;
 use backend::media::VoicePermission;
-use common::{PW, TestApp, create_voice, joined, register_admin, webhook};
+use common::{PW, TestApp, create_voice, joined, participant_with, register_admin, webhook};
 use serde_json::{Value, json};
 use std::time::Duration;
 use wsh::{ws_hello, ws_next, ws_try_next};
@@ -231,4 +231,65 @@ async fn admin_can_moderate_self_and_other_admin() {
         let res = moderate(&app, &admin, id, json!({ "server_muted": true })).await;
         assert_eq!(res.status(), 204);
     }
+}
+
+const MUTED: VoicePermission = VoicePermission {
+    mic: false,
+    receive: true,
+};
+
+#[tokio::test]
+async fn mute_between_token_and_join_is_applied_on_join() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    let room = format!("voice-{ch}");
+
+    let res = moderate(&app, &admin, bob, json!({ "server_muted": true })).await;
+    assert_eq!(res.status(), 204);
+    assert!(app.media.permission_updates().is_empty());
+
+    webhook(&app, "valid", joined(&room, bob, "PA_b")).await;
+    assert_eq!(
+        app.media.permission_updates(),
+        vec![(room, bob.to_string(), MUTED)]
+    );
+}
+
+#[tokio::test]
+async fn join_of_unblocked_user_sends_no_update() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{ch}"), bob, "PA_b")).await;
+    assert!(app.media.permission_updates().is_empty());
+}
+
+#[tokio::test]
+async fn reconcile_corrects_permission() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    let room = format!("voice-{ch}");
+    sqlx::query("UPDATE users SET server_muted = 1 WHERE id = ?")
+        .bind(bob)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    app.media.set_room(
+        &room,
+        vec![participant_with(bob, "PA_b", false, VoicePermission::FULL)],
+    );
+
+    app.reconcile().await.unwrap();
+    assert_eq!(
+        app.media.permission_updates(),
+        vec![(room.clone(), bob.to_string(), MUTED)]
+    );
+
+    app.reconcile().await.unwrap();
+    assert_eq!(app.media.permission_updates().len(), 1);
 }
