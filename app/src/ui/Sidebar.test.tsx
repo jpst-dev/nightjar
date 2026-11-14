@@ -447,6 +447,24 @@ describe("Sidebar server marks and locked buttons", () => {
     (open.props as { onClick(): void }).onClick();
     expect(clicks).toBe(1);
   });
+
+  it("a_missing_mic_button_says_so_and_stays_clickable", () => {
+    const onClick = () => {};
+    const props = (el: ReturnType<typeof MicButton>) =>
+      el.props as { title?: string; "aria-label"?: string; "aria-disabled"?: boolean; className: string; onClick?(): void };
+    const missing = props(MicButton({ audio: { micMuted: true, deafened: false, micMissing: true }, onClick, className: "btn" }));
+    expect(missing.title).toBe(copy.shell.noMic);
+    expect(missing["aria-label"]).toBe(copy.shell.noMic);
+    expect(missing["aria-disabled"]).toBeUndefined();
+    expect(missing.className).toBe("btn off");
+    expect(missing.onClick).toBe(onClick);
+    // A server lock wins: no retry from the button.
+    const locked = props(
+      MicButton({ audio: { micMuted: true, deafened: false, micMissing: true, micLocked: true }, onClick, className: "btn" }),
+    );
+    expect(locked.title).toBe(copy.moderation.serverMuted);
+    expect(locked.onClick).toBeUndefined();
+  });
 });
 
 describe("Sidebar person rows", () => {

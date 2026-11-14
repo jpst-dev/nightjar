@@ -25,7 +25,13 @@ describe("serverBlock", () => {
     expect(b.mic).toBe(false);
     expect(b.receive).toBe(false);
     const e = effectiveAudio(base, b);
-    expect(e).toStrictEqual({ micMuted: false, deafened: false, micLocked: false, audioLocked: false });
+    expect(e).toStrictEqual({
+      micMuted: false,
+      deafened: false,
+      micLocked: false,
+      audioLocked: false,
+      micMissing: false,
+    });
   });
 });
 
@@ -59,6 +65,21 @@ describe("effectiveAudio", () => {
 
   it("receive block deafens and locks the audio", () => {
     expect(effectiveAudio(base, { mic: true, receive: true })).toMatchObject({ deafened: true, audioLocked: true });
+  });
+});
+
+describe("effectiveAudio with a missing mic", () => {
+  it("a_missing_mic_shows_muted_without_touching_the_choice", () => {
+    expect(effectiveAudio(base, none, true)).toStrictEqual({
+      micMuted: true,
+      deafened: false,
+      micLocked: false,
+      audioLocked: false,
+      micMissing: true,
+    });
+    // The server lock wins.
+    expect(effectiveAudio(base, { mic: true, receive: false }, true).micMissing).toBe(false);
+    expect(effectiveAudio(base, none).micMissing).toBe(false);
   });
 });
 

@@ -99,6 +99,8 @@ export const copy = {
     outOfCall: "Fora de chamada",
     muteMic: "Silenciar microfone",
     unmuteMic: "Ligar microfone",
+    // Listen-only: the mic button's title / accessible name (audit N7)
+    noMic: "Sem microfone. Clique para tentar de novo.",
     deafen: "Desligar áudio",
     undeafen: "Ligar áudio",
     sharing: "compartilhando tela",
@@ -129,6 +131,7 @@ export const copy = {
     },
     dock: {
       mic: "Microfone",
+      noMic: "Sem microfone",
       pttHint: (key: string) => `Aperte ${key} para falar`,
       audio: "Áudio",
       leave: "Sair",
@@ -150,9 +153,16 @@ export const copy = {
       removed: "Você foi removido da chamada.",
       elsewhere: "A chamada caiu porque sua conta entrou de outro lugar.",
     },
-    micLost: "O microfone parou de funcionar e não foi possível usar o padrão do sistema. Saia da chamada e entre de novo.",
-    micDenied: "O microfone foi bloqueado. Libere o acesso ao microfone nas configurações do Windows.",
-    micMissing: "Nenhum microfone encontrado. Conecte um e tente de novo.",
+    // Joined without a working mic (audit N7; provisional, orquestrador)
+    listenOnly: {
+      missing: "Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone.",
+      blocked:
+        "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone e clique no microfone.",
+      failed: "Você entrou só para ouvir: não foi possível ligar o microfone. Clique no microfone para tentar de novo.",
+      lost: "O microfone parou de funcionar. Você continua na chamada só para ouvir; clique no microfone para tentar de novo.",
+      back: "Microfone conectado. Os outros já podem ouvir você.",
+      backMuted: "Microfone conectado. Você continua silenciado.",
+    },
   },
   volume: {
     scale: ["0", "100 %", "200 %"],
@@ -247,6 +257,9 @@ export const copy = {
     meterStarting: "Ligando o microfone para medir o nível...",
     meterWaiting: "O nível aparece quando a chamada terminar de conectar.",
     meterUnavailable: "Não foi possível ligar o microfone para medir o nível.",
+    meterMissing: "Nenhum microfone encontrado. Conecte um para medir o nível.",
+    meterBlocked:
+      "O acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone.",
     manualThreshold: "Limite manual (vale no modo Manual)",
     micVolume: "Volume do microfone",
     agc: "Ajuste automático de volume",
