@@ -1426,6 +1426,7 @@ export function Shell(props: ShellProps) {
           home={homeView(homeChannels(props.status, channels), me.is_admin)}
           onJoin={join}
           onOpenAdmin={() => setPage("admin")}
+          onOpenSettings={() => setSettingsOpen(true)}
           chat={stageChat}
           panel={panel}
           corner={corner}

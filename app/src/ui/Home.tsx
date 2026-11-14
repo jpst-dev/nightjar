@@ -1,26 +1,31 @@
-import { useEffect, useReducer, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { copy } from "../copy";
 import type { ConnectionStatus } from "../lib/ws";
 import { loadSession } from "../settings/settings";
 import { Avatar } from "./Avatar";
+import { Banner } from "./Banner";
 import { createAwayGrace, withoutMe, type HomeRoom, type HomeView } from "./home-model";
 import { Logo } from "./Logo";
+import { dismissMicNudge, shouldShowMicNudge } from "./mic-nudge";
 
 export type HomeProps = {
   view: HomeView;
   onJoin(channelId: number): void;
   onOpenAdmin(): void;
+  /** Opens Configurações (it opens on "Voz e áudio"). */
+  onOpenSettings(): void;
 };
 
 /** The stage out of a call: where everyone is. */
-export function Home({ view, onJoin, onOpenAdmin }: HomeProps) {
+export function Home({ view, onJoin, onOpenAdmin, onOpenSettings }: HomeProps) {
   const away = view.kind === "away";
   const awayShown = useAwayGrace(away ? view.status : "online", away && view.rooms !== null);
   if (view.kind === "loading") return null;
   if (view.kind === "away") return awayShown ? <HomeAway rooms={withoutMe(view.rooms, savedUserId())} /> : null;
+  const nudge = <MicNudge onOpenSettings={onOpenSettings} />;
   if (view.kind === "no-rooms") {
     return (
-      <HomeLayout>
+      <HomeLayout nudge={nudge}>
         <h1>{copy.home.noRooms}</h1>
         {view.isAdmin ? (
           <button type="button" className="btn btn-primary home-main" onClick={onOpenAdmin}>
@@ -33,7 +38,7 @@ export function Home({ view, onJoin, onOpenAdmin }: HomeProps) {
     );
   }
   return (
-    <HomeLayout>
+    <HomeLayout nudge={nudge}>
       <h1>{view.headline}</h1>
       {view.line !== null && <p>{view.line}</p>}
       <button type="button" className="btn btn-primary home-main" onClick={() => onJoin(view.primary.id)}>
@@ -94,10 +99,74 @@ export function HomeAway({ rooms }: { rooms: HomeRoom[] | null }) {
   );
 }
 
-function HomeLayout({ children }: { children: ReactNode }) {
+function storageOrNull(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One-time pointer to "Testar microfone" after the first login on this PC (`mic-nudge.ts`).
+ * Starts nothing by itself; either button ends it for good. "Agora não" hands the focus to the
+ * home's main button, so it never falls to the page.
+ */
+export function MicNudge({ onOpenSettings, initiallyShown }: { onOpenSettings(): void; initiallyShown?: boolean }) {
+  const [shown, setShown] = useState(() => {
+    if (initiallyShown !== undefined) return initiallyShown;
+    const s = storageOrNull();
+    return s !== null && shouldShowMicNudge(s);
+  });
+  const ref = useRef<HTMLDivElement>(null);
+  if (!shown) return null;
+  const end = () => {
+    const s = storageOrNull();
+    if (s !== null) dismissMicNudge(s);
+    setShown(false);
+  };
+  return (
+    <div className="home-nudge" ref={ref}>
+      <Banner
+        tone="info"
+        text={copy.home.micNudge.text}
+        action={
+          <>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                end();
+                onOpenSettings();
+              }}
+            >
+              {copy.home.micNudge.open}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                const main = ref.current?.closest(".home-text")?.querySelector<HTMLElement>(".home-main");
+                end();
+                main?.focus();
+              }}
+            >
+              {copy.home.micNudge.dismiss}
+            </button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+function HomeLayout({ children, nudge }: { children: ReactNode; nudge?: ReactNode }) {
   return (
     <div className="home">
-      <div className="home-text">{children}</div>
+      <div className="home-text">
+        {nudge}
+        {children}
+      </div>
       <span className="home-logo">
         <Logo variant="symbol" size={230} />
       </span>

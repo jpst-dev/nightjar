@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { copy } from "../copy";
-import { Home, HomeAway } from "./Home";
+import { Home, HomeAway, MicNudge } from "./Home";
 import type { HomeRoom } from "./home-model";
 
 const noop = () => {};
@@ -48,9 +48,26 @@ describe("Home", () => {
         view={{ kind: "rooms", headline: "h", line: null, primary, others: [other] }}
         onJoin={noop}
         onOpenAdmin={noop}
+        onOpenSettings={noop}
       />,
     );
     expect(html).toContain(copy.shell.join("Geral"));
     expect(html).toContain(`>${copy.home.join}</button>`);
+  });
+});
+
+describe("MicNudge", () => {
+  it("points to the mic test with two buttons and starts nothing", () => {
+    const html = renderToStaticMarkup(<MicNudge onOpenSettings={noop} initiallyShown />);
+    expect(html).toContain('role="status"');
+    expect(html).toContain(copy.home.micNudge.text);
+    expect(html).toContain(copy.home.micNudge.open);
+    expect(html).toContain(copy.home.micNudge.dismiss);
+    expect(html).toContain('class="home-nudge"');
+    expect(html.match(/<button/g)).toHaveLength(2);
+  });
+
+  it("renders nothing when not pending (no storage here)", () => {
+    expect(renderToStaticMarkup(<MicNudge onOpenSettings={noop} />)).toBe("");
   });
 });

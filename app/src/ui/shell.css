@@ -857,6 +857,11 @@ button.person[aria-expanded="true"] {
   font-size: var(--t-lg);
   overflow-wrap: anywhere;
 }
+/* One-time "Testar microfone" nudge above the home's headline (audit N9). */
+.home-nudge {
+  margin-bottom: 24px;
+  max-width: 560px;
+}
 .home-main {
   min-height: 44px;
   margin-top: 24px;

@@ -125,6 +125,12 @@ export const copy = {
       hint: "Confira se o Tailscale está ligado e conectado. O Nightjar volta sozinho quando o servidor responder.",
       lastList: "Na última conexão:",
     },
+    // One-time nudge after the first login on this PC (audit N9; provisional)
+    micNudge: {
+      text: "Antes da primeira chamada, teste seu microfone: grave 5 segundos e ouça como os outros vão te ouvir.",
+      open: "Abrir Voz e áudio",
+      dismiss: "Agora não",
+    },
   },
   stage: {
     call: {
