@@ -439,3 +439,103 @@ async fn disconnect_removes_from_every_room() {
         vec![(format!("voice-{a}"), bob.to_string())]
     );
 }
+
+fn left(room: &str, user: i64, sid: &str) -> Value {
+    json!({ "event": "participant_left", "room": room, "identity": user.to_string(), "sid": sid })
+}
+
+#[tokio::test]
+async fn member_cannot_move() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, _) = register_member(&app, &admin, "bob").await;
+    let (_, carol) = register_member(&app, &admin, "carol").await;
+    let a = create_voice(&app, &admin).await;
+    let b = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{a}"), carol, "PA_c")).await;
+    assert_code(
+        post_move(&app, &bob_token, carol, b).await,
+        403,
+        "forbidden",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn move_fallback_spares_a_person_moved_back() {
+    let app = TestApp::spawn_with(|c| c.livekit.move_timeout_ms = 300).await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let a = create_voice(&app, &admin).await;
+    let b = create_voice(&app, &admin).await;
+    let (room_a, room_b) = (format!("voice-{a}"), format!("voice-{b}"));
+    webhook(&app, "valid", joined(&room_a, bob, "PA_b1")).await;
+
+    assert_eq!(post_move(&app, &admin, bob, b).await.status(), 202);
+    // Bob obeys, then is back in A with a new session before the timeout.
+    webhook(&app, "valid", joined(&room_b, bob, "PA_b2")).await;
+    webhook(&app, "valid", left(&room_a, bob, "PA_b1")).await;
+    webhook(&app, "valid", joined(&room_a, bob, "PA_b3")).await;
+    webhook(&app, "valid", left(&room_b, bob, "PA_b2")).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(app.media.removed().is_empty(), "{:?}", app.media.removed());
+}
+
+#[tokio::test]
+async fn move_fallback_spares_a_person_who_obeyed_a_later_move() {
+    let app = TestApp::spawn_with(|c| c.livekit.move_timeout_ms = 300).await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let a = create_voice(&app, &admin).await;
+    let b = create_voice(&app, &admin).await;
+    let c = create_voice(&app, &admin).await;
+    let (room_a, room_c) = (format!("voice-{a}"), format!("voice-{c}"));
+    webhook(&app, "valid", joined(&room_a, bob, "PA_b1")).await;
+
+    assert_eq!(post_move(&app, &admin, bob, b).await.status(), 202);
+    assert_eq!(post_move(&app, &admin, bob, c).await.status(), 202);
+    webhook(&app, "valid", joined(&room_c, bob, "PA_b2")).await;
+    webhook(&app, "valid", left(&room_a, bob, "PA_b1")).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(app.media.removed().is_empty(), "{:?}", app.media.removed());
+}
+
+#[tokio::test]
+async fn reconcile_does_not_undo_a_mute_made_during_its_fetch() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    let room = format!("voice-{ch}");
+    webhook(&app, "valid", joined(&room, bob, "PA_b")).await;
+    app.media.set_room(
+        &room,
+        vec![participant_with(bob, "PA_b", false, VoicePermission::FULL)],
+    );
+    let pause = app.media.pause_list_participants();
+
+    let state = app.state.clone();
+    let run = tokio::spawn(async move { backend::reconcile::run_once(&state).await });
+    tokio::time::timeout(Duration::from_secs(5), pause.started.notified())
+        .await
+        .expect("list_participants never started");
+    let res = moderate(&app, &admin, bob, json!({ "server_muted": true })).await;
+    assert_eq!(res.status(), 204);
+    pause.release();
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("run_once hung")
+        .unwrap()
+        .unwrap();
+
+    let updates = app.media.permission_updates();
+    assert_eq!(
+        updates.last(),
+        Some(&(room, bob.to_string(), MUTED)),
+        "{updates:?}"
+    );
+    assert!(
+        updates.iter().all(|u| u.2 != VoicePermission::FULL),
+        "{updates:?}"
+    );
+}

@@ -102,14 +102,25 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
                             }
                         } else if let Some(desired) = desired_permission(blocked.as_ref(), user)
                             && p.permission != desired
-                            && let Err(e) = state
-                                .media
-                                .set_permission(&room, &p.identity, desired)
-                                .await
                         {
-                            warn!(
-                                "reconcile: set permission for user {user} in {room} failed: {e:#}"
-                            );
+                            // The map was read before the fetch: a change made through
+                            // the route since then must not be undone, so re-read this
+                            // user's flags. On a failed read, leave the permission alone.
+                            match crate::moderation::user_permission(&state.pool, user).await {
+                                Ok(fresh) if fresh != p.permission => {
+                                    if let Err(e) =
+                                        state.media.set_permission(&room, &p.identity, fresh).await
+                                    {
+                                        warn!(
+                                            "reconcile: set permission for user {user} in {room} failed: {e:#}"
+                                        );
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(e) => warn!(
+                                    "reconcile: reading voice flags of user {user} failed, leaving the permission alone: {e:#}"
+                                ),
+                            }
                         }
                         participants.push((user, p.sid, p.screen_sharing));
                     }

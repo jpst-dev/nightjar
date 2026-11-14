@@ -52,6 +52,21 @@ pub(crate) async fn blocked_users(
         .collect())
 }
 
+/// The permission one user must have, from their stored flags (`FULL` for an unknown id).
+pub(crate) async fn user_permission(
+    pool: &SqlitePool,
+    user_id: i64,
+) -> anyhow::Result<VoicePermission> {
+    let row: Option<(bool, bool)> =
+        sqlx::query_as("SELECT server_muted, server_deafened FROM users WHERE id = ?")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map_or(VoicePermission::FULL, |(muted, deafened)| {
+        voice_permission(muted, deafened)
+    }))
+}
+
 /// Sets or clears the server mute / deafen of a user. Only the given fields change.
 pub async fn voice_moderation(
     State(state): State<AppState>,
@@ -138,6 +153,14 @@ pub async fn voice_move(
         return Err(ApiError::conflict("already_there"));
     }
     let target = channel.id;
+    // The session in each old room at request time: a rejoin (moved back, or a later
+    // move obeyed and undone) has a new sid, and is never removed by this timer.
+    let sessions: Vec<(i64, String)> = state.read_presence(|p| {
+        rooms
+            .iter()
+            .filter_map(|&r| p.sid_of(r, id).map(|sid| (r, sid.to_string())))
+            .collect()
+    });
     state.hub.send(ServerMessage::VoiceMove {
         channel_id: target,
         user_id: id,
@@ -147,11 +170,18 @@ pub async fn voice_move(
     let timeout = Duration::from_millis(state.config.livekit.move_timeout_ms);
     tokio::spawn(async move {
         tokio::time::sleep(timeout).await;
-        let now = rooms_of(&state, id);
-        if now.contains(&target) {
+        let (arrived, stayed): (bool, Vec<i64>) = state.read_presence(|p| {
+            let stayed = sessions
+                .iter()
+                .filter(|(r, sid)| p.sid_of(*r, id) == Some(sid.as_str()))
+                .map(|(r, _)| *r)
+                .collect();
+            (p.sid_of(target, id).is_some(), stayed)
+        });
+        if arrived {
             return;
         }
-        for old in rooms.into_iter().filter(|r| now.contains(r)) {
+        for old in stayed {
             let room = room_name(old);
             match state.media.remove_participant(&room, &id.to_string()).await {
                 Ok(()) => info!("voice move fallback: removed user {id} from {room}"),
