@@ -16,6 +16,7 @@ import { watchWindowFocus, watchWindowHidden } from "../lib/window-visibility";
 import type { ConnectionStatus, TimerLike } from "../lib/ws";
 import { copy } from "../copy";
 import { createSettingsStore, type Session } from "../settings/settings";
+import { loadAudio, saveAudio } from "../settings/saved-audio";
 import { serverStorage } from "../settings/server-storage";
 import { getShareVolume, getVolume, isLocallyMuted } from "../settings/volumes";
 import {
@@ -38,6 +39,7 @@ import { canModerate, effectiveAudio, guardToggle, serverBlock, type ServerBlock
 import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
+import { ALIVE_TICK_MS, dropOf, joinErrorOutcome, joinOutcome, RejoinPolicy } from "../voice/rejoin";
 import { Call } from "../voice/room";
 import { CallChatButton, ChatBand, ChatTitle, type CallBandControls } from "./ChatBand";
 import { authorName } from "./ChatMessage";
@@ -71,6 +73,7 @@ import {
   callChannelName,
   chatHeading,
   dockShare,
+  dropBanners,
   joinAction,
   moveAction,
   joinErrorText,
@@ -255,6 +258,20 @@ export function Shell(props: ShellProps) {
     () => call.current,
   );
   useEffect(() => () => void call.leave(), [call]);
+  // Going back to the room after a drop (`voice/rejoin.ts` decides): in memory only, one per Shell, so it never
+  // survives an app start, a login or a logout. Attempts go through `runJoin` (below), like a click.
+  const rejoin = useMemo(() => new RejoinPolicy(Date.now), [call]);
+  const rejoinView = useSyncExternalStore(rejoin.subscribe, () => rejoin.view);
+  useEffect(() => {
+    let prev = call.current;
+    return call.onChange((v) => {
+      const d = dropOf(prev, v);
+      prev = v;
+      if (d) rejoin.dropped(d.channelId, d.reason);
+    });
+  }, [call, rejoin]);
+  useEffect(() => rejoin.setOnline(props.status === "online"), [rejoin, props.status]);
+  useEffect(() => () => rejoin.cancel(), [rejoin]);
   // Call sounds: one player per login and a tracker of my call. An effect, so StrictMode's second mount gets its
   // own (a disposed player stays silent). In refs for the mute/deafen path, the leave button and the preview.
   // A leave that is not a drop plays nothing unless `leaveByUser` asked for it, so the tray's quit, logout and
@@ -398,9 +415,11 @@ export function Shell(props: ShellProps) {
     [notifier, onServerMessage, serverStore],
   );
 
-  const [audio, setAudio] = useState<Audio>({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
+  // My own mute and deafen, saved for the next start or login (global `audio.v1`; never the effective state).
+  const [audio, setAudio] = useState<Audio>(() => loadAudio(storage));
   const audioRef = useRef(audio);
   audioRef.current = audio;
+  useEffect(() => saveAudio(storage, audio), [audio]);
   // What the server forces on me (set from my user record below). My own `audio` is never touched by it: the call,
   // the push-to-talk, the tray and the buttons get `effectiveAudio(audio, block)`.
   const blockRef = useRef<ServerBlock>({ mic: false, receive: false });
@@ -415,6 +434,8 @@ export function Shell(props: ShellProps) {
     },
     [call],
   );
+  // The Call knows the saved state before any join, so the first join publishes the mic already muted.
+  useEffect(() => pushAudio(audioRef.current), [pushAudio]);
   // The one mute/deafen path (dock and tray). The ref is updated at once, so a second toggle
   // before the next render starts from this one.
   const applyAudio = useCallback(
@@ -475,10 +496,13 @@ export function Shell(props: ShellProps) {
   useEffect(
     () =>
       setTrayHandlers({
-        leave: () => call.leave(),
+        leave: () => {
+          rejoin.cancel();
+          return call.leave();
+        },
         toggleMute: micClick,
       }),
-    [call, micClick],
+    [call, micClick, rejoin],
   );
   const [error, setError] = useState<string | null>(null);
   // Push-to-talk (Tauri only): an effect, so StrictMode's second mount gets its own controller.
@@ -602,6 +626,22 @@ export function Shell(props: ShellProps) {
     avatar: null,
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
+  // While in a call the rejoin notes "alive": a drop long after the last note is a PC that slept (no rejoin).
+  useEffect(() => {
+    if (!inCall) return;
+    rejoin.alive();
+    const id = setInterval(() => rejoin.alive(), ALIVE_TICK_MS);
+    return () => clearInterval(id);
+  }, [inCall, rejoin]);
+  // The stage's drop and rejoin banners. "Cancelar" also hides that drop's text (a cancel shows nothing); the next
+  // join shows drops again.
+  const [dropHidden, setDropHidden] = useState(false);
+  const cancelRejoin = () => {
+    rejoin.cancel();
+    setDropHidden(true);
+  };
+  const rejoinRoom = rejoinView.phase === "off" ? null : (state?.channels.get(rejoinView.channelId)?.name ?? null);
+  const banners = dropBanners(rejoinView, dropHidden ? null : view.lastDrop, rejoinRoom);
   const block = serverBlock(me);
   blockRef.current = block;
   // Listen-only: the missing mic is laid over my own choice like a server block (the choice itself stays).
@@ -834,28 +874,69 @@ export function Shell(props: ShellProps) {
   };
   useEffect(() => onNotificationOpen((channelId) => toastOpenRef.current(channelId)), []);
 
-  /** `fromChat`: the chat band's "Entrar na chamada", whose pointer click puts the cursor in the chat it lands in. */
-  const join = (channelId: number, fromChat = false) => {
+  /**
+   * The one join path, for clicks and for the rejoin's attempts (`auto`). `fromChat`: the chat band's "Entrar na
+   * chamada", whose pointer click puts the cursor in the chat it lands in. An attempt reports its outcome to the
+   * policy; a refused one shows the join error (a lost login logs out instead).
+   */
+  const runJoin = (channelId: number, o: { fromChat?: boolean; auto?: boolean } = {}) => {
+    const fromChat = o.fromChat ?? false;
     const by = fromChat ? inputKindRef.current : null;
     setPage("stage");
-    if (joinAction(view, channelId) === "ignore") return;
+    if (joinAction(view, channelId) === "ignore") {
+      if (o.auto) rejoin.attemptEnded("superseded");
+      return;
+    }
     setError(null);
     setNotice(null);
-    call
-      .join(channelId)
-      .then(() => {
-        // Only a join that succeeded moves the chat (a superseded join resolves too): any other chat closes and
-        // my room's chat opens or stays minimized by the last choice.
-        if (!joinSucceeded(call.current, channelId)) return;
-        // Joined without a working mic: the stage says why and how to bring it back.
-        const problem = call.current.micProblem;
-        if (problem) setNotice(listenOnlyNotice(problem));
-        setChatPlace((p) => joinedPlace(p, channelId, settings.get().chatOpenInCall));
-        // Landing minimized shows no chat: the request is dropped on that render.
-        if (fromChat) composerFocusRef.current = composerFocusFor(by, channelId);
-      })
-      .catch((e: unknown) => setError(joinErrorText(e)));
+    setDropHidden(false);
+    const joined = call.join(channelId).then(() => {
+      // Only a join that succeeded moves the chat (a superseded join resolves too): any other chat closes and
+      // my room's chat opens or stays minimized by the last choice.
+      if (!joinSucceeded(call.current, channelId)) return;
+      // Joined without a working mic: the stage says why and how to bring it back.
+      const problem = call.current.micProblem;
+      if (problem) setNotice(listenOnlyNotice(problem));
+      setChatPlace((p) => joinedPlace(p, channelId, settings.get().chatOpenInCall));
+      // Landing minimized shows no chat: the request is dropped on that render.
+      if (fromChat) composerFocusRef.current = composerFocusFor(by, channelId);
+    });
+    if (!o.auto) {
+      joined.catch((e: unknown) => setError(joinErrorText(e)));
+      return;
+    }
+    joined
+      .then(() => rejoin.attemptEnded(joinOutcome(call.current, channelId)))
+      .catch((e: unknown) => {
+        const outcome = joinErrorOutcome(e);
+        rejoin.attemptEnded(outcome);
+        if (outcome === "refused" && !isUnauthorized(e)) setError(joinErrorText(e));
+      });
   };
+  /** A person's join (sidebar, home, chat band, `voice_move`): it ends any rejoin first. */
+  const join = (channelId: number, fromChat = false) => {
+    rejoin.cancel();
+    runJoin(channelId, { fromChat });
+  };
+
+  // The rejoin's one timer: on `wakeAt()`, `tick()` says whether to try now (the room must still be a voice room).
+  // A wake that changes nothing (an early timer) bumps `wakes`, so the effect sets the timer again.
+  const runJoinRef = useRef(runJoin);
+  runJoinRef.current = runJoin;
+  const [wakes, bumpWakes] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const at = rejoin.wakeAt();
+    if (at === null) return;
+    const id = setTimeout(
+      () => {
+        const room = rejoin.tick((c) => serverStore.get()?.channels.get(c)?.kind === "voice");
+        if (room !== null) runJoinRef.current(room, { auto: true });
+        bumpWakes();
+      },
+      Math.max(0, at - Date.now()),
+    );
+    return () => clearTimeout(id);
+  }, [rejoin, rejoinView, wakes, serverStore]);
 
   // `voice_move`: an admin moved me; the same path as a click on that room, only from a connected call.
   const joinRef = useRef(join);
@@ -912,6 +993,7 @@ export function Shell(props: ShellProps) {
   // The call band's leave button: "Eu saí" (asked before leaving, so the idle that follows plays nothing). The tray's
   // "Sair", logout and unmount leave without it.
   const leave = () => {
+    rejoin.cancel();
     setError(null);
     setNotice(null);
     const sounds = soundTrackerRef.current?.leaveByUser() ?? [];
@@ -1279,7 +1361,8 @@ export function Shell(props: ShellProps) {
           status={callStatus}
           tiles={state ? stageTiles(state, shown, me.id, eff.deafened, session.serverUrl, localMuted) : []}
           error={error}
-          dropText={view.lastDrop ? copy.stage.drop[view.lastDrop] : null}
+          dropText={banners.drop}
+          rejoin={banners.rejoin !== null ? { text: banners.rejoin, onCancel: cancelRejoin } : null}
           notice={notice}
           updateNotice={<UpdateNotice update={props.update} inCall={inCall} />}
           audio={eff}
@@ -1365,6 +1448,7 @@ export function Shell(props: ShellProps) {
           onPreviewSound={() => soundPlayerRef.current?.preview()}
           onLogout={() => {
             setSettingsOpen(false);
+            rejoin.cancel();
             void call.leave();
             props.onLogout();
           }}
