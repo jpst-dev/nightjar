@@ -9,8 +9,26 @@ describe("auth rules", () => {
     const h = registerHints({ username: "jo", password: "", repeat: "" }, { username: false, password: false, repeat: false });
     expect(h.username).toEqual({ text: copy.login.usernameHint, bad: false }); // length waits for the blur
     expect(
-      registerHints({ username: "joã", password: "", repeat: "" }, { username: false, password: false, repeat: false }).username.bad,
-    ).toBe(true);
+      registerHints({ username: "joã", password: "", repeat: "" }, { username: false, password: false, repeat: false }).username,
+    ).toEqual({ text: copy.login.usernameBadChars, bad: true });
+  });
+  it("a broken username rule changes the text, not only the colour", () => {
+    const t = { username: true, password: false, repeat: false };
+    const shown = new Set([
+      copy.login.usernameHint,
+      registerHints({ username: "joão", password: "", repeat: "" }, t).username.text,
+      registerHints({ username: "ab", password: "", repeat: "" }, t).username.text,
+    ]);
+    expect(shown.size).toBe(3);
+    expect(copy.login.usernameBadChars).toMatch(/acento/);
+    expect(copy.login.usernameBadLength).toMatch(/3 a 32/);
+  });
+  it("an empty repeat is flagged after a submit only", () => {
+    const blurred = { username: true, password: true, repeat: true };
+    const f = { username: "ana", password: "12345678", repeat: "" };
+    expect(registerHints(f, blurred).repeat).toBeNull();
+    expect(registerHints(f, { ...blurred, submitted: true }).repeat).toEqual({ text: copy.login.repeatMissing, bad: true });
+    expect(registerHints({ ...f, password: "" }, { ...blurred, submitted: true }).repeat).toBeNull(); // "Preencha" covers it
   });
   it("username limits mirror the backend", () => {
     expect(usernameProblem("ab")).toBe("length");
@@ -30,7 +48,10 @@ describe("auth rules", () => {
   });
   it("blur shows length, reserved and password problems", () => {
     const t = { username: true, password: true, repeat: false };
-    expect(registerHints({ username: "ab", password: "", repeat: "" }, t).username).toEqual({ text: copy.login.usernameHint, bad: true });
+    expect(registerHints({ username: "ab", password: "", repeat: "" }, t).username).toEqual({
+      text: copy.login.usernameBadLength,
+      bad: true,
+    });
     expect(registerHints({ username: "admin", password: "", repeat: "" }, t).username).toEqual({
       text: copy.errors.byCode.reserved_username,
       bad: true,

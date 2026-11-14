@@ -44,6 +44,8 @@ export const copy = {
     missingFields: "Preencha usuário e senha.",
     invalidServer: "Endereço do servidor inválido. Use https:// ou o nome do servidor.",
     usernameHint: "3 a 32 caracteres: letras sem acento, números, ponto, hífen ou sublinhado.",
+    usernameBadChars: "Sem acento, espaço ou outro símbolo: só letras sem acento, números, ponto, hífen ou sublinhado.",
+    usernameBadLength: "Precisa ter de 3 a 32 caracteres: letras sem acento, números, ponto, hífen ou sublinhado.",
     passwordWithRule: "Senha (pelo menos 8 caracteres)",
     repeatPassword: "Repita a senha",
     passwordMismatch: "As senhas não são iguais.",

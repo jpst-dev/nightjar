@@ -35,26 +35,33 @@ export type FieldHint = { text: string; bad: boolean } | null;
 /**
  * Hints under the "Criar conta" fields. A forbidden character shows at once; a length or
  * reserved problem only after the field lost the focus once; the repeat mismatch after its
- * blur or once the repeat is as long as the password.
+ * blur or once the repeat is as long as the password; an empty repeat only after a submit.
+ * A problem always changes the text (never colour alone), so the live region announces it.
  */
 export function registerHints(
   f: { username: string; password: string; repeat: string },
-  touched: { username: boolean; password: boolean; repeat: boolean },
+  touched: { username: boolean; password: boolean; repeat: boolean; submitted?: boolean },
 ): { username: { text: string; bad: boolean }; password: FieldHint; repeat: FieldHint } {
   const problem = usernameProblem(f.username);
   const username =
     problem === "chars"
-      ? { text: copy.login.usernameHint, bad: true }
-      : problem === "reserved" && touched.username
-        ? { text: copy.errors.byCode.reserved_username!, bad: true }
-        : { text: copy.login.usernameHint, bad: problem === "length" && touched.username };
+      ? { text: copy.login.usernameBadChars, bad: true }
+      : problem === "length" && touched.username
+        ? { text: copy.login.usernameBadLength, bad: true }
+        : problem === "reserved" && touched.username
+          ? { text: copy.errors.byCode.reserved_username!, bad: true }
+          : { text: copy.login.usernameHint, bad: false };
   const password =
     touched.password && f.password !== "" && !passwordOk(f.password)
       ? { text: copy.errors.byCode.invalid_password!, bad: true }
       : null;
   const repeat =
-    f.repeat !== "" && f.repeat !== f.password && (touched.repeat || length(f.repeat) >= length(f.password))
-      ? { text: copy.login.passwordMismatch, bad: true }
-      : null;
+    f.repeat === ""
+      ? touched.submitted && f.password !== ""
+        ? { text: copy.login.repeatMissing, bad: true }
+        : null
+      : f.repeat !== f.password && (touched.repeat || length(f.repeat) >= length(f.password))
+        ? { text: copy.login.passwordMismatch, bad: true }
+        : null;
   return { username, password, repeat };
 }

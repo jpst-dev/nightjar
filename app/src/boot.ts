@@ -52,6 +52,11 @@ export function accountFormError(
   return null;
 }
 
+/** The field that takes the focus after a submit refused with `error` (only the empty repeat, for now). */
+export function accountErrorField(error: string): "repeat" | null {
+  return error === copy.login.repeatMissing ? "repeat" : null;
+}
+
 /** Returns a user-facing error, or null when the form can be submitted. */
 export function validateAuthForm(
   mode: AuthMode,

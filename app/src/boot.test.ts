@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { copy } from "./copy";
-import { accountFormError, appIsOutdated, decideStartup, validateAuthForm, versionScreenText } from "./boot";
+import { accountErrorField, accountFormError, appIsOutdated, decideStartup, validateAuthForm, versionScreenText } from "./boot";
 
 const session = { serverUrl: "https://x.ts.net", token: "t", userId: 3 };
 
@@ -83,6 +83,11 @@ describe("accountFormError", () => {
     expect(accountFormError("register", { ...ok, username: "" })).toBe(copy.login.missingFields);
     expect(accountFormError("register", ok)).toBeNull();
     expect(accountFormError("login", { ...ok, username: "joão", repeat: "" })).toBeNull();
+  });
+  it("an_empty_repeat_sends_the_focus_to_it", () => {
+    expect(accountErrorField(copy.login.repeatMissing)).toBe("repeat");
+    expect(accountErrorField(copy.login.passwordMismatch)).toBeNull();
+    expect(accountErrorField(copy.login.missingFields)).toBeNull();
   });
   it("matches_validateAuthForm_apart_from_the_invite", () => {
     const cases = [ok, { ...ok, username: "ab" }, { ...ok, password: "1234567", repeat: "1234567" }, { ...ok, repeat: "" }];

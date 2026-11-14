@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AuthResponse } from "@api/AuthResponse";
 import type { SetupStatus } from "@api/SetupStatus";
-import { accountFormError, validateAuthForm, type AuthMode } from "../boot";
+import { accountErrorField, accountFormError, validateAuthForm, type AuthMode } from "../boot";
 import { copy } from "../copy";
 import { Api } from "../lib/api";
 import { messageFor, type AppError } from "../lib/errors";
@@ -12,7 +12,7 @@ import { Banner } from "./Banner";
 import { Gate } from "./Gate";
 import { createSetupCheck, serverLabel } from "./login-model";
 
-const UNTOUCHED = { username: false, password: false, repeat: false };
+const UNTOUCHED = { username: false, password: false, repeat: false, submitted: false };
 
 function hintClass(h: FieldHint): string {
   return h?.bad ? "field-hint bad" : "field-hint";
@@ -46,6 +46,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
   const serverInput = useRef<HTMLInputElement>(null);
   const inviteInput = useRef<HTMLInputElement>(null);
   const userInput = useRef<HTMLInputElement>(null);
+  const repeatInput = useRef<HTMLInputElement>(null);
   const [needsFirstUser, setNeedsFirstUser] = useState(false);
   const [error, setError] = useState<string | null>(notice);
   const [busy, setBusy] = useState(false);
@@ -128,11 +129,12 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
     ev.preventDefault();
     if (busy) return;
     setError(null);
-    setTouched({ username: true, password: true, repeat: true });
+    setTouched({ username: true, password: true, repeat: true, submitted: true });
     // Rules that need no server answer go first: a broken one sends no request at all.
     const early = accountFormError(mode, { username, password, repeat });
     if (early) {
       setError(early);
+      if (accountErrorField(early) === "repeat") repeatInput.current?.focus();
       return;
     }
     setBusy(true);
@@ -280,6 +282,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
             <label className="field">
               <span>{copy.login.repeatPassword}</span>
               <input
+                ref={repeatInput}
                 type="password"
                 value={repeat}
                 onChange={(e) => edited(setRepeat)(e.target.value)}
