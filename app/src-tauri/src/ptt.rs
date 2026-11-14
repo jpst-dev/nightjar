@@ -1055,7 +1055,7 @@ impl<H: Hooks> Worker<H> {
             return;
         }
         let is_down = &self.is_down;
-        let missed = toggles.poll_held(|binding| is_down(binding));
+        let missed = toggles.poll_held(is_down);
         self.toggle_poll_due = toggles.any_held().then(|| now + POLL_INTERVAL);
         if missed && self.reinstall.is_none() {
             self.reinstall = Some(Reinstall {
@@ -1079,7 +1079,9 @@ impl<H: Hooks> Worker<H> {
     /// Whether the idle read runs: no capture, no re-install pending, and a key to watch (see
     /// `ptt_idle` and `Toggles::idle_watch`).
     fn idle_watch(&self) -> bool {
-        self.capture.is_none() && self.reinstall.is_none() && (self.ptt_idle() || self.toggles_idle())
+        self.capture.is_none()
+            && self.reinstall.is_none()
+            && (self.ptt_idle() || self.toggles_idle())
     }
 
     /// Push-to-talk's key is watched while bound, not pressed and not turned off for this
@@ -1129,7 +1131,7 @@ impl<H: Hooks> Worker<H> {
         let toggles_gone = self
             .toggles
             .as_mut()
-            .is_some_and(|toggles| toggles.idle_read(|binding| is_down(binding), ptt));
+            .is_some_and(|toggles| toggles.idle_read(is_down, ptt));
         if toggles_gone {
             self.reinstall = Some(Reinstall::now(now));
             self.schedule_toggle_poll(now);
@@ -1169,9 +1171,9 @@ impl<H: Hooks> Worker<H> {
             self.idle_due,
             self.reinstall.map(|r| r.due),
         ]
-            .into_iter()
-            .flatten()
-            .min()
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn changed(&mut self, pressed: bool, now: Instant) {
@@ -1336,7 +1338,7 @@ impl<H: Hooks> Worker<H> {
         }
         self.toggles = toggles.map(|mut toggles| {
             let is_down = &self.is_down;
-            toggles.start_held(|binding| is_down(binding));
+            toggles.start_held(is_down);
             toggles
         });
         self.toggle_poll_due = None;
@@ -3096,10 +3098,7 @@ mod tests {
         rig.keys_down(&[]);
         rig.set(Some(key(V))).unwrap();
         rig.hook_failures.set(1);
-        assert_eq!(
-            rig.set_hotkeys(None, Some(x2())),
-            Err(PttError::HookFailed)
-        );
+        assert_eq!(rig.set_hotkeys(None, Some(x2())), Err(PttError::HookFailed));
         // The hotkeys are dropped; push-to-talk's hook goes in again on the re-install's schedule.
         assert_eq!(rig.worker.next_due(), Some(rig.at(retry_ms())));
         rig.worker.tick(rig.at(retry_ms()));

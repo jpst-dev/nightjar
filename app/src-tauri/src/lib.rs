@@ -97,8 +97,7 @@ pub fn run() {
             // Managed before the window exists, so no command can run without it. This starts
             // only a parked thread: hooks are installed when the page sets a binding.
             let (handle, lost_handle) = (app.handle().clone(), app.handle().clone());
-            let (hotkey_handle, hotkeys_lost_handle) =
-                (app.handle().clone(), app.handle().clone());
+            let (hotkey_handle, hotkeys_lost_handle) = (app.handle().clone(), app.handle().clone());
             app.manage(ptt::Ptt::start(
                 move |pressed| {
                     let _ = handle.emit("ptt", ptt::PttEvent { pressed });

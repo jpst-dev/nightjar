@@ -98,11 +98,18 @@ impl Toggles {
     }
 
     /// A key event from the hook. `ptt` is push-to-talk's key, which wins: a toggle on it never fires.
-    pub(crate) fn on_input(&mut self, ev: InputEvent, ptt: Option<Binding>) -> Option<HotkeyAction> {
+    pub(crate) fn on_input(
+        &mut self,
+        ev: InputEvent,
+        ptt: Option<Binding>,
+    ) -> Option<HotkeyAction> {
         if ptt == Some(ev.input) {
             return None;
         }
-        let slot = self.slots.iter_mut().find(|slot| slot.binding == ev.input)?;
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|slot| slot.binding == ev.input)?;
         // The hook sees this key: whatever the idle reads counted is over.
         slot.suspect = false;
         slot.idle_downs = 0;
@@ -223,7 +230,12 @@ mod tests {
     }
 
     fn mute_f13_deafen_x2() -> Toggles {
-        toggles(Some(key(F13)), Some(Binding::Mouse { button: MouseButton::X2 }))
+        toggles(
+            Some(key(F13)),
+            Some(Binding::Mouse {
+                button: MouseButton::X2,
+            }),
+        )
     }
 
     #[test]
@@ -235,7 +247,9 @@ mod tests {
         assert_eq!(t.on_input(down(key(F13)), None), None);
         assert_eq!(t.on_input(up(key(F13)), None), None);
         assert_eq!(t.on_input(down(key(F13)), None), Some(HotkeyAction::Mute));
-        let x2 = Binding::Mouse { button: MouseButton::X2 };
+        let x2 = Binding::Mouse {
+            button: MouseButton::X2,
+        };
         assert_eq!(t.on_input(down(x2), None), Some(HotkeyAction::Deafen));
         assert_eq!(t.on_input(up(x2), None), None);
     }
@@ -246,7 +260,9 @@ mod tests {
         assert_eq!(t.on_input(down(key(V)), None), None);
         assert_eq!(t.on_input(up(key(V)), None), None);
         assert_eq!(t.on_input(up(key(F13)), None), None);
-        let x1 = Binding::Mouse { button: MouseButton::X1 };
+        let x1 = Binding::Mouse {
+            button: MouseButton::X1,
+        };
         assert_eq!(t.on_input(down(x1), None), None);
         assert!(!t.any_held());
     }
@@ -316,8 +332,14 @@ mod tests {
     fn idle_reads_need_two_downs_and_never_fire() {
         let mut t = toggles(Some(key(F13)), None);
         assert!(t.idle_watch(None));
-        assert!(!t.idle_read(|_| true, None), "one read could be a key-down on its way");
-        assert!(t.idle_read(|_| true, None), "the second read in a row: the hook is gone");
+        assert!(
+            !t.idle_read(|_| true, None),
+            "one read could be a key-down on its way"
+        );
+        assert!(
+            t.idle_read(|_| true, None),
+            "the second read in a row: the hook is gone"
+        );
         // The key now counts as held: no action, no more idle reads for it.
         assert!(t.any_held());
         assert!(!t.idle_watch(None));
