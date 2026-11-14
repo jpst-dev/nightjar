@@ -8,3 +8,6 @@ app/src-tauri/updtest.key*
 .env*
 .superpowers/
 backend/data/
+
+# Nightjar Teste installers (deploy/test-build.ps1): only the user installs them.
+deploy/test-builds/
