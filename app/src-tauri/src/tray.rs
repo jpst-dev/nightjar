@@ -106,6 +106,11 @@ fn log(msg: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr(), "tray: {msg}");
 }
 
+/// Whether the tray icon exists (an autostart starts hidden only then: `autostart.rs`).
+pub fn has_icon(app: &AppHandle) -> bool {
+    app.try_state::<Tray>().is_some_and(|t| t.ui.is_some())
+}
+
 /// Creates the tray icon and its menu. A failure is logged and leaves the app without a tray.
 pub fn setup(app: &AppHandle) -> Tray {
     let ui = build_ui(app)
