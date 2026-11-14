@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import tokensCss from "../theme/tokens.css?raw";
 import shellCss from "./shell.css?raw";
 
 // The chat's sources: message text is drawn only as React text nodes.
@@ -680,6 +681,79 @@ function padRight(v: string): number {
   const parts = v.split(/\s+/).map(px);
   return parts[1] ?? parts[0]!;
 }
+
+/**
+ * With no chat on screen (`.people-under-head`), the narrow overlay's top less the stage head's bottom, in px, all read
+ * from their own rules. Negative = the overlay covers the head (its people toggle and chat button).
+ *
+ * The head's bottom, from the window's top: the strip (the stage starts there, as in `narrowClearance`); the head's top
+ * padding; its row, the taller of the title (`--d-sm` × its line-height) and the two 40 px buttons less their -6 px
+ * top and bottom margins; its bottom padding.
+ */
+function underHeadClearance(css: string, tokens: string): number {
+  const rules = parse(css);
+  const own = (sel: string, prop: string) => ownDecl(rules, sel, prop);
+  const strip = px(own(":root", "--titlebar-h"));
+
+  const overlay = narrowRules(css);
+  const col = ".shell.people-under-head > .people-col";
+  const terms = /^calc\((.*)\)$/.exec(ownDecl(overlay, col, "top"))?.[1]?.split(" + ") ?? [];
+  expect(terms.length).toBeGreaterThan(1);
+  const offset = terms.reduce((sum, term) => {
+    const name = /^var\((--[\w-]+)\)$/.exec(term)?.[1];
+    if (!name) throw new Error(`not a var(): ${term}`);
+    if (name === "--titlebar-h") return sum + strip;
+    // Its own parts, or the shared ones of the plain overlay rule (the same element).
+    const own = overlay.some((r) => r.selectors.length === 1 && r.selectors[0] === col && r.declarations.some((d) => d.prop === name));
+    return sum + px(ownDecl(overlay, own ? col : ".shell > .people-col", name));
+  }, 0);
+
+  const [padTop, padBottom] = padTopBottom(own(".stage-head", "padding"));
+  const titleSize = px(ownDecl(parse(tokens), ":root", "--d-sm"));
+  const title = titleSize * Number(own(".stage-head h2", "line-height"));
+  const button = (sel: string, marginSel: string) => {
+    const [mTop, , mBottom] = own(marginSel, "margin").split(/\s+/).map(px);
+    return px(own(sel, "height")) + mTop! + mBottom!;
+  };
+  const row = Math.max(
+    title,
+    button(".people-toggle", ".stage-head .people-toggle"),
+    button(".call-chat", ".call-chat.corner"),
+  );
+  return offset - (strip + padTop + row + padBottom);
+}
+
+describe("the narrow people column under the stage head (user, 2026-11-13)", () => {
+  const narrow = narrowRules(shellCss);
+
+  it("starts_below_the_stage_head_with_a_gap", () => {
+    // 32 + 8 + 28.8 + 12 = 80.8; the column at 89.
+    expect(underHeadClearance(shellCss, tokensCss)).toBeGreaterThanOrEqual(8);
+  });
+
+  it("starts_higher_than_under_a_band_and_its_chat_title_row", () => {
+    const top = (sel: string) =>
+      (/^calc\((.*)\)$/.exec(ownDecl(narrow, sel, "top"))?.[1]?.split(" + ") ?? []).length;
+    // Fewer parts than the 177 px sum (strip, band, its gap, the title margin and row, the gap).
+    expect(top(".shell.people-under-head > .people-col")).toBeLessThan(top(".shell > .people-col"));
+  });
+
+  it.each([
+    ["the head's padding", /(\.stage-head \{[^}]*padding: )8px 10px 12px/, "$118px 10px 12px"],
+    ["the title's line-height", /(\.stage-head h2 \{[^}]*line-height: )1\.2/, "$11.7"],
+  ] as const)("fails_when_%s_grows_without_the_overlay_following", (_, pattern, replacement) => {
+    const grown = shellCss.replace(pattern, replacement);
+    expect(grown).not.toBe(shellCss);
+    expect(underHeadClearance(grown, tokensCss)).toBeLessThan(0);
+  });
+
+  it("below_1096px_the_stage_banners_leave_the_column_room_like_the_call_split", () => {
+    // The column now reaches the banners' row: their action buttons (Reiniciar, the update) sit at the right.
+    expect(ownDecl(narrow, ".shell.with-people .stage-banner", "margin-right")).toBe(
+      ownDecl(narrow, ".shell.with-people .call-split", "margin-right"),
+    );
+  });
+});
 
 // The bug left over from 0.2.2 (results, "Pending"): the share cards and the perch's right side were under the column.
 describe("the narrow people column leaves the call area clear", () => {

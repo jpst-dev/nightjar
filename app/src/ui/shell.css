@@ -3688,6 +3688,19 @@ button.chat-img {
     margin-top: 0;
     z-index: 3;
   }
+  /* With no chat on screen the stage head is the only row above (user, 2026-11-13): the column starts under it. The
+     parts: the strip 32 (the stage starts there); the head's padding, 8 + 12; its row, 29 (the title, 24 px at a 1.2
+     line-height; the 40 px people toggle and chat button take 28 with their -6 px margins); the gap of 8: 89 px. */
+  .shell.people-under-head > .people-col {
+    --head-pad: 20px;
+    --head-row: 29px;
+    top: calc(var(--titlebar-h) + var(--head-pad) + var(--head-row) + var(--clear));
+  }
+  /* The column now reaches the banners' row (an error, the update notice, "Reiniciar"): they leave its room like the
+     call split below, so their action buttons at the right stay clear. */
+  .shell.with-people .stage-banner {
+    margin-right: 220px;
+  }
   /* The call dock centres in the part of the stage the column leaves: 220 px under the column plus a 10 px gap.
      At 960 px the bar gets 444 px (below 1000 px the microphone and audio buttons are icons only); at 1095 it keeps
      its width. */

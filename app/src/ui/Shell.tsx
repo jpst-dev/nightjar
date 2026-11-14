@@ -88,7 +88,7 @@ import { homeChannels, homeView } from "./home-model";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { useEscapeLayer } from "./layers";
 import { myShown, peopleColumn } from "./people-model";
-import { peopleToggle, peopleView, watchOpenAfter } from "./people-place";
+import { peopleToggle, peopleUnderHead, peopleView, watchOpenAfter } from "./people-place";
 import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 import { Sidebar } from "./Sidebar";
 import { Stage, type StageProps } from "./Stage";
@@ -885,7 +885,11 @@ export function Shell(props: ShellProps) {
     ) : null;
 
   return (
-    <div className={`shell${peopleBeside ? " with-people" : ""}`}>
+    <div
+      className={`shell${peopleBeside ? " with-people" : ""}${
+        peopleUnderHead({ beside: peopleBeside, chatShown: shownId !== null }) ? " people-under-head" : ""
+      }`}
+    >
       <Sidebar
         channels={channels ?? []}
         textChannels={textRows}
