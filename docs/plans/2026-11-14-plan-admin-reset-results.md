@@ -10,7 +10,8 @@ not deployed.
 - `2969b0c` feat(backend): admin resets a member's password (POST /api/users/{id}/reset-password)
 - `df45ce6` feat(app): admin model resets a password and names its errors
 - `bd38076` feat(app): "Redefinir senha" on member rows shows the temporary password once
-- this file
+- `6499def` docs: admin password reset results
+- review fixes (final review, 2026-11-14): see "Review fixes" below
 
 ## RED lines (before the code)
 
@@ -79,10 +80,33 @@ Error: Element type is invalid: expected a string (for built-in components) or a
   `404`/`405`/`409` to its own texts. Same file, no new pattern.
 - CSS: two rules for `.r.reset-result` (the note takes its own line). No new token, no border, no motion.
 
+## Review fixes (final review, 2026-11-14)
+
+- Criterion 5 is now tested on state: the users card's transitions are the pure reducer `usersPanel` (`admin-model.ts`,
+  used by `UsersCard` through `useReducer`): "ask" (any confirm drops a shown password), "cancel", "disabled",
+  "reset_done", "close_result" ("Fechar"), "copied"/"copy_expired", and "active" (the confirm or result of a person who
+  left the active list, i.e. disabled meanwhile, is dropped; an unchanged list returns the same object).
+  `copyResetPassword` maps a refused clipboard to `Não foi possível copiar. Selecione a senha e use Ctrl+C.`
+  RED: `TypeError: usersPanel is not a function`, `Tests  11 failed | 40 passed (51)`. A mutation check (keeping the
+  result on "ask", never dropping it on "active") fails `another row's confirm drops the shown password` and
+  `the result is dropped when its person leaves the active list (disabled meanwhile)`.
+- Criterion 3: `tests/ws_sessions.rs::admin_reset_route_closes_all_sockets` calls the route and expects `4001` on both of
+  the member's sockets within 25 s (the session check, `ws/mod.rs::session_gone_later_closes_4001`'s path). It passed on
+  first run: a characterization test, not a RED one.
+- "Copiar" takes the focus when the result row mounts; its label sits in `<span aria-live="polite">` ("Copiar" →
+  "Copiado"); the password itself is never in a live region (a test counts one `aria-live`).
+- `ResetPasswordResponse` derives only `Serialize, TS` (no `Deserialize`, no `Clone`); `.reset-pw { user-select: text; }`.
+- Checks after the fixes: `cargo test` every binary `ok` (lib `226 passed`; `ws_sessions` `5 passed ... finished in
+  23.99s`); clippy `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 7.38s`; `fmt --check` exit 0;
+  `api-types/` unchanged by the derive trim; `npm run check` `Test Files  108 passed (108)`, `Tests  1650 passed (1650)`;
+  `npm run build` `✓ built in 364ms`.
+
 ## Known items
 
-- The WebSocket close (`4001` within 20 s) after the route is not tested separately: the route uses the same
-  `replace_password` step as the CLI, whose close is covered by `tests/ws_sessions.rs::reset_password_closes_all_sockets`.
+- Windows clipboard history (Win+V), when the person has it on, keeps the copied temporary password after the app drops
+  it; the app cannot clear that history. It stops working at the member's first password change.
+- Left for the user's queue (review, 2026-11-14): the password stays on screen while the admin shares the screen; the
+  pre-existing login race named in that review. The wasted hash on a refused request stays too.
 - A `404` for an unknown id shows the "Atualize o servidor" text too (the list comes from the store; users are never deleted).
 - If the person is disabled while the result row is shown, the row leaves the active list but the password stays in the
   card's state until "Fechar"/another confirm/leaving the page.
