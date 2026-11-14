@@ -45,7 +45,7 @@ O compartilhamento dá acesso só àquela máquina, mais nada da rede de quem te
    - **Endereço do servidor**
    - **Código de convite**
 3. Escolha um **usuário**: de 3 a 32 caracteres, só letras sem acento, números, ponto, hífen ou sublinhado
-   (por exemplo `joao`, não `joão`). É o nome que as pessoas usam para te mencionar no chat. Depois você pode
+   (por exemplo `jose`, não `josé`). É o nome que as pessoas usam para te mencionar no chat. Depois você pode
    escolher um nome de exibição com acentos e espaços no seu perfil.
 4. Escolha uma **senha** de pelo menos 8 caracteres e repita.
 5. Clique em **Criar conta**.
