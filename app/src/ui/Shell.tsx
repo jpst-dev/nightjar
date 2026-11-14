@@ -33,7 +33,8 @@ import type { UpdateController } from "../update/controller";
 import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound-player";
 import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
-import { applyMuteFailure, type Audio } from "../voice/call-state";
+import { applyMuteFailure, retryAudio, type Audio } from "../voice/call-state";
+import { AUTO_RETRY_MS, autoRetries } from "../voice/mic-problem";
 import { canModerate, effectiveAudio, guardToggle, serverBlock, type ServerBlock } from "../voice/moderation";
 import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
@@ -74,6 +75,7 @@ import {
   joinAction,
   moveAction,
   joinErrorText,
+  listenOnlyNotice,
   meLocation,
   callRowStatus,
   pttDockKey,
@@ -223,7 +225,8 @@ export function Shell(props: ShellProps) {
             settings.save({ ...settings.get(), inputDeviceId: null });
             setNotice(copy.voiceSettings.deviceGone);
           } else {
-            setError(copy.stage.micLost);
+            // The Call goes listen-only (unpublishes and stops the Mic); the stage says so.
+            setNotice(copy.stage.listenOnly.lost);
           }
         });
         // The stage's listener, one per call Mic (subscribed once it started, not from an effect);
@@ -396,7 +399,7 @@ export function Shell(props: ShellProps) {
   const sentRef = useRef({ micMuted: false, deafened: false });
   const pushAudio = useCallback(
     (a: Audio) => {
-      const e = effectiveAudio(a, blockRef.current);
+      const e = effectiveAudio(a, blockRef.current, call.current.micProblem !== null);
       sentRef.current = { micMuted: e.micMuted, deafened: e.deafened };
       call.setMicMuted(e.micMuted);
       call.setDeafened(e.deafened);
@@ -421,14 +424,57 @@ export function Shell(props: ShellProps) {
     (kind: "mute" | "deafen") => applyAudio(guardToggle(audioRef.current, blockRef.current, kind)),
     [applyAudio],
   );
-  // Tray: "Sair" leaves this call before quitting; its mute is the dock's mute.
+  // Listen-only: after a retry that started the Mic, an open mic plays "unmute" once (per retry, even when a click
+  // and a device change share it). Returns whether the mic ended open.
+  const soundedRetryRef = useRef<Promise<boolean> | null>(null);
+  const micBack = useCallback((run: Promise<boolean>) => {
+    const open = !effectiveAudio(audioRef.current, blockRef.current).micMuted;
+    if (open && soundedRetryRef.current !== run) {
+      soundedRetryRef.current = run;
+      soundPlayerRef.current?.play("unmute");
+    }
+    return open;
+  }, []);
+  // Every mic control (dock, me-bar, call row, chat band, tray) comes here. A server lock wins; with a Mic it is the
+  // mute toggle; listen-only it retries the mic as "turn my mic on" (`retryAudio`, never an undeafen), and a
+  // failure puts my own state back and says the cause. A click while a click retry runs joins it.
+  const clickRetryRef = useRef<Promise<boolean> | null>(null);
+  const micClick = useCallback(() => {
+    if (blockRef.current.mic) return;
+    if (call.current.micProblem === null) {
+      toggleAudio("mute");
+      return;
+    }
+    if (clickRetryRef.current) return;
+    const prev = audioRef.current;
+    const next = retryAudio(prev);
+    // No sound here: the retry's outcome decides it.
+    audioRef.current = next;
+    setAudio(next);
+    const run = call.retryMic(effectiveAudio(next, blockRef.current).micMuted);
+    clickRetryRef.current = run;
+    void run.then((ok) => {
+      if (clickRetryRef.current === run) clickRetryRef.current = null;
+      if (ok) {
+        setNotice(micBack(run) ? null : copy.stage.listenOnly.backMuted);
+        return;
+      }
+      if (audioRef.current === next) {
+        audioRef.current = prev;
+        setAudio(prev);
+      }
+      const problem = call.current.micProblem;
+      if (problem) setNotice(listenOnlyNotice(problem));
+    });
+  }, [call, toggleAudio, micBack]);
+  // Tray: "Sair" leaves this call before quitting; its mute is the dock's mic button.
   useEffect(
     () =>
       setTrayHandlers({
         leave: () => call.leave(),
-        toggleMute: () => toggleAudio("mute"),
+        toggleMute: micClick,
       }),
-    [call, toggleAudio],
+    [call, micClick],
   );
   const [error, setError] = useState<string | null>(null);
   // Push-to-talk (Tauri only): an effect, so StrictMode's second mount gets its own controller.
@@ -554,12 +600,38 @@ export function Shell(props: ShellProps) {
   const inCall = view.status !== "idle" && view.channelId !== null;
   const block = serverBlock(me);
   blockRef.current = block;
-  const eff = effectiveAudio(audio, block);
-  // A server mute or deafen that comes or goes on its own reaches the call and the push-to-talk here.
+  // Listen-only: the missing mic is laid over my own choice like a server block (the choice itself stays).
+  const noMic = view.micProblem !== null;
+  const eff = effectiveAudio(audio, block, noMic);
+  // A server mute or deafen (or a missing mic) that comes or goes on its own reaches the call and the push-to-talk here.
   useEffect(() => {
-    const e = effectiveAudio(audioRef.current, { mic: block.mic, receive: block.receive });
+    const e = effectiveAudio(audioRef.current, { mic: block.mic, receive: block.receive }, noMic);
     if (e.micMuted !== sentRef.current.micMuted || e.deafened !== sentRef.current.deafened) pushAudio(audioRef.current);
-  }, [pushAudio, block.mic, block.receive]);
+  }, [pushAudio, block.mic, block.receive, noMic]);
+  // Listen-only with a device that may come back ("missing", "failed"; never "blocked": no event comes for it): one
+  // retry `AUTO_RETRY_MS` after the last `devicechange`, keeping my own mute choice. A failure stays quiet.
+  const autoRetryProblem = view.status === "connected" ? view.micProblem : null;
+  useEffect(() => {
+    if (autoRetryProblem === null || !autoRetries(autoRetryProblem)) return;
+    const devices = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
+    if (!devices?.addEventListener) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onDeviceChange = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const run = call.retryMic(effectiveAudio(audioRef.current, blockRef.current).micMuted);
+        void run.then((ok) => {
+          if (ok) setNotice(micBack(run) ? copy.stage.listenOnly.back : copy.stage.listenOnly.backMuted);
+        });
+      }, AUTO_RETRY_MS);
+    };
+    devices.addEventListener("devicechange", onDeviceChange);
+    return () => {
+      devices.removeEventListener("devicechange", onDeviceChange);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [call, autoRetryProblem, micBack]);
   // Muted always wins over push-to-talk (deafen and a server block mute too).
   useEffect(() => ptt?.setMuted(eff.micMuted), [ptt, eff.micMuted]);
   // Automatic "Ausente": one reporter per Shell; a call never counts as idle.
@@ -585,8 +657,8 @@ export function Shell(props: ShellProps) {
   useEffect(() => () => setTrayState(false, false), []);
   useEffect(() => setCloseToTray(settingsValue.closeToTray), [settingsValue.closeToTray]);
   // With push-to-talk on, my speaking ring shows the talk state.
-  // A server-blocked mic never lights the ring.
-  const shown = withMySpeaking(view, me.id, pttView.talk, block.mic);
+  // A server-blocked or missing mic (listen-only) never lights the ring.
+  const shown = withMySpeaking(view, me.id, pttView.talk, block.mic || noMic);
   const shareSettings = state?.share ?? null;
   const shareDialogOpen = shareDialogFor !== null && shareDialogFor === view.channelId && view.status !== "idle";
   if (shareDialogFor !== null && !shareDialogOpen) setShareDialogFor(null);
@@ -773,6 +845,9 @@ export function Shell(props: ShellProps) {
         // Only a join that succeeded moves the chat (a superseded join resolves too): any other chat closes and
         // my room's chat opens or stays minimized by the last choice.
         if (!joinSucceeded(call.current, channelId)) return;
+        // Joined without a working mic: the stage says why and how to bring it back.
+        const problem = call.current.micProblem;
+        if (problem) setNotice(listenOnlyNotice(problem));
         setChatPlace((p) => joinedPlace(p, channelId, settings.get().chatOpenInCall));
         // Landing minimized shows no chat: the request is dropped on that render.
         if (fromChat) composerFocusRef.current = composerFocusFor(by, channelId);
@@ -877,7 +952,7 @@ export function Shell(props: ShellProps) {
   const callControls: CallBandControls = {
     audio: eff,
     share,
-    onToggleMute: () => toggleAudio("mute"),
+    onToggleMute: micClick,
     onToggleDeafen: () => toggleAudio("deafen"),
     onShareAction,
     onLeave: leave,
@@ -1161,7 +1236,7 @@ export function Shell(props: ShellProps) {
         openChatId={shownId}
         onJoin={join}
         onOpenChat={onOpenChat}
-        onToggleMute={() => toggleAudio("mute")}
+        onToggleMute={micClick}
         onToggleDeafen={() => toggleAudio("deafen")}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAdmin={() => setPage((p) => (p === "admin" ? "stage" : "admin"))}
@@ -1210,7 +1285,7 @@ export function Shell(props: ShellProps) {
           pttKey={pttDockKey(pttView)}
           openPersonId={openIn("perch")}
           onOpenPerson={openPerson("perch")}
-          onToggleMute={() => toggleAudio("mute")}
+          onToggleMute={micClick}
           onToggleDeafen={() => toggleAudio("deafen")}
           onLeave={leave}
           share={share}

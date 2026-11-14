@@ -143,7 +143,6 @@ export const copy = {
       removed: "Você foi removido da chamada.",
       elsewhere: "A chamada caiu porque sua conta entrou de outro lugar.",
     },
-    micLost: "O microfone parou de funcionar e não foi possível usar o padrão do sistema. Saia da chamada e entre de novo.",
     // Joined without a working mic (audit N7; provisional, orquestrador)
     listenOnly: {
       missing: "Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone.",
