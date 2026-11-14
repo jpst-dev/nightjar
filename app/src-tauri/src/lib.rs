@@ -71,6 +71,7 @@ pub fn run() {
             input_idle::input_idle_secs,
             notify::notify_mention,
             open_url::open_url,
+            open_url::open_mic_settings,
             ptt::ptt_set_binding,
             ptt::ptt_capture_next,
             ptt_keys::ptt_key_name,
