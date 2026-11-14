@@ -1609,6 +1609,159 @@ describe("listen-only", () => {
     expect(call.current.micProblem).toBeNull();
   });
 
+  /** Joined listen-only with the Call muted (Shell pushes the effective mute), then a click retry asks for open. */
+  async function mutedListenOnly(second: Promise<Mic>, third?: () => Promise<Mic>) {
+    const startMic = vi.fn<() => Promise<Mic>>().mockRejectedValueOnce(missing()).mockReturnValueOnce(second);
+    if (third) startMic.mockImplementation(third);
+    const s = setup(undefined, undefined, startMic);
+    const room = await joined(s.call);
+    s.call.setMicMuted(true);
+    return { ...s, room, startMic };
+  }
+
+  it("a_stale_retry_puts_the_call_mute_back_before_a_switch_publishes", async () => {
+    const late = deferredMic();
+    const { mic } = trackedMic();
+    const { call } = await mutedListenOnly(late.promise);
+    const retry = call.retryMic(false);
+    await tick();
+    const join = call.join(2);
+    await tick();
+    late.resolve(mic);
+    expect(await retry).toBe(false);
+    const second = fake.rooms.at(-1)!;
+    second.pending!.resolve();
+    await join;
+    await tick();
+    // Never an open mic the person did not ask for: the switch publishes with the mute from before the retry.
+    expect(second.micPublishes).toEqual([{ mst: mic.track, enabled: false }]);
+    expect(second.pub.isMuted).toBe(true);
+  });
+
+  it("a_stale_retry_puts_the_call_mute_back_after_leave", async () => {
+    const late = deferredMic();
+    const { call } = await mutedListenOnly(late.promise, async () => fakeMic());
+    const retry = call.retryMic(false);
+    await tick();
+    const left = call.leave();
+    await tick();
+    late.resolve(fakeMic());
+    await left;
+    expect(await retry).toBe(false);
+    const room = await joined(call);
+    expect(room.micPublishes).toHaveLength(1);
+    expect(room.micPublishes[0]!.enabled).toBe(false);
+  });
+
+  it("a_retry_resolves_only_after_its_publish", async () => {
+    const { call, room } = await mutedListenOnly(Promise.resolve(fakeMic()));
+    const publish = room.localParticipant.publishTrack;
+    let release!: () => void;
+    room.localParticipant.publishTrack = async (mst: unknown, opts?: { source?: string }) => {
+      await new Promise<void>((res) => (release = res));
+      return publish(mst, opts);
+    };
+    let done = false;
+    const retry = call.retryMic(false).then((ok) => ((done = true), ok));
+    await tick();
+    expect(done).toBe(false);
+    release();
+    expect(await retry).toBe(true);
+    expect(room.micPublishes).toHaveLength(1);
+    expect(call.current.micProblem).toBeNull();
+  });
+
+  it("a_retry_whose_publish_fails_goes_back_listen_only", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { mic } = trackedMic();
+    const { call, room } = await mutedListenOnly(Promise.resolve(mic));
+    room.localParticipant.publishTrack = async () => {
+      throw new Error("network");
+    };
+    expect(await call.retryMic(false)).toBe(false);
+    expect(call.current.micProblem).toBe("failed");
+    expect(mic.stop).toHaveBeenCalled();
+    expect(call.mic).toBeNull();
+  });
+
+  it("a_retry_in_a_room_that_is_not_connected_goes_back_listen_only", async () => {
+    const { mic } = trackedMic();
+    const { call, room } = await mutedListenOnly(Promise.resolve(mic));
+    room.state = "reconnecting"; // LiveKit's state moves before the event does
+    expect(await call.retryMic(false)).toBe(false);
+    expect(room.micPublishes).toHaveLength(0);
+    expect(call.current.micProblem).toBe("failed");
+    expect(mic.stop).toHaveBeenCalled();
+  });
+
+  it("a_retry_while_server_muted_starts_the_mic_but_publishes_nothing", async () => {
+    const startMic = vi.fn<() => Promise<Mic>>().mockRejectedValueOnce(missing()).mockResolvedValue(fakeMic());
+    const { call } = setup(undefined, undefined, startMic);
+    const room = await joined(call, (r) => {
+      r.localParticipant.permissions = { canPublishSources: [SCREEN], canSubscribe: true };
+    });
+    expect(await call.retryMic(false)).toBe(true);
+    await tick();
+    expect(room.micPublishes).toHaveLength(0);
+    expect(call.mic).not.toBeNull();
+    expect(call.current.micProblem).toBeNull();
+    // Lifting the mute publishes the waiting Mic, as after a server-muted join.
+    const prev = room.localParticipant.permissions;
+    room.localParticipant.permissions = { canPublishSources: [MIC, SCREEN, SHARE_AUDIO], canSubscribe: true };
+    room.emit("ParticipantPermissionsChanged", prev, room.localParticipant);
+    await tick();
+    expect(room.micPublishes).toHaveLength(1);
+  });
+
+  it("a_mic_lost_during_a_republish_is_taken_down", async () => {
+    const { mic, lose } = trackedMic();
+    const { call } = setup(undefined, undefined, async () => mic);
+    const room = await joined(call, (r) => {
+      r.localParticipant.permissions = { canPublishSources: [SCREEN], canSubscribe: true };
+    });
+    const publish = room.localParticipant.publishTrack;
+    let release!: () => void;
+    room.localParticipant.publishTrack = async (mst: unknown, opts?: { source?: string }) => {
+      await new Promise<void>((res) => (release = res));
+      return publish(mst, opts);
+    };
+    const prev = room.localParticipant.permissions;
+    room.localParticipant.permissions = { canPublishSources: [MIC, SCREEN, SHARE_AUDIO], canSubscribe: true };
+    room.emit("ParticipantPermissionsChanged", prev, room.localParticipant);
+    await tick();
+    lose(null);
+    release();
+    await tick();
+    expect(room.unpublished).toContain(room.pub.track);
+    expect(call.current.micProblem).toBe("failed");
+    expect(call.current.participants.get(1)?.micMuted).toBe(true);
+  });
+
+  it("a_retry_left_running_by_a_leave_does_not_block_the_next_call", async () => {
+    const late = deferredMic();
+    const startMic = vi
+      .fn<() => Promise<Mic>>()
+      .mockRejectedValueOnce(missing())
+      .mockReturnValueOnce(late.promise)
+      .mockRejectedValueOnce(missing())
+      .mockResolvedValue(fakeMic());
+    const { call } = setup(undefined, undefined, startMic);
+    await joined(call);
+    const stale = call.retryMic(false);
+    await tick();
+    const left = call.leave();
+    await tick();
+    const room = await joined(call);
+    expect(call.current.micProblem).toBe("missing");
+    const fresh = call.retryMic(false);
+    expect(fresh).not.toBe(stale);
+    expect(await fresh).toBe(true);
+    late.resolve(fakeMic());
+    await left;
+    expect(await stale).toBe(false);
+    expect(room.micPublishes).toHaveLength(1);
+  });
+
   it("lifting_a_server_mute_without_a_mic_publishes_nothing", async () => {
     const { call } = setup(undefined, undefined, async () => {
       throw missing();

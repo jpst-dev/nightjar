@@ -376,11 +376,13 @@ export class Call {
   }
 
   /**
-   * Listen-only: starts the Mic again and publishes it with `muted` (nothing while server-muted:
-   * the Mic waits, as on a listen-only join). Only in a connected call that has a `micProblem`;
-   * otherwise false and nothing changes. A failed start records the new cause and puts the Call's
-   * mute back. A Mic that arrives after a leave, switch or drop is never published by the retry
-   * (leave and a drop stop it; a switch's join adopts it as its own start). One retry at a time.
+   * Listen-only: starts the Mic again and publishes it with `muted`; resolves once the publish is
+   * done (true) or the retry gave up (false). While server-muted nothing is published: the Mic waits,
+   * as on a server-muted join (true). Only in a connected call that has a `micProblem`; otherwise
+   * false and nothing changes. Every false puts the Call's mute back (unless something set it since).
+   * A failed start records the new cause; a failed publish releases the Mic ("failed"). A Mic that
+   * arrives after a leave, switch or drop is never published by the retry (leave and a drop stop it;
+   * a switch's join adopts it as its own start, with the mute from before). One retry at a time.
    */
   retryMic(muted: boolean): Promise<boolean> {
     if (this.micRetry) return this.micRetry;
@@ -388,23 +390,44 @@ export class Call {
     if (!room || this.status !== "connected" || this.micProblemValue === null) return Promise.resolve(false);
     const before = this.micMuted;
     this.micMuted = muted;
+    const giveUp = (): false => {
+      if (this.micMuted === muted) this.micMuted = before;
+      return false;
+    };
     const run = (async (): Promise<boolean> => {
       let mic: Mic;
       try {
         mic = await this.ensureMic();
       } catch (e) {
-        if (this.room !== room) return false;
+        if (this.room !== room) return giveUp();
         this.micProblemValue = micProblem(e);
-        this.micMuted = before;
+        giveUp();
         console.info(`call: mic retry failed (${this.micProblemValue})`);
         this.emit();
         return false;
       }
-      if (this.room !== room || this.micValue !== mic) return false;
+      const stale = () => this.room !== room || this.micValue !== mic;
+      if (stale()) return giveUp();
+      if (this.serverMic) {
+        // After a publish still in flight (an older Mic's), then this Mic's own.
+        if (this.micRepublish) await this.micRepublish;
+        if (stale()) return giveUp();
+        if (!this.micPublished(room)) await this.republishMic(room);
+        if (stale()) return giveUp();
+        // Refused, room not connected, or its mute failed and it was taken down; a block meanwhile is not a failure.
+        if (this.serverMic && !this.micPublished(room)) {
+          this.micTrack = null;
+          this.releaseMic();
+          this.micProblemValue = "failed";
+          giveUp();
+          console.info("call: mic retry could not publish the mic");
+          this.emit();
+          return false;
+        }
+      }
       this.micProblemValue = null;
       console.info("call: mic retry started the mic");
       this.emit();
-      this.republishMic(room);
       return true;
     })().finally(() => {
       if (this.micRetry === run) this.micRetry = null;
@@ -589,8 +612,9 @@ export class Call {
     this.room = null;
     this.micTrack = null;
     this.pendingRoom = null;
-    // A republish into the old room still running checks `this.room` and keeps nothing.
+    // A republish into the old room still running checks `this.room` and keeps nothing (a retry too).
     this.micRepublish = null;
+    this.micRetry = null;
     this.resetPermissions();
     this.removeDetectors();
     // The share goes before the room does (also cancels a picker still open).
@@ -646,11 +670,15 @@ export class Call {
     this.emit();
   }
 
-  /** Publishes the running Mic again (permission back), once, with the person's own mute choice. */
-  private republishMic(room: Room): void {
+  /**
+   * Publishes the running Mic again (permission back), once, with the person's own mute choice.
+   * Returns the flight (the one already running, or a resolved promise when there is nothing to do).
+   */
+  private republishMic(room: Room): Promise<void> {
     const mic = this.micValue;
-    if (this.micRepublish || !mic || this.room !== room || this.status === "connecting") return;
-    if (room.state !== ConnectionState.Connected) return;
+    if (this.micRepublish) return this.micRepublish;
+    if (!mic || this.room !== room || this.status === "connecting") return Promise.resolve();
+    if (room.state !== ConnectionState.Connected) return Promise.resolve();
     const seen = this.permEvents;
     const run: Promise<void> = (async () => {
       // As in join: never leak audio before the mute applies.
@@ -694,6 +722,7 @@ export class Call {
       this.emit();
     });
     this.micRepublish = run;
+    return run;
   }
 
   /** `micTrack` is still LiveKit's mic publication in `room`. */
@@ -948,6 +977,7 @@ export class Call {
         this.room = null;
         this.micTrack = null;
         this.micRepublish = null;
+        this.micRetry = null;
         this.seq.cancel();
         this.channelId = null;
         this.status = "idle";
