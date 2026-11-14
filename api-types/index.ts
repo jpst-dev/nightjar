@@ -37,5 +37,6 @@ export * from "./UserPresence";
 export * from "./UserStatus";
 export * from "./VoiceChannelPresence";
 export * from "./VoiceModerationRequest";
+export * from "./VoiceMoveRequest";
 export * from "./VoiceParticipant";
 export * from "./VoiceToken";

@@ -195,6 +195,7 @@ pub(crate) async fn client_loop<S: WsSink, C: SessionCheck>(
                     ServerMessage::ReadUpdated { user_id: owner, .. }
                     | ServerMessage::MentionCount { user_id: owner, .. }
                     | ServerMessage::MuteUpdated { user_id: owner, .. }
+                    | ServerMessage::VoiceMove { user_id: owner, .. }
                     | ServerMessage::StatusUpdated { user_id: owner, .. }
                     | ServerMessage::ShareViewers { user_id: owner, .. },
                 ) if owner != user_id => {}

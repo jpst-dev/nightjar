@@ -1,13 +1,14 @@
 //! Admin voice moderation: server mute / deafen (enforced by the media server).
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
-use crate::api::{ServerMessage, VoiceModerationRequest};
+use crate::api::{ChannelKind, ServerMessage, VoiceModerationRequest, VoiceMoveRequest};
 use crate::auth::session::Moderator;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -95,5 +96,91 @@ pub async fn voice_moderation(
         by.id
     );
     apply_permission(&state, id, voice_permission(muted, deafened)).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Rooms where presence currently has `user_id`.
+fn rooms_of(state: &AppState, user_id: i64) -> Vec<i64> {
+    state.read_presence(|p| {
+        p.snapshot()
+            .into_iter()
+            .filter(|c| c.participants.iter().any(|u| u.user_id == user_id))
+            .map(|c| c.channel_id)
+            .collect()
+    })
+}
+
+/// Asks a person in a call to join another voice room. The app does the move; if the
+/// person is still in the old room after `livekit.move_timeout_ms`, they are removed.
+pub async fn voice_move(
+    State(state): State<AppState>,
+    Moderator(by): Moderator,
+    Path(id): Path<String>,
+    ApiJson(req): ApiJson<VoiceMoveRequest>,
+) -> Result<StatusCode, ApiError> {
+    let id: i64 = id.parse().map_err(|_| ApiError::not_found())?;
+    crate::profile::load_user(&state.pool, id)
+        .await
+        .map_err(ApiError::internal)?
+        .filter(|u| !u.disabled)
+        .ok_or_else(ApiError::not_found)?;
+    let channel = crate::channels::get(&state.pool, req.channel_id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    if channel.kind != ChannelKind::Voice {
+        return Err(ApiError::bad_request("not_voice_channel"));
+    }
+    let rooms = rooms_of(&state, id);
+    if rooms.is_empty() {
+        return Err(ApiError::conflict("not_in_voice"));
+    }
+    if rooms.contains(&channel.id) {
+        return Err(ApiError::conflict("already_there"));
+    }
+    let target = channel.id;
+    state.hub.send(ServerMessage::VoiceMove {
+        channel_id: target,
+        user_id: id,
+    });
+    info!("voice move: user {id} to channel {target} by {}", by.id);
+
+    let timeout = Duration::from_millis(state.config.livekit.move_timeout_ms);
+    tokio::spawn(async move {
+        tokio::time::sleep(timeout).await;
+        let now = rooms_of(&state, id);
+        if now.contains(&target) {
+            return;
+        }
+        for old in rooms.into_iter().filter(|r| now.contains(r)) {
+            let room = room_name(old);
+            match state.media.remove_participant(&room, &id.to_string()).await {
+                Ok(()) => info!("voice move fallback: removed user {id} from {room}"),
+                Err(e) => {
+                    warn!("voice move fallback: removing user {id} from {room} failed: {e:#}")
+                }
+            }
+        }
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Removes a person from every voice room they are in.
+pub async fn voice_disconnect(
+    State(state): State<AppState>,
+    Moderator(by): Moderator,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: i64 = id.parse().map_err(|_| ApiError::not_found())?;
+    let rooms = rooms_of(&state, id);
+    if rooms.is_empty() {
+        return Err(ApiError::conflict("not_in_voice"));
+    }
+    for channel_id in rooms {
+        let room = room_name(channel_id);
+        if let Err(e) = state.media.remove_participant(&room, &id.to_string()).await {
+            warn!("voice disconnect: removing user {id} from {room} failed: {e:#}");
+        }
+    }
+    info!("voice disconnect: user {id} by {}", by.id);
     Ok(StatusCode::NO_CONTENT)
 }

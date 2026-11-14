@@ -315,6 +315,7 @@ mod tests {
             api_secret: secret.into(),
             token_ttl_secs: 600,
             reconcile_interval_secs: 30,
+            move_timeout_ms: 10_000,
         }
     }
 

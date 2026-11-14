@@ -310,3 +310,132 @@ async fn reconcile_restores_full_permission_when_flag_cleared() {
         vec![(room, bob.to_string(), VoicePermission::FULL)]
     );
 }
+
+async fn post_move(app: &TestApp, token: &str, id: i64, channel_id: i64) -> reqwest::Response {
+    app.client
+        .post(app.url(&format!("/api/users/{id}/voice-move")))
+        .bearer_auth(token)
+        .json(&json!({ "channel_id": channel_id }))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn post_disconnect(app: &TestApp, token: &str, id: i64) -> reqwest::Response {
+    app.client
+        .post(app.url(&format!("/api/users/{id}/voice-disconnect")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn assert_code(res: reqwest::Response, status: u16, code: &str) {
+    assert_eq!(res.status(), status);
+    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "code": code }));
+}
+
+#[tokio::test]
+async fn move_validates() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let a = create_voice(&app, &admin).await;
+    let b = create_voice(&app, &admin).await;
+    let text = common::create_channel(&app, &admin, "text", "geral").await;
+
+    assert_code(
+        post_move(&app, &admin, bob, text).await,
+        400,
+        "not_voice_channel",
+    )
+    .await;
+    assert_code(post_move(&app, &admin, bob, 9999).await, 404, "not_found").await;
+    assert_code(post_move(&app, &admin, 9999, b).await, 404, "not_found").await;
+    assert_code(post_move(&app, &admin, bob, b).await, 409, "not_in_voice").await;
+
+    webhook(&app, "valid", joined(&format!("voice-{a}"), bob, "PA_b")).await;
+    assert_code(post_move(&app, &admin, bob, a).await, 409, "already_there").await;
+}
+
+#[tokio::test]
+async fn move_sends_voice_move_only_to_the_person() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    let (carol_token, _) = register_member(&app, &admin, "carol").await;
+    let a = create_voice(&app, &admin).await;
+    let b = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{a}"), bob, "PA_b")).await;
+    let (mut bob_ws, _) = ws_hello(&app, &bob_token, 1).await;
+    let (mut carol_ws, _) = ws_hello(&app, &carol_token, 1).await;
+
+    assert_eq!(post_move(&app, &admin, bob, b).await.status(), 202);
+    match ws_next(&mut bob_ws).await {
+        ServerMessage::VoiceMove { channel_id, .. } => assert_eq!(channel_id, b),
+        other => panic!("expected voice_move, got {other:?}"),
+    }
+    assert!(
+        ws_try_next(&mut carol_ws, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn move_fallback_removes_after_timeout() {
+    let app = TestApp::spawn_with(|c| c.livekit.move_timeout_ms = 200).await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let a = create_voice(&app, &admin).await;
+    let b = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{a}"), bob, "PA_b")).await;
+
+    assert_eq!(post_move(&app, &admin, bob, b).await.status(), 202);
+    assert!(app.media.removed().is_empty());
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while app.media.removed().is_empty() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        app.media.removed(),
+        vec![(format!("voice-{a}"), bob.to_string())]
+    );
+}
+
+#[tokio::test]
+async fn move_fallback_skips_when_arrived() {
+    let app = TestApp::spawn_with(|c| c.livekit.move_timeout_ms = 200).await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let a = create_voice(&app, &admin).await;
+    let b = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{a}"), bob, "PA_b")).await;
+
+    assert_eq!(post_move(&app, &admin, bob, b).await.status(), 202);
+    webhook(&app, "valid", joined(&format!("voice-{b}"), bob, "PA_b2")).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(app.media.removed().is_empty());
+}
+
+#[tokio::test]
+async fn disconnect_removes_from_every_room() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    let a = create_voice(&app, &admin).await;
+
+    assert_code(
+        post_disconnect(&app, &admin, bob).await,
+        409,
+        "not_in_voice",
+    )
+    .await;
+    webhook(&app, "valid", joined(&format!("voice-{a}"), bob, "PA_b")).await;
+    assert_eq!(post_disconnect(&app, &bob_token, bob).await.status(), 403);
+    assert_eq!(post_disconnect(&app, &admin, bob).await.status(), 204);
+    assert_eq!(
+        app.media.removed(),
+        vec![(format!("voice-{a}"), bob.to_string())]
+    );
+}

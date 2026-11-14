@@ -43,6 +43,14 @@ pub struct LiveKitConfig {
     pub api_secret: String,
     pub token_ttl_secs: u64,
     pub reconcile_interval_secs: u64,
+    /// How long after a move request the person may take to arrive before the
+    /// server removes them from the old room.
+    #[serde(default = "default_move_timeout_ms")]
+    pub move_timeout_ms: u64,
+}
+
+fn default_move_timeout_ms() -> u64 {
+    10_000
 }
 
 // Manual Debug: the API secret must never reach a log line.
@@ -55,6 +63,7 @@ impl std::fmt::Debug for LiveKitConfig {
             .field("api_secret", &"<redacted>")
             .field("token_ttl_secs", &self.token_ttl_secs)
             .field("reconcile_interval_secs", &self.reconcile_interval_secs)
+            .field("move_timeout_ms", &self.move_timeout_ms)
             .finish()
     }
 }
@@ -144,6 +153,9 @@ impl Config {
         }
         if self.livekit.reconcile_interval_secs < 5 {
             return Err("livekit.reconcile_interval_secs must be >= 5".into());
+        }
+        if self.livekit.move_timeout_ms == 0 {
+            return Err("livekit.move_timeout_ms must be > 0".into());
         }
         let s = &self.screen_share;
         if !matches!(s.default_fps, 30 | 60) || !matches!(s.max_fps, 30 | 60) {
@@ -368,8 +380,9 @@ interval_hours = 24
     #[test]
     fn rejects_invalid_values() {
         type Case = (&'static str, fn(&mut Config));
-        let cases: [Case; 11] = [
+        let cases: [Case; 12] = [
             ("empty api_secret", |c| c.livekit.api_secret.clear()),
+            ("move_timeout_ms = 0", |c| c.livekit.move_timeout_ms = 0),
             ("reconcile_interval_secs = 4", |c| {
                 c.livekit.reconcile_interval_secs = 4
             }),

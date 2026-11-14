@@ -92,6 +92,11 @@ pub fn build_app(state: AppState) -> Router {
             "/api/users/{id}/voice-moderation",
             post(moderation::voice_moderation),
         )
+        .route("/api/users/{id}/voice-move", post(moderation::voice_move))
+        .route(
+            "/api/users/{id}/voice-disconnect",
+            post(moderation::voice_disconnect),
+        )
         .route("/api/invites", get(invites::list).post(invites::create))
         .route("/api/invites/{code}", delete(invites::revoke))
         .route(

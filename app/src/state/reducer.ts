@@ -275,6 +275,7 @@ export function reduce(state: ServerState | null, msg: ServerMessage): ServerSta
     }
     // The message list lives in the open chat (chat/timeline.ts); read state does not change.
     case "message_updated":
+    case "voice_move":
     case "version_mismatch":
     case "unauthorized":
       return state;

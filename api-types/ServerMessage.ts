@@ -16,4 +16,4 @@ export type ServerMessage = { "type": "hello_ok", api_version: number, user: Use
 /**
  * The channel's newest message id after the delete; 0 when none is left.
  */
-latest_message_id: number, } | { "type": "read_updated", channel_id: number, last_read_message_id: number, } | { "type": "mention_count", channel_id: number, count: number, } | { "type": "mute_updated", channel_id: number, muted: boolean, } | { "type": "presence_updated", user_id: number, state: PresenceState, } | { "type": "status_updated", status: UserStatus, } | { "type": "share_viewers", user_ids: Array<number>, quiet: boolean, };
+latest_message_id: number, } | { "type": "read_updated", channel_id: number, last_read_message_id: number, } | { "type": "mention_count", channel_id: number, count: number, } | { "type": "mute_updated", channel_id: number, muted: boolean, } | { "type": "voice_move", channel_id: number, } | { "type": "presence_updated", user_id: number, state: PresenceState, } | { "type": "status_updated", status: UserStatus, } | { "type": "share_viewers", user_ids: Array<number>, quiet: boolean, };
