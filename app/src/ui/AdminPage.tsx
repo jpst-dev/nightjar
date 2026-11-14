@@ -11,9 +11,11 @@ import {
   applyInviteChange,
   channelNameError,
   imageUploadErrorText,
+  INVITE_DEFAULTS,
   INVITE_HOURS,
   INVITE_USES,
   inviteExpiryText,
+  invitesNewestFirst,
   inviteUsesText,
   nextTypedName,
   parseInviteForm,
@@ -24,6 +26,7 @@ import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
 import { CropEditor } from "./CropEditor";
 import { Icon } from "./icons";
+import { buildInviteMessage, inviteAddress } from "./invite-message";
 import { Logo } from "./Logo";
 import { ServerIcon } from "./ServerIcon";
 
@@ -60,7 +63,7 @@ export function AdminPage(p: AdminPageProps) {
         <ServerCard api={p.api} server={p.server} serverUrl={p.serverUrl} />
         <ChannelsCard admin={admin} kind="text" channels={p.textChannels} />
         <ChannelsCard admin={admin} kind="voice" channels={p.voiceChannels} />
-        <InvitesCard admin={admin} />
+        <InvitesCard admin={admin} serverUrl={p.serverUrl} serverName={p.server.name} />
         <UsersCard admin={admin} users={p.users} serverUrl={p.serverUrl} />
       </div>
     </main>
@@ -369,11 +372,20 @@ function ChannelsCard({ admin, kind, channels }: { admin: AdminApi; kind: "voice
   );
 }
 
-function InvitesCard({ admin }: { admin: AdminApi }) {
+function InvitesCard({
+  admin,
+  serverUrl,
+  serverName,
+}: {
+  admin: AdminApi;
+  serverUrl: string;
+  serverName: string | null;
+}) {
   const { busy, error, setError, run } = useAction();
   const [invites, setInvites] = useState<Invite[] | null>(null);
-  const [uses, setUses] = useState("1");
-  const [hours, setHours] = useState("168");
+  const [uses, setUses] = useState(String(INVITE_DEFAULTS.uses));
+  const [hours, setHours] = useState(String(INVITE_DEFAULTS.hours));
+  const shown = useMemo(() => (invites === null ? null : invitesNewestFirst(invites)), [invites]);
   const [copied, setCopied] = useState<string | null>(null);
   const t = copy.admin.invites;
 
@@ -411,11 +423,11 @@ function InvitesCard({ admin }: { admin: AdminApi }) {
     await run(async () => applyChange(await admin.createInvite(parsed.req)));
   }
 
-  async function copyCode(code: string) {
+  async function copyInvite(inv: Invite) {
     setError(null);
     try {
-      await navigator.clipboard.writeText(code);
-      setCopied(code);
+      await navigator.clipboard.writeText(buildInviteMessage({ serverUrl, serverName, invite: inv }));
+      setCopied(inv.code);
     } catch {
       setError(t.copyFailed);
     }
@@ -427,39 +439,7 @@ function InvitesCard({ admin }: { admin: AdminApi }) {
       <div className="card-head">
         <h2 id="admin-invites">{t.title}</h2>
       </div>
-      <ul className="rows">
-        {invites === null && <li className="r empty-row">{t.loading}</li>}
-        {invites?.length === 0 && <li className="r empty-row">{t.empty}</li>}
-        {invites?.map((inv) => (
-          <li key={inv.code} className="r">
-            <div className="main">
-              <span className="code">{inv.code}</span>
-              <span className="sub">
-                {inviteUsesText(inv)}, {inviteExpiryText(inv, now)}
-              </span>
-            </div>
-            <div className="acts">
-              <button type="button" className="btn" onClick={() => copyCode(inv.code)}>
-                {copied === inv.code ? t.copied : t.copy}
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                disabled={busy}
-                onClick={() => run(async () => applyChange(await admin.revokeInvite(inv.code)))}
-              >
-                {t.revoke}
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      {error && (
-        <div className="card-msg">
-          <Banner text={error} />
-        </div>
-      )}
-      <form className="add-row" onSubmit={create} noValidate>
+      <form className="add-row lead" onSubmit={create} noValidate>
         <label className="field narrow">
           <span>{t.uses}</span>
           <input
@@ -487,7 +467,45 @@ function InvitesCard({ admin }: { admin: AdminApi }) {
           <Icon name="plus" />
           {t.create}
         </button>
+        <p className="hint full">{t.hint(inviteAddress(serverUrl))}</p>
       </form>
+      {error && (
+        <div className="card-msg">
+          <Banner text={error} />
+        </div>
+      )}
+      <ul className="rows">
+        {shown === null && <li className="r empty-row">{t.loading}</li>}
+        {shown?.length === 0 && <li className="r empty-row">{t.empty}</li>}
+        {shown?.map((inv) => (
+          <li key={inv.code} className="r">
+            <div className="main">
+              <span className="code">{inv.code}</span>
+              <span className="sub">
+                {inviteUsesText(inv)}, {inviteExpiryText(inv, now)}
+              </span>
+            </div>
+            <div className="acts">
+              <button
+                type="button"
+                className="btn"
+                disabled={inv.expires_at <= now}
+                onClick={() => copyInvite(inv)}
+              >
+                {copied === inv.code ? t.copied : t.copyInvite}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => run(async () => applyChange(await admin.revokeInvite(inv.code)))}
+              >
+                {t.revoke}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

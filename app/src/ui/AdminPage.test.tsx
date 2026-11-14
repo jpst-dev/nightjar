@@ -64,6 +64,28 @@ describe("AdminPage channel cards", () => {
   });
 });
 
+describe("AdminPage invites card", () => {
+  it("invites form comes before the list", () => {
+    const h = renderToStaticMarkup(
+      <AdminPage
+        api={{} as Api}
+        textChannels={[]}
+        voiceChannels={[]}
+        users={[]}
+        server={{ name: null, icon: null }}
+        serverUrl="https://meu-pc.tailnet.ts.net"
+        inCall={false}
+        onClose={() => {}}
+      />,
+    );
+    const invites = card(h, "admin-invites");
+    expect(invites.indexOf(copy.admin.invites.create)).toBeGreaterThan(-1);
+    expect(invites.indexOf(copy.admin.invites.create)).toBeLessThan(invites.indexOf(copy.admin.invites.loading));
+    expect(invites).toContain(renderToStaticMarkup(<>{copy.admin.invites.hint("meu-pc.tailnet.ts.net")}</>));
+    expect(invites).toContain('value="168"');
+  });
+});
+
 describe("AdminPage users card", () => {
   it("user_rows_carry_the_wrapping_class", () => {
     const users = [

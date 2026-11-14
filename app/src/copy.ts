@@ -410,7 +410,6 @@ export const copy = {
       title: "Convites",
       empty: "Nenhum convite ativo.",
       loading: "Carregando convites...",
-      copy: "Copiar",
       copied: "Copiado",
       copyFailed: "Não foi possível copiar o convite. Mande o código e o endereço do servidor à mão.",
       revoke: "Revogar",
