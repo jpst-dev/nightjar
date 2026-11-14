@@ -1719,6 +1719,8 @@ WebSocket (server → client):
   unread mentions; a muted channel is dimmed and shows no count.
 - **Voice room:** in the list, only the mention count on the row's chat button (4d). In a call, my room's chat
   button shows the **dot** of the Chat structure amendment from 4a; from 4d a mention count replaces it.
+- **Room row unread dot (orquestrador, provisional, 2026-11-14; user decided the dot on the row, tray unchanged):**
+  supersedes the list-only lines above, see `docs/superpowers/specs/2026-11-14-room-unread-design.md`.
 
 ### Permissions
 - Every active member reads and writes every text channel and every room's chat, also outside the call. There
