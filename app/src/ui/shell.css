@@ -3112,6 +3112,11 @@ button.chat-img {
   align-items: center;
   gap: 4px;
 }
+/* Without the connection mark (another room's band while I am in a call) nothing else pushes the controls right. */
+.band-where + .band-ctl,
+.band-roost + .band-ctl {
+  margin-left: auto;
+}
 .band-join {
   height: 40px;
   padding: 0 18px;
@@ -3200,6 +3205,10 @@ button.chat-img {
 .chat-band .chat-dot {
   box-shadow: 0 0 0 2px var(--panel);
 }
+/* In a text channel's head the button has no fill over the stage: no ring (the hover ring below still matches). */
+.chat-title .chat-dot {
+  box-shadow: none;
+}
 .call-chat:hover .chat-dot {
   box-shadow: 0 0 0 2px var(--hover);
 }
@@ -3264,8 +3273,8 @@ button.chat-img {
   }
 }
 
-/* A chat's title row: another room's chat or a text channel under my call's band, or any chat in the side panel.
-   Its X lands where my room's chat button sits on the band above. */
+/* A chat's title row: a text channel's head (out of a call, or in one with my room's chat button before the X), or
+   any chat in the side panel. */
 .chat-title {
   flex: none;
   display: flex;
@@ -3753,10 +3762,10 @@ button.chat-img {
 }
 /* Below the same 1096 px the shell-level column also goes over the stage's right side instead of beside it, so the
    stage keeps its full width (user, 2026-11-13, after the 960 px check): a layer of the window, 220 px, starting below
-   the title strip, the head or band and the chat title row under a call band (its X), so the toggle, the chat button
-   and that X stay reachable. The parts: the strip 32; the call band as rendered, 63 (8 + a 47 px roost + 8, over its
-   60 px min-height); its 10 px margin; the title row's 22 px top margin (the row carries the class `stage`, so
-   `.stage, .page` gives it one); the row, 42 (2 + the 40 px X); a gap of 8: 177 px. Its z-index is under the strip's
+   the title strip, the head or band, so the toggle and the chat button stay reachable. With a chat on screen the parts
+   are: the strip 32; the call band as rendered, 63 (8 + a 47 px roost + 8, over its 60 px min-height); its 10 px
+   margin; the stage's 22 px top margin (`.stage, .page`); a row of 42 (2 + a 40 px button) that stands for the chat's
+   own title row in the side panel; a gap of 8: 177 px, enough over every layout's controls. Its z-index is under the strip's
    20 and under the band's 4 (the band's share menu opens over it). */
 @media (max-width: 1095px) {
   .people-col.in-split,
@@ -3891,6 +3900,13 @@ button.chat-img {
 }
 .chat-title .people-toggle {
   margin-left: auto;
+}
+.chat-title .call-chat {
+  margin-left: auto;
+}
+.chat-title .people-toggle + .call-chat,
+.chat-title .call-chat + .chat-title-x {
+  margin-left: 0;
 }
 .chat-title .people-toggle + .chat-title-x {
   margin-left: 0;
