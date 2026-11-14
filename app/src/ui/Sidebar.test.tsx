@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SidebarChannel, SidebarTextChannel } from "./shell-model";
 import { MenuButton } from "./Menu";
+import { copy } from "../copy";
+import type { CallRowProps } from "./CallRow";
 import { Sidebar, TextChannelRow, type SidebarProps } from "./Sidebar";
 
 // The drawings, as icons.tsx has them: the crossed bell (muted) and the ⋯ (the row menu).
@@ -36,6 +38,7 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onSetMute: () => {},
   onSetStatus: () => {},
   onEditProfile: () => {},
+  call: null,
   ...over,
 });
 
@@ -328,5 +331,60 @@ describe("Sidebar head", () => {
     expect(h).toContain("<h2>Nightjar</h2>");
     expect(h).not.toContain("side-icon");
     expect(h).toContain("<svg");
+  });
+});
+
+describe("call row", () => {
+  const CALL: CallRowProps = {
+    status: { text: "Conectado", full: "Conectado", tone: "ok" },
+    announce: false,
+    room: "Sala principal",
+    share: { kind: "start", disabled: false, label: "Compartilhar" },
+    noiseMode: "standard",
+    onBackToCall: () => {},
+    onShareAction: () => {},
+    onNoiseMode: () => {},
+    onLeave: () => {},
+  };
+
+  it("no_call_row_out_of_a_call", () => {
+    const h = html();
+    expect(h).not.toContain("call-row");
+    expect(h).not.toContain("with-call");
+  });
+
+  it("call_row_sits_first_in_my_bar", () => {
+    const h = html({ call: CALL });
+    expect(h).toContain('class="me-bar with-call"');
+    const at = (s: string) => {
+      const i = h.indexOf(s, h.indexOf("me-bar with-call"));
+      expect(i, s).toBeGreaterThan(-1);
+      return i;
+    };
+    const order = [
+      at("call-row"),
+      at('title="Conectado"'),
+      at(">Conectado<"),
+      at(`title="${copy.shell.callRow.backToCall}"`),
+      at("Sala principal"),
+      at('aria-label="Compartilhar"'),
+      at(`aria-label="${copy.voiceSettings.noise}: Padrão"`),
+      at(`aria-label="${copy.stage.dock.leaveLabel}"`),
+      at('class="avatar'),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("announces_only_when_asked", () => {
+    const bar = (announce: boolean) => html({ call: { ...CALL, announce } }).slice(html().indexOf("me-bar"));
+    expect(bar(false)).not.toContain('role="status"');
+    expect(bar(true)).toContain('role="status"');
+  });
+
+  it("live_share_is_the_share_menu", () => {
+    const h = html({ call: { ...CALL, share: { kind: "live" } } });
+    const tag = new RegExp(`<button[^>]*aria-label="${copy.stage.dock.sharing}"[^>]*>`).exec(h)?.[0];
+    expect(tag).toContain('aria-haspopup="menu"');
+    expect(tag).toMatch(/class="[^"]*\blive\b/);
   });
 });

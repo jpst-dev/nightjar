@@ -591,6 +591,106 @@
   justify-content: center;
   flex: none;
 }
+/* My call's row on top of my bar (design "C2"): set apart by a background step, no border. */
+.me-bar.with-call {
+  flex-wrap: wrap;
+}
+.call-row {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin: -8px -4px 6px -8px;
+  padding: 7px 4px 7px 8px;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: color-mix(in srgb, var(--raised) 55%, var(--st-cut));
+}
+.call-info {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+  padding: 2px 4px 2px 6px;
+}
+.call-net {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.call-net i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+  flex: none;
+}
+.call-net-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.call-net.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.call-net.ok i {
+  background: var(--ok);
+}
+.call-net.danger {
+  color: var(--danger);
+}
+.call-net.danger i {
+  background: var(--danger);
+}
+.call-room {
+  display: block;
+  max-width: 100%;
+  padding: 0 0 0 14px;
+  font: inherit;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.call-room:hover {
+  text-decoration: underline;
+}
+.call-row .icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  flex: none;
+}
+.call-row .call-leave {
+  background: var(--danger);
+  box-shadow: none;
+  color: var(--danger-ink);
+}
+.call-row .call-leave:hover {
+  background: var(--danger);
+  filter: brightness(1.33);
+}
+.call-row .btn.live {
+  background: color-mix(in srgb, var(--live) 16%, var(--panel));
+}
+.call-row .btn.live:hover {
+  background: color-mix(in srgb, var(--live) 28%, var(--panel));
+}
+.call-row .btn.live .icon:first-child {
+  color: var(--live);
+}
+.call-row .menu-wrap {
+  position: static; /* its menus span the whole bar, like the status menu */
+}
 .me-bar .who b {
   display: block;
   font-weight: 600;

@@ -30,14 +30,14 @@ type BandRoom = {
   name: string;
   /** Who is in the room's call. */
   people: SidebarPerson[];
-  /** The connection, as the stage head shows it. */
-  status: { text: string; tone: Tone };
+  /** The connection, as the stage head shows it; left out when my call row announces it instead. */
+  status?: { text: string; tone: Tone };
 };
 
 export type ChatBandProps = BandRoom & {
   /** The "Pessoas" button: before the chat button in a call, before "Entrar na chamada" out of one. */
   peopleToggle?: ReactNode;
-} & ({ call?: undefined; onJoin(): void; onClose(): void } | { call: CallBandControls });
+} & ({ call?: undefined; onJoin(): void; onClose(): void; callChat?: ReactNode } | { call: CallBandControls });
 
 /**
  * The room on a band above its chat (sketch chat-mensagens.html): who is there and the connection. Out of a call
@@ -67,7 +67,7 @@ export function ChatBand(p: ChatBandProps) {
           ))}
         </ul>
       )}
-      <NetMark status={p.status} />
+      {p.status && <NetMark status={p.status} />}
       {p.call ? (
         <CallControls c={p.call} peopleToggle={p.peopleToggle} />
       ) : (
@@ -79,6 +79,7 @@ export function ChatBand(p: ChatBandProps) {
             <span className="band-short">{copy.chat.join}</span>
           </button>
           <span className="band-sep" aria-hidden="true" />
+          {p.callChat}
           <button
             type="button"
             className="btn icon-btn band-x"
@@ -189,8 +190,10 @@ export type ChatTitleProps = {
   kindLabel?: string;
   /** The connection, as the band shows it: only on a text channel's row out of a call (no band above it). */
   status?: { text: string; tone: Tone };
-  /** The "Pessoas" button, before the X: only with `status` (a text channel's head out of a call). */
+  /** The "Pessoas" button, before the X (and before `callChat`). */
   peopleToggle?: ReactNode;
+  /** My room's chat button in a call, right before the X (another chat's head while I am in a call). */
+  callChat?: ReactNode;
   xLabel: string;
   onX(): void;
 };
@@ -203,12 +206,13 @@ export type ChatTitleProps = {
 export function ChatTitle(p: ChatTitleProps) {
   const size = p.variant === "panel" ? 16 : 18;
   return (
-    <div className={`chat-title ${p.variant}${p.status ? " head" : ""}`}>
+    <div className={`chat-title ${p.variant}${p.kindLabel !== undefined ? " head" : ""}`}>
       <Icon name={p.icon ?? "chat"} size={size} />
       <h2>{p.title}</h2>
       {p.kindLabel !== undefined && <span className="kind">{p.kindLabel}</span>}
       {p.status && <NetMark status={p.status} />}
-      {p.status && p.peopleToggle}
+      {p.peopleToggle}
+      {p.callChat}
       <button type="button" className="btn icon-btn chat-title-x" title={p.xLabel} aria-label={p.xLabel} onClick={p.onX}>
         <Icon name="close" size={size} />
       </button>

@@ -29,6 +29,7 @@ const redesignIcons: IconName[] = [
   "more",
   "check",
   "people",
+  "noise",
 ];
 
 describe("Icon", () => {

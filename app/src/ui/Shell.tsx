@@ -894,6 +894,7 @@ export function Shell(props: ShellProps) {
       }`}
     >
       <Sidebar
+        call={null}
         channels={channels ?? []}
         textChannels={textRows}
         server={{ name: state?.server.name ?? null, icon: photoUrl(session.serverUrl, state?.server.icon) }}

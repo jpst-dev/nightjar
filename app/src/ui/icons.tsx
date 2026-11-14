@@ -8,6 +8,7 @@ export type IconName =
   | "headOff"
   | "screen"
   | "leave"
+  | "noise"
   | "gear"
   | "speaker"
   | "plus"
@@ -63,6 +64,8 @@ const paths: Record<Exclude<IconName, "headOff">, ReactNode> = {
       <path d="M8 20h8M12 16v4" />
     </>
   ),
+  // Drawn for the app: sound bars (noise suppression).
+  noise: <path d="M3 12h1M7 8.5v7M11 5v14M15 8v8M19 10.5v3" />,
   leave: <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10" />,
   gear: (
     <>

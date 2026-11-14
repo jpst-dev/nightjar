@@ -109,6 +109,7 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
       onSetMute={() => {}}
       onSetStatus={() => {}}
       onEditProfile={() => {}}
+      call={null}
       {...over}
     />,
   );
@@ -599,7 +600,7 @@ describe("the people toggle's places", () => {
     expect(html.indexOf(MARK)).toBeLessThan(html.indexOf("data-call-chat="));
   });
 
-  it("text_title_has_it_before_the_x_only_with_a_status", () => {
+  it("text_title_has_it_before_the_x_whenever_given", () => {
     const withStatus = renderToStaticMarkup(
       <ChatTitle
         title="geral"
@@ -616,7 +617,52 @@ describe("the people toggle's places", () => {
     const noStatus = renderToStaticMarkup(
       <ChatTitle title="geral" variant="stage" peopleToggle={TOGGLE} xLabel="Fechar chat" onX={() => {}} />,
     );
-    expect(noStatus).not.toContain(MARK);
+    expect(noStatus).toContain(MARK);
+    expect(noStatus.indexOf(MARK)).toBeLessThan(noStatus.indexOf('aria-label="Fechar chat"'));
+  });
+
+  it("text_title_in_a_call_has_the_kind_no_status_and_my_chat_button_before_the_x", () => {
+    const html = renderToStaticMarkup(
+      <ChatTitle
+        title="geral"
+        variant="stage"
+        icon="hash"
+        kindLabel={copy.chat.textChannel}
+        peopleToggle={TOGGLE}
+        callChat={<CallChatButton place="band" lit={false} dot count={0} onClick={() => {}} />}
+        xLabel="Fechar chat"
+        onX={() => {}}
+      />,
+    );
+    expect(html).toContain('class="chat-title stage head"');
+    const kind = html.indexOf(copy.chat.textChannel);
+    const toggle = html.indexOf(MARK);
+    const chat = html.indexOf("data-call-chat=");
+    const x = html.indexOf('aria-label="Fechar chat"');
+    expect(kind).toBeGreaterThan(-1);
+    expect(kind).toBeLessThan(toggle);
+    expect(toggle).toBeLessThan(chat);
+    expect(chat).toBeLessThan(x);
+    expect(html).not.toContain('role="status"');
+  });
+
+  it("room_band_in_a_call_has_no_status_and_my_chat_button_before_the_x", () => {
+    const html = renderToStaticMarkup(
+      <ChatBand
+        name="Sala principal"
+        people={PEOPLE}
+        callChat={<CallChatButton place="band" lit={false} dot count={0} onClick={() => {}} />}
+        onJoin={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(html).not.toContain('class="net');
+    const join = html.indexOf("band-join");
+    const chat = html.indexOf("data-call-chat=");
+    const x = html.indexOf("band-x");
+    expect(join).toBeGreaterThan(-1);
+    expect(join).toBeLessThan(chat);
+    expect(chat).toBeLessThan(x);
   });
 
   it("the_split_renders_the_people_column_after_the_chat_panel_slot", () => {

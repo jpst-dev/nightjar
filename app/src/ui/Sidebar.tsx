@@ -3,6 +3,7 @@ import { countLabel } from "../chat/read-state";
 import { copy } from "../copy";
 import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
+import { CallRow, type CallRowProps } from "./CallRow";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { MenuButton, type MenuItem } from "./Menu";
@@ -37,6 +38,8 @@ export type SidebarProps = {
   onSetStatus(status: UserStatus): void;
   /** From "Editar perfil" in my status menu. */
   onEditProfile(): void;
+  /** My call's row on top of my bar; null out of a call. */
+  call: CallRowProps | null;
 };
 
 const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
@@ -162,7 +165,8 @@ export function Sidebar(p: SidebarProps) {
         ))}
       </nav>
 
-      <div className="me-bar">
+      <div className={`me-bar${p.call ? " with-call" : ""}`}>
+        {p.call && <CallRow {...p.call} />}
         <Avatar id={p.me.id} name={p.me.name} status={p.me.status ?? undefined} photo={p.me.photo} />
         {p.me.status === null ? (
           <div className="who">{who}</div>
