@@ -15,7 +15,8 @@ No app run, no real Run key, no servers.
 RED first, then the code:
 
 - `command_line(exe)` → `"<exe>" --autostart` (an `OsString`; paths with spaces and non-ASCII).
-- `off_reason(is_dev, installed, test_build)` → `test build` / `dev build` / `not installed` / `None`, in that order.
+- `off_reason(is_dev, installed, identifier)` → `test build` / `other build` (not `dev.jpst.voiceapp`) /
+  `dev build` / `not installed` / `None`, in that order.
 - `startup_plan(marker, value, command)` → `{ marker: Option<Mark>, write_value: bool }`, the spec's table.
 - `Mark::parse` (`on`, `off`, anything else = `off`) and `Mark::text`.
 - `approved_disabled(bytes)`: first byte odd = disabled; absent or empty = enabled.

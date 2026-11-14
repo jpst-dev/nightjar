@@ -2,8 +2,9 @@
 //! `Run` key starts Nightjar at logon with `--autostart`, hidden in the tray and without the focus.
 //!
 //! Only an installed release build of the real app touches the registry (the updater's gate without its env
-//! var): `tauri dev`, a `target\release\patio.exe` run by a harness and the test build ("Nightjar Teste")
-//! never read or write it. The flag itself is honored in any build.
+//! var, and only with the real identifier): `tauri dev`, a `target\release\patio.exe` run by a harness, the test
+//! build ("Nightjar Teste") and the update harness's "Nightjar UpdTest" never read or write it. The flag itself
+//! is honored in any build.
 //!
 //! The truth is the registry: on = our Run value exists and Windows has not disabled it (Task Manager ›
 //! Inicializar writes `StartupApproved`, it never deletes the value). A marker file (`autostart.v1`, `on` or
@@ -31,6 +32,8 @@ pub const APPROVED_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 /// The value's name: the product name, the one Tauri's uninstaller removes (`${PRODUCTNAME}`).
 pub const RUN_VALUE: &str = "Nightjar";
+/// The real app's identifier (`tauri.conf.json`): the only one that touches the registry.
+const REAL_IDENTIFIER: &str = "dev.jpst.voiceapp";
 /// In the app's local data dir: `on` or `off`, whether the Run value should exist.
 const MARKER_FILE: &str = "autostart.v1";
 /// In the app's local data dir: written by the updater's exit hook while the window is visible (the time, in
@@ -60,11 +63,14 @@ pub fn command_line(exe: &Path) -> OsString {
     line
 }
 
-/// Why the registry is left alone, or `None` in an installed release build of the real app. The test build
-/// first, then `tauri dev`, then a build that is not installed.
-fn off_reason(is_dev: bool, installed: bool, test_build: bool) -> Option<&'static str> {
-    if test_build {
+/// Why the registry is left alone, or `None` in an installed release build of the real app. Another identifier
+/// first ("Nightjar Teste", and the update harness's "Nightjar UpdTest", which installs itself and must never
+/// write the real value), then `tauri dev`, then a build that is not installed.
+fn off_reason(is_dev: bool, installed: bool, identifier: &str) -> Option<&'static str> {
+    if identifier == TEST_IDENTIFIER {
         Some("test build")
+    } else if identifier != REAL_IDENTIFIER {
+        Some("other build")
     } else if is_dev {
         Some("dev build")
     } else if !installed {
@@ -472,8 +478,7 @@ impl Autostart {
             .as_deref()
             .and_then(Path::parent)
             .is_some_and(is_installed);
-        let test_build = app.config().identifier == TEST_IDENTIFIER;
-        if let Some(reason) = off_reason(tauri::is_dev(), installed, test_build) {
+        if let Some(reason) = off_reason(tauri::is_dev(), installed, &app.config().identifier) {
             log(format_args!("{reason}"));
             return Autostart { ready: None };
         }
@@ -606,11 +611,31 @@ mod tests {
 
     #[test]
     fn only_an_installed_release_build_of_the_real_app_touches_the_registry() {
-        assert_eq!(off_reason(false, true, false), None);
-        assert_eq!(off_reason(true, true, false), Some("dev build"));
-        assert_eq!(off_reason(false, false, false), Some("not installed")); // a harness's target\release
-        assert_eq!(off_reason(false, true, true), Some("test build")); // installed "Nightjar Teste"
-        assert_eq!(off_reason(true, false, true), Some("test build"));
+        let real = REAL_IDENTIFIER;
+        assert_eq!(off_reason(false, true, real), None);
+        assert_eq!(off_reason(true, true, real), Some("dev build"));
+        assert_eq!(off_reason(false, false, real), Some("not installed")); // a harness's target\release
+        assert_eq!(off_reason(false, true, TEST_IDENTIFIER), Some("test build")); // installed "Nightjar Teste"
+        assert_eq!(off_reason(true, false, TEST_IDENTIFIER), Some("test build"));
+        // The update harness installs "Nightjar UpdTest" and runs it: never the real value.
+        assert_eq!(
+            off_reason(false, true, "dev.jpst.voiceapp.updtest"),
+            Some("other build")
+        );
+    }
+
+    #[test]
+    fn the_gate_names_the_real_identifier_and_no_other_config_has_it() {
+        let id = |src: &str| -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(src).expect("valid JSON")["identifier"]
+                .clone()
+        };
+        assert_eq!(id(include_str!("../tauri.conf.json")), REAL_IDENTIFIER);
+        assert_eq!(id(include_str!("../tauri.test.conf.json")), TEST_IDENTIFIER);
+        assert_ne!(
+            id(include_str!("../tauri.updtest.conf.json")),
+            REAL_IDENTIFIER
+        );
     }
 
     #[test]

@@ -31,10 +31,12 @@ The gate is the updater's, without its env var:
 | Build | Reason (logged once as `autostart: {reason}`) |
 | --- | --- |
 | test build (`TEST_IDENTIFIER`, "Nightjar Teste") | `test build` |
+| any other identifier than `dev.jpst.voiceapp` (the update harness's installed "Nightjar UpdTest") | `other build` |
 | `tauri dev` | `dev build` |
 | not installed (no `uninstall.exe` beside the exe: `target\release\patio.exe` run by a harness) | `not installed` |
 
-No new env var: every harness runs a build that is not installed. A guard test pins the gate (like the updater's).
+No new env var: every harness runs a build that is not installed, except `update-check.ps1`, whose installed
+"Nightjar UpdTest" is stopped by the identifier row. A guard test pins the gate (like the updater's).
 Outside the gate nothing reads or writes the registry, and the switch shows as unavailable.
 
 ### The truth is the registry
