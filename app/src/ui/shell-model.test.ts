@@ -12,6 +12,9 @@ import {
   avatarColor,
   callChannelName,
   dockShare,
+  dropBanners,
+  joinStart,
+  rejoinCancel,
   pipLeaveIsMine,
   pipPhase,
   pipSizeVars,
@@ -1011,5 +1014,62 @@ describe("withMySpeaking while my mic is server-blocked", () => {
       expect(v.participants.get(2)?.speaking).toBe(true);
     }
     expect(call.participants.get(1)?.speaking).toBe(true);
+  });
+});
+
+describe("dropBanners", () => {
+  it("drop_banners_per_rejoin_phase", () => {
+    const waiting = { phase: "waiting", channelId: 7, reason: "server-restart", deadline: 1, nextAt: 1 } as const;
+    expect(dropBanners(waiting, "server-restart", "Geral")).toEqual({
+      drop: null,
+      rejoin: "O servidor reiniciou. Voltando para Geral...",
+    });
+    const joining = { phase: "joining", channelId: 7, reason: "reconnect-failed", deadline: 1 } as const;
+    expect(dropBanners(joining, "reconnect-failed", null)).toEqual({
+      drop: null,
+      rejoin: "A chamada caiu. Voltando para a sala...",
+    });
+    const timeout = { phase: "gave-up", channelId: 7, reason: "reconnect-failed", why: "timeout" } as const;
+    expect(dropBanners(timeout, "reconnect-failed", "Geral")).toEqual({
+      drop: "A chamada caiu e não deu para voltar em 2 minutos. Entre de novo no canal.",
+      rejoin: null,
+    });
+    const restartTimeout = { ...timeout, reason: "server-restart" } as const;
+    expect(dropBanners(restartTimeout, "server-restart", "Geral").drop).toBe(
+      "A chamada caiu porque o servidor reiniciou, e não deu para voltar em 2 minutos. Entre de novo no canal.",
+    );
+    const gone = { phase: "gave-up", channelId: 7, reason: "server-restart", why: "channel-gone" } as const;
+    expect(dropBanners(gone, "server-restart", null)).toEqual({
+      drop: "A chamada terminou porque o canal foi apagado.",
+      rejoin: null,
+    });
+    expect(dropBanners({ phase: "off" }, "removed", null)).toEqual({ drop: "Você foi removido da chamada.", rejoin: null });
+    expect(dropBanners({ phase: "off" }, null, null)).toEqual({ drop: null, rejoin: null });
+  });
+});
+
+describe("rejoin actions", () => {
+  const waiting = { phase: "waiting", channelId: 7, reason: "server-restart", deadline: 1, nextAt: 1 } as const;
+  const joining = { phase: "joining", channelId: 7, reason: "server-restart", deadline: 1 } as const;
+  const gaveUp = { phase: "gave-up", channelId: 7, reason: "server-restart", why: "timeout" } as const;
+
+  it("cancelling_from_the_banner_during_an_attempt_leaves_the_call", () => {
+    expect(rejoinCancel("banner", joining)).toEqual({ cancel: true, leaveCall: true, hideDrop: true });
+    expect(rejoinCancel("banner", waiting)).toEqual({ cancel: true, leaveCall: false, hideDrop: true });
+  });
+
+  it("every_person_action_ends_the_rejoin", () => {
+    for (const by of ["room", "move", "leave", "logout", "tray"] as const) {
+      for (const v of [waiting, joining, gaveUp]) {
+        // A room click or a move joins (superseding the attempt); leave, logout and the tray leave themselves.
+        expect(rejoinCancel(by, v)).toEqual({ cancel: true, leaveCall: false, hideDrop: false });
+      }
+    }
+    expect(rejoinCancel("room", { phase: "off" })).toEqual({ cancel: false, leaveCall: false, hideDrop: false });
+  });
+
+  it("an_attempt_keeps_the_page_and_the_stage_messages", () => {
+    expect(joinStart(true)).toEqual({ showStage: false, clearMessages: false });
+    expect(joinStart(false)).toEqual({ showStage: true, clearMessages: true });
   });
 });

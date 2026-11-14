@@ -7,8 +7,10 @@ import type { ConnectionStatus } from "../lib/ws";
 import type { ShareState } from "../share/session";
 import { photoUrl, shownName } from "../state/people";
 import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
+import type { DropReason } from "../voice/call-state";
 import type { MicProblem } from "../voice/mic-problem";
 import type { PttView } from "../voice/ptt";
+import type { RejoinView } from "../voice/rejoin";
 import type { CallStatus, CallView } from "../voice/room";
 import type { MenuItem } from "./Menu";
 
@@ -475,6 +477,49 @@ function isAppError(e: unknown): e is AppError {
 export function joinErrorText(e: unknown): string {
   if (isAppError(e)) return messageFor(e);
   return copy.stage.joinFailed;
+}
+
+/**
+ * The stage's drop banner (danger) and rejoin banner (info, with "Cancelar"). While the app goes back to the room, the
+ * drop's own text is not shown; when it gives up, its text says so.
+ */
+export function dropBanners(
+  r: RejoinView,
+  lastDrop: DropReason | null,
+  roomName: string | null,
+): { drop: string | null; rejoin: string | null } {
+  const t = copy.stage.rejoin;
+  switch (r.phase) {
+    case "waiting":
+    case "joining":
+      return { drop: null, rejoin: t.back[r.reason](roomName ?? t.theRoom) };
+    case "gave-up":
+      return { drop: r.why === "timeout" ? t.gaveUp[r.reason] : copy.stage.drop["channel-deleted"], rejoin: null };
+    case "off":
+      return { drop: lastDrop ? copy.stage.drop[lastDrop] : null, rejoin: null };
+  }
+}
+
+/** What ends a rejoin: the banner's "Cancelar", a room click, an admin's move, "Sair", logout, the tray's quit. */
+export type RejoinCancelBy = "banner" | "room" | "move" | "leave" | "logout" | "tray";
+
+/**
+ * What a person's action does to a rejoin. Every action ends it. Only "Cancelar" during an attempt also leaves the
+ * call (silently): the attempt's `Call.join` would otherwise land me in the room. A room click or a move joins (that
+ * supersedes the attempt); "Sair", logout and the tray leave by themselves. "Cancelar" hides that drop's text.
+ */
+export function rejoinCancel(
+  by: RejoinCancelBy,
+  r: RejoinView,
+): { cancel: boolean; leaveCall: boolean; hideDrop: boolean } {
+  if (r.phase === "off") return { cancel: false, leaveCall: false, hideDrop: by === "banner" };
+  const banner = by === "banner";
+  return { cancel: true, leaveCall: banner && r.phase === "joining", hideDrop: banner };
+}
+
+/** A person's join brings the stage up and clears its messages; a rejoin attempt keeps the page and the messages. */
+export function joinStart(auto: boolean): { showStage: boolean; clearMessages: boolean } {
+  return { showStage: !auto, clearMessages: !auto };
 }
 
 /** The stage notice of a call joined (or left) without a working mic. */
