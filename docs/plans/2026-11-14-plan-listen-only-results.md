@@ -1,0 +1,163 @@
+# Listen-only Join — Results
+
+Plan: `docs/plans/2026-11-14-plan-listen-only.md`. Design: `docs/superpowers/specs/2026-11-14-listen-only-design.md`.
+Branch `feature/listen-only` from `f4f48f6` (worktree `.claude/worktrees/listen-only`). App only: no backend change, no
+Rust change, no migration, no new dependency, no CSS change. Tasks 1–4 done by the developer; the visual check (Task 5,
+Steps 2–5 and 7) is left for QA on the test stack (below, "For QA").
+
+## Commits
+
+| Commit | Task |
+|---|---|
+| `6ed7306` | 1. `voice/mic-problem.ts` (`micProblem`, `autoRetries`, `AUTO_RETRY_MS`), `retryAudio`, `effectiveAudio(a, b, noMic)` + `micMissing` |
+| `051000d` | 2. `Call`: listen-only join, Mic started with the token and the connect, `retryMic`, mic lost mid-call, "no mic publication = muted" |
+| `058fa5d` | 3. Copy (`stage.listenOnly`, `stage.dock.noMic`, `shell.noMic`, `voiceSettings.meterMissing/meterBlocked`), `listenOnlyNotice`, `micProblemMeterText`; `joinErrorText` lost its `DOMException` branch |
+| `7c761ec` | 4. `MicButton` missing state, dock label, Shell `micClick` (dock, me-bar, call row, chat band, tray), notices, `devicechange` retry, "unmute" sound, Voz e áudio meter notes; `copy.stage.micLost` removed |
+| (next) | This file |
+
+## Checks (from `app/`, after the last code commit `7c761ec`)
+
+`npm run check` (tsc + vitest):
+
+```
+ Test Files  106 passed (106)
+      Tests  1626 passed (1626)
+```
+
+`npm run build` (tsc + vite build):
+
+```
+✓ 153 modules transformed.
+✓ built in 330ms
+```
+
+The build also prints vite's "Some chunks are larger than 500 kB" warning (not from this branch). No Rust touched, so
+no cargo step.
+
+## TDD (RED lines, verbatim)
+
+- Task 1 (`npx vitest run src/voice/mic-problem.test.ts src/voice/call-state.test.ts src/voice/moderation.test.ts`):
+  - `Error: Cannot find module './mic-problem' imported from .../app/src/voice/mic-problem.test.ts`
+  - `TypeError: retryAudio is not a function`
+  - `AssertionError: expected { micMuted: false, …(3) } to strictly equal { micMuted: true, …(4) }`
+- Task 2 (`npx vitest run src/voice/room.test.ts`): `Tests  14 failed | 67 passed (81)`, e.g.
+  - `AssertionError: expected "vi.fn()" to be called 1 times, but got 0 times` (the Mic did not start before the connect)
+  - `TypeError: call.retryMic is not a function`
+  - `NotFoundError: x` (a mic that cannot start failed the join)
+  - extra test `a_mic_lost_during_its_publish_is_taken_down`: `AssertionError: expected [] to include FakeLocalTrack{ isMuted: false, …(1) }`
+- Task 3 (`npx vitest run src/ui/shell-model.test.ts`):
+  - `AssertionError: expected 'Nenhum microfone encontrado. Conecte …' to be 'Não foi possível entrar na chamada. T…' // Object.is equality`
+  - `TypeError: listenOnlyNotice is not a function`
+- Task 4 (`npx vitest run src/ui/Sidebar.test.tsx`):
+  - `AssertionError: expected 'Ligar microfone' to be 'Sem microfone. Clique para tentar de …' // Object.is equality`
+
+## What was built
+
+- **Join.** The Mic starts right after the old room's teardown, in parallel with the token and the connect
+  (`micStart` in `Call.join`, a promise that never rejects). A failed start sets `micProblem` and the join goes on to
+  `"connected"` with no mic publication; a token, connect or allowed-publish failure still fails the join and
+  releases the Mic (the existing catch). `CallView.micProblem` is null while idle, while the Mic starts and while it
+  runs; `join`, `leave`, a failed join and a drop reset it.
+- **Retry.** `Call.retryMic(muted)` only with a current connected room and a `micProblem`; it sets the Call's mute,
+  starts the Mic, clears the problem and publishes through `republishMic` (which already waits while server-muted).
+  A failed start records the new cause and puts the Call's mute back. Concurrent calls share one promise.
+- **Mic lost mid-call** (`onInputLost(null)`): the Call unpublishes the mic, stops the Mic and sets `"failed"`; the stage
+  notice is `copy.stage.listenOnly.lost` (was the error "...Saia da chamada e entre de novo."). A fallback device keeps
+  today's path.
+- **Others.** A remote with no mic publication shows `micMuted: true`; my own participant shows muted while there is no
+  Mic.
+- **Shell.** `effectiveAudio(audio, block, noMic)` everywhere the effective state is built (buttons, tray, PTT,
+  `pushAudio`, the block-sync effect). One `micClick` for the dock, me-bar, call row, chat band and tray: lock first,
+  then the mute toggle, else the click retry (`retryAudio`, no sound at the click; failure restores the previous state and
+  shows the cause). The listen-only notice is set when a join lands listen-only. The `devicechange` retry (1 s debounce,
+  only for `"missing"`/`"failed"`, only while connected) keeps my mute choice and shows "Microfone conectado...". After
+  a successful retry with an open mic, "unmute" plays once (once per retry even when a click and a device change share
+  it). `withMySpeaking` treats the missing mic like a block (no ring with push-to-talk).
+- **Voz e áudio.** In a listen-only call the note under the meter gives the cause; out of a call a failed preview
+  says which cause (`micProblemMeterText`). "Testar microfone" stays `disabled={!mic}`.
+
+## Deviations and decisions (developer, within the plan)
+
+1. **Parallel Mic start kept** (manager's condition). The abort/release paths were checked and are covered by tests:
+   - a token failure releases the started Mic: `a_failed_token_still_fails_the_join_and_releases_the_mic`;
+   - a stale ticket or `abort-release` reach the same `publishDecision` and catch as before. The Mic is awaited where it
+     was (after the connect); only its start moved earlier. The existing tests for those paths pass unchanged: switch,
+     leave while connecting, a failed switch that releases the Mic, the room dropped before publish.
+   - the Mic shared across rooms: a switch reuses the running Mic (`ensureMic`), as before.
+2. **A retry overtaken by a switch.** The plan says a Mic resolving after the room changed "is released". For a
+   **switch**, releasing it would stop the very Mic the new join is awaiting (they share `micPromise`) and the new join
+   would publish a stopped track. So: the retry itself never publishes after a room change. Leave and a drop stop the
+   Mic, as they always do. On a switch the new join adopts the Mic as its own start: one start, never stopped,
+   published only by that join. Test: `a_retry_overtaken_by_a_switch_publishes_only_through_the_new_join`.
+3. **Mic lost while its publish is in flight** (not in the plan). The join, and a `republishMic` in the same room, take
+   the publication down when the Mic stopped during the publish. Otherwise a stopped track would stay published while
+   the app shows listen-only. Join case test: `a_mic_lost_during_its_publish_is_taken_down`. The `republishMic` case
+   follows the same rule and has no test of its own.
+4. **Extra tests** beyond the plan's list: `concurrent_retries_share_one_start`, `a_dropped_call_resets_the_problem`,
+   the switch and in-flight-publish tests above, and `the_other_listen_only_texts_are_the_spec_ones` (the `lost`,
+   `back`, `backMuted`, dock and title texts as literals).
+5. **`MicButton`** also sets `aria-label` = `copy.shell.noMic` on the icon buttons (as the plan says). The dock pill keeps
+   its visible label "Sem microfone" with `title` = the long text.
+6. **A second click while a click retry runs** does nothing in Shell: the first retry decides. The Call would share the
+   promise anyway. This keeps the state that a failure restores correct.
+7. The plan's Task 5 Steps 2–5 and 7 (test stack, headless clients, CDP) were **not run**: the manager left them to QA.
+
+## Known items
+
+- Apps older than this branch show a listen-only person with no mark (accepted in the design; all friends update).
+- Between a newcomer's connect and their mic publish others see the muted mark briefly (accepted; made short by the
+  parallel start).
+- An automatic retry while server-muted starts the Mic (not published, as on a server-muted join) and shows "Microfone
+  conectado. Você continua silenciado." The design does not cover this case; it reads correctly.
+- Not built (design, "Out of this item"): N8's "Abrir configurações do Windows" link (needs a Rust command).
+- Not checked headless (Tauri only): push-to-talk and the tray's mute item while listen-only; a real device unplugged
+  mid-call; the WebView2 permission prompt.
+
+## For QA (visual check on the test stack; the plan's Task 5 Steps 2–5 and 7)
+
+Rules: test stack only (`backend/config.e2e.local.toml`, `data/e2e`), test accounts only, headless only, no input
+injection, never `tailscale serve`; leave the definitive stack running at the end.
+
+1. `deploy/stop-local.ps1`; `deploy/start-local.ps1 -Config backend\config.e2e.local.toml`;
+   `pwsh app/scripts/ui-shots.ps1 -Start -Clients 2` (sets the sound dry-run variables). Log A (9231) and B (9232) in
+   with test accounts (tokens via `backend/scripts/e2e.ps1`); B joins a room.
+2. "No mic" on A before A's "Entrar":
+   `node app/scripts/cdp.mjs 9231 eval "window.__gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('x', 'NotFoundError')); true"`.
+   A joins B's room. Screenshots (`cdp.mjs <port> screenshot <out.png>`):
+   - A's stage: the notice "Você entrou só para ouvir: nenhum microfone encontrado..." and the dock pill "Sem microfone";
+   - A's me-bar and call row;
+   - B's perch and channel list, with A's grey mark.
+
+   Over CDP on A, confirm A hears B (B's mic publication subscribed / an attached `<audio>`). A starts a share (the fake
+   screen, no picker) while listen-only, and B watches it.
+3. Retry paths:
+   - With the override still on, click A's dock mic (`cdp.mjs 9231 click ".dock-mic"`): the notice shows again and
+     nothing is published.
+   - Restore (`navigator.mediaDevices.getUserMedia = window.__gum`) and fire
+     `navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`. After about 1 s:
+     - A publishes;
+     - the notice reads "Microfone conectado. Os outros já podem ouvir você.";
+     - the log shows `call sound (dry run): unmute`;
+     - B sees A unmuted.
+   - Repeat step 2 with `NotAllowedError`: the blocked text; `devicechange` does nothing; a click with the override
+     restored brings the mic back unmuted.
+   - Repeat step 2 with `NotReadableError`: the failed text.
+4. Out of a call: leave on A, set the override (`NotFoundError`, then `NotAllowedError`), open "Configurações" → "Voz e
+   áudio". Screenshot each meter text; "Testar microfone" is disabled. Also at 960x600 (`-Size 960x600`) for the dock
+   with "Sem microfone".
+5. Put the definitive stack back: `pwsh app/scripts/ui-shots.ps1 -Stop`, `deploy/stop-local.ps1`,
+   `deploy/start-local.ps1`. Add the screenshots' folder and findings to this file.
+
+## For the user's manual test (M1)
+
+- Join with no headset or mic plugged in: "Entrar" works, you hear everyone, and the stage says why; the dock says "Sem
+  microfone".
+- Plug a headset in during the call: within about a second the mic comes back by itself ("Microfone conectado...") and
+  you hear the "unmute" sound if the mic is open.
+- Turn mic access off in Windows (Privacidade e segurança › Microfone), join, then turn it back on and click the mic.
+  The mic comes back unmuted.
+- Unplug the headset mid-call with no other mic: you stay in the call, the notice says the mic stopped, and the others
+  see you muted. Plug it back in: the mic returns by itself.
+- Push-to-talk while listen-only does nothing. The tray shows muted, and its mute item retries the mic.
+- A friend sees a listen-only person with the grey muted mark and no speaking ring.
+- A server mute while listen-only locks the button ("Silenciado pelo servidor"). Lifting it leaves "Sem microfone".
