@@ -13,12 +13,12 @@ Plan: `docs/plans/2026-11-14-plan-session-renewal.md`. Spec: `docs/superpowers/s
 - ddc2654 feat(auth): renew sessions from REST auth, ws hello and the ws session check
 
 ## RED lines
-- Task 1: `error[E0425]: cannot find function \ in this scope` (`src\auth\session.rs:306`), `could not compile \ (lib test) due to 6 previous errors`.
+- Task 1: `error[E0425]: cannot find function `renew` in this scope` (`src\auth\session.rs:306`), `could not compile `backend` (lib test) due to 6 previous errors`.
 - Task 2: `thread 'authenticated_request_renews_an_old_session' panicked at tests\auth.rs:218:5: assertion failed: expiry(&app).await >= unix_now() + 180 * 86400 - 60`; `thread 'ws_hello_renews_an_old_session' panicked at tests\ws_sessions.rs:76:5: assertion failed: expires_at >= now + 180 * 86400 - 60`.
 
 ## Checks
 - `cargo test`: all binaries `ok`, none failed (lib: `223 passed; 0 failed`; `auth`: `18 passed`; `ws_sessions`: `4 passed`).
-- `cargo clippy --all-targets -- -D warnings`: `Finished \ profile [unoptimized + debuginfo] target(s) in 8.22s`, no warnings.
+- `cargo clippy --all-targets -- -D warnings`: `Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.22s`, no warnings.
 - `cargo fmt --check`: exit 0.
 - `git diff main --stat -- app/`: empty.
 
