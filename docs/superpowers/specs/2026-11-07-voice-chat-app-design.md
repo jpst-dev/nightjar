@@ -19,7 +19,9 @@ automatic away, stored on the server, a right-hand people column, the amber `--a
 presence" under Voice; builder check done); amended 2026-11-13 (user decision after the 960 px check: below
 1096 px the people column opens over the stage instead of beside it; see "Online presence"); amended 2026-11-13
 for 0.2.2 (user decisions: profiles with display name and photo, the server's name and icon, share viewers with
-sounds; see "Profiles, server identity and share viewers" under Voice)
+sounds; see "Profiles, server identity and share viewers" under Voice); amended 2026-11-13 (user decision: the
+call band only on my room's chat, the call row "C2" in the own-user bar; see "Chat structure" and
+`docs/superpowers/specs/2026-11-13-call-row-design.md`)
 
 ## Intent and why
 
@@ -286,6 +288,16 @@ It replaces the identity approved on 2026-11-08 (identity "B", palette "Noite", 
   - **Sidebar:** logo tile and name at the top, with the administration button (its own
     icon, a shield, not the settings gear) for admins; the channel list with presence;
     the own-user bar with mic / deafen / settings.
+  - **Own-user bar during a call: the call row ("C2"; user, 2026-11-13; design
+    `docs/superpowers/specs/2026-11-13-call-row-design.md`).** While I am in a call, a row sits on top of
+    the bar, on a slightly lighter background (`--raised` mixed into the bar's color, no border). On the left,
+    stacked: the connection (the tone's dot and a short text, "Conectado", "Entrando...", "Reconectando...",
+    "Sem conexão", the full text in the tooltip) and my room's name (muted, cut with "…"; a click goes back
+    to the call, closing another chat or the admin page). On the right, icon buttons: share (the dock's
+    states and menu), noise suppression (a menu with Desligada, Padrão and Forte, the same `noiseMode` as
+    Settings, applied live) and leave (red, the same leave path). My row below is unchanged; its second line
+    shows my status in a call too. Name, mic, audio and gear never move when a call starts or ends; nothing in
+    the bar overflows (long names end in "…"). Out of a call the bar has no call row.
   - **Out of a call:** the stage answers "where is everyone". Headline and primary
     button point at the room with the most people; a tie goes by list order. Below, the
     other rooms with who is in each and an "Entrar" button; the logo, large, on the
@@ -962,7 +974,8 @@ wrongly while they are clearly there, and an "invisible" that leaks for even an 
   ("aparece offline para os outros"); the current one is checked. Keyboard reachable.
 - **Own-user bar second line:** out of a call, my state ("Disponível", "Ausente" — also when automatic —
   "Não perturbe", "Invisível"); in a call, where I am ("Na Sala principal"), as today. The mark on my avatar
-  always shows my state.
+  always shows my state. **Amended 2026-11-13 (user, call row):** in a call the second line also shows my state;
+  the call row above it says where I am (see "Sidebar", own-user bar during a call).
 - If `hello_ok` has no `presence` (a server from before this change), the app hides the "Pessoas" button.
 - Event rules: `presence_updated` for a user the app does not know is kept and applied once the user is known
   (like the reducer's other per-user state); `status_updated` updates my chosen status and the menu.
@@ -1282,11 +1295,17 @@ permissions are designed in plan 4.
     position, see "Plan 4 (chat)", Read state). From 4d a mention count, when there is one, replaces the dot.
     Out of a call nothing changes: the room row's chat button still shows only the mention count, and an
     ordinary message in a room still lights nothing in the list.
-- **Other chats during a call:** clicking a text channel, or another room's chat button,
-  shows that chat on the stage under my call's band, with its own title row and X; the
-  call does not change (switching calls is still the click on the room). The band's chat
-  button always leads to my room's chat and is lit only while that one is open. Closing
-  goes back to the perch.
+- **Other chats during a call** (amended 2026-11-13, user: the call band belongs to my room's chat only; design
+  `docs/superpowers/specs/2026-11-13-call-row-design.md`): clicking a text channel, or another room's chat
+  button, shows that chat on the stage with **no call band above it**. It shows its own head as out of a call,
+  without the connection mark (the own-user bar's call row shows it), and with my room's chat button (the dot or
+  mention count of the amendment above) before the X:
+  - a text channel: `#`, the name, "canal de texto", "Pessoas", my room's chat button, X;
+  - another room's chat: that room's band as out of a call (who is there, "Entrar na chamada", which switches
+    calls like a click on the room), my room's chat button, X.
+
+  The call does not change. My room's chat button always leads to my room's chat. X and Esc go back to the perch.
+  While watching a share nothing changes: the band stays over the video and any chat opens in the side panel.
 - **Watching a share, the video keeps the stage.** Any chat opens in a 340 px side panel
   and the rail moves under the video. The panel sits beside the video while the video
   keeps 560 px of width; below that it opens over the right side of the video.
@@ -1720,7 +1739,8 @@ WebSocket (server → client):
 
 ### Text channels (4c)
 - In the list above the rooms ("Canais de texto", hidden when there is none), opened on the stage out of a
-  call, under the call's band in a call, or in the side panel while watching (Chat structure). Title row with
+  call, under the call's band in a call (from 2026-11-13 with no band, its own head instead; see Chat structure),
+  or in the side panel while watching (Chat structure). Title row with
   "# name" and the X.
 - The admin page creates text channels (it creates only voice rooms today), renames and deletes them with the
   history warning. No reordering (creation order, as today).

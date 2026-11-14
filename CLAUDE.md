@@ -355,3 +355,16 @@ group on Windows. Success = voice calls and screen share that work well.
 - Same branch: below 1096 px with no chat on screen (`.shell.people-under-head`, exactly when the stage renders its head),
   the overlaid people column starts under the stage head (89 px); with a chat it keeps 177 px. Stage banners then leave
   the column's room (`min(560px, calc(100% - 220px))`).
+
+## Call row (branch `feature/call-row`, 2026-11-13; not merged yet)
+- Design `docs/superpowers/specs/2026-11-13-call-row-design.md` (option C2, user, 2026-11-13). Plan and results:
+  `docs/plans/2026-11-13-plan-call-row.md`, `docs/plans/2026-11-13-plan-call-row-results.md`. App only.
+- In a call the call band shows only above my room's chat. A text channel or another room's chat (layout `stage-in-call`)
+  gets its out-of-call head with no connection mark, and my room's chat button sits before the X.
+- During a call `.me-bar` gets the call row on top (`CallRow`), in this order:
+  - the connection and the room, stacked;
+  - then share, noise and leave.
+
+  The row is the only `role="status"` for the connection only in `stage-in-call` (elsewhere a head or the band has it).
+- `applyNoiseMode` (`voice/apply-settings.ts`) is the only way outside Settings to change the noise mode live. It saves
+  `settings.v1.noiseMode` and applies it to the call's Mic.
