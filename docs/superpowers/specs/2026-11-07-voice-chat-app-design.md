@@ -666,6 +666,10 @@ release script.
     the user's sessions and prints a generated temporary password (Claude's call: no
     console-password prompt, which would need a new dependency); the user changes it
     in the app.
+  - **Reset from the app (audit A1; user, 2026-11-14):** the admin resets a member's password in
+    Administração → Usuários (`POST /api/users/{id}/reset-password`); the temporary password is shown once,
+    with "Copiar". Admins and disabled people are refused (`409`); the CLI stays for the admin's own password.
+    Design: `docs/superpowers/specs/2026-11-14-admin-reset-design.md` (orquestrador, provisional, 2026-11-14).
   - Claude's call: login of a disabled account answers `403 {"code":
     "account_disabled"}` only after the password verified (wrong password still gets
     the normal error), and the app shows "Conta desativada. Fale com quem administra
