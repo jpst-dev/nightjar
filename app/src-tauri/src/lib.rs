@@ -125,6 +125,9 @@ pub fn run() {
                 None
             };
             let window = WebviewWindowBuilder::from_config(app, &config)?
+                // The product name, not the config's fixed "Nightjar": the taskbar and Alt+Tab tell the test
+                // build ("Nightjar Teste") apart.
+                .title(app.package_info().name.clone())
                 .on_new_window(|url, _features| {
                     if allow_new_window(&url) {
                         NewWindowResponse::Allow
