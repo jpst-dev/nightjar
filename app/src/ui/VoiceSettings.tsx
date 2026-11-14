@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
+import { autostartNative } from "../lib/autostart";
 import { watchWindowHidden } from "../lib/window-visibility";
 import {
   setCallSoundsVolume,
@@ -16,6 +17,7 @@ import { micProblem, type MicProblem } from "../voice/mic-problem";
 import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
+import { createAutostart, type AutostartView } from "./autostart-model";
 import { Banner } from "./Banner";
 import { meterProblem, micProblemMeterText } from "./shell-model";
 import { MicSettingsButton } from "./MicSettingsButton";
@@ -471,6 +473,7 @@ export function VoiceSettings({
             on={s.closeToTray}
             onChange={(on) => settings.save({ ...settings.get(), closeToTray: on })}
           />
+          <AutostartSetting />
         </section>
       )}
     </>
@@ -746,10 +749,47 @@ const SOUND_KIND: Record<CallSoundKind, { label: string; hint: string }> = {
 };
 
 /** `label` is the visible text, or `by`: the id of a title elsewhere that names the switch. */
-function Toggle(p: { label: string | { by: string }; hint: string | null; on: boolean; onChange(on: boolean): void }) {
+/**
+ * "Iniciar com o Windows": the registry is the truth (read each time this opens, never in settings.v1), so a value
+ * removed or disabled in Windows shows as off here.
+ */
+function AutostartSetting() {
+  const store = useMemo(() => createAutostart(autostartNative()), []);
+  const view = useSyncExternalStore(store.subscribe, store.view);
+  useEffect(() => {
+    void store.load();
+  }, [store]);
+  return <AutostartRow view={view} onToggle={() => void store.toggle()} />;
+}
+
+/** The row for one state of the store: dimmed and disabled outside an installed Nightjar. */
+export function AutostartRow({ view, onToggle }: { view: AutostartView; onToggle(): void }) {
+  const unavailable = view.kind === "unavailable";
+  const ready = view.kind === "ready" ? view : null;
+  return (
+    <>
+      <Toggle
+        label={copy.voiceSettings.autostart}
+        hint={unavailable ? copy.voiceSettings.autostartUnavailable : copy.voiceSettings.autostartHint}
+        on={ready?.on ?? false}
+        disabled={unavailable}
+        onChange={() => onToggle()}
+      />
+      {ready?.failed && <Banner text={copy.voiceSettings.autostartFailed} />}
+    </>
+  );
+}
+
+function Toggle(p: {
+  label: string | { by: string };
+  hint: string | null;
+  on: boolean;
+  disabled?: boolean;
+  onChange(on: boolean): void;
+}) {
   const id = useId();
   return (
-    <div className="toggle-row">
+    <div className={`toggle-row${p.disabled ? " disabled" : ""}`}>
       <div>
         {typeof p.label === "string" && <div id={`${id}-l`}>{p.label}</div>}
         {p.hint && (
@@ -765,6 +805,7 @@ function Toggle(p: { label: string | { by: string }; hint: string | null; on: bo
         aria-checked={p.on}
         aria-labelledby={typeof p.label === "string" ? `${id}-l` : p.label.by}
         aria-describedby={p.hint ? `${id}-h` : undefined}
+        disabled={p.disabled}
         onClick={() => p.onChange(!p.on)}
       />
     </div>

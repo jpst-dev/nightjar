@@ -329,6 +329,10 @@ export const copy = {
     pttFailed: "O apertar para falar parou de funcionar e o microfone está fechado. Tente de novo.",
     pttRetry: "Tentar de novo",
     closeToTray: "Fechar a janela deixa o Nightjar na bandeja",
+    autostart: "Iniciar com o Windows",
+    autostartHint: "Abre escondido na bandeja quando você entra no Windows.",
+    autostartUnavailable: "Só no Nightjar instalado.",
+    autostartFailed: "Não foi possível mudar. Tente de novo.",
     callSounds: "Tocar sons da chamada",
     callSoundsHint:
       "Avisa quando alguém entra ou sai da sua sala, quando você muta ou ensurdece e quando alguém compartilha a tela. Toca também com o Nightjar minimizado.",
