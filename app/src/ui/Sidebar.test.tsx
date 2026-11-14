@@ -11,7 +11,7 @@ const BELL_OFF_PATH = '<path d="M8.5 5.2A6 6 0 0 1 18 10v4l1.5 2.5M6 9.5V14l-1.5
 const MORE_SVG =
   '<circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle>';
 
-const room: SidebarChannel = { id: 1, name: "Geral", here: false, people: [], mentions: 0, muted: false };
+const room: SidebarChannel = { id: 1, name: "Geral", here: false, people: [], mentions: 0, muted: false, unread: false };
 const tx = (over: Partial<SidebarTextChannel> & { id: number }): SidebarTextChannel => ({
   name: `canal-${over.id}`,
   open: false,

@@ -88,6 +88,7 @@ const channel = (id: number, name: string, over: Partial<SidebarChannel> = {}): 
   people: [],
   mentions: 0,
   muted: false,
+  unread: false,
   ...over,
 });
 

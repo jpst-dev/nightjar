@@ -307,6 +307,69 @@ describe("sidebarChannels", () => {
     const model = sidebarChannels(state(), { ...idle, channelId: 10 });
     expect(model[0]!.here).toBe(false);
   });
+
+  const unreadRoom = (): ServerState => {
+    const s = state();
+    s.latest = new Map([[10, 5]]);
+    s.reads = new Map([[10, 3]]);
+    return s;
+  };
+  const roomDot = (s: ServerState, call: CallView = idle, shown: ShownRead = null, id = 10) =>
+    sidebarChannels(s, call, null, shown).find((c) => c.id === id)!.unread;
+
+  it("room_row_dot_follows_the_read_position", () => {
+    expect(roomDot(unreadRoom())).toBe(true);
+    const read = unreadRoom();
+    read.reads = new Map([[10, 5]]);
+    expect(roomDot(read)).toBe(false);
+    const empty = unreadRoom();
+    empty.latest = new Map();
+    expect(roomDot(empty)).toBe(false);
+  });
+
+  it("room_row_dot_is_off_on_the_chat_on_screen_that_counts_as_read", () => {
+    const s = unreadRoom();
+    expect(roomDot(s, idle, { id: 10, countsAsRead: true })).toBe(false);
+    expect(roomDot(s, idle, { id: 10, countsAsRead: false })).toBe(true);
+    expect(roomDot(s, idle, { id: 11, countsAsRead: true })).toBe(true);
+  });
+
+  it("my_room_row_dot_in_a_call", () => {
+    const s = unreadRoom();
+    const call = inCall(10, { 1: { speaking: false, micMuted: false } });
+    expect(roomDot(s, call, null)).toBe(true);
+    expect(roomDot(s, call, { id: 10, countsAsRead: true })).toBe(false);
+  });
+
+  it("muted_room_keeps_unread_and_drops_the_count", () => {
+    const s = unreadRoom();
+    s.muted = new Set([10]);
+    s.mentions = new Map([[10, 2]]);
+    const row = sidebarChannels(s, idle).find((c) => c.id === 10)!;
+    expect([row.unread, row.mentions]).toEqual([true, 0]);
+  });
+
+  it("my_own_message_lights_no_room_dot", () => {
+    const s = state();
+    s.latest = new Map([[10, 5]]);
+    s.reads = new Map([[10, 5]]);
+    const mine = reduce(s, {
+      type: "message_created",
+      message: { id: 6, channel_id: 10, author_id: 1, client_id: "c6", body: "oi", created_at: 0 },
+    } as ServerMessage)!;
+    expect(roomDot(mine)).toBe(false);
+  });
+
+  it("deleting_the_unread_message_clears_the_room_dot", () => {
+    const s = unreadRoom();
+    const deleted = reduce(s, {
+      type: "message_deleted",
+      channel_id: 10,
+      message_id: 5,
+      latest_message_id: 3,
+    } as ServerMessage)!;
+    expect(roomDot(deleted)).toBe(false);
+  });
 });
 
 describe("joinAction", () => {

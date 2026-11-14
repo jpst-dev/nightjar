@@ -36,6 +36,8 @@ export type SidebarChannel = {
   /** My mention count (0 when muted, or when this chat is on screen and counts as read). */
   mentions: number;
   muted: boolean;
+  /** The unread dot: unread, unless this is the chat on screen and it counts as read (as a text channel). */
+  unread: boolean;
 };
 export type Tile = {
   id: number;
@@ -155,13 +157,15 @@ export function sidebarChannels(
         localMuted: localMuted(id),
       });
     }
+    const shownAndRead = ch.id === shown?.id && shown.countsAsRead;
     return {
       id: ch.id,
       name: ch.name,
       here: isHere,
       people: people.sort(byName),
-      mentions: mentionCount(s, ch.id, ch.id === shown?.id && shown.countsAsRead),
+      mentions: mentionCount(s, ch.id, shownAndRead),
       muted: s.muted.has(ch.id),
+      unread: textChannelDot(s, ch.id, shownAndRead),
     };
   });
 }

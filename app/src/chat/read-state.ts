@@ -23,8 +23,8 @@ export function callChatDot(s: ReadState, myRoomId: number | null, myRoomChatOpe
 }
 
 /**
- * The dot on a text channel's row: unread, unless this is the channel on screen and its chat counts as read
- * (`shownAndRead`), so the dot does not blink on each new message before the read is posted.
+ * The dot on a channel's row (text channel or room): unread, unless this is the channel on screen and its chat
+ * counts as read (`shownAndRead`), so the dot does not blink on each new message before the read is posted.
  */
 export function textChannelDot(s: ReadState, channelId: number, shownAndRead: boolean): boolean {
   return !shownAndRead && hasUnread(s, channelId);
