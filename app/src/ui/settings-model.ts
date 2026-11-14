@@ -1,10 +1,29 @@
 // View models for the settings dialog (pure).
 import { copy } from "../copy";
 import { messageFor, type AppError } from "../lib/errors";
-import type { SettingsStore } from "../settings/settings";
+import type { NoiseMode, SettingsStore } from "../settings/settings";
+import type { MenuItem } from "./Menu";
 
 export type DeviceInfo = Pick<MediaDeviceInfo, "kind" | "deviceId" | "label">;
 export type DeviceOption = { value: string; label: string };
+
+export const NOISE_MODES = ["off", "standard", "strong"] as const satisfies readonly NoiseMode[];
+export const NOISE: Record<NoiseMode, { label: string; hint: string }> = {
+  off: { label: copy.voiceSettings.noiseOff, hint: copy.voiceSettings.noiseOffHint },
+  standard: { label: copy.voiceSettings.noiseStandard, hint: copy.voiceSettings.noiseStandardHint },
+  strong: { label: copy.voiceSettings.noiseStrong, hint: copy.voiceSettings.noiseStrongHint },
+};
+
+/** The noise-mode radio menu: one item per mode, the current one checked (no icons). */
+export function noiseMenuItems(current: NoiseMode): MenuItem<NoiseMode>[] {
+  return NOISE_MODES.map((m) => ({
+    id: m,
+    label: NOISE[m].label,
+    hint: NOISE[m].hint,
+    checked: m === current,
+    mark: null,
+  }));
+}
 
 /** Meter and manual-threshold range: the bar and the slider share one scale. */
 export const METER_MIN_DB = -80;

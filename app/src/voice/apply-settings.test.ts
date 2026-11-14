@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { captureNoiseSuppression, defaultSettings, type Settings } from "../settings/settings";
 import {
   applyAllToMic,
+  applyNoiseMode,
   applyToMic,
   createMicTarget,
   gateModeOf,
@@ -270,5 +271,43 @@ describe("lateFallback", () => {
   it("leaves a device picked meanwhile alone", () => {
     expect(lateFallback({ ...base, inputDeviceId: "other" }, "gone")).toBeNull();
     expect(lateFallback({ ...base, inputDeviceId: null }, "gone")).toBeNull();
+  });
+});
+
+describe("applyNoiseMode", () => {
+  const storeOf = (s: Settings) => {
+    let cur = s;
+    let saves = 0;
+    return {
+      get: () => cur,
+      save: (n: Settings) => {
+        cur = n;
+        saves++;
+      },
+      saves: () => saves,
+    };
+  };
+
+  it("same_mode_does_nothing", async () => {
+    const mic = fakeMic();
+    const store = storeOf(base);
+    await applyNoiseMode(store, mic, "standard");
+    expect(store.saves()).toBe(0);
+    expect(mic.setNoiseMode).not.toHaveBeenCalled();
+    expect(mic.calls).toEqual([]);
+  });
+  it("strong_saves_and_applies_the_diff", async () => {
+    const mic = fakeMic();
+    const store = storeOf(base);
+    await applyNoiseMode(store, mic, "strong");
+    expect(store.get().noiseMode).toBe("strong");
+    expect(mic.setNoiseMode).toHaveBeenCalledWith("strong");
+    // standard -> strong: the capture loses its own suppression (a new capture).
+    expect(mic.calls).toEqual(["input:a:true:false:true"]);
+  });
+  it("saves_without_a_mic", async () => {
+    const store = storeOf(base);
+    await applyNoiseMode(store, null, "off");
+    expect(store.get().noiseMode).toBe("off");
   });
 });

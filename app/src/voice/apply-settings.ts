@@ -1,5 +1,5 @@
 // Settings -> running Mic, and the missing-device fallback (pure; Mic is injected).
-import { captureNoiseSuppression, type NoiseMode, type Settings } from "../settings/settings";
+import { captureNoiseSuppression, type NoiseMode, type Settings, type SettingsStore } from "../settings/settings";
 import type { GateMode } from "./gate";
 
 /** The Mic methods a settings change drives. */
@@ -39,6 +39,23 @@ export async function applyToMic(mic: MicControls, prev: Settings, next: Setting
   if (gateChanged(prev, next)) mic.setGateMode(gateModeOf(next));
   if (prev.noiseMode !== next.noiseMode) await mic.setNoiseMode(next.noiseMode);
   if (captureChanged(prev, next)) await mic.setInput(next);
+}
+
+/**
+ * Changes the noise mode from outside the settings dialog (e.g. the call's user bar): saves
+ * it, then applies the diff to the call's Mic when there is one. The same mode does nothing.
+ * A rejection from the Mic propagates to the caller.
+ */
+export async function applyNoiseMode(
+  store: Pick<SettingsStore, "get" | "save">,
+  mic: MicControls | null,
+  mode: NoiseMode,
+): Promise<void> {
+  const prev = store.get();
+  if (prev.noiseMode === mode) return;
+  const next = { ...prev, noiseMode: mode };
+  store.save(next);
+  if (mic) await applyToMic(mic, prev, next);
 }
 
 /** Time constant of a mic gain change: short, but long enough not to click. */

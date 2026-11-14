@@ -7,7 +7,6 @@ import {
   setMicGain,
   setPttRelease,
   type CallSoundKind,
-  type NoiseMode,
   type Settings,
   type SettingsStore,
 } from "../settings/settings";
@@ -28,6 +27,8 @@ import {
   METER_MIN_DB,
   meterPct,
   meterTone,
+  NOISE,
+  NOISE_MODES,
   onNoiseModeChange,
   type DeviceInfo,
 } from "./settings-model";
@@ -724,13 +725,6 @@ function playClip(clip: Blob, outputDeviceId: string | null): { done: Promise<vo
   });
   return { done, cancel: release };
 }
-
-const NOISE_MODES = ["off", "standard", "strong"] as const satisfies readonly NoiseMode[];
-const NOISE: Record<NoiseMode, { label: string; hint: string }> = {
-  off: { label: copy.voiceSettings.noiseOff, hint: copy.voiceSettings.noiseOffHint },
-  standard: { label: copy.voiceSettings.noiseStandard, hint: copy.voiceSettings.noiseStandardHint },
-  strong: { label: copy.voiceSettings.noiseStrong, hint: copy.voiceSettings.noiseStrongHint },
-};
 
 const SOUND_KINDS = ["madeira", "poleiro"] as const satisfies readonly CallSoundKind[];
 const SOUND_KIND: Record<CallSoundKind, { label: string; hint: string }> = {

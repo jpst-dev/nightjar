@@ -6,6 +6,7 @@ import {
   formatDb,
   meterPct,
   meterTone,
+  noiseMenuItems,
   onNoiseModeChange,
   passwordErrorText,
   passwordFormError,
@@ -184,5 +185,17 @@ describe("noise fallback notice", () => {
     signal.fire();
     expect(stage).toHaveLength(2);
     expect(dialog).toHaveLength(1);
+  });
+});
+
+describe("noiseMenuItems", () => {
+  it("noise_menu_checks_the_current_mode", () => {
+    const items = noiseMenuItems("strong");
+    expect(items.map((i) => [i.id, i.label, i.checked])).toEqual([
+      ["off", "Desligada", false],
+      ["standard", "Padrão", false],
+      ["strong", "Forte", true],
+    ]);
+    expect(items[2]!.hint).toBe(copy.voiceSettings.noiseStrongHint);
   });
 });
