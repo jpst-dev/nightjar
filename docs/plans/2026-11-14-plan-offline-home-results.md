@@ -80,3 +80,53 @@ Things to look at: spacing of the caption and the list at 960x600 and 1280x800; 
   connection's list. A cold start has no list (nothing is saved to disk).
 - A blip shorter than 2 s still empties the home for that moment, as before.
 - Texts are provisional (orquestrador); the stage head keeps its own text.
+
+## Review fixes (2026-11-14)
+Commit `e3393e9` fix(home): testable away grace, empty cold start, no stale self, dimmed avatars.
+
+1. **The grace is testable.** The old `Home.test.tsx` "renders nothing while away" test proved nothing
+   (`renderToStaticMarkup` runs no effects) and is removed. The rules now live in `createAwayGrace(onChange, timers)` in
+   `home-model.ts` (injected `TimerLike`, like `lib/ws.ts`). `Home` keeps one instance for its life (`useAwayGrace`:
+   `update` in an effect, `dispose` on unmount, re-render on `onChange`). Fake-timer tests: shown after 2 s; a reconnect
+   before the end shows nothing and resets it; `connecting` ↔ `offline` flips keep one timer; a reconnect hides it; dispose
+   drops the timer. The grace now counts from the first non-online status while the home is mounted (it used to count from
+   the away view's mount; same thing in practice).
+2. **Cold start** (orquestrador, provisional, 2026-11-14; spec decision 2b). With no state yet (`last === null`) and
+   `connecting`, the stage stays empty: no "Sem conexão agora" under "Conectando ao servidor...". The away state shows on
+   `offline`, or on `connecting` with a last list. A failed try keeps it through the next `connecting` until `online`
+   (no blink on retries). If the failure comes after the 2 s, it shows at once. The away view now carries `status`, and
+   `rooms` is null only with no state (`[]` = a known empty list: message only).
+3. **No stale self.** `withoutMe(rooms, meId)` drops my row from the away list (tested). Shell does not hand the home my
+   id and `Shell.tsx` is off limits on this branch, so `Home` reads the saved session's `userId` (`loadSession`,
+   try/catch; null in tests) — a new pattern (the home reading storage) flagged here; follow-up when Shell is free: pass
+   `me.id` from Shell and drop `savedUserId`.
+4. **Avatars dimmed** in `.home-rooms.stale` (`opacity: 0.55`; CSS only, guards pass).
+5. **Duplicate constant test removed** (`AWAY_GRACE_MS` is now covered by the 2000 ms delay in the grace tests).
+
+RED lines:
+```
+ ❯ src/ui/home-model.test.ts (31 tests | 16 failed) 16ms
+AssertionError: expected { kind: 'away', …(1) } to deeply equal { kind: 'away', …(2) }
+TypeError: createAwayGrace is not a function
+ ❯ src/ui/Home.test.tsx (4 tests | 1 failed) 12ms
+AssertionError: expected '<div class="home"><div class="home-te…' not to contain 'Na última conexão:'
+```
+Checks (from `app/`):
+```
+npm run check
+ Test Files  106 passed (106)
+      Tests  1622 passed (1622)
+EXIT check 0
+
+npm run build
+✓ built in 297ms
+EXIT build 0
+```
+
+### More known items for QA
+- 960x600 with the people column open: the home logo may sit under the overlaid column (the away state uses the same
+  `.home` layout as the online home).
+- A long room list in the away state scrolls in `.stage-body` (no cap on rows; same as the online list).
+- QA step 5 (cold start) now reads: backend stopped, reload with a saved session: the stage stays empty while the head
+  says "Conectando ao servidor..."; once a try fails (head "Sem conexão com o servidor. Tentando de novo...") and 2 s
+  have passed, the message shows, without a list, and stays through the retries.
