@@ -80,6 +80,40 @@ fn off_reason(is_dev: bool, installed: bool, identifier: &str) -> Option<&'stati
     }
 }
 
+/// Whether a Run value runs `command`: the exe path compared without case, quotes or slash direction, then the
+/// arguments exactly (the flag is compared byte for byte at start-up).
+fn same_command(value: &OsStr, command: &OsStr) -> bool {
+    // A path that is not valid Unicode (never ours) is compared as it is.
+    let (Some(value), Some(command)) = (value.to_str(), command.to_str()) else {
+        return value == command;
+    };
+    match (split_command(value), split_command(command)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The exe path (lower case, backslashes) and the arguments (trimmed), as Windows splits the first argument: a
+/// quoted path ends at the next quote and must be followed by a space; an unquoted one ends at the first space.
+fn split_command(line: &str) -> Option<(String, &str)> {
+    let line = line.trim();
+    let (path, rest) = match line.strip_prefix('"') {
+        Some(quoted) => {
+            let end = quoted.find('"')?;
+            let rest = &quoted[end + 1..];
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                return None;
+            }
+            (&quoted[..end], rest)
+        }
+        None => line.split_at(line.find(char::is_whitespace).unwrap_or(line.len())),
+    };
+    if path.is_empty() {
+        return None;
+    }
+    Some((path.replace('/', "\\").to_lowercase(), rest.trim()))
+}
+
 /// What the marker says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
@@ -114,7 +148,7 @@ fn startup_plan(marker: Option<Mark>, value: Option<&OsStr>, command: &OsStr) ->
         // A value under our name exists: the marker follows it; another command is repaired.
         Some(value) => Plan {
             marker: (marker != Some(Mark::On)).then_some(Mark::On),
-            write_value: value != command,
+            write_value: !same_command(value, command),
         },
         // First start with this feature: the default (on).
         None if marker.is_none() => Plan {
@@ -290,8 +324,8 @@ mod registry {
 
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
-        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+        HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, REG_SZ, RRF_NOEXPAND, RRF_RT_REG_BINARY,
+        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
     };
 
     use super::Store;
@@ -409,6 +443,18 @@ mod registry {
             }
         }
 
+        /// Test only: an expandable string, as another tool could write the Run value.
+        #[cfg(test)]
+        pub(super) fn set_expand(&self, key: &str, name: &str, value: &OsStr) -> io::Result<()> {
+            let bytes: Vec<u8> = wide(value).iter().flat_map(|u| u.to_le_bytes()).collect();
+            self.set(
+                key,
+                name,
+                windows_sys::Win32::System::Registry::REG_EXPAND_SZ,
+                &bytes,
+            )
+        }
+
         /// Test only: a binary value, as Task Manager writes StartupApproved.
         #[cfg(test)]
         pub(super) fn set_bytes(&self, key: &str, name: &str, data: &[u8]) -> io::Result<()> {
@@ -423,7 +469,10 @@ mod registry {
 
     impl Store for Hkcu {
         fn get_string(&self, key: &str, name: &str) -> io::Result<Option<OsString>> {
-            Ok(self.get(key, name, RRF_RT_REG_SZ)?.map(|bytes| {
+            // An expandable string is read as written (not expanded), so a value another tool wrote that way
+            // compares as another command and is rewritten as a plain string.
+            let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+            Ok(self.get(key, name, flags)?.map(|bytes| {
                 let mut units: Vec<u16> = bytes
                     .as_chunks::<2>()
                     .0
@@ -678,6 +727,45 @@ mod tests {
             plan(Some(On), true)
         );
         assert_eq!(startup_plan(None, Some(&other), &c), plan(Some(On), true));
+        // The same command written differently is not rewritten.
+        let cased =
+            os(r#""c:\users\joão teixeira\APPDATA\local\nightjar\PATIO.EXE"  --autostart "#);
+        assert_eq!(startup_plan(Some(On), Some(&cased), &c), plan(None, false));
+    }
+
+    #[test]
+    fn the_same_command_ignores_path_case_and_quotes() {
+        let c = cmd();
+        assert!(same_command(&c, &c));
+        assert!(same_command(
+            &os(r#""C:/USERS/joão teixeira/AppData/Local/Nightjar/patio.exe" --autostart"#),
+            &c
+        ));
+        let plain = command_line(Path::new(r"D:\Nightjar\patio.exe"));
+        assert!(same_command(
+            &os(r"d:\nightjar\patio.exe --autostart"),
+            &plain
+        ));
+        // Windows reads `"…"--autostart` as one argument: not the flag.
+        assert!(!same_command(
+            &os(r#""D:\Nightjar\patio.exe"--autostart"#),
+            &plain
+        ));
+        // The flag must stay exact: `has_flag` compares it byte for byte.
+        assert!(!same_command(
+            &os(r#""D:\Nightjar\patio.exe" --AUTOSTART"#),
+            &plain
+        ));
+        assert!(!same_command(&os(r#""D:\Nightjar\patio.exe""#), &plain));
+        assert!(!same_command(
+            &os(r#""D:\Other\patio.exe" --autostart"#),
+            &plain
+        ));
+        assert!(!same_command(
+            &os(r#""D:\Nightjar\patio.exe --autostart"#),
+            &plain
+        )); // unclosed quote
+        assert!(!same_command(&os(""), &plain));
     }
 
     #[test]
@@ -1043,6 +1131,14 @@ mod tests {
         set(&store, &fake_marker, &cmd(), false).unwrap();
         assert_eq!(store.get_string(RUN_KEY, RUN_VALUE).unwrap(), None);
         assert!(!is_on(&store).unwrap());
+        // A REG_EXPAND_SZ under our name is read as written (not expanded), so the repair can rewrite it.
+        let expand = os(r#""%LOCALAPPDATA%\Nightjar\patio.exe" --autostart"#);
+        store.set_expand(RUN_KEY, RUN_VALUE, &expand).unwrap();
+        assert_eq!(store.get_string(RUN_KEY, RUN_VALUE).unwrap(), Some(expand));
+        *fake_marker.marker.borrow_mut() = Some("on".into());
+        let plan = apply_startup(&store, &fake_marker, &cmd()).unwrap();
+        assert!(plan.write_value);
+        assert_eq!(store.get_string(RUN_KEY, RUN_VALUE).unwrap(), Some(cmd()));
         // The paths really are under the throwaway root.
         let path = String::from_utf16(&store.path(RUN_KEY)).unwrap();
         assert_eq!(path, format!("{root}\\{RUN_KEY}\0"));
@@ -1082,7 +1178,8 @@ mod tests {
     fn lib_wires_the_launch_mode_and_the_second_launch() {
         let src = include_str!("lib.rs").replace("\r\n", "\n");
         assert!(src.contains("autostart::second_launch_shows(&args)"));
-        assert!(src.contains("Launch::Hidden => builder.visible(false)"));
+        // Hidden is unfocused too: without `focused(false)` wry asks WebView2 for the focus at creation.
+        assert!(src.contains("Launch::Hidden => builder.visible(false).focused(false),"));
         assert!(src.contains("Launch::Unfocused => builder.focused(false)"));
         assert!(src.contains("autostart::Autostart::start(app.handle())"));
     }

@@ -157,10 +157,12 @@ pub fn run() {
                     }
                     allowed
                 });
-            // An autostart never shows the window (so nothing flashes) and never takes the focus.
+            // An autostart never shows the window (so nothing flashes) and never takes the focus: without
+            // `focused(false)` wry asks WebView2 for the focus at creation even in a hidden window. Showing it
+            // later (`tray::show_main`) focuses the window, and wry moves the focus into the webview then.
             let builder = match launch {
                 Launch::Normal => builder,
-                Launch::Hidden => builder.visible(false),
+                Launch::Hidden => builder.visible(false).focused(false),
                 Launch::Unfocused => builder.focused(false),
             };
             let window = builder.build()?;
