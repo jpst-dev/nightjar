@@ -333,6 +333,7 @@ export const copy = {
     autostartHint: "Abre escondido na bandeja quando você entra no Windows.",
     autostartUnavailable: "Só no Nightjar instalado.",
     autostartFailed: "Não foi possível mudar. Tente de novo.",
+    autostartReadFailed: "Não foi possível saber se o Nightjar inicia com o Windows.",
     callSounds: "Tocar sons da chamada",
     callSoundsHint:
       "Avisa quando alguém entra ou sai da sua sala, quando você muta ou ensurdece e quando alguém compartilha a tela. Toca também com o Nightjar minimizado.",

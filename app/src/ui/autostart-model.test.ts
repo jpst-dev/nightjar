@@ -15,7 +15,7 @@ describe("createAutostart", () => {
     const store = createAutostart(native());
     expect(store.view()).toEqual({ kind: "loading" });
     await store.load();
-    expect(store.view()).toEqual({ kind: "ready", on: true, busy: false, failed: false });
+    expect(store.view()).toEqual({ kind: "ready", on: true, busy: false, failed: null });
   });
 
   it("is unavailable outside an installed Nightjar", async () => {
@@ -24,10 +24,10 @@ describe("createAutostart", () => {
     expect(store.view()).toEqual({ kind: "unavailable" });
   });
 
-  it("a status that fails shows the failure, off, and lets the user try", async () => {
+  it("a status that fails says the read failed (no change claimed), off, and lets the user try", async () => {
     const store = createAutostart(native({ status: () => Promise.reject("failed") }));
     await store.load();
-    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: true });
+    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: "read" });
   });
 
   it("toggle is busy, then shows the state read back", async () => {
@@ -39,8 +39,8 @@ describe("createAutostart", () => {
     await store.toggle();
     expect(n.set).toHaveBeenCalledWith(false);
     expect(seen).toEqual([
-      { kind: "ready", on: true, busy: true, failed: false },
-      { kind: "ready", on: false, busy: false, failed: false },
+      { kind: "ready", on: true, busy: true, failed: null },
+      { kind: "ready", on: false, busy: false, failed: null },
     ]);
   });
 
@@ -50,7 +50,7 @@ describe("createAutostart", () => {
     await store.load();
     await store.toggle();
     expect(status).toHaveBeenCalledTimes(2);
-    expect(store.view()).toEqual({ kind: "ready", on: true, busy: false, failed: true });
+    expect(store.view()).toEqual({ kind: "ready", on: true, busy: false, failed: "change" });
   });
 
   it("a failed set whose re-read fails too keeps the previous state", async () => {
@@ -67,7 +67,7 @@ describe("createAutostart", () => {
     );
     await store.load();
     await store.toggle();
-    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: true });
+    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: "change" });
   });
 
   it("a toggle while busy, loading or unavailable is ignored", async () => {
@@ -82,7 +82,7 @@ describe("createAutostart", () => {
     expect(set).toHaveBeenCalledTimes(1);
     finish({ available: true, on: false });
     await first;
-    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: false });
+    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: null });
 
     const off = createAutostart(native({ status: async () => ({ available: false, on: false }), set }));
     await off.load();
@@ -102,10 +102,10 @@ describe("createAutostart", () => {
     );
     await store.load();
     await store.toggle();
-    expect(store.view()).toMatchObject({ failed: true });
+    expect(store.view()).toMatchObject({ failed: "change" });
     fail = false;
     await store.toggle();
-    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: false });
+    expect(store.view()).toEqual({ kind: "ready", on: false, busy: false, failed: null });
   });
 
   it("unsubscribe stops the calls", async () => {

@@ -4,7 +4,10 @@ import type { AutostartNative } from "../lib/autostart";
 export type AutostartView =
   | { kind: "loading" }
   | { kind: "unavailable" }
-  | { kind: "ready"; on: boolean; busy: boolean; failed: boolean };
+  /** `failed`: "read" when the registry could not be read (no change is claimed), "change" when a change failed. */
+  | { kind: "ready"; on: boolean; busy: boolean; failed: AutostartFailure };
+
+export type AutostartFailure = null | "read" | "change";
 
 export type AutostartStore = {
   view(): AutostartView;
@@ -22,7 +25,7 @@ export function createAutostart(native: AutostartNative): AutostartStore {
     view = next;
     for (const fn of subs) fn();
   };
-  const ready = (on: boolean, failed: boolean): AutostartView => ({ kind: "ready", on, busy: false, failed });
+  const ready = (on: boolean, failed: AutostartFailure): AutostartView => ({ kind: "ready", on, busy: false, failed });
 
   return {
     view: () => view,
@@ -35,26 +38,26 @@ export function createAutostart(native: AutostartNative): AutostartStore {
     async load() {
       try {
         const s = await native.status();
-        show(s.available ? ready(s.on, false) : { kind: "unavailable" });
+        show(s.available ? ready(s.on, null) : { kind: "unavailable" });
       } catch (e) {
         // Only an installed build answers with an error: the switch stays usable.
         console.warn("autostart: status failed", e);
-        show(ready(false, true));
+        show(ready(false, "read"));
       }
     },
     async toggle() {
       if (view.kind !== "ready" || view.busy) return;
       const was = view.on;
-      show({ ...view, busy: true, failed: false });
+      show({ ...view, busy: true, failed: null });
       try {
         const s = await native.set(!was);
-        show(ready(s.on, false));
+        show(ready(s.on, null));
       } catch (e) {
         console.warn("autostart: set failed", e);
         try {
-          show(ready((await native.status()).on, true));
+          show(ready((await native.status()).on, "change"));
         } catch {
-          show(ready(was, true));
+          show(ready(was, "change"));
         }
       }
     },

@@ -748,7 +748,6 @@ const SOUND_KIND: Record<CallSoundKind, { label: string; hint: string }> = {
   poleiro: { label: copy.voiceSettings.callSoundsPoleiro, hint: copy.voiceSettings.callSoundsPoleiroHint },
 };
 
-/** `label` is the visible text, or `by`: the id of a title elsewhere that names the switch. */
 /**
  * "Iniciar com o Windows": the registry is the truth (read each time this opens, never in settings.v1), so a value
  * removed or disabled in Windows shows as off here.
@@ -762,7 +761,15 @@ function AutostartSetting() {
   return <AutostartRow view={view} onToggle={() => void store.toggle()} />;
 }
 
-/** The row for one state of the store: dimmed and disabled outside an installed Nightjar. */
+const AUTOSTART_FAILED = {
+  read: copy.voiceSettings.autostartReadFailed,
+  change: copy.voiceSettings.autostartFailed,
+} as const;
+
+/**
+ * The row for one state of the store: disabled until the registry answers and while a change is in flight; dimmed
+ * too outside an installed Nightjar, where the hint (linked to the switch) says why.
+ */
 export function AutostartRow({ view, onToggle }: { view: AutostartView; onToggle(): void }) {
   const unavailable = view.kind === "unavailable";
   const ready = view.kind === "ready" ? view : null;
@@ -772,24 +779,30 @@ export function AutostartRow({ view, onToggle }: { view: AutostartView; onToggle
         label={copy.voiceSettings.autostart}
         hint={unavailable ? copy.voiceSettings.autostartUnavailable : copy.voiceSettings.autostartHint}
         on={ready?.on ?? false}
-        disabled={unavailable}
+        disabled={!ready || ready.busy}
+        dimmed={unavailable}
         onChange={() => onToggle()}
       />
-      {ready?.failed && <Banner text={copy.voiceSettings.autostartFailed} />}
+      {ready?.failed && <Banner text={AUTOSTART_FAILED[ready.failed]} />}
     </>
   );
 }
 
+/**
+ * `label` is the visible text, or `by`: the id of a title elsewhere that names the switch. `disabled` turns the
+ * switch off; `dimmed` also dims the row (an option that is not available here).
+ */
 function Toggle(p: {
   label: string | { by: string };
   hint: string | null;
   on: boolean;
   disabled?: boolean;
+  dimmed?: boolean;
   onChange(on: boolean): void;
 }) {
   const id = useId();
   return (
-    <div className={`toggle-row${p.disabled ? " disabled" : ""}`}>
+    <div className={`toggle-row${p.dimmed ? " disabled" : ""}`}>
       <div>
         {typeof p.label === "string" && <div id={`${id}-l`}>{p.label}</div>}
         {p.hint && (
