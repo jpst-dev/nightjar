@@ -14,6 +14,7 @@ import {
   callChannelName,
   dockShare,
   dropBanners,
+  meterProblem,
   joinStart,
   rejoinCancel,
   pipLeaveIsMine,
@@ -1187,5 +1188,21 @@ describe("rejoin actions", () => {
   it("an_attempt_keeps_the_page_and_the_stage_messages", () => {
     expect(joinStart(true)).toEqual({ showStage: false, clearMessages: false });
     expect(joinStart(false)).toEqual({ showStage: true, clearMessages: true });
+  });
+});
+
+describe("meterProblem", () => {
+  it("meter_problem_per_state", () => {
+    expect(meterProblem({ inCall: true, hasMic: true, callProblem: "blocked", preview: null })).toBeNull();
+    expect(meterProblem({ inCall: true, hasMic: true, callProblem: null, preview: null })).toBeNull();
+    expect(meterProblem({ inCall: true, hasMic: false, callProblem: "blocked", preview: null })).toBe("blocked");
+    expect(meterProblem({ inCall: true, hasMic: false, callProblem: null, preview: "blocked" })).toBeNull();
+    expect(meterProblem({ inCall: false, hasMic: false, callProblem: null, preview: "blocked" })).toBe("blocked");
+    expect(meterProblem({ inCall: false, hasMic: false, callProblem: null, preview: "missing" })).toBe("missing");
+    expect(meterProblem({ inCall: false, hasMic: false, callProblem: null, preview: null })).toBeNull();
+  });
+
+  it("open_mic_settings_text_is_the_spec_one", () => {
+    expect(copy.shell.openMicSettings).toBe("Abrir configurações do Windows");
   });
 });

@@ -15,6 +15,7 @@ import {
   NOTICE_CLEAR_MS,
   noticeClearMs,
   noticeForLock,
+  noticeOffersMicSettings,
 } from "./listen-only";
 
 const open: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
@@ -249,5 +250,27 @@ describe("QA fixes", () => {
     }
     expect(noticeForLock(copy.voiceSettings.deviceGone, true)).toBe(copy.voiceSettings.deviceGone);
     expect(noticeForLock(null, true)).toBeNull();
+  });
+});
+
+describe("noticeOffersMicSettings", () => {
+  const lo = copy.stage.listenOnly;
+  it("mic_settings_action_only_on_the_blocked_texts", () => {
+    for (const n of [lo.blocked, lo.still.blocked, lo.locked.blocked]) expect(noticeOffersMicSettings(n)).toBe(true);
+    for (const n of [
+      lo.missing,
+      lo.failed,
+      lo.lost,
+      lo.back,
+      lo.backMuted,
+      lo.still.missing,
+      lo.still.failed,
+      lo.locked.missing,
+      lo.locked.failed,
+      lo.locked.lost,
+      "x",
+      null,
+    ])
+      expect(noticeOffersMicSettings(n)).toBe(false);
   });
 });
