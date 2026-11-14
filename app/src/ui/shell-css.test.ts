@@ -261,6 +261,32 @@ describe("shell.css", () => {
     expect(decls('.chan-row:has([aria-expanded="true"]) .chan-more')).toContainEqual({ prop: "opacity", value: "1" });
   });
 
+  it("room_chat_dot_shows_without_hover", () => {
+    const rules = parse(shellCss);
+    const decls = (selector: string) =>
+      rules.filter((rule) => rule.selectors.includes(selector)).flatMap((rule) => rule.declarations);
+    const at = (selector: string) => rules.findIndex((rule) => rule.selectors.includes(selector));
+    // The room chat button's dot: the text channels' dot (--text fill, never the accent).
+    for (const [prop, value] of [
+      ["background", "var(--text)"],
+      ["width", "8px"],
+      ["height", "8px"],
+      ["flex", "none"],
+    ]) {
+      expect(decls(".chan-chat .dot")).toContainEqual({ prop, value });
+    }
+    // The button with the dot shows with no hover, like the count, and wins over the hover rule's 28 px.
+    const dot = ".chan-row .chan-chat.has-dot";
+    expect(decls(dot)).toContainEqual({ prop: "opacity", value: "1" });
+    expect(decls(dot)).toContainEqual({ prop: "width", value: "auto" });
+    expect(decls(dot)).toContainEqual({ prop: "gap", value: "4px" });
+    expect(at(dot)).toBeGreaterThan(at(".chan-row:hover .chan-chat"));
+    expect(decls(".chan-row:has(.has-dot)")).toContainEqual({ prop: "padding-right", value: "6px" });
+    // A muted room dims the dot (the rule comes after the dot's own).
+    expect(decls(".chan-chat.muted .dot")).toContainEqual({ prop: "background", value: "var(--faint)" });
+    expect(at(".chan-chat.muted .dot")).toBeGreaterThan(at(".chan-chat .dot"));
+  });
+
   it("text_title_row_kind_and_mark", () => {
     const decls = (selector: string) =>
       parse(shellCss)
