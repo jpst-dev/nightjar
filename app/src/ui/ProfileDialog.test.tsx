@@ -6,7 +6,7 @@ import { CropEditor } from "./CropEditor";
 import { ProfileDialog } from "./ProfileDialog";
 
 const me = (over: Partial<User> = {}): User =>
-  ({ id: 3, username: "cri", display_name: null, avatar: null, is_admin: false, disabled: false, ...over }) as User;
+  ({ id: 3, username: "cri", display_name: null, avatar: null, is_admin: false, server_muted: false, server_deafened: false, disabled: false, ...over }) as User;
 
 const html = (u: User) => renderToStaticMarkup(<ProfileDialog api={{} as Api} me={u} serverUrl="https://s" onClose={() => {}} />);
 

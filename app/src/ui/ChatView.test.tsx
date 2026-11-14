@@ -31,8 +31,8 @@ import {
   type ImageSendView,
 } from "./ChatView";
 
-const me: User = { id: 1, username: "jp", is_admin: false, disabled: false, display_name: null, avatar: null };
-const ana: User = { id: 2, username: "ana", is_admin: false, disabled: false, display_name: null, avatar: null };
+const me: User = { id: 1, username: "jp", is_admin: false, server_muted: false, server_deafened: false, disabled: false, display_name: null, avatar: null };
+const ana: User = { id: 2, username: "ana", is_admin: false, server_muted: false, server_deafened: false, disabled: false, display_name: null, avatar: null };
 const users = new Map([
   [1, me],
   [2, ana],

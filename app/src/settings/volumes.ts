@@ -44,3 +44,25 @@ export function getShareVolume(storage: StorageLike, userId: number): number {
 export function setShareVolume(storage: StorageLike, userId: number, pct: number): void {
   set(storage, SHARE_KEY, userId, pct);
 }
+
+/** People I muted just for me (their voice only), per server. */
+const MUTES_KEY = "voice-mutes.v1";
+
+function readMutes(storage: StorageLike): number[] {
+  try {
+    const raw = storage.getItem(MUTES_KEY);
+    const v: unknown = raw === null ? null : JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isLocallyMuted(storage: StorageLike, userId: number): boolean {
+  return readMutes(storage).includes(userId);
+}
+
+export function setLocallyMuted(storage: StorageLike, userId: number, on: boolean): void {
+  const rest = readMutes(storage).filter((id) => id !== userId);
+  safeSetItem(storage, MUTES_KEY, JSON.stringify(on ? [...rest, userId] : rest));
+}

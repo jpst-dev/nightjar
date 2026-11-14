@@ -10,6 +10,7 @@ pub mod invites;
 pub mod media;
 pub mod mentions;
 pub mod messages;
+pub mod moderation;
 pub mod mutes;
 pub mod online;
 pub mod presence;
@@ -87,6 +88,15 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/users", get(auth::list_users))
         .route("/api/users/{id}/disable", post(users::disable))
         .route("/api/users/{id}/enable", post(users::enable))
+        .route(
+            "/api/users/{id}/voice-moderation",
+            post(moderation::voice_moderation),
+        )
+        .route("/api/users/{id}/voice-move", post(moderation::voice_move))
+        .route(
+            "/api/users/{id}/voice-disconnect",
+            post(moderation::voice_disconnect),
+        )
         .route("/api/invites", get(invites::list).post(invites::create))
         .route("/api/invites/{code}", delete(invites::revoke))
         .route(

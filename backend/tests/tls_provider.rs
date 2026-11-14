@@ -13,6 +13,7 @@ fn livekit_media_builds_without_a_prior_install() {
         api_secret: "test-secret-with-enough-length-0123456789".into(),
         token_ttl_secs: 600,
         reconcile_interval_secs: 30,
+        move_timeout_ms: 10_000,
     };
     assert!(rustls::crypto::CryptoProvider::get_default().is_none());
     LiveKitMedia::new(&cfg).expect("valid config");

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { copy } from "../copy";
 import { Perch, type PerchProps } from "./Perch";
 import type { Tile } from "./shell-model";
 
@@ -12,6 +13,7 @@ const tile = (over: Partial<Tile>): Tile => ({
   micMuted: false,
   deafened: false,
   sharing: false,
+  serverMuted: false, serverDeafened: false, localMuted: false,
   ...over,
 });
 
@@ -19,11 +21,8 @@ const render = (t: Tile, over: Partial<PerchProps> = {}) =>
   renderToStaticMarkup(
     <Perch
       tiles={[t]}
-      getVolume={() => 100}
-      onVolume={() => {}}
-      shareCards={[]}
-      getShareVolume={() => 100}
-      onShareVolume={() => {}}
+      openPersonId={null}
+      onOpenPerson={() => {}}
       windowHidden={false}
       strip={false}
       {...over}
@@ -49,5 +48,33 @@ describe("Perch", () => {
     expect(render(muted, { strip: true })).toContain('<span class="sr-only">microfone desligado</span>');
     expect(render(muted, { strip: false })).not.toContain("sr-only");
     expect(render(tile({ speaking: true }), { strip: true })).not.toContain("sr-only");
+  });
+
+  it("a server mark on the badge carries the server class and label; an own mark does not", () => {
+    const muted = render(tile({ serverMuted: true }));
+    expect(muted).toContain(`<span class="perch-badge server" title="${copy.moderation.serverMuted}">`);
+    const deafened = render(tile({ serverDeafened: true }));
+    expect(deafened).toContain(`<span class="perch-badge server" title="${copy.moderation.serverDeafened}">`);
+    const own = render(tile({ micMuted: true }));
+    expect(own).toContain('<span class="perch-badge">');
+    expect(own).not.toContain("perch-badge server");
+  });
+
+  it("every tile, mine too, is a button that opens the person's dialog", () => {
+    for (const t of [tile({}), tile({ isMe: true })]) {
+      const html = render(t);
+      expect(html).toMatch(/<button type="button" class="perch-person"[^>]*aria-haspopup="dialog"/);
+      expect(html).toContain('aria-expanded="false"');
+    }
+    expect(render(tile({}), { openPersonId: 2 })).toContain('class="perch-person open"');
+    // Where Shell finds the tile again when the perch re-rows it.
+    expect(render(tile({}))).toMatch(/<button[^>]*class="perch-person"[^>]*data-person="2"/);
+  });
+
+  it("a person I muted for myself shows the grey mark", () => {
+    const html = render(tile({ localMuted: true }));
+    expect(html).toContain('class="perch-badge local"');
+    expect(html).toContain('aria-label="Silenciado para mim"');
+    expect(render(tile({}))).not.toContain("Silenciado para mim");
   });
 });

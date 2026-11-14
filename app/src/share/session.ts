@@ -33,6 +33,8 @@ export type ShareDeps<P> = {
   senderOf(pub: P): RTCRtpSender | null;
   /** The publication's track sid (share log). */
   sid(pub: P): string;
+  /** The server lets me publish share audio now (a server mute blocks it). Default: always. */
+  audioAllowed?(): boolean;
   log: ShareLog;
 };
 
@@ -105,6 +107,9 @@ export class ShareSession<P> {
     // The hint the encoder gets: livekit-client forces "motion" for AV1 (see contentHintEnabled).
     const hint: ContentHint = contentHintEnabled(o.codec) ? o.contentHint : "motion";
     log.add(`share request fps=${o.fps} hint=${hint} audio=${o.includeAudio} codec=${o.codec}`);
+    // Blocked by the server: a video-only share (not "audio-missing": the dialog shows the block).
+    const askAudio = o.includeAudio && this.audioAllowed();
+    if (o.includeAudio && !askAudio) log.add("audio skipped: blocked by the server");
     // A previous share ("Trocar") is fully unpublished before the picker opens. Only awaited
     // when pending, so the picker normally opens in the same task as the click.
     if (this.stopping) {
@@ -115,7 +120,7 @@ export class ShareSession<P> {
     let stream: MediaStream;
     try {
       stream = await this.deps.getDisplayMedia(
-        displayMediaOptions({ fps: o.fps, maxHeight: o.maxHeight, includeAudio: o.includeAudio }),
+        displayMediaOptions({ fps: o.fps, maxHeight: o.maxHeight, includeAudio: askAudio }),
       );
     } catch (e) {
       // Superseded (stop or a newer start): whatever happened to this picker is moot.
@@ -140,8 +145,11 @@ export class ShareSession<P> {
       this.set(IDLE);
       throw new Error("display capture has no video track");
     }
-    const missing = audioMissing(o.includeAudio, stream);
-    const audio = o.includeAudio ? (stream.getAudioTracks()[0] ?? null) : null;
+    // A server mute while the picker was open: the audio it gave is not published.
+    const wantAudio = askAudio && this.audioAllowed();
+    if (askAudio && !wantAudio) log.add("audio skipped: blocked by the server");
+    const missing = audioMissing(wantAudio, stream);
+    const audio = wantAudio ? (stream.getAudioTracks()[0] ?? null) : null;
     // Never publish audio that was not asked for.
     for (const t of stream.getAudioTracks()) if (t !== audio) t.stop();
     video.contentHint = o.contentHint;
@@ -176,14 +184,27 @@ export class ShareSession<P> {
       }
       cap.videoPub = vp;
       log.add(`published video sid=${this.deps.sid(vp)} codec=${o.codec}`);
-      if (audio) {
-        const ap = await this.deps.publish(audio, audioPublishOptions());
-        if (this.cur !== cap) {
+      if (audio && !this.audioAllowed()) {
+        audio.stop();
+        log.add("audio skipped: blocked by the server");
+      } else if (audio) {
+        let ap: P | null = null;
+        try {
+          ap = await this.deps.publish(audio, audioPublishOptions());
+        } catch (e) {
+          // Refused because a server mute landed meanwhile: the share goes on with its video.
+          if (this.cur !== cap || this.audioAllowed()) throw e;
+          audio.stop();
+          log.add(`audio publish refused: blocked by the server (${String(e)})`);
+        }
+        if (ap !== null && this.cur !== cap) {
           await this.deps.unpublish(ap).catch(() => {});
           return "cancelled";
         }
-        cap.audioPub = ap;
-        log.add(`published audio sid=${this.deps.sid(ap)}`);
+        if (ap !== null) {
+          cap.audioPub = ap;
+          log.add(`published audio sid=${this.deps.sid(ap)}`);
+        }
       }
     } catch (e) {
       log.add(`publish failed: ${String(e)}`);
@@ -195,6 +216,8 @@ export class ShareSession<P> {
     this.set({ status: "live", codec: o.codec, audio: cap.audioPub !== null });
     log.add(`live codec=${o.codec}`);
     this.startWatchdog(cap);
+    // Published just before a server mute: LiveKit has dropped it, so the state must say so.
+    if (cap.audioPub !== null && !this.audioAllowed()) void this.dropAudio();
     return missing ? "audio-missing" : "live";
   }
 
@@ -221,6 +244,26 @@ export class ShareSession<P> {
     });
     this.stopping = done;
     return done;
+  }
+
+  /**
+   * Ends the live share's audio only (server mute): the audio capture track is stopped and
+   * unpublished, the state says `audio: false`, the video goes on. LiveKit may have unpublished
+   * it already, so a failed unpublish is ignored. The share never gets its audio back.
+   */
+  async dropAudio(): Promise<void> {
+    const cap = this.cur;
+    if (!cap || this.stateValue.status !== "live" || cap.audioPub === null) return;
+    const pub = cap.audioPub;
+    cap.audioPub = null;
+    cap.audio?.stop();
+    this.set({ ...this.stateValue, audio: false });
+    this.deps.log.add("audio dropped");
+    await this.deps.unpublish(pub).catch(() => {});
+  }
+
+  private audioAllowed(): boolean {
+    return this.deps.audioAllowed?.() ?? true;
   }
 
   private async unpublishAll(cap: Capture<P>, prev: Promise<void> | null): Promise<void> {

@@ -24,6 +24,8 @@ pub struct User {
     pub display_name: Option<String>,
     #[ts(type = "string | null")]
     pub avatar: Option<String>,
+    pub server_muted: bool,
+    pub server_deafened: bool,
 }
 
 /// Body of `PATCH /api/me/profile`. `display_name: null` (or blank) clears the name.
@@ -157,6 +159,22 @@ pub struct CreateChannelRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct UpdateChannelRequest {
     pub name: String,
+}
+
+/// Body of `POST /api/users/{id}/voice-move`.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct VoiceMoveRequest {
+    #[ts(type = "number")]
+    pub channel_id: i64,
+}
+
+/// Body of `POST /api/users/{id}/voice-moderation`: at least one flag must be given.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct VoiceModerationRequest {
+    #[ts(optional)]
+    pub server_muted: Option<bool>,
+    #[ts(optional)]
+    pub server_deafened: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -548,6 +566,15 @@ pub enum ServerMessage {
         #[ts(skip)]
         user_id: i64,
     },
+    /// An admin asks this user to join another voice room. Sent only to the connections
+    /// of `user_id`, like `read_updated`.
+    VoiceMove {
+        #[ts(type = "number")]
+        channel_id: i64,
+        #[serde(skip)]
+        #[ts(skip)]
+        user_id: i64,
+    },
     /// A user's shown state changed. Sent to everyone.
     PresenceUpdated {
         #[ts(type = "number")]
@@ -598,6 +625,8 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     Channel::export_all(&cfg).map_err(to_io)?;
     CreateChannelRequest::export_all(&cfg).map_err(to_io)?;
     UpdateChannelRequest::export_all(&cfg).map_err(to_io)?;
+    VoiceModerationRequest::export_all(&cfg).map_err(to_io)?;
+    VoiceMoveRequest::export_all(&cfg).map_err(to_io)?;
     VoiceToken::export_all(&cfg).map_err(to_io)?;
     VoiceParticipant::export_all(&cfg).map_err(to_io)?;
     VoiceChannelPresence::export_all(&cfg).map_err(to_io)?;

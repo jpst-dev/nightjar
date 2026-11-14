@@ -466,3 +466,31 @@ async fn reset_password_works_for_disabled_user() {
         .unwrap();
     assert!(disabled_at.is_some());
 }
+
+#[tokio::test]
+async fn new_user_has_no_moderation_flags() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, _) = register_member(&app, &admin, "bob").await;
+
+    let me: Value = app
+        .get_authed("/api/me", &bob_token)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["server_muted"], json!(false));
+    assert_eq!(me["server_deafened"], json!(false));
+
+    let users: Vec<Value> = app
+        .get_authed("/api/users", &admin)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(users.len(), 2);
+    for u in &users {
+        assert_eq!(u["server_muted"], json!(false), "{u}");
+        assert_eq!(u["server_deafened"], json!(false), "{u}");
+    }
+}

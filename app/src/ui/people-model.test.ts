@@ -3,7 +3,7 @@ import type { Channel, PresenceState, User, UserStatus } from "@api/index";
 import type { ServerState } from "../state/reducer";
 import { myShown, peopleColumn } from "./people-model";
 
-const user = (id: number, username: string, disabled = false): User => ({ id, username, is_admin: false, disabled, display_name: null, avatar: null });
+const user = (id: number, username: string, disabled = false): User => ({ id, username, is_admin: false, server_muted: false, server_deafened: false, disabled, display_name: null, avatar: null });
 const room: Channel = { id: 1, kind: "voice", name: "Geral", position: 0 };
 
 function state(over: {
@@ -75,7 +75,7 @@ describe("peopleColumn", () => {
     const s = state({ myStatus: "invisible", online: [[1, "online"]] });
     const c = peopleColumn(s);
     expect(c.online).toEqual([]);
-    expect(c.offline).toEqual([{ id: 1, name: "Me", login: "Me", photo: null, shown: "invisible", line: "Invisível" }]);
+    expect(c.offline).toEqual([{ id: 1, name: "Me", login: "Me", photo: null, shown: "invisible", line: "Invisível", serverMuted: false, serverDeafened: false, localMuted: false }]);
   });
 
   it("disabled users never listed", () => {
@@ -101,5 +101,25 @@ describe("peopleColumn names", () => {
     expect(rows.map((r) => r.name)).toEqual(["Ana", "bia", "Me"]);
     expect(rows[0]).toMatchObject({ login: "zed", photo: "http://h/files/a.webp" });
     expect(rows[1]!.photo).toBeNull();
+  });
+});
+
+describe("peopleColumn server flags", () => {
+  it("carries each person's server mute and server deafen", () => {
+    const s = state({
+      users: [{ ...user(2, "Ana"), server_muted: true }, { ...user(3, "Bia"), server_deafened: true }],
+      online: [[2, "online"], [3, "online"]],
+    });
+    const rows = peopleColumn(s).online;
+    expect(rows.find((r) => r.id === 2)).toMatchObject({ serverMuted: true, serverDeafened: false });
+    expect(rows.find((r) => r.id === 3)).toMatchObject({ serverMuted: false, serverDeafened: true });
+    expect(rows.find((r) => r.id === 1)).toMatchObject({ serverMuted: false, serverDeafened: false });
+  });
+
+  it("marks the people I muted for myself", () => {
+    const s = state({ users: [user(2, "Ana"), user(3, "Bia")], online: [[2, "online"], [3, "online"]] });
+    const rows = peopleColumn(s, "", (id) => id === 3).online;
+    expect(rows.find((r) => r.id === 3)?.localMuted).toBe(true);
+    expect(rows.find((r) => r.id === 2)?.localMuted).toBe(false);
   });
 });

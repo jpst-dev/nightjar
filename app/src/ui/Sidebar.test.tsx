@@ -4,7 +4,7 @@ import type { SidebarChannel, SidebarTextChannel } from "./shell-model";
 import { MenuButton } from "./Menu";
 import { copy } from "../copy";
 import type { CallRowProps } from "./CallRow";
-import { Sidebar, TextChannelRow, type SidebarProps } from "./Sidebar";
+import { MicButton, Sidebar, TextChannelRow, type SidebarProps } from "./Sidebar";
 
 // The drawings, as icons.tsx has them: the crossed bell (muted) and the ⋯ (the row menu).
 const BELL_OFF_PATH = '<path d="M8.5 5.2A6 6 0 0 1 18 10v4l1.5 2.5M6 9.5V14l-1.5 2.5h10M10 20h4M3 3l18 18"></path>';
@@ -39,6 +39,8 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onSetStatus: () => {},
   onEditProfile: () => {},
   call: null,
+  openPersonId: null,
+  onOpenPerson: () => {},
   ...over,
 });
 
@@ -386,5 +388,235 @@ describe("call row", () => {
     const tag = new RegExp(`<button[^>]*aria-label="${copy.stage.dock.sharing}"[^>]*>`).exec(h)?.[0];
     expect(tag).toContain('aria-haspopup="menu"');
     expect(tag).toMatch(/class="[^"]*\blive\b/);
+  });
+});
+
+describe("Sidebar server marks and locked buttons", () => {
+  const person = (over: Partial<SidebarChannel["people"][number]>) => ({
+    id: 2,
+    name: "ana",
+    photo: null,
+    screenSharing: false,
+    speaking: false,
+    micMuted: false,
+    deafened: false,
+    serverMuted: false,
+    serverDeafened: false,
+    localMuted: false,
+    ...over,
+  });
+  const withPeople = (p: SidebarChannel["people"]) => html({ channels: [{ ...room, people: p }] });
+
+  it("marks a server-muted person with a red mic and the server label", () => {
+    const h = withPeople([person({ serverMuted: true })]);
+    expect(h).toContain('<span class="icon-off server">');
+    expect(h).toContain(`aria-label="${copy.moderation.serverMuted}"`);
+  });
+
+  it("marks a server-deafened person with a red headphone and the server label", () => {
+    const h = withPeople([person({ serverDeafened: true })]);
+    expect(h).toContain('<span class="icon-off server">');
+    expect(h).toContain(`aria-label="${copy.moderation.serverDeafened}"`);
+  });
+
+  it("keeps the ordinary label for an ordinary mute", () => {
+    const h = withPeople([person({ micMuted: true })]);
+    expect(h).toContain('<span class="icon-off">');
+    expect(h).not.toContain(copy.moderation.serverMuted);
+  });
+
+  it("a locked mic button stays focusable, aria-disabled, with the server tooltip", () => {
+    const h = html({ audio: { micMuted: true, deafened: false, mutedBeforeDeafen: false, micLocked: true } });
+    const tag = /<button[^>]*title="Silenciado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
+    expect(tag).toContain('aria-disabled="true"');
+    expect(tag).not.toMatch(/\sdisabled(=|\s|>)/);
+  });
+
+  it("a locked audio button says the server turned the audio off", () => {
+    const h = html({ audio: { micMuted: true, deafened: true, mutedBeforeDeafen: false, micLocked: true, audioLocked: true } });
+    const tag = /<button[^>]*title="Áudio desativado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
+    expect(tag).toContain('aria-disabled="true"');
+  });
+
+  it("a locked button's click does nothing", () => {
+    let clicks = 0;
+    const el = MicButton({ audio: { micMuted: true, deafened: false, micLocked: true }, onClick: () => clicks++, className: "btn" });
+    (el.props as { onClick?(): void }).onClick?.();
+    expect(clicks).toBe(0);
+    const open = MicButton({ audio: { micMuted: false, deafened: false }, onClick: () => clicks++, className: "btn" });
+    (open.props as { onClick(): void }).onClick();
+    expect(clicks).toBe(1);
+  });
+});
+
+describe("Sidebar person rows", () => {
+  const ana = {
+    id: 2,
+    name: "ana",
+    photo: null,
+    screenSharing: false,
+    speaking: false,
+    micMuted: false,
+    deafened: false,
+    serverMuted: false,
+    serverDeafened: false,
+    localMuted: false,
+  };
+  const withAna = (over: Partial<SidebarProps> = {}, person = ana): SidebarProps => ({
+    ...props(over),
+    channels: [{ ...room, people: [person] }],
+  });
+  type PersonButton = {
+    props: {
+      onClick(e: unknown): void;
+      onContextMenu(e: unknown): void;
+      onKeyDown(e: unknown): void;
+    };
+  };
+  const personButton = (p: SidebarProps) =>
+    findAll(Sidebar(p), "button").find((b) => (b.props as { "data-person"?: number })["data-person"] === 2) as
+      | PersonButton
+      | undefined;
+
+  it("a person row is a button that opens a dialog", () => {
+    const h = renderToStaticMarkup(<Sidebar {...withAna()} />);
+    const tag = /<button[^>]*data-person="2"[^>]*>/.exec(h)?.[0] ?? "";
+    expect(tag).toContain('type="button"');
+    expect(tag).toContain('class="person"');
+    expect(tag).toContain('aria-haspopup="dialog"');
+    expect(tag).toContain('aria-expanded="false"');
+    expect(renderToStaticMarkup(<Sidebar {...withAna({ openPersonId: 2 })} />)).toMatch(
+      /<button[^>]*data-person="2"[^>]*aria-expanded="true"/,
+    );
+  });
+
+  it("click and contextmenu open the menu", () => {
+    const opened: [number, unknown][] = [];
+    const b = personButton(withAna({ onOpenPerson: (id, anchor) => opened.push([id, anchor]) }))!;
+    const el = {};
+    b.props.onClick({ currentTarget: el });
+    let prevented = 0;
+    b.props.onContextMenu({ currentTarget: el, clientX: 12, clientY: 34, button: 2, preventDefault: () => prevented++ });
+    expect(prevented).toBe(1);
+    expect(opened).toEqual([
+      [2, { el, point: null }],
+      [2, { el, point: { x: 12, y: 34 } }],
+    ]);
+  });
+
+  it("Shift+F10 opens it", () => {
+    const opened: number[] = [];
+    const b = personButton(withAna({ onOpenPerson: (id) => opened.push(id) }))!;
+    b.props.onKeyDown({ key: "F10", shiftKey: true, currentTarget: {}, preventDefault: () => {} });
+    b.props.onKeyDown({ key: "ContextMenu", shiftKey: false, currentTarget: {}, preventDefault: () => {} });
+    expect(opened).toEqual([2, 2]);
+  });
+
+  it("a person I muted for myself shows the grey mark", () => {
+    const h = renderToStaticMarkup(<Sidebar {...withAna({}, { ...ana, localMuted: true })} />);
+    expect(h).toContain('<span class="icon-local">');
+    expect(h).toContain('aria-label="Silenciado para mim"');
+    expect(renderToStaticMarkup(<Sidebar {...withAna()} />)).not.toContain("Silenciado para mim");
+  });
+});
+
+describe("Sidebar person drag", () => {
+  const person = (id: number) => ({
+    id,
+    name: `p${id}`,
+    photo: null,
+    screenSharing: false,
+    speaking: false,
+    micMuted: false,
+    deafened: false,
+    serverMuted: false,
+    serverDeafened: false,
+    localMuted: false,
+  });
+  const room2: SidebarChannel = { ...room, id: 2, name: "Jogos" };
+  const withRooms = (over: Partial<SidebarProps> = {}): SidebarProps => ({
+    ...props(over),
+    channels: [{ ...room, people: [person(2)] }, room2],
+  });
+  const tag = (h: string) => /<button[^>]*data-person="2"[^>]*>/.exec(h)?.[0] ?? "";
+  type Handlers = {
+    onDragStart(e: unknown): void;
+    onDragEnd(): void;
+    onDragOver(e: unknown): void;
+    onDragLeave(e: unknown): void;
+    onDrop(e: unknown): void;
+  };
+  const group = (p: SidebarProps, id: number) =>
+    findAll(Sidebar(p), "div").find((d) => (d.props as { "data-drop-room"?: number })["data-drop-room"] === id) as
+      | { props: Handlers & { className: string } }
+      | undefined;
+  const personEl = (p: SidebarProps) =>
+    findAll(Sidebar(p), "button").find((b) => (b.props as { "data-person"?: number })["data-person"] === 2) as
+      | { props: Handlers }
+      | undefined;
+  const ev = (types: string[]) => {
+    const log: string[] = [];
+    const dt = { types, dropEffect: "none", effectAllowed: "none", setData: (t: string) => log.push(`set ${t}`) };
+    return { e: { dataTransfer: dt, preventDefault: () => log.push("prevented"), currentTarget: { contains: () => false }, relatedTarget: null }, log, dt };
+  };
+
+  it("an admin's people rows are draggable, a member's are not", () => {
+    expect(tag(renderToStaticMarkup(<Sidebar {...withRooms({ canMove: true })} />))).toContain('draggable="true"');
+    expect(tag(renderToStaticMarkup(<Sidebar {...withRooms({ canMove: false })} />))).not.toContain("draggable");
+  });
+
+  it("starting a drag marks it, reports it and ends cleanly", () => {
+    const log: unknown[] = [];
+    const p = withRooms({ canMove: true, onDragPerson: (d) => log.push(d) });
+    const { e, dt } = ev([]);
+    personEl(p)!.props.onDragStart(e);
+    personEl(p)!.props.onDragEnd();
+    expect(log).toEqual([{ userId: 2, fromChannel: 1 }, null]);
+    expect(dt.effectAllowed).toBe("move");
+  });
+
+  it("dropping a person on another room moves them; the own room and a file drag do nothing", () => {
+    const moved: [number, number][] = [];
+    const p = withRooms({
+      canMove: true,
+      dragging: { userId: 2, fromChannel: 1 },
+      onMovePerson: (u, c) => moved.push([u, c]),
+    });
+    const ok = ev(["application/x-nightjar-person"]);
+    group(p, 2)!.props.onDrop(ok.e);
+    expect(moved).toEqual([[2, 2]]);
+    expect(ok.log).toContain("prevented");
+    const same = ev(["application/x-nightjar-person"]);
+    group(p, 1)!.props.onDrop(same.e);
+    expect(same.log).toEqual([]);
+    const file = ev(["Files"]);
+    group(p, 2)!.props.onDrop(file.e);
+    expect(file.log).toEqual([]);
+    expect(moved).toEqual([[2, 2]]);
+  });
+
+  it("dragover over a valid target is allowed and reported; elsewhere it is left alone", () => {
+    const over: (number | null)[] = [];
+    const p = withRooms({ canMove: true, dragging: { userId: 2, fromChannel: 1 }, onDragOver: (c) => over.push(c) });
+    const ok = ev(["application/x-nightjar-person"]);
+    group(p, 2)!.props.onDragOver(ok.e);
+    expect(ok.log).toEqual(["prevented"]);
+    expect(ok.dt.dropEffect).toBe("move");
+    const own = ev(["application/x-nightjar-person"]);
+    group(p, 1)!.props.onDragOver(own.e);
+    expect(own.log).toEqual([]);
+    expect(over).toEqual([2, null]);
+  });
+
+  it("only the hovered target room gets drop-target", () => {
+    const h = renderToStaticMarkup(
+      <Sidebar {...withRooms({ canMove: true, dragging: { userId: 2, fromChannel: 1 }, overChannel: 2 })} />,
+    );
+    expect(h.match(/drop-target/g)?.length).toBe(1);
+    const own = renderToStaticMarkup(
+      <Sidebar {...withRooms({ canMove: true, dragging: { userId: 2, fromChannel: 1 }, overChannel: 1 })} />,
+    );
+    expect(own).not.toContain("drop-target");
+    expect(renderToStaticMarkup(<Sidebar {...withRooms({ canMove: true, overChannel: 2 })} />)).not.toContain("drop-target");
   });
 });

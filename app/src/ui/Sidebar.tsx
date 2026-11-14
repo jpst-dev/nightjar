@@ -8,6 +8,8 @@ import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { MenuButton, type MenuItem } from "./Menu";
 import type { ShownState } from "./people-model";
+import { dropTarget, isPersonDrag, PERSON_MIME, type PersonDrag } from "./person-drag";
+import { personTrigger, type OpenPerson } from "./person-menu-model";
 import { ServerIcon } from "./ServerIcon";
 import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
 
@@ -23,7 +25,7 @@ export type SidebarProps = {
    */
   me: { id: number; name: string; photo: string | null; isAdmin: boolean; status: ShownState | null; chosen: UserStatus };
   location: { text: string; inCall: boolean };
-  audio: Audio;
+  audio: ShownAudio;
   /** The room whose chat is on screen: its row is marked (its chat button is not kept lit). */
   openChatId: number | null;
   onJoin(channelId: number): void;
@@ -40,6 +42,19 @@ export type SidebarProps = {
   onEditProfile(): void;
   /** My call's row on top of my bar; null out of a call. */
   call: CallRowProps | null;
+  /** The person whose menu this list opened (their row shows it open); null when none. */
+  openPersonId: number | null;
+  /** A click, a right-click or the context-menu keys on a person under a room open their menu. */
+  onOpenPerson: OpenPerson;
+  /** A moderator's people rows can be dragged to another room (`canModerate`). */
+  canMove?: boolean;
+  /** The person being dragged and the room under the pointer: Shell's state (a drag's data is unreadable in `dragover`). */
+  dragging?: PersonDrag | null;
+  overChannel?: number | null;
+  onDragPerson?(drag: PersonDrag | null): void;
+  onDragOver?(channelId: number | null): void;
+  /** A person dropped on another voice room. */
+  onMovePerson?(userId: number, channelId: number): void;
 };
 
 const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
@@ -69,6 +84,9 @@ function statusItems(chosen: UserStatus): MenuItem<MeChoice>[] {
 }
 
 export function Sidebar(p: SidebarProps) {
+  /** The room a person drag over `channelId` would move to; null when this is not a person drag or not a target. */
+  const target = (types: readonly string[], channelId: number) =>
+    p.dragging && isPersonDrag(types) ? dropTarget(p.dragging, channelId) : null;
   const who = (
     <>
       <b>{p.me.name}</b>
@@ -104,7 +122,28 @@ export function Sidebar(p: SidebarProps) {
         )}
         <h3 className="side-label">{copy.shell.voiceChannels}</h3>
         {p.channels.map((ch) => (
-          <div key={ch.id}>
+          <div
+            key={ch.id}
+            data-drop-room={ch.id}
+            className={p.dragging && dropTarget(p.dragging, ch.id) !== null && p.overChannel === ch.id ? "drop-target" : undefined}
+            onDragOver={(e) => {
+              if (target(e.dataTransfer.types, ch.id) === null) return p.onDragOver?.(null);
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              p.onDragOver?.(ch.id);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) p.onDragOver?.(null);
+            }}
+            onDrop={(e) => {
+              const to = target(e.dataTransfer.types, ch.id);
+              if (to === null) return;
+              e.preventDefault();
+              p.onDragOver?.(null);
+              p.onMovePerson?.(p.dragging!.userId, to);
+              p.onDragPerson?.(null);
+            }}
+          >
             {/* The room button joins the call; the chat button and the ⋯ menu after it show on hover and on keyboard
                 focus in the row (the chat button also while it carries a mention count). The data attributes are where
                 Shell puts the focus back when that room's chat closes. */}
@@ -144,19 +183,35 @@ export function Sidebar(p: SidebarProps) {
             {ch.people.length > 0 && (
               <ul className="people">
                 {ch.people.map((person) => (
-                  <li key={person.id} className="person">
-                    <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} photo={person.photo} />
-                    <span className="nm">{person.name}</span>
-                    {person.screenSharing && (
-                      <span className="icon-live">
-                        <Icon name="screen" size={15} label={copy.shell.sharing} />
-                      </span>
-                    )}
-                    {statusMarks(person).icons.map((name) => (
-                      <span key={name} className="icon-off">
-                        <Icon name={name} size={15} label={name === "micOff" ? copy.shell.micOff : copy.shell.audioOff} />
-                      </span>
-                    ))}
+                  <li key={person.id}>
+                    <button
+                      type="button"
+                      className="person"
+                      data-person={person.id}
+                      draggable={p.canMove && person.id !== p.me.id ? true : undefined}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(PERSON_MIME, String(person.id));
+                        e.dataTransfer.effectAllowed = "move";
+                        p.onDragPerson?.({ userId: person.id, fromChannel: ch.id });
+                      }}
+                      onDragEnd={() => {
+                        p.onDragPerson?.(null);
+                        p.onDragOver?.(null);
+                      }}
+                      aria-haspopup="dialog"
+                      aria-expanded={p.openPersonId === person.id}
+                      {...personTrigger(person.id, p.onOpenPerson)}
+                    >
+                      <Avatar id={person.id} name={person.name} size="sm" speaking={person.speaking} photo={person.photo} />
+                      <span className="nm">{person.name}</span>
+                      {person.screenSharing && (
+                        <span className="icon-live">
+                          <Icon name="screen" size={15} label={copy.shell.sharing} />
+                        </span>
+                      )}
+                      {person.localMuted && <LocalMuteMark />}
+                      <StatusMarks marks={statusMarks(person).icons} />
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -272,18 +327,50 @@ function rowMenu(ch: { id: number; name: string; muted: boolean }, onSetMute: (c
   );
 }
 
-/** Mic toggle; with `label` it is the dock pill, otherwise an icon button. */
-export function MicButton(p: { audio: Audio; onClick(): void; className: string; label?: string }) {
+/** A person I muted for myself ("Silenciar para mim"): a grey crossed bell, never the danger red. */
+export function LocalMuteMark() {
+  return (
+    <span className="icon-local">
+      <Icon name="bellOff" size={15} label={copy.personMenu.localMuted} />
+    </span>
+  );
+}
+
+/** The mute marks of one person; a server mark is red and says the server did it. */
+export function StatusMarks({ marks }: { marks: { name: "micOff" | "headOff"; server: boolean }[] }) {
+  return marks.map(({ name, server }) => {
+    const label = server
+      ? name === "micOff"
+        ? copy.moderation.serverMuted
+        : copy.moderation.serverDeafened
+      : name === "micOff"
+        ? copy.shell.micOff
+        : copy.shell.audioOff;
+    return (
+      <span key={name} className={server ? "icon-off server" : "icon-off"}>
+        <Icon name={name} size={15} label={label} />
+      </span>
+    );
+  });
+}
+
+/** What the audio buttons show: the effective state, and which control the server locks. */
+export type ShownAudio = Pick<Audio, "micMuted" | "deafened"> & { mutedBeforeDeafen?: boolean; micLocked?: boolean; audioLocked?: boolean };
+
+/** Mic toggle; with `label` it is the dock pill, otherwise an icon button. Locked: focusable, click does nothing. */
+export function MicButton(p: { audio: ShownAudio; onClick(): void; className: string; label?: string }) {
   const off = p.audio.micMuted;
-  const action = off ? copy.shell.unmuteMic : copy.shell.muteMic;
+  const locked = p.audio.micLocked === true;
+  const action = locked ? copy.moderation.serverMuted : off ? copy.shell.unmuteMic : copy.shell.muteMic;
   return (
     <button
       type="button"
       className={`${p.className}${off ? " off" : ""}`}
       aria-pressed={p.label ? !off : undefined}
+      aria-disabled={locked ? true : undefined}
       title={action}
       aria-label={p.label ? undefined : action}
-      onClick={p.onClick}
+      onClick={locked ? undefined : p.onClick}
     >
       <Icon name={off ? "micOff" : "mic"} />
       {p.label && <span className="btn-label">{p.label}</span>}
@@ -291,17 +378,19 @@ export function MicButton(p: { audio: Audio; onClick(): void; className: string;
   );
 }
 
-export function DeafenButton(p: { audio: Audio; onClick(): void; className: string; label?: string }) {
+export function DeafenButton(p: { audio: ShownAudio; onClick(): void; className: string; label?: string }) {
   const off = p.audio.deafened;
-  const action = off ? copy.shell.undeafen : copy.shell.deafen;
+  const locked = p.audio.audioLocked === true;
+  const action = locked ? copy.moderation.serverDeafened : off ? copy.shell.undeafen : copy.shell.deafen;
   return (
     <button
       type="button"
       className={`${p.className}${off ? " off" : ""}`}
       aria-pressed={p.label ? !off : undefined}
+      aria-disabled={locked ? true : undefined}
       title={action}
       aria-label={p.label ? undefined : action}
-      onClick={p.onClick}
+      onClick={locked ? undefined : p.onClick}
     >
       <Icon name={off ? "headOff" : "head"} />
       {p.label && <span className="btn-label">{p.label}</span>}

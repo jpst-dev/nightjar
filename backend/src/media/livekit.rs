@@ -23,14 +23,48 @@ use std::time::Duration;
 
 use anyhow::Context;
 use livekit_api::access_token::{AccessToken, TokenVerifier, VideoGrants};
-use livekit_api::services::room::RoomClient;
+use livekit_api::services::room::{RoomClient, UpdateParticipantOptions};
 use livekit_api::webhooks::{WebhookError, WebhookReceiver};
 use tracing::warn;
 
-use super::{MediaServer, ParticipantInfo, TokenRequest, WebhookEvent};
+use super::{MediaServer, ParticipantInfo, TokenRequest, VoicePermission, WebhookEvent};
 use crate::config::LiveKitConfig;
 
-const PUBLISH_SOURCES: [&str; 3] = ["microphone", "screen_share", "screen_share_audio"];
+// `TrackSource` values of `livekit_models.proto` (livekit-protocol is not a direct dependency).
+const SOURCE_MICROPHONE: i32 = 2;
+const SOURCE_SCREEN_SHARE: i32 = 3;
+const SOURCE_SCREEN_SHARE_AUDIO: i32 = 4;
+
+/// Token source names a participant with `perm` may publish. Screen share video is always
+/// allowed; the microphone and the share audio need `mic`.
+fn publish_sources(perm: VoicePermission) -> Vec<&'static str> {
+    if perm.mic {
+        vec!["microphone", "screen_share", "screen_share_audio"]
+    } else {
+        vec!["screen_share"]
+    }
+}
+
+/// Same as [`publish_sources`], as proto `TrackSource` values.
+fn publish_source_ids(perm: VoicePermission) -> Vec<i32> {
+    if perm.mic {
+        vec![
+            SOURCE_MICROPHONE,
+            SOURCE_SCREEN_SHARE,
+            SOURCE_SCREEN_SHARE_AUDIO,
+        ]
+    } else {
+        vec![SOURCE_SCREEN_SHARE]
+    }
+}
+
+/// Inverse of the above. An empty list means every source is allowed (LiveKit semantics).
+fn permission_from_sources(can_subscribe: bool, sources: &[i32]) -> VoicePermission {
+    VoicePermission {
+        mic: sources.is_empty() || sources.contains(&SOURCE_MICROPHONE),
+        receive: can_subscribe,
+    }
+}
 
 /// True for a proto `TrackInfo` whose source is the screen share video track.
 macro_rules! is_screen_share {
@@ -81,10 +115,13 @@ impl MediaServer for LiveKitMedia {
         let grants = VideoGrants {
             room_join: true,
             room: req.room.clone(),
-            can_subscribe: Some(true),
+            can_subscribe: Some(req.permission.receive),
             can_publish: Some(true),
             can_publish_data: Some(false),
-            can_publish_sources: PUBLISH_SOURCES.iter().map(|s| s.to_string()).collect(),
+            can_publish_sources: publish_sources(req.permission)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
             ..Default::default()
         };
         AccessToken::with_api_key(&self.api_key, &self.api_secret)
@@ -115,6 +152,9 @@ impl MediaServer for LiveKitMedia {
             .into_iter()
             .map(|p| ParticipantInfo {
                 screen_sharing: p.tracks.iter().any(|t| is_screen_share!(t)),
+                permission: p.permission.as_ref().map_or(VoicePermission::FULL, |perm| {
+                    permission_from_sources(perm.can_subscribe, &perm.can_publish_sources)
+                }),
                 identity: p.identity,
                 sid: p.sid,
             })
@@ -133,6 +173,30 @@ impl MediaServer for LiveKitMedia {
             .remove_participant(room, identity)
             .await
             .context("livekit remove_participant")
+    }
+
+    async fn set_permission(
+        &self,
+        room: &str,
+        identity: &str,
+        perm: VoicePermission,
+    ) -> anyhow::Result<()> {
+        // The proto type is never named here: it is inferred from the options field.
+        let mut options = UpdateParticipantOptions {
+            permission: Some(Default::default()),
+            ..Default::default()
+        };
+        if let Some(p) = options.permission.as_mut() {
+            p.can_subscribe = perm.receive;
+            p.can_publish = true;
+            p.can_publish_data = false;
+            p.can_publish_sources = publish_source_ids(perm);
+        }
+        self.rooms
+            .update_participant(room, identity, options)
+            .await
+            .map(|_| ())
+            .context("livekit update_participant")
     }
 
     fn verify_webhook(&self, body: &str, auth_header: &str) -> anyhow::Result<WebhookEvent> {
@@ -251,6 +315,7 @@ mod tests {
             api_secret: secret.into(),
             token_ttl_secs: 600,
             reconcile_interval_secs: 30,
+            move_timeout_ms: 10_000,
         }
     }
 
@@ -297,6 +362,7 @@ mod tests {
                 identity: "42".into(),
                 name: "alice".into(),
                 room: "voice-7".into(),
+                permission: VoicePermission::FULL,
             })
             .expect("token");
         let c = TokenVerifier::with_api_key(KEY, SECRET)
@@ -314,6 +380,62 @@ mod tests {
             ["microphone", "screen_share", "screen_share_audio"]
         );
         assert_eq!(c.exp - c.nbf, 600);
+    }
+
+    #[test]
+    fn token_grants_for_server_block() {
+        let grants = |permission| {
+            let token = media()
+                .issue_token(&TokenRequest {
+                    identity: "42".into(),
+                    name: "alice".into(),
+                    room: "voice-7".into(),
+                    permission,
+                })
+                .expect("token");
+            TokenVerifier::with_api_key(KEY, SECRET)
+                .verify(&token)
+                .expect("verify")
+                .video
+        };
+        let muted = grants(VoicePermission {
+            mic: false,
+            receive: true,
+        });
+        assert_eq!(muted.can_subscribe, Some(true));
+        assert_eq!(muted.can_publish_sources, ["screen_share"]);
+        let deaf = grants(VoicePermission {
+            mic: false,
+            receive: false,
+        });
+        assert_eq!(deaf.can_subscribe, Some(false));
+    }
+
+    #[test]
+    fn publish_sources_drop_mic_and_share_audio() {
+        let no_mic = VoicePermission {
+            mic: false,
+            receive: true,
+        };
+        assert_eq!(
+            publish_sources(VoicePermission::FULL),
+            ["microphone", "screen_share", "screen_share_audio"]
+        );
+        assert_eq!(publish_sources(no_mic), ["screen_share"]);
+        assert_eq!(publish_source_ids(VoicePermission::FULL), [2, 3, 4]);
+        assert_eq!(publish_source_ids(no_mic), [3]);
+    }
+
+    #[test]
+    fn permission_from_sources_reads_mic() {
+        let p = |mic, receive| VoicePermission { mic, receive };
+        assert_eq!(
+            permission_from_sources(true, &[2, 3, 4]),
+            VoicePermission::FULL
+        );
+        assert_eq!(permission_from_sources(true, &[3]), p(false, true));
+        assert_eq!(permission_from_sources(false, &[3]), p(false, false));
+        assert_eq!(permission_from_sources(true, &[]), VoicePermission::FULL);
     }
 
     #[test]

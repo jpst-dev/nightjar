@@ -77,6 +77,7 @@ values in `config.example.toml`, not code defaults.
 | `api_secret` | `""` | Required, non-empty. Keep it in a `*.local.toml`. |
 | `token_ttl_secs` | `600` | Voice token lifetime. Must be > 0. |
 | `reconcile_interval_secs` | `30` | Presence reconcile period. Must be >= 5. |
+| `move_timeout_ms` | `10000` | How long a person moved by an admin has to arrive in the new room before the server removes them from the old one. Must be > 0. |
 
 Warning: the reconcile loop runs at startup and deletes LiveKit rooms named
 `voice-<id>` that are not channels in the database. Never point `api_url` at a

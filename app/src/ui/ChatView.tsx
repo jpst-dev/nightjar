@@ -13,7 +13,7 @@ import type { ChatSession, ChatSnapshot, SendImagesResult } from "../chat/sessio
 import { rows, type ChatList, type Row } from "../chat/timeline";
 import { copy } from "../copy";
 import { messageFor } from "../lib/errors";
-import { charCount, ChatComposer, MAX_CHARS } from "./ChatComposer";
+import { charCount, ChatComposer, MAX_CHARS, type MentionRequest } from "./ChatComposer";
 import { ChatDeleteDialog } from "./ChatDeleteDialog";
 import { imageSrc } from "./ChatImage";
 import { photoUrl } from "../state/people";
@@ -389,6 +389,8 @@ export type ChatViewProps = {
    * with the pointer, once). Without it the focus rules stay as they are.
    */
   takeComposerFocus?: (channelId: number, ready: boolean) => boolean;
+  /** "Mencionar" from the person menu, for the composer. */
+  mention?: MentionRequest;
 };
 
 const systemNow = () => new Date();
@@ -774,6 +776,7 @@ export function ChatView(props: ChatViewProps) {
         meId={me.id}
         serverUrl={serverUrl}
         inCall={inCall}
+        mention={props.mention}
       />
       {deleting && (
         <ChatDeleteDialog

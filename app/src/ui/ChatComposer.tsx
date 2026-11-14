@@ -4,6 +4,7 @@ import { IMAGE_TYPES } from "../chat/image-file";
 import {
   insertMention,
   keepClosed,
+  mentionAt,
   moveChoice,
   pickerView,
   type PickerItem,
@@ -220,6 +221,30 @@ export function pasteImages(e: PasteLike, onImages: (files: File[]) => void): vo
   onImages(files);
 }
 
+/** A request from the person menu's "Mencionar": each new `seq` inserts `@login ` once. */
+export type MentionRequest = { login: string; seq: number };
+
+/** The parts of the text field `applyMention` uses. */
+export type MentionField = { selectionEnd: number; focus(): void };
+
+/**
+ * A "Mencionar" not seen yet (`seen` is the last `seq` handled): `@login ` goes in at the field's caret and the field
+ * takes the focus. Returns the `seq` now seen and where the caret goes (null when nothing was inserted).
+ */
+export function applyMention(
+  field: MentionField | null,
+  seen: number | null,
+  mention: MentionRequest | undefined,
+  draft: string,
+  onDraft: (text: string) => void,
+): { seen: number | null; caret: number | null } {
+  if (mention === undefined || mention.seq === seen) return { seen: mention?.seq ?? seen, caret: null };
+  const next = mentionAt(draft, Math.min(field?.selectionEnd ?? draft.length, draft.length), mention.login);
+  onDraft(next.text);
+  field?.focus();
+  return { seen: mention.seq, caret: next.caret };
+}
+
 export type ChatComposerProps = {
   /** The room's name, for the placeholder. */
   place: string;
@@ -243,6 +268,8 @@ export type ChatComposerProps = {
   serverUrl: string;
   /** In a call in any room: "na chamada" in the `@` list. */
   inCall(id: number): boolean;
+  /** "Mencionar" from the person menu: each new `seq` inserts `@login ` at the caret and focuses the field. */
+  mention?: MentionRequest;
 };
 
 /**
@@ -273,6 +300,21 @@ export function ChatComposer(props: ChatComposerProps) {
     nextCaret.current = null;
     fieldRef.current?.setSelectionRange(at, at);
   });
+
+  // "Mencionar": a request from before this composer mounted (another chat's) is already seen.
+  const { mention } = props;
+  const mentionSeen = useRef(mention?.seq ?? null);
+  const mentionDraft = useRef({ draft, onDraft });
+  mentionDraft.current = { draft, onDraft };
+  useEffect(() => {
+    const { draft: text, onDraft: set } = mentionDraft.current;
+    const r = applyMention(fieldRef.current, mentionSeen.current, mention, text, set);
+    mentionSeen.current = r.seen;
+    if (r.caret !== null) {
+      nextCaret.current = r.caret;
+      setCaret(r.caret);
+    }
+  }, [mention]);
 
   const setField = useCallback(
     (el: HTMLTextAreaElement | null) => {

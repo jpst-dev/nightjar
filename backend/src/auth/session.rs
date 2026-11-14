@@ -44,7 +44,8 @@ pub async fn create(
 
 pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT u.id, u.username, u.is_admin, u.disabled_at IS NOT NULL, u.display_name, u.avatar
+        "SELECT u.id, u.username, u.is_admin, u.disabled_at IS NOT NULL, u.display_name, u.avatar,
+                u.server_muted, u.server_deafened
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL",
@@ -107,6 +108,15 @@ pub struct AuthUser(pub User);
 /// A logged-in user with `is_admin`.
 pub struct AdminUser(pub User);
 
+/// Whether `user` may moderate voice (server mute/deafen, move, disconnect). The single
+/// place that decides it; today only admins.
+pub fn can_moderate(user: &User) -> bool {
+    user.is_admin
+}
+
+/// A logged-in user for whom [`can_moderate`] holds.
+pub struct Moderator(pub User);
+
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
@@ -132,6 +142,22 @@ impl FromRequestParts<AppState> for AdminUser {
         let AuthUser(user) = AuthUser::from_request_parts(parts, state).await?;
         if user.is_admin {
             Ok(AdminUser(user))
+        } else {
+            Err(ApiError::forbidden())
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for Moderator {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let AuthUser(user) = AuthUser::from_request_parts(parts, state).await?;
+        if can_moderate(&user) {
+            Ok(Moderator(user))
         } else {
             Err(ApiError::forbidden())
         }

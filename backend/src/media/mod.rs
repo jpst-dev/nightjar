@@ -1,11 +1,35 @@
 pub mod fake;
 pub mod livekit;
 
+/// What a participant may do in a voice room. `mic` covers the microphone and the share
+/// audio; screen share video is always allowed. `receive` = subscribing to others' tracks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoicePermission {
+    pub mic: bool,
+    pub receive: bool,
+}
+
+impl VoicePermission {
+    pub const FULL: VoicePermission = VoicePermission {
+        mic: true,
+        receive: true,
+    };
+}
+
+/// Permission implied by the server mute / deafen flags (deafen implies no mic).
+pub fn voice_permission(server_muted: bool, server_deafened: bool) -> VoicePermission {
+    VoicePermission {
+        mic: !(server_muted || server_deafened),
+        receive: !server_deafened,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantInfo {
     pub identity: String,
     pub sid: String,
     pub screen_sharing: bool,
+    pub permission: VoicePermission,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +37,7 @@ pub struct TokenRequest {
     pub identity: String,
     pub name: String,
     pub room: String,
+    pub permission: VoicePermission,
 }
 
 /// Our own webhook event type, not the LiveKit proto.
@@ -57,6 +82,13 @@ pub trait MediaServer: Send + Sync {
     async fn delete_room(&self, room: &str) -> anyhow::Result<()>;
     /// Kicks `identity` out of `room`.
     async fn remove_participant(&self, room: &str, identity: &str) -> anyhow::Result<()>;
+    /// Changes what `identity` may publish and subscribe to, live, without a reconnect.
+    async fn set_permission(
+        &self,
+        room: &str,
+        identity: &str,
+        perm: VoicePermission,
+    ) -> anyhow::Result<()>;
     fn verify_webhook(&self, body: &str, auth_header: &str) -> anyhow::Result<WebhookEvent>;
 }
 
@@ -80,6 +112,16 @@ pub fn channel_id_from_room(room: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_permission_table() {
+        let p = |mic, receive| VoicePermission { mic, receive };
+        assert_eq!(voice_permission(false, false), p(true, true));
+        assert_eq!(voice_permission(true, false), p(false, true));
+        assert_eq!(voice_permission(false, true), p(false, false));
+        assert_eq!(voice_permission(true, true), p(false, false));
+        assert_eq!(VoicePermission::FULL, p(true, true));
+    }
 
     #[test]
     fn room_name_roundtrip() {

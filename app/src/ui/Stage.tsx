@@ -1,16 +1,16 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { RemoteVideoTrack } from "livekit-client";
 import { copy } from "../copy";
-import type { Audio } from "../voice/call-state";
 import { Banner } from "./Banner";
 import { Home } from "./Home";
 import type { HomeView } from "./home-model";
 import { Icon } from "./icons";
 import { MenuButton } from "./Menu";
 import { Perch } from "./Perch";
+import type { OpenPerson } from "./person-menu-model";
 import { ShareGrid } from "./ShareGrid";
 import { SHARE_MENU, stageMeta, type DockShare, type ShareCard, type Tile, type Tone } from "./shell-model";
-import { DeafenButton, MicButton } from "./Sidebar";
+import { DeafenButton, MicButton, type ShownAudio } from "./Sidebar";
 
 export type StageProps = {
   inCall: boolean;
@@ -25,11 +25,14 @@ export type StageProps = {
   notice: string | null;
   /** The update notice (`UpdateNotice`), after the note; null when there is none. */
   updateNotice: ReactNode | null;
-  audio: Audio;
+  audio: ShownAudio;
+  /** Receiving is blocked (server deafen): "Assistir" is disabled. */
+  receiveBlocked?: boolean;
   /** Push-to-talk key name while push-to-talk is on (the mic pill says to hold it); else null. */
   pttKey: string | null;
-  getVolume(userId: number): number;
-  onVolume(userId: number, pct: number): void;
+  /** The person whose menu the perch opened; null when none. */
+  openPersonId: number | null;
+  onOpenPerson: OpenPerson;
   onToggleMute(): void;
   onToggleDeafen(): void;
   onLeave(): void;
@@ -48,6 +51,7 @@ export type StageProps = {
   /** My own capture track (self-preview thumbnail). */
   previewTrack: MediaStreamTrack | null;
   getShareVolume(userId: number): number;
+  /** Stored outside React; the player's slider keeps its own state (and follows `getShareVolume` on a redraw). */
   onShareVolume(userId: number, pct: number): void;
   onWatch(userId: number): void;
   onUnwatch(userId: number): void;
@@ -77,12 +81,6 @@ export type StageProps = {
 };
 
 export function Stage(p: StageProps) {
-  // Share volume is stored outside React: a re-render keeps the player slider and the popover in step.
-  const [, bumpVolume] = useState(0);
-  const setShareVolume = (id: number, pct: number) => {
-    p.onShareVolume(id, pct);
-    bumpVolume((n) => n + 1);
-  };
   const watching = p.shareCards.some((c) => c.watched);
   // A watched person who stopped sharing is a placeholder: it does not make a screen live.
   const watchingLive = p.shareCards.some((c) => c.watched && c.sharing);
@@ -153,8 +151,9 @@ export function Stage(p: StageProps) {
                 windowHidden={p.windowHidden}
                 previewTrack={p.previewTrack}
                 getShareVolume={p.getShareVolume}
-                onShareVolume={setShareVolume}
+                onShareVolume={p.onShareVolume}
                 onWatch={p.onWatch}
+                receiveBlocked={p.receiveBlocked === true}
                 onUnwatch={p.onUnwatch}
                 onFocus={p.onFocusShare}
                 detachedId={p.detachedId}
@@ -164,11 +163,8 @@ export function Stage(p: StageProps) {
               <div className="perch-place">
                 <Perch
                   tiles={p.tiles}
-                  getVolume={p.getVolume}
-                  onVolume={p.onVolume}
-                  shareCards={p.shareCards}
-                  getShareVolume={p.getShareVolume}
-                  onShareVolume={setShareVolume}
+                  openPersonId={p.openPersonId}
+                  onOpenPerson={p.onOpenPerson}
                   windowHidden={p.windowHidden}
                   strip={watching}
                 />

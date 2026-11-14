@@ -19,6 +19,8 @@ const user = (id: number, username: string, opts: Partial<User> = {}): User => (
   id,
   username,
   is_admin: false,
+  server_muted: false,
+  server_deafened: false,
   disabled: false,
   display_name: null,
   avatar: null,

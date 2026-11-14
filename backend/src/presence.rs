@@ -352,6 +352,14 @@ impl Presence {
         self.channels.keys().copied().collect()
     }
 
+    /// The participant sid presence has for `user_id` in `channel_id`, if any.
+    pub fn sid_of(&self, channel_id: i64, user_id: i64) -> Option<&str> {
+        self.channels
+            .get(&channel_id)?
+            .get(&user_id)
+            .map(|m| m.sid.as_str())
+    }
+
     /// Sorted by channel id, then user id.
     pub fn snapshot(&self) -> Vec<VoiceChannelPresence> {
         self.channels
@@ -528,6 +536,19 @@ mod tests {
             }]
         );
         assert_eq!(users(&p, 1), vec![(7, false)]);
+    }
+
+    #[test]
+    fn sid_of_follows_the_current_session() {
+        let mut p = Presence::default();
+        assert_eq!(p.sid_of(1, 7), None);
+        p.apply(&joined("voice-1", "7", "PA_a"));
+        assert_eq!(p.sid_of(1, 7), Some("PA_a"));
+        assert_eq!(p.sid_of(2, 7), None);
+        p.apply(&joined("voice-1", "7", "PA_b"));
+        assert_eq!(p.sid_of(1, 7), Some("PA_b"));
+        p.apply(&left("voice-1", "7", "PA_b"));
+        assert_eq!(p.sid_of(1, 7), None);
     }
 
     #[test]

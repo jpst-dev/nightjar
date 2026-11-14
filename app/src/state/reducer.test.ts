@@ -15,6 +15,8 @@ const user = (id: number, username: string, disabled = false): User => ({
   id,
   username,
   is_admin: false,
+  server_muted: false,
+  server_deafened: false,
   disabled,
   display_name: null,
   avatar: null,

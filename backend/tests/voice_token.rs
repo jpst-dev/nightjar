@@ -1,6 +1,6 @@
 mod common;
 
-use backend::media::TokenRequest;
+use backend::media::{TokenRequest, VoicePermission};
 use common::TestApp;
 use serde_json::{Value, json};
 
@@ -59,6 +59,7 @@ async fn member_gets_token_for_voice_channel() {
             identity: admin_id.to_string(),
             name: "admin1".to_string(),
             room,
+            permission: VoicePermission::FULL,
         }]
     );
 }
@@ -142,6 +143,42 @@ async fn regular_member_gets_token() {
             identity: member_id.to_string(),
             name: "bia".to_string(),
             room: format!("voice-{id}"),
+            permission: VoicePermission::FULL,
         }]
+    );
+}
+
+#[tokio::test]
+async fn token_carries_server_block() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let id = create_channel(&app, &admin, "voice").await;
+
+    sqlx::query("UPDATE users SET server_muted = 1 WHERE id = ?")
+        .bind(admin_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(voice_token(&app, Some(&admin), id).await.status(), 200);
+    assert_eq!(
+        app.media.issued_tokens().last().unwrap().permission,
+        VoicePermission {
+            mic: false,
+            receive: true
+        }
+    );
+
+    sqlx::query("UPDATE users SET server_muted = 0, server_deafened = 1 WHERE id = ?")
+        .bind(admin_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(voice_token(&app, Some(&admin), id).await.status(), 200);
+    assert_eq!(
+        app.media.issued_tokens().last().unwrap().permission,
+        VoicePermission {
+            mic: false,
+            receive: false
+        }
     );
 }

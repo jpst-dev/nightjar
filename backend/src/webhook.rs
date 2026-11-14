@@ -3,6 +3,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use tracing::{debug, warn};
 
 use crate::error::ApiError;
+use crate::media::WebhookEvent;
 use crate::state::AppState;
 
 /// `POST /livekit/webhook`. The body is signed, so it is read raw as text.
@@ -24,5 +25,21 @@ pub async fn livekit_webhook(
     // Only room name, user id, participant sid and the share flag: nothing sensitive.
     debug!(?event, "accepted livekit webhook");
     state.update_presence(|p| p.apply(&event));
+    // A mute set between the token and the join is applied now.
+    if let WebhookEvent::ParticipantJoined { room, identity, .. } = &event
+        && let Ok(user) = identity.parse::<i64>()
+        && user.to_string() == *identity
+    {
+        match crate::moderation::blocked_users(&state.pool).await {
+            Ok(blocked) => {
+                if let Some(&perm) = blocked.get(&user)
+                    && let Err(e) = state.media.set_permission(room, identity, perm).await
+                {
+                    warn!("webhook: set permission for user {user} in {room} failed: {e:#}");
+                }
+            }
+            Err(e) => warn!("webhook: reading voice flags failed: {e:#}"),
+        }
+    }
     Ok(StatusCode::OK)
 }

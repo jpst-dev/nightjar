@@ -12,15 +12,23 @@ export type ShareDialogProps = {
   codec: ShareCodec;
   onCodec(c: ShareCodec): void;
   onStart(o: SharePrefs): void;
+  /** The server blocks my mic (server mute or deafen), and with it share audio: the checkbox is off and locked, a start sends no audio. */
+  audioBlocked: boolean;
   /** Must be stable (it is the dialog's Escape layer). */
   onClose(): void;
 };
 
+/** The options a start sends: share audio is never asked for while the server blocks it. */
+export function startPrefs(p: SharePrefs, audioBlocked: boolean): SharePrefs {
+  return audioBlocked ? { ...p, includeAudio: false } : p;
+}
+
 /** Share options before the Windows picker opens. Same modal behavior as SettingsDialog. */
-export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: ShareDialogProps) {
+export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose, audioBlocked }: ShareDialogProps) {
   const [fps, setFps] = useState<Fps>(prefs.fps);
   const [contentHint, setContentHint] = useState<ContentHint>(prefs.contentHint);
-  const [includeAudio, setIncludeAudio] = useState(prefs.includeAudio);
+  const [chosenAudio, setIncludeAudio] = useState(prefs.includeAudio);
+  const includeAudio = chosenAudio && !audioBlocked;
   const dialogRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
   useEscapeLayer(onClose);
@@ -123,11 +131,22 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: 
         </section>
         <section>
           <label className="check-row">
-            <input type="checkbox" checked={includeAudio} onChange={(e) => setIncludeAudio(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={includeAudio}
+              disabled={audioBlocked}
+              aria-describedby={audioBlocked ? "share-audio-blocked" : undefined}
+              onChange={(e) => setIncludeAudio(e.target.checked)} />
             <span>{copy.share.includeAudio}</span>
           </label>
+          {/* Like the AV1 hint: an unavailable option says why in a visible line (a disabled box takes no focus). */}
+          {audioBlocked && (
+            <p id="share-audio-blocked" className="hint">
+              {copy.share.audioServerMuted}
+            </p>
+          )}
           {includeAudio && <p className="hint">{copy.share.audioHint}</p>}
-          <p className="hint warn-text">{copy.share.fullScreenWarning}</p>
+          {!audioBlocked && <p className="hint warn-text">{copy.share.fullScreenWarning}</p>}
         </section>
         <footer className="dialog-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>
@@ -137,7 +156,7 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose }: 
             ref={startRef}
             type="button"
             className="btn btn-primary"
-            onClick={() => onStart({ fps, contentHint, includeAudio })}
+            onClick={() => onStart(startPrefs({ fps, contentHint, includeAudio }, audioBlocked))}
           >
             {copy.share.choose}
           </button>

@@ -1,6 +1,6 @@
 // How the people of a call sit on the perch (pure; Perch.tsx only draws it).
 
-export const PERCH = { slot: 124, gap: 40, pad: 40, tightGap: 18, tightPad: 12, popover: 260 } as const;
+export const PERCH = { slot: 124, gap: 40, pad: 40, tightGap: 18, tightPad: 12 } as const;
 
 /** `rows`: people per branch, fuller first. */
 export type PerchLayout = { gap: number; pad: number; rows: number[] };
@@ -29,16 +29,4 @@ export function perchLayout(count: number, width: number): PerchLayout {
 export function perchRows<T>(people: T[], layout: PerchLayout): T[][] {
   let start = 0;
   return layout.rows.map((n) => people.slice(start, (start += n)));
-}
-
-/** Centre x of the `index`-th of `count` slots on a branch, from the perch's left edge (branches are centred). */
-export function slotCentre(perchWidth: number, gap: number, count: number, index: number): number {
-  const slots = count * PERCH.slot + (count - 1) * gap;
-  return (perchWidth - slots) / 2 + index * (PERCH.slot + gap) + PERCH.slot / 2;
-}
-
-/** How far to move a popover centred on `centre` so all of it is inside the container; a left edge wins over a right one. */
-export function popoverShift(centre: number, width: number, container: number): number {
-  const left = centre - width / 2;
-  return Math.max(0, Math.min(left, container - width)) - left;
 }

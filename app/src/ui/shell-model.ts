@@ -21,6 +21,11 @@ export type SidebarPerson = {
   micMuted: boolean;
   /** Only known for me; remote participants' deafen isn't published. */
   deafened: boolean;
+  /** Admin server mute / server deafen (from the user record). */
+  serverMuted: boolean;
+  serverDeafened: boolean;
+  /** I muted this person's voice just for me. */
+  localMuted: boolean;
 };
 export type SidebarChannel = {
   id: number;
@@ -40,6 +45,9 @@ export type Tile = {
   micMuted: boolean;
   deafened: boolean;
   sharing: boolean;
+  serverMuted: boolean;
+  serverDeafened: boolean;
+  localMuted: boolean;
 };
 export type Tone = "ok" | "muted" | "danger";
 
@@ -69,13 +77,14 @@ function isSpeaking(p: { speaking: boolean; micMuted: boolean } | undefined): bo
  * With push-to-talk on, my own speaking ring follows the talk state (`true` = key held or in
  * its release time, not muted) instead of the voice level. While the mic is held (the others
  * hear silence) the ring is off either way. `null` (push-to-talk off, not held) or a call I am
- * not in yet leaves the view unchanged.
+ * not in yet leaves the view unchanged. While the server blocks my mic (`micBlocked`) the ring is off whatever
+ * else says.
  */
-export function withMySpeaking(call: CallView, meId: number, talk: boolean | null): CallView {
+export function withMySpeaking(call: CallView, meId: number, talk: boolean | null, micBlocked = false): CallView {
   const mine = call.participants.get(meId);
-  if (!mine || (talk === null && !call.micHeld)) return call;
+  if (!mine || (talk === null && !call.micHeld && !micBlocked)) return call;
   const participants = new Map(call.participants);
-  participants.set(meId, { ...mine, speaking: !call.micHeld && talk === true });
+  participants.set(meId, { ...mine, speaking: !micBlocked && !call.micHeld && talk === true });
   return { ...call, participants };
 }
 
@@ -90,6 +99,17 @@ export function pttDockKey(view: PttView): string | null {
 /** A click on the channel the call is already in (or entering) does nothing. */
 export function joinAction(call: CallView, channelId: number): "join" | "ignore" {
   return inCallChannel(call) === channelId ? "ignore" : "join";
+}
+
+/** A `voice_move` to a room: only a connected call follows it, only into a voice room the app knows, and not into
+ *  the room it is already in. */
+export function moveAction(
+  call: CallView,
+  channelId: number,
+  channels: ReadonlyMap<number, Channel> | undefined,
+): "join" | "ignore" {
+  if (channels?.get(channelId)?.kind !== "voice") return "ignore";
+  return call.status === "connected" && call.channelId !== channelId ? "join" : "ignore";
 }
 
 /** Shown name and photo of a person; null for a disabled user, `#id` for an unknown one. */
@@ -111,6 +131,7 @@ export function sidebarChannels(
   local: { id: number; deafened: boolean } | null = null,
   shown: ShownRead = null,
   serverUrl = "",
+  localMuted: (id: number) => boolean = () => false,
 ): SidebarChannel[] {
   const here = inCallChannel(call);
   return voiceChannels(s).map((ch) => {
@@ -128,6 +149,9 @@ export function sidebarChannels(
         speaking: isSpeaking(live),
         micMuted: live?.micMuted ?? false,
         deafened: isHere && local?.id === id && local.deafened,
+        serverMuted: s.users.get(id)?.server_muted ?? false,
+        serverDeafened: s.users.get(id)?.server_deafened ?? false,
+        localMuted: localMuted(id),
       });
     }
     return {
@@ -214,18 +238,38 @@ export function meLocation(
 }
 
 /** Mute/deafen marks in display order (mic left, headphones right) and the tile text. */
-export function statusMarks(p: { micMuted: boolean; deafened: boolean }): {
-  icons: ("micOff" | "headOff")[];
+export function statusMarks(p: {
+  micMuted: boolean;
+  deafened: boolean;
+  serverMuted: boolean;
+  serverDeafened: boolean;
+}): {
+  icons: { name: "micOff" | "headOff"; server: boolean }[];
   text: string | null;
 } {
-  if (p.micMuted && p.deafened) return { icons: ["micOff", "headOff"], text: copy.shell.micAndAudioOff };
-  if (p.deafened) return { icons: ["headOff"], text: copy.shell.audioOff };
-  if (p.micMuted) return { icons: ["micOff"], text: copy.shell.micOff };
-  return { icons: [], text: null };
+  // A server mark replaces the matching own mark; a server deafen also stands for the muted mic.
+  const head = p.serverDeafened || p.deafened;
+  const mic = !p.serverDeafened && (p.serverMuted || p.micMuted);
+  const icons: { name: "micOff" | "headOff"; server: boolean }[] = [];
+  if (mic) icons.push({ name: "micOff", server: p.serverMuted });
+  if (head) icons.push({ name: "headOff", server: p.serverDeafened });
+  if (p.serverDeafened) return { icons, text: copy.moderation.serverDeafened };
+  if (p.serverMuted) return { icons, text: copy.moderation.serverMuted };
+  if (mic && head) return { icons, text: copy.shell.micAndAudioOff };
+  if (head) return { icons, text: copy.shell.audioOff };
+  if (mic) return { icons, text: copy.shell.micOff };
+  return { icons, text: null };
 }
 
 /** Participant tiles: me first, then the others by name. */
-export function stageTiles(s: ServerState, call: CallView, meId: number, deafened = false, serverUrl = ""): Tile[] {
+export function stageTiles(
+  s: ServerState,
+  call: CallView,
+  meId: number,
+  deafened = false,
+  serverUrl = "",
+  localMuted: (id: number) => boolean = () => false,
+): Tile[] {
   if (inCallChannel(call) === null) return [];
   const tiles: Tile[] = [];
   for (const [id, p] of call.participants) {
@@ -241,6 +285,9 @@ export function stageTiles(s: ServerState, call: CallView, meId: number, deafene
       micMuted: p.micMuted,
       deafened: isMe && deafened,
       sharing: p.sharing,
+      serverMuted: s.users.get(id)?.server_muted ?? false,
+      serverDeafened: s.users.get(id)?.server_deafened ?? false,
+      localMuted: localMuted(id),
     });
   }
   return tiles.sort((a, b) => Number(b.isMe) - Number(a.isMe) || byName(a, b));

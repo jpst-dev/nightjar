@@ -743,6 +743,10 @@ milestone (a), not a follow-up.
   - Nothing is sent or saved: the recording stays in memory and is dropped after it
     plays. No new dependency.
 
+#### Person menu and voice moderation (2026-11-14)
+Design: `docs/superpowers/specs/2026-11-14-person-menu-design.md` (person menu, local mute, server mute/deafen enforced by
+LiveKit, move and disconnect).
+
 #### Call sounds (user-approved 2026-11-12)
 Short sounds for what happens in my call. **Why** (user, 2026-11-12): to notice who arrived or left while a
 game is full screen, without looking at Nightjar; and for the app to feel complete. Designed in a brainstorming

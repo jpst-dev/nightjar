@@ -1,6 +1,6 @@
 //! Periodic reconcile of in-memory presence against LiveKit (the source of truth).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
@@ -9,8 +9,16 @@ use tracing::{debug, info, warn};
 
 use crate::api::ChannelKind;
 use crate::channels;
-use crate::media::{channel_id_from_room, room_name};
+use crate::media::{VoicePermission, channel_id_from_room, room_name};
 use crate::state::AppState;
+
+/// The permission a participant must have; `None` when the flags are unknown (leave it alone).
+fn desired_permission(
+    blocked: Option<&HashMap<i64, VoicePermission>>,
+    user: i64,
+) -> Option<VoicePermission> {
+    blocked.map(|b| b.get(&user).copied().unwrap_or(VoicePermission::FULL))
+}
 
 pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
     // 1. Voice channels from the DB, before taking any lock.
@@ -59,6 +67,17 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
             }
         };
 
+    // Server mute / deafen: a permission that differs from the stored flags is corrected.
+    // When the flags cannot be read, permissions are left alone this run.
+    let blocked: Option<HashMap<i64, VoicePermission>> =
+        match crate::moderation::blocked_users(&state.pool).await {
+            Ok(map) => Some(map),
+            Err(e) => {
+                warn!("reconcile: reading voice flags failed, leaving permissions alone: {e:#}");
+                None
+            }
+        };
+
     // 4. Replace each voice channel's presence with LiveKit's view.
     for (&id, &generation) in voice_ids.iter().zip(&generations) {
         let room = room_name(id);
@@ -74,12 +93,34 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
                         if user.to_string() != p.identity {
                             continue;
                         }
-                        if disabled.contains(&user)
-                            && let Err(e) = state.media.remove_participant(&room, &p.identity).await
+                        if disabled.contains(&user) {
+                            if let Err(e) = state.media.remove_participant(&room, &p.identity).await
+                            {
+                                warn!(
+                                    "reconcile: removing disabled user {user} from {room} failed: {e:#}"
+                                );
+                            }
+                        } else if let Some(desired) = desired_permission(blocked.as_ref(), user)
+                            && p.permission != desired
                         {
-                            warn!(
-                                "reconcile: removing disabled user {user} from {room} failed: {e:#}"
-                            );
+                            // The map was read before the fetch: a change made through
+                            // the route since then must not be undone, so re-read this
+                            // user's flags. On a failed read, leave the permission alone.
+                            match crate::moderation::user_permission(&state.pool, user).await {
+                                Ok(fresh) if fresh != p.permission => {
+                                    if let Err(e) =
+                                        state.media.set_permission(&room, &p.identity, fresh).await
+                                    {
+                                        warn!(
+                                            "reconcile: set permission for user {user} in {room} failed: {e:#}"
+                                        );
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(e) => warn!(
+                                    "reconcile: reading voice flags of user {user} failed, leaving the permission alone: {e:#}"
+                                ),
+                            }
                         }
                         participants.push((user, p.sid, p.screen_sharing));
                     }
@@ -176,4 +217,28 @@ pub fn spawn(state: AppState) -> JoinHandle<()> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_flags_leave_permission_alone() {
+        assert_eq!(desired_permission(None, 1), None);
+    }
+
+    #[test]
+    fn known_flags_give_the_desired_permission() {
+        let muted = VoicePermission {
+            mic: false,
+            receive: true,
+        };
+        let map = HashMap::from([(1, muted)]);
+        assert_eq!(desired_permission(Some(&map), 1), Some(muted));
+        assert_eq!(
+            desired_permission(Some(&map), 2),
+            Some(VoicePermission::FULL)
+        );
+    }
 }

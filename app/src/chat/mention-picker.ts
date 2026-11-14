@@ -79,6 +79,17 @@ export function insertMention(
     : { text: `${head} ${text.slice(caret)}`, caret: head.length + 1 };
 }
 
+/**
+ * "Mencionar" (the person menu): `@login ` at the caret, after a space when a word ends right before it (so the `@`
+ * starts a mention). The new caret is after the inserted space.
+ */
+export function mentionAt(text: string, caret: number, login: string): { text: string; caret: number } {
+  const before = text[caret - 1];
+  const lead = before !== undefined && !/\s/.test(before) ? " " : "";
+  const at = caret + lead.length;
+  return insertMention(text.slice(0, caret) + lead + text.slice(caret), at, at, login);
+}
+
 /** What the composer keeps for the `@` list. */
 export type PickerField = {
   draft: string;
