@@ -1401,12 +1401,15 @@ pub struct Ptt {
 }
 
 impl Ptt {
-    /// Starts the worker. No hook is installed until a binding is set or a capture starts.
-    /// `emit` sends the `ptt` event to the page; `lost` tells it that a hook Windows dropped
-    /// could not be installed again, and the binding is gone.
+    /// Starts the worker. No hook is installed until a binding or a hotkey is set or a capture
+    /// starts. `emit` sends the `ptt` event to the page; `lost` tells it that a hook Windows
+    /// dropped could not be installed again, and the binding is gone. `hotkey` sends the `hotkey`
+    /// event, and `hotkeys_lost` says the same as `lost` for the hotkeys.
     pub fn start(
         emit: impl Fn(bool) + Send + 'static,
         lost: impl Fn() + Send + 'static,
+        hotkey: impl Fn(HotkeyAction) + Send + 'static,
+        hotkeys_lost: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
         let (queue, inbox) = mpsc::sync_channel(QUEUE_CAPACITY);
         let closing = Arc::new(AtomicBool::new(false));
@@ -1429,6 +1432,7 @@ impl Ptt {
                     Box::new(lost),
                     Box::new(own_window_in_front),
                 )
+                .with_hotkeys(Box::new(hotkey), Box::new(hotkeys_lost))
                 .run(&inbox, &worker_closing);
             })?;
         Ok(Self {
@@ -1489,6 +1493,19 @@ pub async fn ptt_set_binding(
     binding: Option<Binding>,
 ) -> Result<(), &'static str> {
     ask(&ptt, |reply| Msg::SetBinding(binding, reply)).await
+}
+
+/// Sets the mute and deafen hotkeys (each a key or mouse button, or `null`); `null` for both
+/// removes them and their hooks. The same keys again change nothing; the same key for both is
+/// `"conflict"`. Also cancels a waiting `ptt_capture_next`. The page sends them only during a call.
+#[tauri::command]
+pub async fn hotkeys_set(
+    ptt: State<'_, Ptt>,
+    mute: Option<Binding>,
+    deafen: Option<Binding>,
+) -> Result<(), &'static str> {
+    let keys = HotkeyBindings { mute, deafen };
+    ask(&ptt, |reply| Msg::SetHotkeys(keys, reply)).await
 }
 
 /// Resolves with the next key-down or side/middle mouse button-down made with a Nightjar window
@@ -3221,8 +3238,8 @@ mod tests {
         assert_eq!(*emitted.lock().unwrap(), [true, false]);
     }
 
-    /// The real entry the app uses, with nothing that installs a hook: no binding and no
-    /// capture reach the worker (the capture is only asked after the shutdown).
+    /// The real entry the app uses, with nothing that installs a hook: no binding, no hotkey
+    /// and no capture reach the worker (the capture is only asked after the shutdown).
     #[test]
     fn ptt_answers_until_shutdown_and_closed_after_it() {
         let emitted = Arc::new(AtomicU32::new(0));
@@ -3234,16 +3251,32 @@ mod tests {
                 }
             },
             || {},
+            |_action| {},
+            || {},
         )
         .expect("the worker starts");
         let unbind = |ptt: &Ptt| {
             tauri::async_runtime::block_on(ask(ptt, |reply| Msg::SetBinding(None, reply)))
         };
-        // What `ptt_set_binding(null)` does.
+        let no_hotkeys = |ptt: &Ptt| {
+            let keys = HotkeyBindings::default();
+            tauri::async_runtime::block_on(ask(ptt, |reply| Msg::SetHotkeys(keys, reply)))
+        };
+        let conflict = |ptt: &Ptt| {
+            let keys = HotkeyBindings {
+                mute: Some(key(F13)),
+                deafen: Some(key(F13)),
+            };
+            tauri::async_runtime::block_on(ask(ptt, |reply| Msg::SetHotkeys(keys, reply)))
+        };
+        // What `ptt_set_binding(null)` and `hotkeys_set(null, null)` do.
         assert_eq!(unbind(&ptt), Ok(()));
+        assert_eq!(no_hotkeys(&ptt), Ok(()));
+        assert_eq!(conflict(&ptt), Err("conflict"));
 
         ptt.shutdown();
         assert_eq!(unbind(&ptt), Err("closed"));
+        assert_eq!(no_hotkeys(&ptt), Err("closed"));
         assert_eq!(
             tauri::async_runtime::block_on(ask(&ptt, Msg::Capture)),
             Err("closed")

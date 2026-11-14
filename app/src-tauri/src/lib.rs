@@ -75,6 +75,7 @@ pub fn run() {
             open_url::open_mic_settings,
             ptt::ptt_set_binding,
             ptt::ptt_capture_next,
+            ptt::hotkeys_set,
             ptt_keys::ptt_key_name,
             tray::tray_set_state,
             tray::set_close_to_tray,
@@ -96,6 +97,8 @@ pub fn run() {
             // Managed before the window exists, so no command can run without it. This starts
             // only a parked thread: hooks are installed when the page sets a binding.
             let (handle, lost_handle) = (app.handle().clone(), app.handle().clone());
+            let (hotkey_handle, hotkeys_lost_handle) =
+                (app.handle().clone(), app.handle().clone());
             app.manage(ptt::Ptt::start(
                 move |pressed| {
                     let _ = handle.emit("ptt", ptt::PttEvent { pressed });
@@ -103,6 +106,14 @@ pub fn run() {
                 // The binding's hook is gone for good: the page keeps the mic closed and says so.
                 move || {
                     let _ = lost_handle.emit("ptt_hook_lost", ());
+                },
+                // A fresh press of the mute or deafen hotkey: the page runs that button's function.
+                move |action| {
+                    let _ = hotkey_handle.emit("hotkey", hotkeys::HotkeyEvent { action });
+                },
+                // The hotkeys' hook is gone for good: the page says so in Voz e áudio.
+                move || {
+                    let _ = hotkeys_lost_handle.emit("hotkeys_lost", ());
                 },
             )?);
             // Before the window, like push-to-talk: no `updater_*` command can run without it.
@@ -230,6 +241,21 @@ mod tests {
             assert!(!navigation_allowed(&url(u), Some(&dev_url())), "{u}");
             assert!(!navigation_allowed(&url(u), None), "{u}");
         }
+    }
+
+    /// The plan 3c rules the hotkeys must not bend (`CLAUDE.md`): the device filter stays, the
+    /// exit path shuts the hooks down, and the hotkeys reach the page through the worker's events.
+    #[test]
+    fn the_exit_path_and_the_device_filter_stay() {
+        let src = include_str!("lib.rs");
+        let code = &src[..src.find("#[cfg(test)]").expect("tests at the end")];
+        assert!(code.contains(".device_event_filter(DeviceEventFilter::Always)"));
+        assert!(code.contains("ptt::hotkeys_set,"));
+        assert!(code.contains("emit(\"hotkey\", hotkeys::HotkeyEvent { action })"));
+        assert!(code.contains("emit(\"hotkeys_lost\", ())"));
+        let run = &code[code.find(".run(|app, event|").expect("the run closure")..];
+        assert!(run.contains("matches!(event, RunEvent::Exit)"));
+        assert!(run.contains("ptt.shutdown();"));
     }
 
     #[test]
