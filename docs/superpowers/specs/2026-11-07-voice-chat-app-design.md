@@ -623,6 +623,9 @@ release script.
   a disable committed between the hello's session lookup and the hub subscription left a connection open.
   Rejected: closing at once through an in-process event (does not reach the CLI) and an endpoint the CLI
   calls with a shared secret (new route and auth path).
+- **Session renewal (orquestrador, provisional, 2026-11-14):** a session's `expires_at` slides forward to `now + session_ttl_days`
+  on use (REST auth, WebSocket hello, the 20 s check), at most about once a day per session, never for a disabled user or an
+  expired session; no migration. Design: `docs/superpowers/specs/2026-11-14-session-renewal-design.md`.
 - Issues short-lived LiveKit access tokens; one LiveKit room per voice channel.
 - Server-side link-preview fetching (so clients don't leak IPs to arbitrary sites).
 
