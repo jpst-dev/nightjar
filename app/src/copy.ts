@@ -413,6 +413,7 @@ export const copy = {
       loading: "Carregando convites...",
       copied: "Copiado",
       copyFailed: "Não foi possível copiar o convite. Mande o código e o endereço do servidor à mão.",
+      copyExpired: "Esse convite venceu. Gere um novo.",
       revoke: "Revogar",
       uses: "Usos",
       hours: "Validade (horas)",

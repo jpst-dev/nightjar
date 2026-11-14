@@ -26,7 +26,7 @@ import { Avatar } from "./Avatar";
 import { Banner } from "./Banner";
 import { CropEditor } from "./CropEditor";
 import { Icon } from "./icons";
-import { buildInviteMessage, inviteAddress } from "./invite-message";
+import { copyInviteMessage, inviteAddress } from "./invite-message";
 import { Logo } from "./Logo";
 import { ServerIcon } from "./ServerIcon";
 
@@ -385,7 +385,6 @@ function InvitesCard({
   const [invites, setInvites] = useState<Invite[] | null>(null);
   const [uses, setUses] = useState(String(INVITE_DEFAULTS.uses));
   const [hours, setHours] = useState(String(INVITE_DEFAULTS.hours));
-  const shown = useMemo(() => (invites === null ? null : invitesNewestFirst(invites)), [invites]);
   const [copied, setCopied] = useState<string | null>(null);
   const t = copy.admin.invites;
 
@@ -423,14 +422,20 @@ function InvitesCard({
     await run(async () => applyChange(await admin.createInvite(parsed.req)));
   }
 
+  // Re-render every 30 s so a row that expires while the page is open turns "vencido" and loses its copy.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((n) => n + 1), INVITE_TICK_MS);
+    return () => clearInterval(id);
+  }, []);
+
   async function copyInvite(inv: Invite) {
     setError(null);
-    try {
-      await navigator.clipboard.writeText(buildInviteMessage({ serverUrl, serverName, invite: inv }));
-      setCopied(inv.code);
-    } catch {
-      setError(t.copyFailed);
-    }
+    const outcome = await copyInviteMessage({ serverUrl, serverName, invite: inv }, Date.now() / 1000, (text) =>
+      navigator.clipboard.writeText(text),
+    );
+    if (outcome === "copied") setCopied(inv.code);
+    else setError(outcome === "expired" ? t.copyExpired : t.copyFailed);
   }
 
   const now = Date.now() / 1000;
@@ -475,39 +480,59 @@ function InvitesCard({
         </div>
       )}
       <ul className="rows">
-        {shown === null && <li className="r empty-row">{t.loading}</li>}
-        {shown?.length === 0 && <li className="r empty-row">{t.empty}</li>}
-        {shown?.map((inv) => (
-          <li key={inv.code} className="r">
-            <div className="main">
-              <span className="code">{inv.code}</span>
-              <span className="sub">
-                {inviteUsesText(inv)}, {inviteExpiryText(inv, now)}
-              </span>
-            </div>
-            <div className="acts">
-              <button
-                type="button"
-                className="btn"
-                disabled={inv.expires_at <= now}
-                onClick={() => copyInvite(inv)}
-              >
-                {copied === inv.code ? t.copied : t.copyInvite}
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                disabled={busy}
-                onClick={() => run(async () => applyChange(await admin.revokeInvite(inv.code)))}
-              >
-                {t.revoke}
-              </button>
-            </div>
-          </li>
-        ))}
+        <InviteList
+          invites={invites}
+          now={now}
+          copied={copied}
+          busy={busy}
+          onCopy={(inv) => void copyInvite(inv)}
+          onRevoke={(code) => run(async () => applyChange(await admin.revokeInvite(code)))}
+        />
       </ul>
     </section>
   );
+}
+
+const INVITE_TICK_MS = 30_000;
+
+/** The invite rows (inside the card's `<ul>`), newest first; an expired row cannot be copied. */
+export function InviteList({
+  invites,
+  now,
+  copied,
+  busy,
+  onCopy,
+  onRevoke,
+}: {
+  invites: Invite[] | null;
+  now: number;
+  copied: string | null;
+  busy: boolean;
+  onCopy(inv: Invite): void;
+  onRevoke(code: string): void;
+}) {
+  const t = copy.admin.invites;
+  const shown = useMemo(() => (invites === null ? null : invitesNewestFirst(invites)), [invites]);
+  if (shown === null) return <li className="r empty-row">{t.loading}</li>;
+  if (shown.length === 0) return <li className="r empty-row">{t.empty}</li>;
+  return shown.map((inv) => (
+    <li key={inv.code} className="r">
+      <div className="main">
+        <span className="code">{inv.code}</span>
+        <span className="sub">
+          {inviteUsesText(inv)}, {inviteExpiryText(inv, now)}
+        </span>
+      </div>
+      <div className="acts">
+        <button type="button" className="btn" disabled={inv.expires_at <= now} onClick={() => onCopy(inv)}>
+          {copied === inv.code ? t.copied : t.copyInvite}
+        </button>
+        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => onRevoke(inv.code)}>
+          {t.revoke}
+        </button>
+      </div>
+    </li>
+  ));
 }
 
 function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]; serverUrl: string }) {

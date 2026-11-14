@@ -1,7 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Invite } from "@api/Invite";
 import { normalizeServerUrl } from "../lib/server-url";
-import { GUIDE_URL, buildInviteMessage, inviteAddress, inviteDeadline, invitePeople } from "./invite-message";
+import {
+  GUIDE_URL,
+  buildInviteMessage,
+  copyInviteMessage,
+  inviteAddress,
+  inviteDeadline,
+  invitePeople,
+} from "./invite-message";
 import { RELEASES_URL } from "../update/releases";
 
 const inv = (o: Partial<Invite> = {}): Invite =>
@@ -52,6 +59,22 @@ describe("invite message", () => {
     expect(m.split("\n")[0]).toBe("Convite para o Nightjar (voz e tela do grupo).");
     expect(m).toContain("O convite vale para 3 pessoas, até 21/11 às 14:30.");
     expect(m.endsWith("\n")).toBe(false);
+  });
+  it("copy refuses an invite that expired while the page was open", async () => {
+    const write = vi.fn(async () => {});
+    const input = { serverUrl: "https://meu-pc.tailnet.ts.net", serverName: null, invite: inv({ expires_at: 100 }) };
+    expect(await copyInviteMessage(input, 100, write)).toBe("expired");
+    expect(write).not.toHaveBeenCalled();
+  });
+  it("copy reports a clipboard failure", async () => {
+    const input = { serverUrl: "https://meu-pc.tailnet.ts.net", serverName: null, invite: inv() };
+    expect(await copyInviteMessage(input, 0, async () => Promise.reject(new Error("denied")))).toBe("failed");
+  });
+  it("copy writes the whole message", async () => {
+    const write = vi.fn(async (_text: string) => {});
+    const input = { serverUrl: "https://meu-pc.tailnet.ts.net", serverName: "Os Amigos", invite: inv() };
+    expect(await copyInviteMessage(input, 0, write, TZ)).toBe("copied");
+    expect(write).toHaveBeenCalledWith(SPEC_MESSAGE.replace(/\r\n/g, "\n"));
   });
   it("links come from the releases repo", () => {
     expect(RELEASES_URL.startsWith(GUIDE_URL.replace("#readme", ""))).toBe(true);

@@ -39,6 +39,27 @@ export function inviteDeadline(expiresAtSec: number, timeZone?: string): string 
   return `${part("day")}/${part("month")} às ${part("hour")}:${part("minute")}`;
 }
 
+export type CopyOutcome = "copied" | "expired" | "failed";
+
+/**
+ * "Copiar convite": re-checks the deadline at click time (the row may have expired while the page
+ * was open), then writes the message.
+ */
+export async function copyInviteMessage(
+  input: { serverUrl: string; serverName: string | null; invite: Invite },
+  nowSec: number,
+  write: (text: string) => Promise<void>,
+  timeZone?: string,
+): Promise<CopyOutcome> {
+  if (input.invite.expires_at <= nowSec) return "expired";
+  try {
+    await write(buildInviteMessage(input, timeZone));
+    return "copied";
+  } catch {
+    return "failed";
+  }
+}
+
 export function buildInviteMessage(
   input: { serverUrl: string; serverName: string | null; invite: Invite },
   timeZone?: string,
