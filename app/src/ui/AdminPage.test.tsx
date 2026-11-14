@@ -67,8 +67,8 @@ describe("AdminPage channel cards", () => {
 describe("AdminPage users card", () => {
   it("user_rows_carry_the_wrapping_class", () => {
     const users = [
-      { id: 1, username: "ana", display_name: "Ana Maria", avatar: "a.webp", is_admin: true, disabled: false },
-      { id: 2, username: "bia", display_name: null, avatar: null, is_admin: false, disabled: false },
+      { id: 1, username: "ana", display_name: "Ana Maria", avatar: "a.webp", is_admin: true, server_muted: false, server_deafened: false, disabled: false },
+      { id: 2, username: "bia", display_name: null, avatar: null, is_admin: false, server_muted: false, server_deafened: false, disabled: false },
     ] as unknown as User[];
     const h = renderToStaticMarkup(
       <AdminPage

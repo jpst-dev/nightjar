@@ -24,6 +24,8 @@ pub struct User {
     pub display_name: Option<String>,
     #[ts(type = "string | null")]
     pub avatar: Option<String>,
+    pub server_muted: bool,
+    pub server_deafened: bool,
 }
 
 /// Body of `PATCH /api/me/profile`. `display_name: null` (or blank) clears the name.

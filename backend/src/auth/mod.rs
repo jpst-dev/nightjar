@@ -149,6 +149,8 @@ pub async fn register(
                 disabled: false,
                 display_name: None,
                 avatar: None,
+                server_muted: false,
+                server_deafened: false,
             },
             token,
         )
@@ -168,6 +170,8 @@ struct LoginRow {
     disabled: bool,
     display_name: Option<String>,
     avatar: Option<String>,
+    server_muted: bool,
+    server_deafened: bool,
     password_hash: String,
 }
 
@@ -187,7 +191,7 @@ pub async fn login(
     // `users.username` is COLLATE NOCASE, so this comparison is case-insensitive.
     let row: Option<LoginRow> = sqlx::query_as(
         "SELECT id, username, is_admin, disabled_at IS NOT NULL AS disabled, display_name, avatar,
-                password_hash
+                server_muted, server_deafened, password_hash
          FROM users WHERE username = ?",
     )
     .bind(&req.username)
@@ -224,6 +228,8 @@ pub async fn login(
             disabled: false,
             display_name: row.display_name,
             avatar: row.avatar,
+            server_muted: row.server_muted,
+            server_deafened: row.server_deafened,
         },
     }))
 }
@@ -301,7 +307,8 @@ pub async fn me(AuthUser(user): AuthUser) -> Json<User> {
 
 pub async fn list_all(pool: &sqlx::SqlitePool) -> Result<Vec<User>, ApiError> {
     let rows: Vec<UserRow> = sqlx::query_as(
-        "SELECT id, username, is_admin, disabled_at IS NOT NULL, display_name, avatar
+        "SELECT id, username, is_admin, disabled_at IS NOT NULL, display_name, avatar,
+                server_muted, server_deafened
              FROM users ORDER BY id",
     )
     .fetch_all(pool)

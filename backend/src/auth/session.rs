@@ -44,7 +44,8 @@ pub async fn create(
 
 pub async fn lookup(pool: &SqlitePool, raw_token: &str) -> Result<Option<User>, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT u.id, u.username, u.is_admin, u.disabled_at IS NOT NULL, u.display_name, u.avatar
+        "SELECT u.id, u.username, u.is_admin, u.disabled_at IS NOT NULL, u.display_name, u.avatar,
+                u.server_muted, u.server_deafened
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL",

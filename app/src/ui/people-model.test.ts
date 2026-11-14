@@ -3,7 +3,7 @@ import type { Channel, PresenceState, User, UserStatus } from "@api/index";
 import type { ServerState } from "../state/reducer";
 import { myShown, peopleColumn } from "./people-model";
 
-const user = (id: number, username: string, disabled = false): User => ({ id, username, is_admin: false, disabled, display_name: null, avatar: null });
+const user = (id: number, username: string, disabled = false): User => ({ id, username, is_admin: false, server_muted: false, server_deafened: false, disabled, display_name: null, avatar: null });
 const room: Channel = { id: 1, kind: "voice", name: "Geral", position: 0 };
 
 function state(over: {

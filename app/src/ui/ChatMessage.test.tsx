@@ -22,8 +22,8 @@ const msg = (over: Partial<Message> = {}): Message => ({
   ...over,
 });
 
-const ana: User = { id: 2, username: "ana", is_admin: false, disabled: false, display_name: null, avatar: null };
-const me: User = { id: 1, username: "jp", is_admin: false, disabled: false, display_name: null, avatar: null };
+const ana: User = { id: 2, username: "ana", is_admin: false, server_muted: false, server_deafened: false, disabled: false, display_name: null, avatar: null };
+const me: User = { id: 1, username: "jp", is_admin: false, server_muted: false, server_deafened: false, disabled: false, display_name: null, avatar: null };
 const names = new Map([
   [1, "jp"],
   [2, "ana"],

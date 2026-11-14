@@ -466,6 +466,8 @@ export function Shell(props: ShellProps) {
     id: session.userId,
     username: props.username ?? `#${session.userId}`,
     is_admin: false,
+    server_muted: false,
+    server_deafened: false,
     disabled: false,
     display_name: null,
     avatar: null,

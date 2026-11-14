@@ -16,7 +16,7 @@ import {
   type PasteLike,
 } from "./ChatComposer";
 
-const user = (id: number, username: string): User => ({ id, username, is_admin: false, disabled: false, display_name: null, avatar: null });
+const user = (id: number, username: string): User => ({ id, username, is_admin: false, server_muted: false, server_deafened: false, disabled: false, display_name: null, avatar: null });
 const users = [user(1, "jp"), user(2, "bia"), user(3, "lu"), user(4, "cri")];
 
 const renderWith = (over: Partial<ChatComposerProps>) =>

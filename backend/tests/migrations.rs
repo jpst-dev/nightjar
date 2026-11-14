@@ -426,3 +426,36 @@ async fn migration_0008_adds_profiles() {
         .unwrap();
     assert_eq!(images, 0);
 }
+
+#[tokio::test]
+async fn migration_0009_adds_moderation_flags() {
+    let app = common::TestApp::spawn().await;
+    let (_token, id) = common::register_admin(&app).await;
+    // (name, type, notnull, dflt_value)
+    let cols: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('users')
+         WHERE name IN ('server_muted', 'server_deafened') ORDER BY name",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    let expected = |n: &str| {
+        (
+            n.to_string(),
+            "INTEGER".to_string(),
+            1,
+            Some("0".to_string()),
+        )
+    };
+    assert_eq!(
+        cols,
+        [expected("server_deafened"), expected("server_muted")]
+    );
+    let flags: (i64, i64) =
+        sqlx::query_as("SELECT server_muted, server_deafened FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(flags, (0, 0));
+}

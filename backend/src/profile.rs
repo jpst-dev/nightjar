@@ -42,11 +42,23 @@ pub fn clean_name(raw: Option<&str>, code: &'static str) -> Result<Option<String
     Ok(Some(name.to_string()))
 }
 
-/// One `users` row as clients see it: `id, username, is_admin, disabled, display_name, avatar`.
-/// Every query that builds a `User` selects these six columns in this order.
-pub type UserRow = (i64, String, bool, bool, Option<String>, Option<String>);
+/// One `users` row as clients see it: `id, username, is_admin, disabled, display_name, avatar,
+/// server_muted, server_deafened`. Every query that builds a `User` selects these eight columns
+/// in this order.
+pub type UserRow = (
+    i64,
+    String,
+    bool,
+    bool,
+    Option<String>,
+    Option<String>,
+    bool,
+    bool,
+);
 
-pub fn user_from_row((id, username, is_admin, disabled, display_name, avatar): UserRow) -> User {
+pub fn user_from_row(
+    (id, username, is_admin, disabled, display_name, avatar, server_muted, server_deafened): UserRow,
+) -> User {
     User {
         id,
         username,
@@ -54,6 +66,8 @@ pub fn user_from_row((id, username, is_admin, disabled, display_name, avatar): U
         disabled,
         display_name,
         avatar,
+        server_muted,
+        server_deafened,
     }
 }
 
@@ -63,7 +77,8 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, username, is_admin, disabled_at IS NOT NULL, display_name, avatar
+        "SELECT id, username, is_admin, disabled_at IS NOT NULL, display_name, avatar,
+                server_muted, server_deafened
          FROM users WHERE id = ?",
     )
     .bind(id)
