@@ -747,6 +747,11 @@ milestone (a), not a follow-up.
 Design: `docs/superpowers/specs/2026-11-14-person-menu-design.md` (person menu, local mute, server mute/deafen enforced by
 LiveKit, move and disconnect).
 
+#### Listen-only join (2026-11-14)
+Joining without a working mic: yes (user, 2026-11-14). A failed mic start lands the join listen-only: the person hears,
+watches and shares, is shown muted to everyone, and gets the mic back from the mic button or by itself when a device
+appears. Design: `docs/superpowers/specs/2026-11-14-listen-only-design.md` (orquestrador, provisional, 2026-11-14).
+
 #### Call sounds (user-approved 2026-11-12)
 Short sounds for what happens in my call. **Why** (user, 2026-11-12): to notice who arrived or left while a
 game is full screen, without looking at Nightjar; and for the app to feel complete. Designed in a brainstorming
