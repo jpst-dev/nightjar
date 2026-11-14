@@ -124,8 +124,9 @@ No product code was changed in this task.
   chamada: {room}"; the Sidebar test pins `title={status.full}`; stale comments fixed (the 177 px value is unchanged);
   the unread dot has no ring in a text head (the button has no fill there; measured `box-shadow: none`, the hover ring
   still matches the hover fill).
-- Left as is and sent to the user: the import cycle `CallRow` -> `Stage` (`SHARE_MENU`), a refactor outside this
-  branch's scope.
+- The import cycle `Sidebar` -> `CallRow`/`ChatBand` -> `Stage` -> `Sidebar` (via `SHARE_MENU`) went to the user, who
+  approved the refactor (2026-11-14): `SHARE_MENU` now lives in `shell-model.ts` beside `DockShare`, like
+  `noiseMenuItems` in `settings-model.ts`; `Stage`, `ChatBand` and `CallRow` import it from there.
 
 ## Pending
 

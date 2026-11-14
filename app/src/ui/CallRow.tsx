@@ -3,8 +3,7 @@ import type { NoiseMode } from "../settings/settings";
 import { Icon } from "./icons";
 import { MenuButton } from "./Menu";
 import { NOISE, noiseMenuItems } from "./settings-model";
-import type { DockShare, Tone } from "./shell-model";
-import { SHARE_MENU } from "./Stage";
+import { SHARE_MENU, type DockShare, type Tone } from "./shell-model";
 
 export type CallRowProps = {
   status: { text: string; full: string; tone: Tone };

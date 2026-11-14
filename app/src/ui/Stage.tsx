@@ -6,17 +6,11 @@ import { Banner } from "./Banner";
 import { Home } from "./Home";
 import type { HomeView } from "./home-model";
 import { Icon } from "./icons";
-import { MenuButton, type MenuItem } from "./Menu";
+import { MenuButton } from "./Menu";
 import { Perch } from "./Perch";
 import { ShareGrid } from "./ShareGrid";
-import { stageMeta, type DockShare, type ShareCard, type Tile, type Tone } from "./shell-model";
+import { SHARE_MENU, stageMeta, type DockShare, type ShareCard, type Tile, type Tone } from "./shell-model";
 import { DeafenButton, MicButton } from "./Sidebar";
-
-export const SHARE_MENU: MenuItem<"swap" | "stats" | "stop">[] = [
-  { id: "swap", label: copy.stage.dock.swapShare, icon: "swap" },
-  { id: "stats", label: copy.share.stats, icon: "chart" },
-  { id: "stop", label: copy.stage.dock.stopShare, icon: "stop", danger: true },
-];
 
 export type StageProps = {
   inCall: boolean;

@@ -4,9 +4,8 @@ import type { Audio } from "../voice/call-state";
 import { Avatar } from "./Avatar";
 import { Icon } from "./icons";
 import { MenuButton } from "./Menu";
-import type { DockShare, SidebarPerson, Tone } from "./shell-model";
+import { SHARE_MENU, type DockShare, type SidebarPerson, type Tone } from "./shell-model";
 import { DeafenButton, MentionPill, MicButton } from "./Sidebar";
-import { SHARE_MENU } from "./Stage";
 
 /** My call's controls on the band, in place of "Entrar na chamada" and the X. */
 export type CallBandControls = {

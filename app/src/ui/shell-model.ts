@@ -9,6 +9,7 @@ import { photoUrl, shownName } from "../state/people";
 import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
 import type { PttView } from "../voice/ptt";
 import type { CallStatus, CallView } from "../voice/room";
+import type { MenuItem } from "./Menu";
 
 export type SidebarPerson = {
   id: number;
@@ -368,6 +369,13 @@ export function playerControls(p: {
 }
 
 export type DockShare = { kind: "start"; disabled: boolean; label: string } | { kind: "live" };
+
+/** The live share's menu, the same in the dock, the call band and the call row. */
+export const SHARE_MENU: MenuItem<"swap" | "stats" | "stop">[] = [
+  { id: "swap", label: copy.stage.dock.swapShare, icon: "swap" },
+  { id: "stats", label: copy.share.stats, icon: "chart" },
+  { id: "stop", label: copy.stage.dock.stopShare, icon: "stop", danger: true },
+];
 
 /** The menu while live; else "Compartilhar", disabled while the picker is open or until the server's settings arrive. */
 export function dockShare(share: ShareState, canShare: boolean): DockShare {
