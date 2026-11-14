@@ -114,6 +114,15 @@ no cargo step.
   mid-call; the WebView2 permission prompt.
 - A click retry while the room is reconnecting does nothing and shows nothing (`micClickAction` → "none"). A retry
   that started while connected but whose room is not connected at publish time releases the Mic ("failed").
+- A second failed click retry with the same cause sets the same "Ainda sem microfone..." text again, so the banner does
+  not change a second time (QA S1 is met for the first repeat).
+- The listen-only notices have no close button and stay for the call (QA S2, partial). Follow-up for the user's queue:
+  a dismissable shared notice.
+- Pre-existing, not this branch:
+  - the chat band's badge (`.band-badge`, `--danger`) is red for my own mute too, so a listen-only or self-muted person
+    is red in the band (QA N3);
+  - one empty hidden `<audio>` stays in the page after each call leave (already a1 in the UX audit);
+  - "Voz e áudio" repeats the cause under the meter and under "Testar microfone" (QA N4).
 
 ## Review fixes (manager review, 2026-11-14)
 
@@ -224,7 +233,7 @@ injection, never `tailscale serve`; leave the definitive stack running at the en
   see you muted. Plug it back in: the mic returns by itself.
 - Push-to-talk while listen-only does nothing. The tray shows muted, and its mute item retries the mic.
 - A friend sees a listen-only person with the grey muted mark and no speaking ring.
-- A server mute while listen-only locks the button ("Silenciado pelo servidor"). Lifting it leaves "Sem microfone".
+- A server mute while listen-only locks the button ("Silenciado no servidor"). Lifting it leaves "Sem microfone".
 
 ## QA and visual check (2026-11-14)
 
@@ -322,3 +331,33 @@ Nits:
 
 Seen, outside this branch: after each leave one empty hidden `<audio autoplay>` stays in the page (A had 1, 2, then 3
 across three calls); the `track.detach()` code in `room.ts` is unchanged by this branch. Not investigated further.
+
+## QA fixes (orquestrador's choices, 2026-11-14)
+
+| Commit | Fix |
+|---|---|
+| `bfb992c` | **S1:** a click retry that fails with the cause shown before the click says `copy.stage.listenOnly.still[cause]` ("Ainda sem microfone: ..."); a new cause gets its listen-only text (`clickRetryDone` takes `before`). **S2 (partial):** the two "Microfone conectado..." texts clear after `NOTICE_CLEAR_MS` (5 s) when still shown (`noticeClearMs`; a Shell effect keyed on the notice, so leave and unmount clear the timer); no close button. **N1:** while the server locks the mic the stage shows `noticeForLock(notice, true)`: each cause without "clique no microfone" (`copy.stage.listenOnly.locked`), and the full text again once the lock goes. **N5:** the blocked text ends "› Microfone. Depois clique no microfone." |
+| (next) | **N6** and this section: the spec and the M1 list say "Silenciado no servidor", like the app. The spec also gains the S1, N1 and S2 texts and rules. QA's findings above stay as written. |
+
+RED lines (verbatim), `npx vitest run src/ui/listen-only.test.ts src/ui/shell-model.test.ts` → `Tests  5 failed | 116 passed (121)`:
+
+- `a_failed_click_retry_with_the_same_cause_says_still`: `AssertionError: expected { kind: 'set', …(1) } to deeply equal { kind: 'set', …(1) }`
+- `a_success_clears_the_still_texts_too`: `TypeError: Cannot read properties of undefined (reading 'missing')`
+- `only_the_two_success_texts_clear_by_themselves`: `AssertionError: expected undefined to be 5000 // Object.is equality`
+- `while_server_muted_the_notice_has_no_click_instruction`: `TypeError: noticeForLock is not a function`
+- `listen_only_notice_per_cause` (N5 literal): `AssertionError: expected 'Você entrou só para ouvir: o acesso a…' to be 'Você entrou só para ouvir: o acesso a…' // Object.is equality`
+
+Checks after `bfb992c` (from `app/`):
+
+```
+ Test Files  107 passed (107)
+      Tests  1655 passed (1655)
+```
+
+```
+✓ 154 modules transformed.
+✓ built in 356ms
+```
+
+Not re-checked headless after these fixes: the "Ainda sem microfone" banner, the 5 s clear and the locked notice (unit
+tests only). QA can repeat its steps 3 and 6.

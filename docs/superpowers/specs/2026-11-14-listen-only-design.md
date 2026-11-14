@@ -57,7 +57,7 @@ All (orquestrador, provisional, 2026-11-14) unless marked otherwise.
   (a click retries), and say:
   - dock pill label: **"Sem microfone"**;
   - title / accessible name: **"Sem microfone. Clique para tentar de novo."**
-  - A server mute or deafen wins: the button is locked and says "Silenciado pelo servidor" as today; no retry from it.
+  - A server mute or deafen wins: the button is locked and says "Silenciado no servidor" as today; no retry from it.
 - My tile and my name in the lists show the grey muted mark ("microfone desligado"); my speaking ring stays off (no Mic,
   no gate).
 - The tray shows the muted state; its mute item does what the mic button does (retry).
@@ -65,8 +65,15 @@ All (orquestrador, provisional, 2026-11-14) unless marked otherwise.
   lands listen-only and after each failed retry by click:
   - missing: **"Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone."**
   - blocked: **"Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows ›
-    Privacidade e segurança › Microfone e clique no microfone."**
+    Privacidade e segurança › Microfone. Depois clique no microfone."**
   - failed: **"Você entrou só para ouvir: não foi possível ligar o microfone. Clique no microfone para tentar de novo."**
+  - A click retry that fails with the cause already shown says it again with **"Ainda sem microfone: "** in place of
+    "Você entrou só para ouvir: " (the banner changes, so it is seen and announced); a new cause gets its own text above
+    (QA S1, orquestrador, 2026-11-14).
+  - While the server locks the mic, the notice shows the same cause without the click instruction (missing: "Você entrou
+    só para ouvir: nenhum microfone encontrado."; blocked: the text up to "› Microfone."; failed: "Você entrou só para
+    ouvir: não foi possível ligar o microfone."; lost: "O microfone parou de funcionar. Você continua na chamada só para
+    ouvir."), and the full text again once the lock is lifted (QA N1).
 - The old stage errors "O microfone foi bloqueado..." and "Nenhum microfone encontrado..." go away (a join no longer
   fails on the mic); `joinErrorText` loses its `DOMException` branch.
 
@@ -96,6 +103,8 @@ All (orquestrador, provisional, 2026-11-14) unless marked otherwise.
   - open mic: **"Microfone conectado. Os outros já podem ouvir você."**
   - self-muted: **"Microfone conectado. Você continua silenciado."**
   - A failed automatic retry stays quiet (the notice already there stays).
+  - The two "Microfone conectado..." texts clear by themselves after 5 s, only while still shown (QA S2, partial,
+    orquestrador, 2026-11-14). The listen-only notices stay; a close button on the shared notice is a later item.
 - Sounds: entering listen-only plays nothing besides the usual "selfJoin". When a retry (click or automatic) ends with
   the mic open, the "unmute" sound plays once, so a person in a game hears that they are on the air. A retry that ends
   muted plays nothing.
@@ -144,7 +153,7 @@ All (orquestrador, provisional, 2026-11-14) unless marked otherwise.
       the device still missing it shows the notice again and plays nothing.
 - [ ] A `devicechange` with a device back publishes the mic by itself (after 1 s), keeping my own mute choice, with the
       "Microfone conectado..." notice; never for "blocked".
-- [ ] A server mute while listen-only locks the button ("Silenciado pelo servidor"); lifting it leaves "Sem microfone".
+- [ ] A server mute while listen-only locks the button ("Silenciado no servidor"); lifting it leaves "Sem microfone".
 - [ ] The device going away mid-call with no fallback unpublishes the mic and shows the "lost" notice; others then see
       me muted.
 - [ ] Leaving, switching rooms and a drop reset `micProblem`; each join tries the Mic again.
