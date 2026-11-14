@@ -1,11 +1,13 @@
+use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use rand::TryRng;
 use rand::rngs::SysRng;
 use sqlx::SqlitePool;
-use tracing::warn;
+use tracing::{info, warn};
 
-use crate::api::{ServerMessage, User};
+use crate::api::{ResetPasswordResponse, ServerMessage, User};
 use crate::auth::password;
 use crate::auth::session::AdminUser;
 use crate::error::ApiError;
@@ -129,22 +131,25 @@ fn generate_temp_password() -> anyhow::Result<String> {
     Ok(out)
 }
 
-/// CLI `--reset-password`: sets a new random temporary password, deletes the user's
-/// sessions and returns the password. Works for disabled users (they stay disabled).
-pub async fn reset_password(pool: &SqlitePool, username: &str) -> anyhow::Result<String> {
+/// Hashes a fresh temporary password before any write lock is taken, so other writers
+/// don't queue behind Argon2. Returns (password, hash).
+async fn new_temp_password() -> anyhow::Result<(String, String)> {
     let temp = generate_temp_password()?;
-    // Hash before taking the write lock so other writers don't queue behind Argon2.
-    let new_hash = password::hash(temp.clone())
+    let hash = password::hash(temp.clone())
         .await
         .map_err(|e| anyhow::anyhow!("hashing failed: {e:?}"))?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
-        .bind(username)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let id = id.ok_or_else(|| anyhow::anyhow!("user not found"))?;
+    Ok((temp, hash))
+}
+
+/// The write step shared by the CLI and the admin route: replaces the hash and deletes
+/// every session of `id` (the WebSocket session check then closes its sockets with 4001).
+async fn replace_password(
+    tx: &mut sqlx::SqliteConnection,
+    id: i64,
+    hash: &str,
+) -> sqlx::Result<()> {
     sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
-        .bind(&new_hash)
+        .bind(hash)
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -152,6 +157,56 @@ pub async fn reset_password(pool: &SqlitePool, username: &str) -> anyhow::Result
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    Ok(())
+}
+
+/// CLI `--reset-password`: sets a new random temporary password, deletes the user's
+/// sessions and returns the password. Works for disabled users (they stay disabled).
+pub async fn reset_password(pool: &SqlitePool, username: &str) -> anyhow::Result<String> {
+    let (temp, new_hash) = new_temp_password().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let id = id.ok_or_else(|| anyhow::anyhow!("user not found"))?;
+    replace_password(&mut tx, id, &new_hash).await?;
     tx.commit().await?;
     Ok(temp)
+}
+
+/// `POST /api/users/{id}/reset-password` (admin): the same reset as the CLI, answered once
+/// with the temporary password (`no-store`). An admin is never reset from the app (the CLI
+/// covers a forgotten admin password) and a disabled person must be reactivated first.
+/// The password is never logged.
+pub async fn reset_password_by_admin(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let id = parse_id(&id)?;
+    let (temp, new_hash) = new_temp_password().await.map_err(ApiError::internal)?;
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    let user = find(&mut tx, id).await?;
+    if user.is_admin {
+        return Err(ApiError::conflict("cannot_reset_admin"));
+    }
+    if user.disabled {
+        return Err(ApiError::conflict("user_disabled"));
+    }
+    replace_password(&mut tx, id, &new_hash)
+        .await
+        .map_err(ApiError::internal)?;
+    tx.commit().await.map_err(ApiError::internal)?;
+    info!("password reset by admin {} for user {id}", admin.id);
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(ResetPasswordResponse {
+            temporary_password: temp,
+        }),
+    ))
 }
