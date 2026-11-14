@@ -15,6 +15,8 @@ import type { StorageLike } from "../settings/settings";
 import {
   getShareVolume,
   getVolume,
+  isLocallyMuted,
+  setLocallyMuted as saveLocallyMuted,
   setShareVolume as saveShareVolume,
   setVolume as saveVolume,
 } from "../settings/volumes";
@@ -351,6 +353,13 @@ export class Call {
     if (p && this.room) this.applyVolume(this.room, p);
   }
 
+  /** Mutes or unmutes one person's voice just for me (persisted); their share audio is untouched. */
+  setLocalMute(userId: number, on: boolean): void {
+    saveLocallyMuted(this.deps.storage, userId, on);
+    const p = this.findRemote(userId);
+    if (p && this.room) this.applyVolume(this.room, p);
+  }
+
   /** Persists the per-user share-audio volume (0-200 %, separate from voice); deafen silences it too. */
   setShareVolume(userId: number, pct: number): void {
     saveShareVolume(this.deps.storage, userId, pct);
@@ -529,7 +538,8 @@ export class Call {
     if (id === null) return;
     const webAudioMix = Boolean(room.options.webAudioMix);
     const storage = this.deps.storage;
-    p.setVolume(effectiveVolume(getVolume(storage, id), this.deafened, webAudioMix), Track.Source.Microphone);
+    const voice = isLocallyMuted(storage, id) ? 0 : getVolume(storage, id);
+    p.setVolume(effectiveVolume(voice, this.deafened, webAudioMix), Track.Source.Microphone);
     p.setVolume(
       effectiveVolume(getShareVolume(storage, id), this.deafened, webAudioMix),
       Track.Source.ScreenShareAudio,

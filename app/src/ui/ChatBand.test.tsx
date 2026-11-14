@@ -26,6 +26,7 @@ const person = (id: number, name: string, over: Partial<SidebarPerson> = {}): Si
   speaking: false,
   micMuted: false,
   deafened: false,
+  serverMuted: false, serverDeafened: false, localMuted: false,
   ...over,
 });
 

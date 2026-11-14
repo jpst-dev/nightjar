@@ -152,8 +152,8 @@ export function Sidebar(p: SidebarProps) {
                         <Icon name="screen" size={15} label={copy.shell.sharing} />
                       </span>
                     )}
-                    {statusMarks(person).icons.map((name) => (
-                      <span key={name} className="icon-off">
+                    {statusMarks(person).icons.map(({ name, server }) => (
+                      <span key={name} className={server ? "icon-off server" : "icon-off"}>
                         <Icon name={name} size={15} label={name === "micOff" ? copy.shell.micOff : copy.shell.audioOff} />
                       </span>
                     ))}

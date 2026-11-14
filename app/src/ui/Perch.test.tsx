@@ -12,6 +12,7 @@ const tile = (over: Partial<Tile>): Tile => ({
   micMuted: false,
   deafened: false,
   sharing: false,
+  serverMuted: false, serverDeafened: false, localMuted: false,
   ...over,
 });
 

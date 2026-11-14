@@ -553,6 +553,21 @@ describe("Call", () => {
     expect(remote.setVolume).not.toHaveBeenCalledWith(1.5, "screen_share_audio");
   });
 
+  it("a_locally_muted_person_gets_mic_volume_0_and_the_share_volume_stays", async () => {
+    const remote = fakeRemote({ microphone: fakePub() });
+    const { call } = setup();
+    await joined(call, (r) => r.remoteParticipants.set("PA_2", remote));
+    call.setShareVolume(2, 40);
+    call.setVolume(2, 150);
+    remote.setVolume.mockClear();
+    call.setLocalMute(2, true);
+    expect(remote.setVolume).toHaveBeenCalledWith(0, "microphone");
+    expect(remote.setVolume).toHaveBeenCalledWith(0.4, "screen_share_audio");
+    remote.setVolume.mockClear();
+    call.setLocalMute(2, false);
+    expect(remote.setVolume).toHaveBeenCalledWith(1.5, "microphone");
+  });
+
   it("an_unrequested_disconnect_records_the_reason_until_the_next_join", async () => {
     const { call } = setup();
     const join = call.join(1);

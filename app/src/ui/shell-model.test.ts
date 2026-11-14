@@ -340,9 +340,9 @@ describe("stageTiles", () => {
       1: { speaking: false, micMuted: false },
     });
     expect(stageTiles(state(), call, 1)).toEqual([
-      { id: 1, name: "ana", photo: null, isMe: true, speaking: false, micMuted: false, deafened: false, sharing: false },
-      { id: 2, name: "bia", photo: null, isMe: false, speaking: true, micMuted: false, deafened: false, sharing: false },
-      { id: 3, name: "caio", photo: null, isMe: false, speaking: false, micMuted: true, deafened: false, sharing: false },
+      { id: 1, name: "ana", photo: null, isMe: true, speaking: false, micMuted: false, deafened: false, sharing: false, serverMuted: false, serverDeafened: false, localMuted: false },
+      { id: 2, name: "bia", photo: null, isMe: false, speaking: true, micMuted: false, deafened: false, sharing: false, serverMuted: false, serverDeafened: false, localMuted: false },
+      { id: 3, name: "caio", photo: null, isMe: false, speaking: false, micMuted: true, deafened: false, sharing: false, serverMuted: false, serverDeafened: false, localMuted: false },
     ]);
   });
 
@@ -590,29 +590,74 @@ describe("channel deleted mid-call", () => {
 });
 
 describe("statusMarks", () => {
+  const p = { micMuted: false, deafened: false, serverMuted: false, serverDeafened: false };
+
   it("shows nothing when neither is on", () => {
-    expect(statusMarks({ micMuted: false, deafened: false })).toEqual({ icons: [], text: null });
+    expect(statusMarks(p)).toEqual({ icons: [], text: null });
   });
 
   it("shows the mic alone when only muted", () => {
-    expect(statusMarks({ micMuted: true, deafened: false })).toEqual({
-      icons: ["micOff"],
+    expect(statusMarks({ ...p, micMuted: true })).toEqual({
+      icons: [{ name: "micOff", server: false }],
       text: copy.shell.micOff,
     });
   });
 
   it("shows mic-off on the left and headphones-off on the right when both", () => {
-    expect(statusMarks({ micMuted: true, deafened: true })).toEqual({
-      icons: ["micOff", "headOff"],
+    expect(statusMarks({ ...p, micMuted: true, deafened: true })).toEqual({
+      icons: [
+        { name: "micOff", server: false },
+        { name: "headOff", server: false },
+      ],
       text: copy.shell.micAndAudioOff,
     });
   });
 
   it("shows headphones alone when deafened without mute", () => {
-    expect(statusMarks({ micMuted: false, deafened: true })).toEqual({
-      icons: ["headOff"],
+    expect(statusMarks({ ...p, deafened: true })).toEqual({
+      icons: [{ name: "headOff", server: false }],
       text: copy.shell.audioOff,
     });
+  });
+
+  it("a server mute replaces the own mic mark", () => {
+    expect(statusMarks({ ...p, micMuted: true, serverMuted: true })).toEqual({
+      icons: [{ name: "micOff", server: true }],
+      text: "Silenciado no servidor",
+    });
+  });
+
+  it("a server deafen shows the headphones as a server mark", () => {
+    expect(statusMarks({ ...p, micMuted: true, serverDeafened: true })).toEqual({
+      icons: [{ name: "headOff", server: true }],
+      text: "Áudio desativado no servidor",
+    });
+  });
+});
+
+describe("server and local flags in the models", () => {
+  it("stageTiles carries the server flags from the user and the local mute", () => {
+    const s = state();
+    s.users.set(2, { ...s.users.get(2)!, server_muted: true });
+    s.users.set(3, { ...s.users.get(3)!, server_deafened: true });
+    const call = inCall(10, {
+      1: { speaking: false, micMuted: false },
+      2: { speaking: false, micMuted: false },
+      3: { speaking: false, micMuted: false },
+    });
+    const tiles = stageTiles(s, call, 1, false, "", (id) => id === 3);
+    expect(tiles.map((t) => [t.id, t.serverMuted, t.serverDeafened, t.localMuted])).toEqual([
+      [1, false, false, false],
+      [2, true, false, false],
+      [3, false, true, true],
+    ]);
+  });
+
+  it("sidebarChannels carries them too", () => {
+    const s = state({ 10: { 2: off } });
+    s.users.set(2, { ...s.users.get(2)!, server_muted: true });
+    const people = sidebarChannels(s, idle, null, null, "", (id) => id === 2)[0]!.people;
+    expect(people.map((x) => [x.serverMuted, x.serverDeafened, x.localMuted])).toEqual([[true, false, true]]);
   });
 });
 

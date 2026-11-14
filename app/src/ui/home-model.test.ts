@@ -14,6 +14,7 @@ const room = (id: number, name: string, people: string[] = []): SidebarChannel =
     speaking: false,
     micMuted: false,
     deafened: false,
+    serverMuted: false, serverDeafened: false, localMuted: false,
   })),
   mentions: 0,
   muted: false,

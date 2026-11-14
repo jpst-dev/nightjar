@@ -300,6 +300,10 @@ export const copy = {
     dndHint: "sem avisos do Windows",
     invisibleHint: "aparece offline para os outros",
   },
+  moderation: {
+    serverMuted: "Silenciado no servidor",
+    serverDeafened: "Áudio desativado no servidor",
+  },
   profile: {
     edit: "Editar perfil",
     title: "Editar perfil",

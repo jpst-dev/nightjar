@@ -111,7 +111,7 @@ function Person({
   onClick(): void;
 }) {
   const marks = statusMarks(tile);
-  const badge = marks.icons.at(-1);
+  const badge = marks.icons.at(-1)?.name;
   const status = marks.text ?? (tile.isMe ? copy.shell.you : tile.speaking ? copy.shell.speaking : null);
   const body = (
     <>

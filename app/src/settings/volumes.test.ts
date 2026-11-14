@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { StorageLike } from "./settings";
-import { getShareVolume, getVolume, setShareVolume, setVolume } from "./volumes";
+import { getShareVolume, getVolume, isLocallyMuted, setLocallyMuted, setShareVolume, setVolume } from "./volumes";
 
 function fakeStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -69,5 +69,29 @@ describe("volumes storage write failures", () => {
     expect(() => setVolume(s, 1, 50)).not.toThrow();
     expect(err).toHaveBeenCalled();
     err.mockRestore();
+  });
+});
+
+describe("local mutes", () => {
+  it("round_trips_per_user", () => {
+    const s = fakeStorage();
+    expect(isLocallyMuted(s, 1)).toBe(false);
+    setLocallyMuted(s, 1, true);
+    setLocallyMuted(s, 2, true);
+    expect(isLocallyMuted(s, 1)).toBe(true);
+    setLocallyMuted(s, 1, false);
+    expect(isLocallyMuted(s, 1)).toBe(false);
+    expect(isLocallyMuted(s, 2)).toBe(true);
+    expect(JSON.parse(s.getItem("voice-mutes.v1")!)).toEqual([2]);
+  });
+
+  it("bad_data_reads_as_empty", () => {
+    const s = fakeStorage();
+    s.setItem("voice-mutes.v1", "{nope");
+    expect(isLocallyMuted(s, 1)).toBe(false);
+    s.setItem("voice-mutes.v1", '{"a":1}');
+    expect(isLocallyMuted(s, 1)).toBe(false);
+    setLocallyMuted(s, 3, true);
+    expect(isLocallyMuted(s, 3)).toBe(true);
   });
 });
