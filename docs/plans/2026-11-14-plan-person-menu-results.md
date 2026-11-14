@@ -106,19 +106,30 @@ LiveKit 1.13.11 itself unpublishes a track whose source leaves `canPublishSource
 1. **Never publish the mic while blocked.** On join with `server_muted` or `server_deafened` set, skip the mic publish.
    Otherwise the join fails (`insufficient permissions to publish`, "Não foi possível entrar na chamada"). Keep the
    capture and processing chain alive so the published track exists for later.
-2. **Republish the mic itself when the block is lifted.** LiveKit does not restore it. Calling
-   `publishTrack(sameTrack, { source: Microphone })` after `ParticipantPermissionsChanged` (sources contain 2 again)
-   works and gives a new sid. The app's track stays `live` through the server-side unpublish. Drive it from
-   `ParticipantPermissionsChanged` (or from `user_updated`, then wait for the permission). A publish sent before the
-   permission arrives is rejected at once by the client.
-3. **Share audio:** LiveKit drops it on mute (the video goes on). The app does not need to unpublish it. It should
-   update its own state so it does not think it is still sending share audio. Restoring share audio after the unmute
-   would need its own republish. The simplest rule may be to leave it off until the next share (decision for the plan).
-4. **Mic/deafen UI:** the unmodified app keeps showing "Microfone" on and "Áudio" on while blocked. Task 8 must show
-   the server state.
-5. **Deafen:** existing subscriptions end (`TrackUnsubscribed`, status `desired`) and LiveKit restores them by itself on
-   undeafen. No resubscribe code is needed. While deafened, "Assistir" leaves a black pane with no event or error, and
-   the sharer's viewer count includes the deafened person. Task 8 should disable or hide "Assistir" (and not send
-   `watching`) while deafened, or accept and explain this.
+2. **Republish the mic itself when the block is lifted; LiveKit does not restore it.**
+   - The trigger for every media action is LiveKit's `ParticipantPermissionsChanged` on the local participant. The
+     `User` flags from `user_updated` are for the UI only.
+   - The app waits for that event, with `canPublishSources` containing 2 again, before it calls
+     `publishTrack(sameTrack, { source: Microphone })`. A publish sent before the permission arrives is refused at once
+     (`PublishTrackError: … insufficient permissions`). After the permission it works and gives a new sid.
+   - The app's track stays `live` through the server-side unpublish.
+   - The republish keeps the person's own mute choice: the track's enabled state / `mute()` is applied as in a join.
+     The probe did not record whether a republished track keeps its enabled state, so Task 8 must set it explicitly.
+3. **Share audio stays off after an unmute until the next share.** LiveKit drops it on mute while the video goes on;
+   the app does not unpublish it, but it updates its own state so it does not think it is still sending share audio.
+   A running share does not get its audio back.
+4. **Two sources of state.** The UI's server marks (mic and audio shown as blocked) come from the `User` flags
+   (`server_muted`, `server_deafened`) via `user_updated` / `hello_ok.users`. The media state comes from the local
+   participant's permissions. The unmodified app keeps showing "Microfone" on and "Áudio" on while blocked.
+5. **Deafen:**
+   - Existing subscriptions end (`TrackUnsubscribed`, status `desired`).
+   - While server-deafened, the app stops watching every share: its watch list is emptied, so the `watching` messages
+     go out empty and the sharer's viewer count no longer includes the person. Without this the count does include
+     them (observation c).
+   - "Assistir" is disabled with the tooltip "Áudio desativado no servidor".
+   - After an undeafen the app does **not** re-watch shares on its own: the person clicks "Assistir" again. LiveKit's
+     automatic resubscribe covers only the subscriptions still `desired` (the mic tracks; observation d).
 6. A failed join because of a block produced no LiveKit participant events on the other client. Whether the backend's
    presence (webhooks) briefly showed A was not checked.
+7. **Untested:** observation (e) used the unmodified app. A listen-only join with `canSubscribe=false` (new app,
+   deafened person) was not exercised; Task 12's headless check must cover it.
