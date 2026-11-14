@@ -4,6 +4,7 @@ import { copy } from "../copy";
 import type { Api } from "../lib/api";
 import type { SettingsStore } from "../settings/settings";
 import type { UpdateController } from "../update/controller";
+import type { Hotkeys } from "../voice/hotkeys";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { AccountSettings } from "./AccountSettings";
@@ -21,6 +22,8 @@ export type SettingsDialogProps = {
   settings: SettingsStore;
   /** Push-to-talk; null outside Tauri. */
   ptt: Ptt | null;
+  /** The mute and deafen hotkeys; null (or left out) outside Tauri. */
+  hotkeys?: Hotkeys | null;
   /** Server share settings; null until the first server state arrives. */
   share: ShareSettings | null;
   /** Must be stable (it is the dialog's Escape layer). */
@@ -38,6 +41,7 @@ export function SettingsDialog({
   api,
   settings,
   ptt,
+  hotkeys = null,
   share,
   onClose,
   onLogout,
@@ -136,7 +140,13 @@ export function SettingsDialog({
             </button>
           </header>
           {section === "voice" ? (
-            <VoiceSettings call={call} settings={settings} ptt={ptt} onPreviewSound={onPreviewSound} />
+            <VoiceSettings
+              call={call}
+              settings={settings}
+              ptt={ptt}
+              hotkeys={hotkeys}
+              onPreviewSound={onPreviewSound}
+            />
           ) : section === "sharing" ? (
             <ShareSettingsSection share={share} settings={settings} />
           ) : (

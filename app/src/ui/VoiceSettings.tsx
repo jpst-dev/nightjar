@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
 import { watchWindowHidden } from "../lib/window-visibility";
 import {
+  bindingOwner,
   setCallSoundsVolume,
   setMicGain,
   setPttRelease,
@@ -14,6 +15,7 @@ import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFall
 import { startMic, type Mic } from "../voice/mic";
 import { micProblem, type MicProblem } from "../voice/mic-problem";
 import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
+import type { Hotkeys } from "../voice/hotkeys";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
@@ -48,12 +50,15 @@ export function VoiceSettings({
   call,
   settings,
   ptt,
+  hotkeys = null,
   onPreviewSound,
 }: {
   call: Call;
   settings: SettingsStore;
   /** Push-to-talk; null outside Tauri, where the section is hidden. */
   ptt: Ptt | null;
+  /** The mute and deafen hotkeys ("Atalhos"); null (or left out) outside Tauri, where the section is hidden. */
+  hotkeys?: Hotkeys | null;
   /** "Ouvir exemplo": the call's sound player plays "Alguém entrou" at the saved volume. */
   onPreviewSound(): void;
 }) {
@@ -272,6 +277,7 @@ export function VoiceSettings({
       </section>
 
       {ptt && <PttSection ptt={ptt} settings={settings} />}
+      {ptt && hotkeys && <HotkeysSection ptt={ptt} hotkeys={hotkeys} settings={settings} />}
 
       <section>
         <div className="toggle-row">
@@ -519,6 +525,13 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
       .then(
         (binding) => {
           if (mine !== captureSeq.current) return;
+          // A key a hotkey already uses is refused: nothing saved, and without a key it stays off.
+          const owner = bindingOwner(settings.get(), binding, "ptt");
+          if (owner) {
+            setError(copy.voiceSettings.keyInUse(owner));
+            noKeyTurnsOff();
+            return;
+          }
           settings.save({ ...settings.get(), pttEnabled: true, pttBinding: binding });
         },
         (code: unknown) => {
@@ -610,6 +623,147 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
         </>
       )}
       {guard && <CaptureKeyGuard waiting={waiting} onDone={() => setGuard(false)} />}
+    </section>
+  );
+}
+
+type HotkeySlot = "mute" | "deafen";
+
+const HOTKEY_ROWS: readonly { slot: HotkeySlot; field: "hotkeyMute" | "hotkeyDeafen"; label: string }[] = [
+  { slot: "mute", field: "hotkeyMute", label: copy.voiceSettings.hotkeyMute },
+  { slot: "deafen", field: "hotkeyDeafen", label: copy.voiceSettings.hotkeyDeafen },
+];
+
+/**
+ * "Atalhos": the mute and deafen hotkeys. A row's key is chosen with push-to-talk's capture (`Definir tecla`, only
+ * with Nightjar in front, Esc cancels); a key push-to-talk or the other row uses is refused with a message and nothing
+ * saved. One capture at a time: a newer one (here or in "Apertar para falar") cancels the older one natively.
+ */
+function HotkeysSection({ ptt, hotkeys, settings }: { ptt: Ptt; hotkeys: Hotkeys; settings: SettingsStore }) {
+  const s = useSyncExternalStore(settings.subscribe, settings.get);
+  const view = useSyncExternalStore(hotkeys.subscribe, hotkeys.view);
+  const ids = useId();
+  const [waiting, setWaiting] = useState<HotkeySlot | null>(null);
+  const [guard, setGuard] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The capture whose answer counts; bumped when it is abandoned.
+  const captureSeq = useRef(0);
+  const waitingRef = useRef(false);
+
+  /** Abandons a waiting capture: its answer is ignored, and sending the keys again ends the native wait. */
+  const abandon = useCallback(() => {
+    if (!waitingRef.current) return;
+    captureSeq.current++;
+    waitingRef.current = false;
+    setWaiting(null);
+    hotkeys.resync();
+  }, [hotkeys]);
+
+  const capture = (slot: HotkeySlot, field: "hotkeyMute" | "hotkeyDeafen") => {
+    const mine = ++captureSeq.current;
+    waitingRef.current = true;
+    setWaiting(slot);
+    setGuard(true);
+    setError(null);
+    ptt
+      .capture()
+      .then(
+        (binding) => {
+          if (mine !== captureSeq.current) return;
+          const owner = bindingOwner(settings.get(), binding, slot);
+          if (owner) {
+            setError(copy.voiceSettings.keyInUse(owner));
+            return;
+          }
+          settings.save({ ...settings.get(), [field]: binding });
+        },
+        (code: unknown) => {
+          if (mine !== captureSeq.current) return;
+          if (code !== "cancelled") {
+            console.warn("hotkeys: capture failed", code);
+            setError(copy.voiceSettings.pttCaptureFailed);
+            // A failed capture may have taken the hooks with it.
+            ptt.resync();
+            hotkeys.resync();
+          }
+        },
+      )
+      .finally(() => {
+        if (mine !== captureSeq.current) return;
+        waitingRef.current = false;
+        setWaiting(null);
+      });
+  };
+
+  // Closing the dialog while waiting ends the capture.
+  useEffect(() => abandon, [abandon]);
+  // Hiding the window (X to the tray keeps this mounted) or 30 s without a key end it too.
+  useEffect(() => {
+    if (waiting === null) return;
+    return limitCapture(watchWindowHidden, abandon);
+  }, [waiting, abandon]);
+
+  const names: Record<HotkeySlot, string | null> = { mute: view.muteName, deafen: view.deafenName };
+
+  return (
+    <section>
+      <h3>{copy.voiceSettings.groups.hotkeys}</h3>
+      {view.failed && (
+        <Banner
+          tone="info"
+          text={copy.voiceSettings.hotkeysFailed}
+          action={
+            <button type="button" className="btn" onClick={() => hotkeys.resync()}>
+              {copy.voiceSettings.pttRetry}
+            </button>
+          }
+        />
+      )}
+      {error && <Banner text={error} />}
+      <p className="hint">{copy.voiceSettings.hotkeysHint}</p>
+      {HOTKEY_ROWS.map(({ slot, field, label }) => {
+        const labelId = `${ids}-${slot}`;
+        const binding = s[field];
+        const mine = waiting === slot;
+        const keyText = mine
+          ? copy.voiceSettings.pttWaiting
+          : binding === null
+            ? copy.voiceSettings.hotkeyNoKey
+            : (names[slot] ?? "…");
+        return (
+          <div className="toggle-row" key={slot}>
+            <div>
+              <div id={labelId}>{label}</div>
+              {mine && <div className="hint">{copy.voiceSettings.pttEscCancels}</div>}
+            </div>
+            <div className="ptt-key">
+              <kbd className={mine ? "waiting" : undefined} aria-labelledby={labelId} aria-live="polite">
+                {keyText}
+              </kbd>
+              <button
+                type="button"
+                className="btn"
+                aria-busy={mine}
+                aria-describedby={labelId}
+                onClick={() => capture(slot, field)}
+              >
+                {copy.voiceSettings.pttSetKey}
+              </button>
+              {binding !== null && !mine && (
+                <button
+                  type="button"
+                  className="btn"
+                  aria-describedby={labelId}
+                  onClick={() => settings.save({ ...settings.get(), [field]: null })}
+                >
+                  {copy.voiceSettings.hotkeyRemove}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {guard && <CaptureKeyGuard waiting={waiting !== null} onDone={() => setGuard(false)} />}
     </section>
   );
 }
