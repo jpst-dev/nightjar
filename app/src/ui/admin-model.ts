@@ -11,6 +11,13 @@ export type AdminTransport = Pick<Api, "get" | "post" | "patch" | "del">;
 export const MAX_CHANNEL_NAME = 40;
 export const INVITE_USES = { min: 1, max: 50 } as const;
 export const INVITE_HOURS = { min: 1, max: 720 } as const;
+/** The form's prefill: one person, a week (the same as `invite_default_hours` in config.example.toml). */
+export const INVITE_DEFAULTS = { uses: 1, hours: 168 } as const;
+
+/** A new array, newest first (ties by code), so a just-created invite sits right under the form. */
+export function invitesNewestFirst(list: Invite[]): Invite[] {
+  return [...list].sort((a, b) => b.created_at - a.created_at || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+}
 
 const byName = (a: User, b: User) => shownName(a).localeCompare(shownName(b));
 

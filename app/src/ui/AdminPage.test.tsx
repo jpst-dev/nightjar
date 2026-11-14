@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Channel, User } from "@api/index";
+import type { Channel, Invite, User } from "@api/index";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
-import { AdminPage, ServerCard } from "./AdminPage";
+import { AdminPage, InviteList, ServerCard } from "./AdminPage";
 import { Icon } from "./icons";
 
 const HASH = renderToStaticMarkup(<Icon name="hash" />).replace(/^.*?>(<path.*?)<\/svg>$/, "$1");
@@ -61,6 +61,59 @@ describe("AdminPage channel cards", () => {
     expect(copy.admin.textChannels.confirmDelete("geral")).toBe(
       "Apagar #geral? O histórico do chat será apagado junto.",
     );
+  });
+});
+
+describe("AdminPage invites card", () => {
+  it("invites form comes before the list", () => {
+    const h = renderToStaticMarkup(
+      <AdminPage
+        api={{} as Api}
+        textChannels={[]}
+        voiceChannels={[]}
+        users={[]}
+        server={{ name: null, icon: null }}
+        serverUrl="https://meu-pc.tailnet.ts.net"
+        inCall={false}
+        onClose={() => {}}
+      />,
+    );
+    const invites = card(h, "admin-invites");
+    expect(invites.indexOf(copy.admin.invites.create)).toBeGreaterThan(-1);
+    expect(invites.indexOf(copy.admin.invites.create)).toBeLessThan(invites.indexOf(copy.admin.invites.loading));
+    expect(invites).toContain(renderToStaticMarkup(<>{copy.admin.invites.hint("meu-pc.tailnet.ts.net")}</>));
+    expect(invites).toContain('value="168"');
+  });
+
+  const inv = (code: string, created_at: number, expires_at: number): Invite =>
+    ({ code, created_at, expires_at, max_uses: 1, uses: 0 }) as Invite;
+  const list = (invites: Invite[] | null, copied: string | null = null) =>
+    renderToStaticMarkup(
+      <ul>
+        <InviteList invites={invites} now={1000} copied={copied} busy={false} onCopy={() => {}} onRevoke={() => {}} />
+      </ul>,
+    );
+  /** The `<li>` of the row whose code is `code`. */
+  const row = (h: string, code: string) => new RegExp(`<li[^>]*>(?:(?!</li>).)*?${code}.*?</li>`).exec(h)?.[0] ?? "";
+
+  it("invite rows read Copiar convite, newest first", () => {
+    const h = list([inv("OLDER", 1, 5000), inv("NEWER", 2, 5000)]);
+    expect(h.indexOf("NEWER")).toBeGreaterThan(-1);
+    expect(h.indexOf("NEWER")).toBeLessThan(h.indexOf("OLDER"));
+    expect(row(h, "NEWER")).toContain(`>${copy.admin.invites.copyInvite}</button>`);
+    expect(row(h, "NEWER")).not.toMatch(/<button[^>]*disabled[^>]*>Copiar convite/);
+  });
+
+  it("an expired row cannot be copied", () => {
+    const h = list([inv("GONE", 1, 1000), inv("LIVE", 2, 1001)]);
+    expect(row(h, "GONE")).toMatch(/<button[^>]*disabled=""[^>]*>Copiar convite<\/button>/);
+    expect(row(h, "LIVE")).not.toMatch(/<button[^>]*disabled[^>]*>Copiar convite/);
+  });
+
+  it("the copied row says Copiado; loading and empty texts", () => {
+    expect(row(list([inv("ONE", 1, 5000)], "ONE"), "ONE")).toContain(`>${copy.admin.invites.copied}</button>`);
+    expect(list(null)).toContain(copy.admin.invites.loading);
+    expect(list([])).toContain(copy.admin.invites.empty);
   });
 });
 

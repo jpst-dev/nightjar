@@ -1,5 +1,6 @@
 import { copy } from "./copy";
 import type { Session } from "./settings/settings";
+import { passwordOk, usernameProblem } from "./ui/auth-rules";
 
 export const APP_API_VERSION = 1;
 
@@ -32,12 +33,37 @@ export function appIsOutdated(appVersion: number, serverMin: number, serverMax: 
 
 export type AuthMode = "login" | "register";
 
+/**
+ * The checks that need no server answer (everything but the invite rule): the login screen runs
+ * them before `GET /api/setup`, so a sign-up with a broken rule sends nothing.
+ */
+export function accountFormError(
+  mode: AuthMode,
+  f: { username: string; password: string; repeat: string },
+): string | null {
+  if (!f.username.trim() || !f.password) return copy.login.missingFields;
+  if (mode !== "register") return null; // "Entrar" never judges: the server decides
+  const problem = usernameProblem(f.username);
+  if (problem === "chars" || problem === "length") return copy.errors.byCode.invalid_username!;
+  if (problem === "reserved") return copy.errors.byCode.reserved_username!;
+  if (!passwordOk(f.password)) return copy.errors.byCode.invalid_password!;
+  if (f.repeat === "") return copy.login.repeatMissing;
+  if (f.repeat !== f.password) return copy.login.passwordMismatch;
+  return null;
+}
+
+/** The field that takes the focus after a submit refused with `error` (only the empty repeat, for now). */
+export function accountErrorField(error: string): "repeat" | null {
+  return error === copy.login.repeatMissing ? "repeat" : null;
+}
+
 /** Returns a user-facing error, or null when the form can be submitted. */
 export function validateAuthForm(
   mode: AuthMode,
-  f: { username: string; password: string; invite: string; needsFirstUser: boolean },
+  f: { username: string; password: string; repeat: string; invite: string; needsFirstUser: boolean },
 ): string | null {
-  if (!f.username.trim() || !f.password) return copy.login.missingFields;
+  const account = accountFormError(mode, f);
+  if (account) return account;
   if (mode === "register" && !f.needsFirstUser && !f.invite.trim()) {
     return copy.errors.byCode.invite_required!;
   }

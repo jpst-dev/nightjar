@@ -2381,6 +2381,18 @@ input[type="range"]::-webkit-slider-thumb {
 .add-row .grow {
   flex: 1;
 }
+/* The invites form sits right under the card head (the list follows), so it keeps square corners. */
+.add-row.lead {
+  border-radius: 0;
+}
+.add-row .hint.full {
+  flex-basis: 100%;
+}
+/* "Copiado" is narrower than "Copiar convite": hold the button's width so the row stays still. */
+.btn.copy-invite {
+  min-width: 8.5em;
+  justify-content: center;
+}
 .subhead {
   margin: 0;
   padding: 12px 18px 4px;
@@ -2563,6 +2575,8 @@ input[type="range"]::-webkit-slider-thumb {
   isolation: isolate;
   height: 100%;
   overflow: auto;
+  /* The card must not jump sideways when a hint change shows or hides the scrollbar. */
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
   display: grid;
@@ -2643,7 +2657,8 @@ input[type="range"]::-webkit-slider-thumb {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gate-server button {
+.gate-server button,
+.gate-switch button {
   flex: none;
   font: inherit;
   color: inherit;
@@ -2654,8 +2669,33 @@ input[type="range"]::-webkit-slider-thumb {
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.gate-server button:hover {
+.gate-server button:hover,
+.gate-switch button:hover {
   color: var(--text);
+}
+/* "Criar conta": the account rules under their fields; a broken rule turns the line --danger. The hint is
+   the label's sibling in a .field-group; an empty (silent) hint takes no room. */
+.field-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.field-hint {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.field-hint:not(:empty) {
+  margin-top: 5px;
+}
+.field-hint.bad {
+  color: var(--danger);
+}
+/* "Entrar": "Recebeu um convite? Criar conta", under the submit button. */
+.gate-switch {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--muted);
+  justify-self: center;
 }
 .gate-text {
   margin: 0;
@@ -2667,12 +2707,13 @@ input[type="range"]::-webkit-slider-thumb {
 .gate-actions .btn {
   flex: 1;
 }
-/* Short windows (down to the 600 px minimum): tighter spacing, so the primary button shows in
-   every state; the tallest, Criar conta with the invite field and a three-line error, was 757 px
-   and is now 789 px: the gate's top padding grew by the 32 px strip (--titlebar-h). A custom property
-   cannot go in a media query, so the breakpoint is the literal 760 + 32 = 792 px. At the 600 px
-   minimum the space left for the content is unchanged: the viewport grew by the 32 px the native
-   caption took, and the top padding grew by the same 32 px. */
+/* Short windows (down to the 600 px minimum): tighter spacing. Until the new-friend kit this kept the
+   primary button in view in every state (tallest then: Criar conta with the invite field and a three-line
+   error, 789 px with the 32 px strip, --titlebar-h; a custom property cannot go in a media query, so the
+   breakpoint is the literal 760 + 32 = 792 px). Since the kit added the rule hints and "Repita a senha", it
+   no longer does: at 960x600 a first start overflows by about 72 px, and at 1280x800 a banner pushes the
+   button out of view. Accepted: the gate scrolls (spec "N5", fallback; orquestrador, provisional,
+   2026-11-14); the breakpoint stays as it was. */
 @media (max-height: 792px) {
   .gate {
     padding-block: 8px;
@@ -2692,6 +2733,9 @@ input[type="range"]::-webkit-slider-thumb {
   }
   .gate-card .field {
     gap: 3px;
+  }
+  .gate-card .field-hint:not(:empty) {
+    margin-top: 3px;
   }
   .gate-card .field input {
     height: 34px;
