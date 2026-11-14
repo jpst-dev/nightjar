@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Channel, Invite, User } from "@api/index";
 import { copy } from "../copy";
 import type { Api } from "../lib/api";
-import { AdminPage, InviteList, ServerCard } from "./AdminPage";
+import { AdminPage, InviteList, ResetResultRow, ServerCard } from "./AdminPage";
 import { Icon } from "./icons";
 
 const HASH = renderToStaticMarkup(<Icon name="hash" />).replace(/^.*?>(<path.*?)<\/svg>$/, "$1");
@@ -137,6 +137,57 @@ describe("AdminPage users card", () => {
     );
     const rows = card(h, "admin-users").match(/<li class="[^"]*"/g) ?? [];
     expect(rows).toEqual(['<li class="r user"', '<li class="r user"']);
+  });
+
+  it("only a member's row offers Redefinir senha; the hint keeps the CLI for the admin", () => {
+    const users = [
+      { id: 1, username: "ana", display_name: null, avatar: null, is_admin: true, server_muted: false, server_deafened: false, disabled: false },
+      { id: 2, username: "bia", display_name: null, avatar: null, is_admin: false, server_muted: false, server_deafened: false, disabled: false },
+      { id: 3, username: "caio", display_name: null, avatar: null, is_admin: false, server_muted: false, server_deafened: false, disabled: true },
+    ] as unknown as User[];
+    const h = card(
+      renderToStaticMarkup(
+        <AdminPage
+          api={{} as Api}
+          textChannels={[]}
+          voiceChannels={[]}
+          users={users}
+          server={{ name: null, icon: null }}
+          serverUrl=""
+          inCall={false}
+          onClose={() => {}}
+        />,
+      ),
+      "admin-users",
+    );
+    const rows = h.match(/<li class="r[^"]*".*?<\/li>/g) ?? [];
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toContain("ana");
+    expect(rows[0]).not.toContain("Redefinir senha");
+    expect(rows[1]).toContain("bia");
+    expect(rows[1]).toContain(">Redefinir senha</button>");
+    expect(rows[2]).toContain("caio");
+    expect(rows[2]).not.toContain("Redefinir senha");
+    expect(h).toContain('&quot;Redefinir senha&quot; gera uma senha temporária para a pessoa. Esqueceu a sua senha de admin? Rode');
+    expect(h).toContain('<span class="code">--reset-password</span> no PC do servidor.');
+  });
+
+  it("the result row shows the password once, with Copiar and Fechar", () => {
+    const h = renderToStaticMarkup(
+      <ul>
+        <ResetResultRow name="Bia" password="Abc123def456GHI7" copied={false} onCopy={() => {}} onClose={() => {}} />
+      </ul>,
+    );
+    expect(h).toContain("Senha temporária de Bia:");
+    expect(h).toContain('<span class="code reset-pw">Abc123def456GHI7</span>');
+    expect(h).toContain("Ela aparece só agora. Mande para a pessoa; ela troca em Configurações → Conta.");
+    expect(h).toContain(">Copiar</button>");
+    expect(h).toContain(">Fechar</button>");
+    const copied = renderToStaticMarkup(
+      <ResetResultRow name="Bia" password="x" copied onCopy={() => {}} onClose={() => {}} />,
+    );
+    expect(copied).toContain(">Copiado</button>");
+    expect(copy.admin.users.reset).toBe("Redefinir senha");
   });
 });
 
