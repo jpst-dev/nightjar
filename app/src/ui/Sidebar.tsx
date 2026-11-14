@@ -145,12 +145,13 @@ export function Sidebar(p: SidebarProps) {
             }}
           >
             {/* The room button joins the call; the chat button and the ⋯ menu after it show on hover and on keyboard
-                focus in the row (the chat button also while it carries a mention count). The data attributes are where
-                Shell puts the focus back when that room's chat closes. */}
+                focus in the row (the chat button also while it carries a mention count or the unread dot; the count
+                replaces the dot, and a muted room dims it). The data attributes are where Shell puts the focus back
+                when that room's chat closes. */}
             <div className={`chan-row${p.openChatId === ch.id ? " open" : ""}`}>
               <button
                 type="button"
-                className={`chan${ch.here ? " here" : ""}`}
+                className={`chan${ch.here ? " here" : ""}${ch.unread && !ch.muted ? " unread" : ""}`}
                 aria-current={ch.here ? "true" : undefined}
                 title={ch.here ? undefined : copy.shell.join(ch.name)}
                 data-room={ch.id}
@@ -167,16 +168,26 @@ export function Sidebar(p: SidebarProps) {
               </button>
               <button
                 type="button"
-                className={`btn icon-btn chan-chat${ch.mentions > 0 ? " has-count" : ""}`}
+                className={`btn icon-btn chan-chat${
+                  ch.mentions > 0 ? " has-count" : ch.unread ? " has-dot" : ""
+                }${ch.muted ? " muted" : ""}`}
                 title={copy.chat.open(ch.name)}
                 aria-label={
-                  ch.mentions > 0 ? copy.chat.openWithMentions(ch.name, ch.mentions) : copy.chat.open(ch.name)
+                  ch.mentions > 0
+                    ? copy.chat.openWithMentions(ch.name, ch.mentions)
+                    : ch.unread
+                      ? copy.chat.openWithUnread(ch.name)
+                      : copy.chat.open(ch.name)
                 }
                 data-room-chat={ch.id}
                 onClick={() => p.onOpenChat(ch.id)}
               >
                 <Icon name="chat" size={16} />
-                {ch.mentions > 0 && <MentionPill count={ch.mentions} />}
+                {ch.mentions > 0 ? (
+                  <MentionPill count={ch.mentions} />
+                ) : (
+                  ch.unread && <i className="dot" aria-hidden="true" />
+                )}
               </button>
               {rowMenu(ch, p.onSetMute)}
             </div>
