@@ -41,7 +41,7 @@ pub(crate) async fn blocked_users(
     pool: &SqlitePool,
 ) -> anyhow::Result<HashMap<i64, VoicePermission>> {
     let rows: Vec<(i64, bool, bool)> = sqlx::query_as(
-        "SELECT id, server_muted, server_deafened FROM users          WHERE server_muted = 1 OR server_deafened = 1",
+        "SELECT id, server_muted, server_deafened FROM users WHERE server_muted = 1 OR server_deafened = 1",
     )
     .fetch_all(pool)
     .await?;

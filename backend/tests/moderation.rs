@@ -293,3 +293,20 @@ async fn reconcile_corrects_permission() {
     app.reconcile().await.unwrap();
     assert_eq!(app.media.permission_updates().len(), 1);
 }
+
+#[tokio::test]
+async fn reconcile_restores_full_permission_when_flag_cleared() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    let room = format!("voice-{ch}");
+    app.media
+        .set_room(&room, vec![participant_with(bob, "PA_b", false, MUTED)]);
+
+    app.reconcile().await.unwrap();
+    assert_eq!(
+        app.media.permission_updates(),
+        vec![(room, bob.to_string(), VoicePermission::FULL)]
+    );
+}

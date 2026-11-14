@@ -12,6 +12,14 @@ use crate::channels;
 use crate::media::{VoicePermission, channel_id_from_room, room_name};
 use crate::state::AppState;
 
+/// The permission a participant must have; `None` when the flags are unknown (leave it alone).
+fn desired_permission(
+    blocked: Option<&HashMap<i64, VoicePermission>>,
+    user: i64,
+) -> Option<VoicePermission> {
+    blocked.map(|b| b.get(&user).copied().unwrap_or(VoicePermission::FULL))
+}
+
 pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
     // 1. Voice channels from the DB, before taking any lock.
     let voice_ids: Vec<i64> = channels::list(&state.pool)
@@ -60,12 +68,13 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
         };
 
     // Server mute / deafen: a permission that differs from the stored flags is corrected.
-    let blocked: HashMap<i64, VoicePermission> =
+    // When the flags cannot be read, permissions are left alone this run.
+    let blocked: Option<HashMap<i64, VoicePermission>> =
         match crate::moderation::blocked_users(&state.pool).await {
-            Ok(map) => map,
+            Ok(map) => Some(map),
             Err(e) => {
-                warn!("reconcile: reading voice flags failed: {e:#}");
-                HashMap::new()
+                warn!("reconcile: reading voice flags failed, leaving permissions alone: {e:#}");
+                None
             }
         };
 
@@ -84,15 +93,15 @@ pub async fn run_once(state: &AppState) -> anyhow::Result<()> {
                         if user.to_string() != p.identity {
                             continue;
                         }
-                        if disabled.contains(&user)
-                            && let Err(e) = state.media.remove_participant(&room, &p.identity).await
-                        {
-                            warn!(
-                                "reconcile: removing disabled user {user} from {room} failed: {e:#}"
-                            );
-                        }
-                        let desired = blocked.get(&user).copied().unwrap_or(VoicePermission::FULL);
-                        if p.permission != desired
+                        if disabled.contains(&user) {
+                            if let Err(e) = state.media.remove_participant(&room, &p.identity).await
+                            {
+                                warn!(
+                                    "reconcile: removing disabled user {user} from {room} failed: {e:#}"
+                                );
+                            }
+                        } else if let Some(desired) = desired_permission(blocked.as_ref(), user)
+                            && p.permission != desired
                             && let Err(e) = state
                                 .media
                                 .set_permission(&room, &p.identity, desired)
@@ -197,4 +206,28 @@ pub fn spawn(state: AppState) -> JoinHandle<()> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_flags_leave_permission_alone() {
+        assert_eq!(desired_permission(None, 1), None);
+    }
+
+    #[test]
+    fn known_flags_give_the_desired_permission() {
+        let muted = VoicePermission {
+            mic: false,
+            receive: true,
+        };
+        let map = HashMap::from([(1, muted)]);
+        assert_eq!(desired_permission(Some(&map), 1), Some(muted));
+        assert_eq!(
+            desired_permission(Some(&map), 2),
+            Some(VoicePermission::FULL)
+        );
+    }
 }
