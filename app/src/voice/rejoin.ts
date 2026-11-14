@@ -11,6 +11,8 @@ export const STABLE_MS = 30000;
 export const ALIVE_TICK_MS = 10000;
 /** A drop seen this long after the last "alive" is a PC that slept (or a frozen app): no rejoin. */
 export const SLEEP_GAP_MS = 90000;
+/** After a sleep gap seen by `alive()` (the overdue tick runs before LiveKit reports the drop), drops are refused this long. */
+export const SLEPT_REFUSE_MS = 120000;
 
 export type RejoinReason = "server-restart" | "reconnect-failed";
 
@@ -64,6 +66,9 @@ export class RejoinPolicy {
   private v: RejoinView = { phase: "off" };
   private online = false;
   private lastAlive: number | null = null;
+  /** When `alive()` last saw a sleep gap; a drop within `SLEPT_REFUSE_MS` of it does not rejoin. */
+  private sleptAt: number | null = null;
+  private attemptNo = 0;
   private failures = 0;
   /** The last successful rejoin and its chain's deadline. */
   private joined: { at: number; deadline: number } | null = null;
@@ -80,8 +85,22 @@ export class RejoinPolicy {
     return () => this.listeners.delete(fn);
   };
 
+  /** The current attempt's number (it changes when an attempt starts); pass it back to `attemptEnded`. */
+  get attempt(): number {
+    return this.attemptNo;
+  }
+
+  /** In a call: called at once and every `ALIVE_TICK_MS`. A gap since the last call means the PC slept. */
   alive(): void {
-    this.lastAlive = this.now();
+    const now = this.now();
+    if (this.lastAlive !== null && now - this.lastAlive > SLEEP_GAP_MS) this.sleptAt = now;
+    this.lastAlive = now;
+  }
+
+  /** Out of a call (no "alive" ticks until the next one): the next call's first tick is not a sleep. */
+  rest(): void {
+    this.lastAlive = null;
+    this.sleptAt = null;
   }
 
   dropped(channelId: number, reason: DropReason): void {
@@ -94,7 +113,9 @@ export class RejoinPolicy {
       this.failed(now);
       return;
     }
-    if (this.lastAlive !== null && now - this.lastAlive > SLEEP_GAP_MS) {
+    const slept = this.sleptAt !== null && now - this.sleptAt < SLEPT_REFUSE_MS;
+    if (slept || (this.lastAlive !== null && now - this.lastAlive > SLEEP_GAP_MS)) {
+      this.sleptAt = null;
       this.set({ phase: "off" });
       return;
     }
@@ -132,13 +153,15 @@ export class RejoinPolicy {
       this.set({ phase: "gave-up", channelId: v.channelId, reason: v.reason, why: "channel-gone" });
       return null;
     }
+    this.attemptNo += 1;
     this.set({ phase: "joining", channelId: v.channelId, reason: v.reason, deadline: v.deadline });
     return v.channelId;
   }
 
-  attemptEnded(o: AttemptOutcome): void {
+  /** Ignored (false) unless that attempt is the one still joining: a late result after a cancel or a newer attempt. */
+  attemptEnded(o: AttemptOutcome, attempt: number = this.attemptNo): boolean {
     const v = this.v;
-    if (v.phase !== "joining") return;
+    if (v.phase !== "joining" || attempt !== this.attemptNo) return false;
     const now = this.now();
     if (o === "joined") {
       this.joined = { at: now, deadline: v.deadline };
@@ -148,9 +171,11 @@ export class RejoinPolicy {
     } else {
       this.set({ phase: "off" });
     }
+    return true;
   }
 
   cancel(): void {
+    this.joined = null;
     if (this.v.phase !== "off") this.set({ phase: "off" });
   }
 

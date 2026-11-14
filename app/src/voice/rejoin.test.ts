@@ -287,3 +287,72 @@ describe("joinOutcome", () => {
     expect(joinErrorOutcome(new Error("could not establish signal connection"))).toBe("retry");
   });
 });
+
+describe("RejoinPolicy review fixes", () => {
+  it("a_wake_after_a_sleep_gap_refuses_the_next_drop", () => {
+    const { clock, p } = setup();
+    p.setOnline(true);
+    p.alive();
+    // The overdue interval runs first on wake, then LiveKit reports the drop seconds later.
+    clock.t = 90001;
+    p.alive();
+    clock.t = 95000;
+    p.dropped(7, "reconnect-failed");
+    expect(p.view).toEqual({ phase: "off" });
+  });
+
+  it("the_sleep_mark_expires_and_a_new_call_starts_clean", () => {
+    const a = setup();
+    a.p.alive();
+    a.clock.t = 90001;
+    a.p.alive();
+    // Still in the call two minutes later (alive every 10 s): the mark has expired.
+    for (a.clock.t = 100001; a.clock.t <= 220001; a.clock.t += 10000) a.p.alive();
+    a.p.dropped(7, "reconnect-failed");
+    expect(a.p.view.phase).toBe("waiting");
+
+    // Out of a call for an hour, then a new call: its first "alive" is not a sleep.
+    const b = setup();
+    b.p.alive();
+    b.p.rest();
+    b.clock.t = 3600000;
+    b.p.alive();
+    b.clock.t = 3605000;
+    b.p.dropped(7, "reconnect-failed");
+    expect(b.p.view.phase).toBe("waiting");
+  });
+
+  it("a_late_result_of_an_older_attempt_is_ignored", () => {
+    const { clock, p } = setup();
+    p.setOnline(true);
+    p.dropped(7, "server-restart");
+    clock.t = 1000;
+    p.tick(yes);
+    const first = p.attempt;
+    p.cancel();
+    expect(p.attemptEnded("refused", first)).toBe(false);
+    p.dropped(7, "server-restart");
+    clock.t = 2000;
+    p.tick(yes);
+    expect(p.attemptEnded("refused", first)).toBe(false);
+    expect(p.view.phase).toBe("joining");
+    expect(p.attemptEnded("retry", p.attempt)).toBe(true);
+    expect(p.view.phase).toBe("waiting");
+  });
+
+  it("cancel_forgets_the_flapping_chain", () => {
+    const { clock, p } = setup();
+    p.setOnline(true);
+    p.dropped(7, "server-restart");
+    clock.t = 1000;
+    p.tick(yes);
+    clock.t = 3000;
+    p.attemptEnded("joined", p.attempt);
+    p.cancel();
+    clock.t = 10000;
+    p.dropped(7, "server-restart");
+    const v = p.view;
+    if (v.phase !== "waiting") throw new Error("not waiting");
+    expect(v.deadline).toBe(130000);
+  });
+});
