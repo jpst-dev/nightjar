@@ -121,7 +121,9 @@ no cargo step.
 |---|---|
 | `3587afc` | Blocker 1 (Call side), 2, 3 and the stale-`micRetry` nit. Every give-up in `retryMic` puts the Call's mute back (when it still holds the retry's value), so a switch or move that adopts the Mic publishes with the mute from before. The retry waits for its publish, after a flight already running (`republishMic` now returns its flight); a publish that does not land (refused, room not connected, mute failure took it down) releases the Mic, sets `"failed"` and returns false. While server-muted it starts the Mic and publishes nothing (true; lifting the mute publishes it). `teardownRoom` (leave, join) and a drop forget a running retry. |
 | `c130700` | Blocker 1 (Shell side), 4 and the two Shell nits. The decisions moved to `app/src/ui/listen-only.ts` (pure, tested): `micClickAction`, `clickRetryStart`/`clickRetryDone` (revert, notice per cause), `autoRetryActive`/`autoRetryDone`, `createDeviceRetry` (1 s debounce), `createRetrySound` (once per retry), `applyNotice`. A failed click retry pushes the reverted state to the Call (`pushAudio`). A click outside a connected call does nothing (no "só para ouvir" text over the "lost" notice). A success clears only a listen-only notice (`applyNotice`, "clearListenOnly"). |
-| (next) | This section |
+| `fb79a99` | This section (first round) |
+| `149b1fb` | Re-review. (1) The Shell half of blocker 1 is now tested: `finishClickRetry` (`ui/listen-only.ts`) applies a finished click retry through Shell's setters and pushes a reverted state to the Call; Shell only wires `setAudio`/`pushAudio`/`setNotice`/the sound. (2) `retryMic`'s give-up is token-based (`muteWrites`, bumped by every `micMuted` write): a retry puts its mute back only if its own write is still the last one, so a retry orphaned by a leave cannot re-mute the next call's open mic. |
+| (next) | The re-review rows here |
 
 The old test `a_retry_overtaken_by_a_switch_publishes_only_through_the_new_join` stays as it was: there the Call's mute
 before the retry was open, so `enabled: true` is right. The muted-before case is the new
@@ -152,6 +154,27 @@ Checks after `c130700` (from `app/`):
 ```
 ✓ 154 modules transformed.
 ✓ built in 272ms
+```
+
+Re-review RED lines (verbatim):
+
+- `npx vitest run src/ui/listen-only.test.ts`: 3 failed (`a_failed_retry_pushes_the_reverted_audio_to_the_call`,
+  `a_failed_retry_after_my_state_moved_on_pushes_nothing`, `a_successful_retry_keeps_my_state_and_plays_for_an_open_mic`):
+  `TypeError: finishClickRetry is not a function`.
+- `npx vitest run src/voice/room.test.ts -t "orphaned"`: `an_orphaned_retry_never_puts_back_a_mute_a_later_retry_set`:
+  `AssertionError: expected false to be true // Object.is equality` (the republish after a server-mute flip published
+  `enabled: false`: R1's stale exit had re-muted R2's open mic).
+
+Checks after `149b1fb` (from `app/`):
+
+```
+ Test Files  107 passed (107)
+      Tests  1651 passed (1651)
+```
+
+```
+✓ 154 modules transformed.
+✓ built in 366ms
 ```
 
 ## For QA (visual check on the test stack; the plan's Task 5 Steps 2–5 and 7)
