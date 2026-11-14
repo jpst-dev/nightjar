@@ -73,7 +73,7 @@ const MISSED_KEY_UP_GRACE: Duration = Duration::from_millis(50);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle reads in a row that must find the key down, with no press from the hook, before the
 /// hook counts as gone. One read could be a key-down still on its way.
-const IDLE_DOWN_POLLS: u32 = 2;
+pub(crate) const IDLE_DOWN_POLLS: u32 = 2;
 
 /// What push-to-talk is bound to. Same JSON as the page's `PttBinding`:
 /// `{"kind":"key","vk":86}` or `{"kind":"mouse","button":"x1"|"x2"|"middle"}`.
@@ -113,6 +113,8 @@ pub enum PttError {
     Busy,
     /// The app is exiting (or the worker is gone).
     Closed,
+    /// `hotkeys_set` got the same key for mute and deafen.
+    Conflict,
 }
 
 impl PttError {
@@ -123,6 +125,7 @@ impl PttError {
             Self::HookFailed => "hook_failed",
             Self::Busy => "busy",
             Self::Closed => "closed",
+            Self::Conflict => "conflict",
         }
     }
 }
@@ -131,9 +134,9 @@ impl PttError {
 
 /// A key or button going down or up; `input` names it the way a binding does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct InputEvent {
-    input: Binding,
-    down: bool,
+pub(crate) struct InputEvent {
+    pub(crate) input: Binding,
+    pub(crate) down: bool,
 }
 
 /// Whether the bound key is pressed. Both methods return the new state only when it changes.

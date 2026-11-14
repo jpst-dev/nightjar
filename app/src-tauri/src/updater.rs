@@ -408,6 +408,7 @@ mod tests {
             ("tray.rs", include_str!("tray.rs")),
             ("tray_icon.rs", include_str!("tray_icon.rs")),
             ("ptt.rs", include_str!("ptt.rs")),
+            ("hotkeys.rs", include_str!("hotkeys.rs")),
             ("ptt_keys.rs", include_str!("ptt_keys.rs")),
             ("notify.rs", include_str!("notify.rs")),
             ("open_url.rs", include_str!("open_url.rs")),

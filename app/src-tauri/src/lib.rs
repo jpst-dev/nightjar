@@ -1,4 +1,5 @@
 mod call_sounds;
+mod hotkeys;
 mod input_idle;
 mod notify;
 mod open_url;
