@@ -7,8 +7,10 @@ import type { ConnectionStatus } from "../lib/ws";
 import type { ShareState } from "../share/session";
 import { photoUrl, shownName } from "../state/people";
 import { textChannels, voiceChannels, type ServerState } from "../state/reducer";
+import type { DropReason } from "../voice/call-state";
 import type { MicProblem } from "../voice/mic-problem";
 import type { PttView } from "../voice/ptt";
+import type { RejoinView } from "../voice/rejoin";
 import type { CallStatus, CallView } from "../voice/room";
 import type { MenuItem } from "./Menu";
 
@@ -475,6 +477,27 @@ function isAppError(e: unknown): e is AppError {
 export function joinErrorText(e: unknown): string {
   if (isAppError(e)) return messageFor(e);
   return copy.stage.joinFailed;
+}
+
+/**
+ * The stage's drop banner (danger) and rejoin banner (info, with "Cancelar"). While the app goes back to the room, the
+ * drop's own text is not shown; when it gives up, its text says so.
+ */
+export function dropBanners(
+  r: RejoinView,
+  lastDrop: DropReason | null,
+  roomName: string | null,
+): { drop: string | null; rejoin: string | null } {
+  const t = copy.stage.rejoin;
+  switch (r.phase) {
+    case "waiting":
+    case "joining":
+      return { drop: null, rejoin: t.back[r.reason](roomName ?? t.theRoom) };
+    case "gave-up":
+      return { drop: r.why === "timeout" ? t.gaveUp[r.reason] : copy.stage.drop["channel-deleted"], rejoin: null };
+    case "off":
+      return { drop: lastDrop ? copy.stage.drop[lastDrop] : null, rejoin: null };
+  }
 }
 
 /** The stage notice of a call joined (or left) without a working mic. */

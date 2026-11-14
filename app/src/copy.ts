@@ -153,6 +153,20 @@ export const copy = {
       removed: "Você foi removido da chamada.",
       elsewhere: "A chamada caiu porque sua conta entrou de outro lugar.",
     },
+    // Going back to the room after a drop (audit D4; provisional, orquestrador)
+    rejoin: {
+      back: {
+        "server-restart": (room: string) => `O servidor reiniciou. Voltando para ${room}...`,
+        "reconnect-failed": (room: string) => `A chamada caiu. Voltando para ${room}...`,
+      },
+      theRoom: "a sala",
+      cancel: "Cancelar",
+      gaveUp: {
+        "server-restart":
+          "A chamada caiu porque o servidor reiniciou, e não deu para voltar em 2 minutos. Entre de novo no canal.",
+        "reconnect-failed": "A chamada caiu e não deu para voltar em 2 minutos. Entre de novo no canal.",
+      },
+    },
     // Joined without a working mic (audit N7; provisional, orquestrador)
     listenOnly: {
       missing: "Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone.",

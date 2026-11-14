@@ -21,6 +21,8 @@ export type StageProps = {
   error: string | null;
   /** Why the call dropped without being asked to (until the next join). */
   dropText: string | null;
+  /** The app is going back to the room after a drop: the banner text and its "Cancelar". */
+  rejoin?: { text: string; onCancel: () => void } | null;
   /** Non-error note (e.g. the saved mic was gone and the default is in use). */
   notice: string | null;
   /** The update notice (`UpdateNotice`), after the note; null when there is none. */
@@ -116,6 +118,19 @@ export function Stage(p: StageProps) {
         {p.dropText && (
           <div className="stage-banner">
             <Banner text={p.dropText} />
+          </div>
+        )}
+        {p.rejoin && (
+          <div className="stage-banner">
+            <Banner
+              tone="info"
+              text={p.rejoin.text}
+              action={
+                <button type="button" className="btn" onClick={p.rejoin.onCancel}>
+                  {copy.stage.rejoin.cancel}
+                </button>
+              }
+            />
           </div>
         )}
         {p.notice && (

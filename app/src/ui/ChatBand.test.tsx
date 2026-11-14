@@ -749,3 +749,13 @@ describe("Stage locks", () => {
     expect(open).not.toContain("disabled");
   });
 });
+
+describe("Stage rejoin banner", () => {
+  it("the_rejoin_banner_has_a_cancel_button", () => {
+    const html = stage(null, { rejoin: { text: "Voltando", onCancel: () => {} } });
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Voltando");
+    expect(html).toContain(">Cancelar</button>");
+    expect(stage(null)).not.toContain("Cancelar");
+  });
+});
