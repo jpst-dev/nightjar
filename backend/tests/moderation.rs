@@ -1,0 +1,234 @@
+mod common;
+#[path = "common/ws.rs"]
+mod wsh;
+
+use backend::api::ServerMessage;
+use backend::media::VoicePermission;
+use common::{PW, TestApp, create_voice, joined, register_admin, webhook};
+use serde_json::{Value, json};
+use std::time::Duration;
+use wsh::{ws_hello, ws_next, ws_try_next};
+
+/// Admin invites and `name` registers; returns (token, user id).
+async fn register_member(app: &TestApp, admin_token: &str, name: &str) -> (String, i64) {
+    let invite: Value = app
+        .client
+        .post(app.url("/api/invites"))
+        .bearer_auth(admin_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let code = invite["code"].as_str().unwrap().to_string();
+    let (status, body) = app.register(name, PW, Some(&code)).await;
+    assert_eq!(status, 201, "{body}");
+    (
+        body["token"].as_str().unwrap().to_string(),
+        body["user"]["id"].as_i64().unwrap(),
+    )
+}
+
+async fn moderate(app: &TestApp, token: &str, id: i64, body: Value) -> reqwest::Response {
+    app.client
+        .post(app.url(&format!("/api/users/{id}/voice-moderation")))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn user_flags(app: &TestApp, token: &str, id: i64) -> (bool, bool) {
+    let users: Value = app
+        .client
+        .get(app.url("/api/users"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let u = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == id)
+        .unwrap();
+    (
+        u["server_muted"].as_bool().unwrap(),
+        u["server_deafened"].as_bool().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn member_cannot_moderate() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, _) = register_member(&app, &admin, "bob").await;
+    let (_, carol) = register_member(&app, &admin, "carol").await;
+    let res = moderate(&app, &bob_token, carol, json!({ "server_muted": true })).await;
+    assert_eq!(res.status(), 403);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "code": "forbidden" })
+    );
+}
+
+#[tokio::test]
+async fn empty_body_is_invalid() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let res = moderate(&app, &admin, bob, json!({})).await;
+    assert_eq!(res.status(), 400);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "code": "invalid_body" })
+    );
+}
+
+#[tokio::test]
+async fn unknown_or_disabled_user_is_not_found() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    sqlx::query("UPDATE users SET disabled_at = 1 WHERE id = ?")
+        .bind(bob)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for id in [bob, 9999] {
+        let res = moderate(&app, &admin, id, json!({ "server_muted": true })).await;
+        assert_eq!(res.status(), 404);
+        assert_eq!(
+            res.json::<Value>().await.unwrap(),
+            json!({ "code": "not_found" })
+        );
+    }
+}
+
+#[tokio::test]
+async fn mute_sets_flag_and_broadcasts() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let (mut ws, hello) = ws_hello(&app, &admin, 1).await;
+    assert!(matches!(hello, ServerMessage::HelloOk { .. }));
+
+    let res = moderate(&app, &admin, bob, json!({ "server_muted": true })).await;
+    assert_eq!(res.status(), 204);
+    assert_eq!(user_flags(&app, &admin, bob).await, (true, false));
+    match ws_next(&mut ws).await {
+        ServerMessage::UserUpdated { user } => {
+            assert_eq!(user.id, bob);
+            assert!(user.server_muted);
+            assert!(!user.server_deafened);
+        }
+        other => panic!("expected user_updated, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn mute_is_idempotent_and_silent() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let (mut ws, _) = ws_hello(&app, &admin, 1).await;
+
+    let body = json!({ "server_muted": true });
+    assert_eq!(
+        moderate(&app, &admin, bob, body.clone()).await.status(),
+        204
+    );
+    assert!(matches!(
+        ws_next(&mut ws).await,
+        ServerMessage::UserUpdated { .. }
+    ));
+    assert_eq!(moderate(&app, &admin, bob, body).await.status(), 204);
+    assert!(
+        ws_try_next(&mut ws, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn mute_updates_live_participant() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    let room = format!("voice-{ch}");
+    webhook(&app, "valid", joined(&room, bob, "PA_b")).await;
+
+    let res = moderate(&app, &admin, bob, json!({ "server_muted": true })).await;
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        app.media.permission_updates(),
+        vec![(
+            room,
+            bob.to_string(),
+            VoicePermission {
+                mic: false,
+                receive: true
+            }
+        )]
+    );
+}
+
+#[tokio::test]
+async fn undeafen_keeps_server_mute() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{ch}"), bob, "PA_b")).await;
+
+    let both = json!({ "server_muted": true, "server_deafened": true });
+    assert_eq!(moderate(&app, &admin, bob, both).await.status(), 204);
+    let undeafen = json!({ "server_deafened": false });
+    assert_eq!(moderate(&app, &admin, bob, undeafen).await.status(), 204);
+    assert_eq!(user_flags(&app, &admin, bob).await, (true, false));
+    let last = app.media.permission_updates().pop().unwrap();
+    assert_eq!(
+        last.2,
+        VoicePermission {
+            mic: false,
+            receive: true
+        }
+    );
+}
+
+#[tokio::test]
+async fn failed_permission_update_still_succeeds() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    let ch = create_voice(&app, &admin).await;
+    webhook(&app, "valid", joined(&format!("voice-{ch}"), bob, "PA_b")).await;
+    app.media.set_fail_permission(true);
+
+    let res = moderate(&app, &admin, bob, json!({ "server_muted": true })).await;
+    assert_eq!(res.status(), 204);
+    assert_eq!(user_flags(&app, &admin, bob).await, (true, false));
+}
+
+#[tokio::test]
+async fn admin_can_moderate_self_and_other_admin() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (_, bob) = register_member(&app, &admin, "bob").await;
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE id = ?")
+        .bind(bob)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for id in [admin_id, bob] {
+        let res = moderate(&app, &admin, id, json!({ "server_muted": true })).await;
+        assert_eq!(res.status(), 204);
+    }
+}

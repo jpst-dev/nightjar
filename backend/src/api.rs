@@ -161,6 +161,15 @@ pub struct UpdateChannelRequest {
     pub name: String,
 }
 
+/// Body of `POST /api/users/{id}/voice-moderation`: at least one flag must be given.
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct VoiceModerationRequest {
+    #[ts(optional)]
+    pub server_muted: Option<bool>,
+    #[ts(optional)]
+    pub server_deafened: Option<bool>,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct VoiceToken {
     pub url: String,
@@ -600,6 +609,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     Channel::export_all(&cfg).map_err(to_io)?;
     CreateChannelRequest::export_all(&cfg).map_err(to_io)?;
     UpdateChannelRequest::export_all(&cfg).map_err(to_io)?;
+    VoiceModerationRequest::export_all(&cfg).map_err(to_io)?;
     VoiceToken::export_all(&cfg).map_err(to_io)?;
     VoiceParticipant::export_all(&cfg).map_err(to_io)?;
     VoiceChannelPresence::export_all(&cfg).map_err(to_io)?;
