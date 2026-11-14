@@ -150,3 +150,28 @@ For QA, in addition to the list above:
 - In Step 4, click "Cancelar" also **while an attempt is connecting** (stage head "Entrando na chamada..."). A must end
   out of the call, with no banner and no call sound, and B must never see A join.
 - Open the admin page during the wait: an attempt must not switch back to the stage.
+
+## QA visual (2026-11-14)
+
+Headless on the test stack (`config.e2e.local.toml`), `ui-shots.ps1 -Start -Clients 2` (A = e2e-admin on 9231, B =
+e2e-member on 9232), driven with `cdp.mjs`; LiveKit never touched. Drop = Step 4's `/rtc` WebSocket proxy over CDP.
+Screenshots: `%TEMP%\claude\c52ebde6d5acac8f\ac476760-236b-4bab-b7aa-f986f4a80510\scratchpad\shots\` (01-14).
+
+| Check | Result |
+|---|---|
+| Saved mute: `audio.v1` = `{"micMuted":true,...}`, reload → me-bar "Ligar microfone"; join → B's perch shows A "microfone desligado" (01-03) | pass |
+| Drop → banner "A chamada caiu. Voltando para E2E voice..." (`role=status`, info) with "Cancelar" after ~44 s (LiveKit's own reconnect first); `selfLeave` (04, 07) | pass |
+| Restore → A back in the same room, still muted, `selfJoin`, the live `<audio>` playing (the other `<audio>` has no stream, same on B) | pass |
+| Admin page open during the wait: 25 s of attempts, page stays on Administração; the successful rejoin keeps it there (05, 06) | pass |
+| Cancelar while waiting: banner gone, A out 30 s after restoring the sockets (08) | pass |
+| Cancelar during an attempt (clicked the moment "Entrando" showed, sockets open): A out, no banner, no sound; B logs no `otherJoin`, only the `otherLeave` of A's stale participant ~20 s later (09) | pass |
+| Test-backend restart in a call: "Sem conexão" while down, no banner, no sound, A and B still in the room, "Conectado" after (10, 11) | pass |
+| Give-up: danger banner (`role=alert`) "A chamada caiu e não deu para voltar em 2 minutos. Entre de novo no canal." exactly 120 s after the info banner; sockets restored, A still out 30 s later (12) | pass |
+| Reload during the wait (960x600 run): A out of the call, no "Voltando"/"Entrando", no sound for 30 s, saved mute kept (14) | pass |
+| Look: banner centred over the stage under the head, `.banner` tokens, icon + text + `.btn`; at 960x600 with the people column open it fits beside the column (13) | pass |
+
+Not run (time): admin `voice-disconnect` and "Sair" (Step 7 first two items).
+
+Items:
+- nit: during the wait the stage, sidebar and people column still list the dropped person in the room ("Duas pessoas
+  em E2E voice", "na E2E voice") until LiveKit times the old participant out (~20-40 s). Server presence, not this branch.
