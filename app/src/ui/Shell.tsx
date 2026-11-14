@@ -33,8 +33,7 @@ import type { UpdateController } from "../update/controller";
 import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound-player";
 import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
-import { applyMuteFailure, retryAudio, type Audio } from "../voice/call-state";
-import { AUTO_RETRY_MS, autoRetries } from "../voice/mic-problem";
+import { applyMuteFailure, type Audio } from "../voice/call-state";
 import { canModerate, effectiveAudio, guardToggle, serverBlock, type ServerBlock } from "../voice/moderation";
 import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
@@ -90,6 +89,16 @@ import {
   type ShownRead,
 } from "./shell-model";
 import { homeChannels, homeView } from "./home-model";
+import {
+  applyNotice,
+  autoRetryActive,
+  autoRetryDone,
+  clickRetryDone,
+  clickRetryStart,
+  createDeviceRetry,
+  createRetrySound,
+  micClickAction,
+} from "./listen-only";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { useEscapeLayer } from "./layers";
 import { myShown, peopleColumn } from "./people-model";
@@ -424,49 +433,47 @@ export function Shell(props: ShellProps) {
     (kind: "mute" | "deafen") => applyAudio(guardToggle(audioRef.current, blockRef.current, kind)),
     [applyAudio],
   );
-  // Listen-only: after a retry that started the Mic, an open mic plays "unmute" once (per retry, even when a click
-  // and a device change share it). Returns whether the mic ended open.
-  const soundedRetryRef = useRef<Promise<boolean> | null>(null);
-  const micBack = useCallback((run: Promise<boolean>) => {
-    const open = !effectiveAudio(audioRef.current, blockRef.current).micMuted;
-    if (open && soundedRetryRef.current !== run) {
-      soundedRetryRef.current = run;
-      soundPlayerRef.current?.play("unmute");
-    }
-    return open;
-  }, []);
+  // Listen-only (`ui/listen-only.ts` decides): "unmute" once per retry that ends with an open mic.
+  const retrySound = useMemo(() => createRetrySound(() => soundPlayerRef.current?.play("unmute")), []);
   // Every mic control (dock, me-bar, call row, chat band, tray) comes here. A server lock wins; with a Mic it is the
-  // mute toggle; listen-only it retries the mic as "turn my mic on" (`retryAudio`, never an undeafen), and a
-  // failure puts my own state back and says the cause. A click while a click retry runs joins it.
+  // mute toggle; listen-only it retries the mic as "turn my mic on" (`retryAudio`, never an undeafen). A failure puts
+  // my own state back, pushes it to the call (a switch may have adopted the Mic) and says the cause. A click while a
+  // click retry runs joins it.
   const clickRetryRef = useRef<Promise<boolean> | null>(null);
   const micClick = useCallback(() => {
-    if (blockRef.current.mic) return;
-    if (call.current.micProblem === null) {
-      toggleAudio("mute");
-      return;
-    }
-    if (clickRetryRef.current) return;
+    const action = micClickAction({
+      locked: blockRef.current.mic,
+      problem: call.current.micProblem,
+      status: call.current.status,
+    });
+    if (action === "toggle") toggleAudio("mute");
+    if (action !== "retry" || clickRetryRef.current) return;
     const prev = audioRef.current;
-    const next = retryAudio(prev);
+    const { next, muted } = clickRetryStart(prev, blockRef.current);
     // No sound here: the retry's outcome decides it.
     audioRef.current = next;
     setAudio(next);
-    const run = call.retryMic(effectiveAudio(next, blockRef.current).micMuted);
+    const run = call.retryMic(muted);
     clickRetryRef.current = run;
     void run.then((ok) => {
       if (clickRetryRef.current === run) clickRetryRef.current = null;
-      if (ok) {
-        setNotice(micBack(run) ? null : copy.stage.listenOnly.backMuted);
-        return;
+      const done = clickRetryDone({
+        ok,
+        prev,
+        next,
+        current: audioRef.current,
+        problem: call.current.micProblem,
+        block: blockRef.current,
+      });
+      if (done.audio) {
+        audioRef.current = done.audio;
+        setAudio(done.audio);
+        pushAudio(done.audio);
       }
-      if (audioRef.current === next) {
-        audioRef.current = prev;
-        setAudio(prev);
-      }
-      const problem = call.current.micProblem;
-      if (problem) setNotice(listenOnlyNotice(problem));
+      retrySound(run, done.open);
+      setNotice((n) => applyNotice(n, done.notice));
     });
-  }, [call, toggleAudio, micBack]);
+  }, [call, toggleAudio, pushAudio, retrySound]);
   // Tray: "Sair" leaves this call before quitting; its mute is the dock's mic button.
   useEffect(
     () =>
@@ -610,28 +617,26 @@ export function Shell(props: ShellProps) {
   }, [pushAudio, block.mic, block.receive, noMic]);
   // Listen-only with a device that may come back ("missing", "failed"; never "blocked": no event comes for it): one
   // retry `AUTO_RETRY_MS` after the last `devicechange`, keeping my own mute choice. A failure stays quiet.
-  const autoRetryProblem = view.status === "connected" ? view.micProblem : null;
+  const autoRetryOn = autoRetryActive(view.status, view.micProblem);
   useEffect(() => {
-    if (autoRetryProblem === null || !autoRetries(autoRetryProblem)) return;
+    if (!autoRetryOn) return;
     const devices = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
     if (!devices?.addEventListener) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const onDeviceChange = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        const run = call.retryMic(effectiveAudio(audioRef.current, blockRef.current).micMuted);
-        void run.then((ok) => {
-          if (ok) setNotice(micBack(run) ? copy.stage.listenOnly.back : copy.stage.listenOnly.backMuted);
-        });
-      }, AUTO_RETRY_MS);
-    };
+    const retry = createDeviceRetry(() => {
+      const run = call.retryMic(effectiveAudio(audioRef.current, blockRef.current).micMuted);
+      void run.then((ok) => {
+        const done = autoRetryDone(ok, audioRef.current, blockRef.current);
+        retrySound(run, done.open);
+        setNotice((n) => applyNotice(n, done.notice));
+      });
+    });
+    const onDeviceChange = () => retry.event();
     devices.addEventListener("devicechange", onDeviceChange);
     return () => {
       devices.removeEventListener("devicechange", onDeviceChange);
-      if (timer !== null) clearTimeout(timer);
+      retry.dispose();
     };
-  }, [call, autoRetryProblem, micBack]);
+  }, [call, autoRetryOn, retrySound]);
   // Muted always wins over push-to-talk (deafen and a server block mute too).
   useEffect(() => ptt?.setMuted(eff.micMuted), [ptt, eff.micMuted]);
   // Automatic "Ausente": one reporter per Shell; a call never counts as idle.
