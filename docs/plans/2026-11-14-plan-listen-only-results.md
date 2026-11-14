@@ -98,7 +98,7 @@ no cargo step.
    `back`, `backMuted`, dock and title texts as literals).
 5. **`MicButton`** also sets `aria-label` = `copy.shell.noMic` on the icon buttons (as the plan says). The dock pill keeps
    its visible label "Sem microfone" with `title` = the long text.
-6. **A second click while a click retry runs** does nothing in Shell: the first retry decides. The Call would share the
+6. **A second click while a click retry runs** does nothing in Shell (see also "Review fixes"): the first retry decides. The Call would share the
    promise anyway. This keeps the state that a failure restores correct.
 7. The plan's Task 5 Steps 2–5 and 7 (test stack, headless clients, CDP) were **not run**: the manager left them to QA.
 
@@ -112,6 +112,47 @@ no cargo step.
 - Not built (design, "Out of this item"): N8's "Abrir configurações do Windows" link (needs a Rust command).
 - Not checked headless (Tauri only): push-to-talk and the tray's mute item while listen-only; a real device unplugged
   mid-call; the WebView2 permission prompt.
+- A click retry while the room is reconnecting does nothing and shows nothing (`micClickAction` → "none"). A retry
+  that started while connected but whose room is not connected at publish time releases the Mic ("failed").
+
+## Review fixes (manager review, 2026-11-14)
+
+| Commit | Fix |
+|---|---|
+| `3587afc` | Blocker 1 (Call side), 2, 3 and the stale-`micRetry` nit. Every give-up in `retryMic` puts the Call's mute back (when it still holds the retry's value), so a switch or move that adopts the Mic publishes with the mute from before. The retry waits for its publish, after a flight already running (`republishMic` now returns its flight); a publish that does not land (refused, room not connected, mute failure took it down) releases the Mic, sets `"failed"` and returns false. While server-muted it starts the Mic and publishes nothing (true; lifting the mute publishes it). `teardownRoom` (leave, join) and a drop forget a running retry. |
+| `c130700` | Blocker 1 (Shell side), 4 and the two Shell nits. The decisions moved to `app/src/ui/listen-only.ts` (pure, tested): `micClickAction`, `clickRetryStart`/`clickRetryDone` (revert, notice per cause), `autoRetryActive`/`autoRetryDone`, `createDeviceRetry` (1 s debounce), `createRetrySound` (once per retry), `applyNotice`. A failed click retry pushes the reverted state to the Call (`pushAudio`). A click outside a connected call does nothing (no "só para ouvir" text over the "lost" notice). A success clears only a listen-only notice (`applyNotice`, "clearListenOnly"). |
+| (next) | This section |
+
+The old test `a_retry_overtaken_by_a_switch_publishes_only_through_the_new_join` stays as it was: there the Call's mute
+before the retry was open, so `enabled: true` is right. The muted-before case is the new
+`a_stale_retry_puts_the_call_mute_back_before_a_switch_publishes`.
+
+RED lines (verbatim):
+
+- `npx vitest run src/voice/room.test.ts` → `Tests  7 failed | 83 passed (90)`:
+  - `a_stale_retry_puts_the_call_mute_back_before_a_switch_publishes`: `AssertionError: expected [ { mst: { enabled: true }, …(1) } ] to deeply equal [ { mst: { enabled: true }, …(1) } ]`
+    (the published `enabled` was true; the shared fake track object prints its current state)
+  - `a_stale_retry_puts_the_call_mute_back_after_leave`: `AssertionError: expected true to be false // Object.is equality`
+  - `a_retry_resolves_only_after_its_publish`: `AssertionError: expected true to be false // Object.is equality`
+  - `a_retry_whose_publish_fails_goes_back_listen_only`: `AssertionError: expected true to be false // Object.is equality`
+  - `a_retry_in_a_room_that_is_not_connected_goes_back_listen_only`: `AssertionError: expected true to be false // Object.is equality`
+  - `a_retry_while_server_muted_starts_the_mic_but_publishes_nothing`: `AssertionError: expected [ { mst: { enabled: true }, …(1) } ] to have a length of +0 but got 1`
+  - `a_retry_left_running_by_a_leave_does_not_block_the_next_call`: `AssertionError: expected Promise{…} not to be Promise{…} // Object.is equality`
+  - `a_mic_lost_during_a_republish_is_taken_down` passed at once: it covers the in-flight unpublish added in `051000d`,
+    which had no test of its own.
+- `npx vitest run src/ui/listen-only.test.ts`: `Error: Cannot find module './listen-only' imported from .../app/src/ui/listen-only.test.ts`.
+
+Checks after `c130700` (from `app/`):
+
+```
+ Test Files  107 passed (107)
+      Tests  1647 passed (1647)
+```
+
+```
+✓ 154 modules transformed.
+✓ built in 272ms
+```
 
 ## For QA (visual check on the test stack; the plan's Task 5 Steps 2–5 and 7)
 
