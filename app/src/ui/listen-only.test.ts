@@ -12,6 +12,9 @@ import {
   createRetrySound,
   finishClickRetry,
   micClickAction,
+  NOTICE_CLEAR_MS,
+  noticeClearMs,
+  noticeForLock,
 } from "./listen-only";
 
 const open: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
@@ -48,26 +51,26 @@ describe("click retry", () => {
 
   it("a_failure_reverts_my_state_and_says_the_new_cause", () => {
     const { next } = clickRetryStart(muted, none);
-    const r = clickRetryDone({ ok: false, prev: muted, next, current: next, problem: "blocked", block: none });
+    const r = clickRetryDone({ ok: false, before: "missing", prev: muted, next, current: next, problem: "blocked", block: none });
     expect(r.audio).toBe(muted);
     expect(r.notice).toEqual({ kind: "set", text: copy.stage.listenOnly.blocked });
   });
 
   it("a_failure_after_my_state_moved_on_keeps_it", () => {
     const { next } = clickRetryStart(muted, none);
-    const r = clickRetryDone({ ok: false, prev: muted, next, current: deaf, problem: "missing", block: none });
+    const r = clickRetryDone({ ok: false, before: "missing", prev: muted, next, current: deaf, problem: "missing", block: none });
     expect(r.audio).toBeNull();
   });
 
   it("a_failure_with_no_problem_left_keeps_the_notice", () => {
     // A leave or a switch ended the retry: the new call decides what to say.
     const { next } = clickRetryStart(muted, none);
-    const r = clickRetryDone({ ok: false, prev: muted, next, current: next, problem: null, block: none });
+    const r = clickRetryDone({ ok: false, before: "missing", prev: muted, next, current: next, problem: null, block: none });
     expect(r.notice).toEqual({ kind: "keep" });
   });
 
   it("a_success_with_an_open_mic_clears_only_the_listen_only_notice", () => {
-    const r = clickRetryDone({ ok: true, prev: muted, next: open, current: open, problem: null, block: none });
+    const r = clickRetryDone({ ok: true, before: "missing", prev: muted, next: open, current: open, problem: null, block: none });
     expect(r).toEqual({ audio: null, notice: { kind: "clearListenOnly" }, open: true });
     expect(applyNotice(copy.stage.listenOnly.missing, r.notice)).toBeNull();
     expect(applyNotice(copy.stage.listenOnly.lost, r.notice)).toBeNull();
@@ -75,10 +78,10 @@ describe("click retry", () => {
   });
 
   it("a_success_that_ends_muted_says_so", () => {
-    const r = clickRetryDone({ ok: true, prev: deaf, next: deaf, current: deaf, problem: null, block: none });
+    const r = clickRetryDone({ ok: true, before: "missing", prev: deaf, next: deaf, current: deaf, problem: null, block: none });
     expect(r.open).toBe(false);
     expect(r.notice).toEqual({ kind: "set", text: copy.stage.listenOnly.backMuted });
-    const s = clickRetryDone({ ok: true, prev: open, next: open, current: open, problem: null, block: serverMuted });
+    const s = clickRetryDone({ ok: true, before: "missing", prev: open, next: open, current: open, problem: null, block: serverMuted });
     expect(s.open).toBe(false);
   });
 });
@@ -162,7 +165,7 @@ describe("finishClickRetry", () => {
     const x = io();
     const run = Promise.resolve(false);
     const { next } = clickRetryStart(muted, none);
-    finishClickRetry({ ok: false, run, prev: muted, next, current: next, problem: "missing", block: none }, x);
+    finishClickRetry({ ok: false, before: "failed", run, prev: muted, next, current: next, problem: "missing", block: none }, x);
     expect(x.log).toEqual(["set true", "push true"]);
     expect(x.pushAudio).toHaveBeenCalledWith(muted);
     expect(x.setNotice).toHaveBeenCalledWith({ kind: "set", text: copy.stage.listenOnly.missing });
@@ -172,7 +175,7 @@ describe("finishClickRetry", () => {
   it("a_failed_retry_after_my_state_moved_on_pushes_nothing", () => {
     const x = io();
     const { next } = clickRetryStart(muted, none);
-    finishClickRetry({ ok: false, run: Promise.resolve(false), prev: muted, next, current: deaf, problem: "missing", block: none }, x);
+    finishClickRetry({ ok: false, before: "missing", run: Promise.resolve(false), prev: muted, next, current: deaf, problem: "missing", block: none }, x);
     expect(x.setAudio).not.toHaveBeenCalled();
     expect(x.pushAudio).not.toHaveBeenCalled();
   });
@@ -180,10 +183,71 @@ describe("finishClickRetry", () => {
   it("a_successful_retry_keeps_my_state_and_plays_for_an_open_mic", () => {
     const x = io();
     const run = Promise.resolve(true);
-    finishClickRetry({ ok: true, run, prev: muted, next: open, current: open, problem: null, block: none }, x);
+    finishClickRetry({ ok: true, before: "missing", run, prev: muted, next: open, current: open, problem: null, block: none }, x);
     expect(x.setAudio).not.toHaveBeenCalled();
     expect(x.pushAudio).not.toHaveBeenCalled();
     expect(x.sound).toHaveBeenCalledWith(run, true);
     expect(x.setNotice).toHaveBeenCalledWith({ kind: "clearListenOnly" });
+  });
+});
+
+describe("QA fixes", () => {
+  it("a_failed_click_retry_with_the_same_cause_says_still", () => {
+    const { next } = clickRetryStart(muted, none);
+    const same = clickRetryDone({ ok: false, before: "missing", prev: muted, next, current: next, problem: "missing", block: none });
+    expect(same.notice).toEqual({ kind: "set", text: "Ainda sem microfone: nenhum microfone encontrado. Conecte um e clique no microfone." });
+    expect(same.notice).not.toEqual({ kind: "set", text: copy.stage.listenOnly.missing });
+    const blocked = clickRetryDone({ ok: false, before: "blocked", prev: muted, next, current: next, problem: "blocked", block: none });
+    expect(blocked.notice).toEqual({
+      kind: "set",
+      text: "Ainda sem microfone: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone. Depois clique no microfone.",
+    });
+    const failed = clickRetryDone({ ok: false, before: "failed", prev: muted, next, current: next, problem: "failed", block: none });
+    expect(failed.notice).toEqual({
+      kind: "set",
+      text: "Ainda sem microfone: não foi possível ligar o microfone. Clique no microfone para tentar de novo.",
+    });
+    // A new cause gets its own listen-only text.
+    const changed = clickRetryDone({ ok: false, before: "missing", prev: muted, next, current: next, problem: "failed", block: none });
+    expect(changed.notice).toEqual({ kind: "set", text: copy.stage.listenOnly.failed });
+  });
+
+  it("a_success_clears_the_still_texts_too", () => {
+    expect(applyNotice(copy.stage.listenOnly.still.missing, { kind: "clearListenOnly" })).toBeNull();
+    expect(applyNotice(copy.stage.listenOnly.locked.failed, { kind: "clearListenOnly" })).toBeNull();
+  });
+
+  it("only_the_two_success_texts_clear_by_themselves", () => {
+    expect(NOTICE_CLEAR_MS).toBe(5000);
+    expect(noticeClearMs(copy.stage.listenOnly.back)).toBe(NOTICE_CLEAR_MS);
+    expect(noticeClearMs(copy.stage.listenOnly.backMuted)).toBe(NOTICE_CLEAR_MS);
+    expect(noticeClearMs(copy.stage.listenOnly.missing)).toBeNull();
+    expect(noticeClearMs(copy.voiceSettings.deviceGone)).toBeNull();
+    expect(noticeClearMs(null)).toBeNull();
+  });
+
+  it("while_server_muted_the_notice_has_no_click_instruction", () => {
+    expect(noticeForLock(copy.stage.listenOnly.missing, true)).toBe("Você entrou só para ouvir: nenhum microfone encontrado.");
+    expect(noticeForLock(copy.stage.listenOnly.blocked, true)).toBe(
+      "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone.",
+    );
+    expect(noticeForLock(copy.stage.listenOnly.failed, true)).toBe("Você entrou só para ouvir: não foi possível ligar o microfone.");
+    expect(noticeForLock(copy.stage.listenOnly.lost, true)).toBe(
+      "O microfone parou de funcionar. Você continua na chamada só para ouvir.",
+    );
+    expect(noticeForLock(copy.stage.listenOnly.still.missing, true)).toBe(copy.stage.listenOnly.locked.missing);
+    for (const text of [
+      copy.stage.listenOnly.missing,
+      copy.stage.listenOnly.blocked,
+      copy.stage.listenOnly.failed,
+      copy.stage.listenOnly.lost,
+      ...Object.values(copy.stage.listenOnly.still),
+    ]) {
+      expect(noticeForLock(text, true)).not.toMatch(/clique no microfone/i);
+      // Lifting the lock shows the text as it was set.
+      expect(noticeForLock(text, false)).toBe(text);
+    }
+    expect(noticeForLock(copy.voiceSettings.deviceGone, true)).toBe(copy.voiceSettings.deviceGone);
+    expect(noticeForLock(null, true)).toBeNull();
   });
 });

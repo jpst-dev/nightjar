@@ -147,11 +147,26 @@ export const copy = {
     listenOnly: {
       missing: "Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone.",
       blocked:
-        "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone e clique no microfone.",
+        "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone. Depois clique no microfone.",
       failed: "Você entrou só para ouvir: não foi possível ligar o microfone. Clique no microfone para tentar de novo.",
       lost: "O microfone parou de funcionar. Você continua na chamada só para ouvir; clique no microfone para tentar de novo.",
       back: "Microfone conectado. Os outros já podem ouvir você.",
       backMuted: "Microfone conectado. Você continua silenciado.",
+      // A click retry that failed with the cause already shown: the banner changes, so it is seen and announced.
+      still: {
+        missing: "Ainda sem microfone: nenhum microfone encontrado. Conecte um e clique no microfone.",
+        blocked:
+          "Ainda sem microfone: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone. Depois clique no microfone.",
+        failed: "Ainda sem microfone: não foi possível ligar o microfone. Clique no microfone para tentar de novo.",
+      },
+      // Server-muted (every mic control locked): the same causes without the click instruction.
+      locked: {
+        missing: "Você entrou só para ouvir: nenhum microfone encontrado.",
+        blocked:
+          "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone.",
+        failed: "Você entrou só para ouvir: não foi possível ligar o microfone.",
+        lost: "O microfone parou de funcionar. Você continua na chamada só para ouvir.",
+      },
     },
   },
   volume: {

@@ -559,7 +559,7 @@ describe("listen-only texts", () => {
       "Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone.",
     );
     expect(listenOnlyNotice("blocked")).toBe(
-      "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone e clique no microfone.",
+      "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone. Depois clique no microfone.",
     );
     expect(listenOnlyNotice("failed")).toBe(
       "Você entrou só para ouvir: não foi possível ligar o microfone. Clique no microfone para tentar de novo.",
