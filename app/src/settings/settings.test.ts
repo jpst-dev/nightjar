@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  bindingOwner,
   captureNoiseSuppression,
   clearSession,
   createSettingsStore,
@@ -52,6 +53,8 @@ describe("settings", () => {
       callSounds: true,
       callSoundsVolume: 50,
       callSoundsKind: "madeira",
+      hotkeyMute: null,
+      hotkeyDeafen: null,
     });
   });
 
@@ -159,6 +162,49 @@ describe("settings", () => {
     expect(loadSettings(s).pttBinding).toEqual({ kind: "key", vk: 86 });
   });
 
+  it("hotkeys_read_a_key_or_a_mouse_button_and_nothing_else", () => {
+    const s = fakeStorage();
+    s.setItem(
+      "settings.v1",
+      JSON.stringify({ hotkeyMute: { kind: "key", vk: 124 }, hotkeyDeafen: { kind: "mouse", button: "x2" } }),
+    );
+    expect(loadSettings(s)).toMatchObject({
+      hotkeyMute: { kind: "key", vk: 124 },
+      hotkeyDeafen: { kind: "mouse", button: "x2" },
+    });
+    for (const bad of [{ kind: "key", vk: 0 }, { kind: "mouse", button: "left" }, "F13", 124, true]) {
+      s.setItem("settings.v1", JSON.stringify({ hotkeyMute: bad, hotkeyDeafen: bad }));
+      expect(loadSettings(s)).toMatchObject({ hotkeyMute: null, hotkeyDeafen: null });
+    }
+  });
+
+  it("hotkey_conflicts_are_dropped_in_the_order_ptt_mute_deafen", () => {
+    const s = fakeStorage();
+    const f13 = { kind: "key", vk: 124 } as const;
+    const f14 = { kind: "key", vk: 125 } as const;
+    // The push-to-talk key counts while push-to-talk is off too.
+    s.setItem("settings.v1", JSON.stringify({ pttEnabled: false, pttBinding: f13, hotkeyMute: f13, hotkeyDeafen: f13 }));
+    expect(loadSettings(s)).toMatchObject({ pttBinding: f13, hotkeyMute: null, hotkeyDeafen: null });
+    s.setItem("settings.v1", JSON.stringify({ pttBinding: f14, hotkeyMute: f13, hotkeyDeafen: f13 }));
+    expect(loadSettings(s)).toMatchObject({ pttBinding: f14, hotkeyMute: f13, hotkeyDeafen: null });
+    s.setItem("settings.v1", JSON.stringify({ pttBinding: f14, hotkeyMute: null, hotkeyDeafen: f14 }));
+    expect(loadSettings(s)).toMatchObject({ hotkeyMute: null, hotkeyDeafen: null });
+  });
+
+  it("binding_owner_names_the_other_user_of_a_key", () => {
+    const f13 = { kind: "key", vk: 124 } as const;
+    const x2 = { kind: "mouse", button: "x2" } as const;
+    const st = { ...defaultSettings, pttBinding: f13, hotkeyDeafen: x2 };
+    expect(bindingOwner(st, f13, "mute")).toBe("ptt");
+    expect(bindingOwner(st, x2, "mute")).toBe("deafen");
+    expect(bindingOwner(st, x2, "ptt")).toBe("deafen");
+    // Its own slot does not count: choosing the same key again is fine.
+    expect(bindingOwner(st, x2, "deafen")).toBeNull();
+    expect(bindingOwner(st, f13, "ptt")).toBeNull();
+    expect(bindingOwner(st, { kind: "key", vk: 125 }, "mute")).toBeNull();
+    expect(bindingOwner({ ...st, hotkeyMute: { kind: "key", vk: 125 } }, { kind: "key", vk: 125 }, "ptt")).toBe("mute");
+  });
+
   it("round-trip keeps every new field", () => {
     const s = fakeStorage();
     const saved = {
@@ -168,6 +214,8 @@ describe("settings", () => {
       pttBinding: { kind: "mouse" as const, button: "x1" as const },
       pttReleaseMs: 450,
       closeToTray: false,
+      hotkeyMute: { kind: "key" as const, vk: 124 },
+      hotkeyDeafen: { kind: "mouse" as const, button: "x2" as const },
     };
     saveSettings(s, saved);
     expect(loadSettings(s)).toEqual(saved);
@@ -212,6 +260,8 @@ describe("settings", () => {
       callSounds: true,
       callSoundsVolume: 50,
       callSoundsKind: "madeira",
+      hotkeyMute: null,
+      hotkeyDeafen: null,
     });
     saveSettings(s, loaded);
     const written = JSON.parse(s.map.get("settings.v1")!) as Record<string, unknown>;

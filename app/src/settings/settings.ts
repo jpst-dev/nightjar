@@ -1,4 +1,5 @@
 import type { ShareCodec } from "@api/ShareCodec";
+import { sameBinding } from "../voice/ptt";
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -9,6 +10,9 @@ export type CallSoundKind = "madeira" | "poleiro";
 
 /** Push-to-talk binding; same JSON shape as the Rust side (`vk` is a Windows virtual-key code, 1-255). */
 export type PttBinding = { kind: "key"; vk: number } | { kind: "mouse"; button: "x1" | "x2" | "middle" };
+
+/** What a key can be bound to: push-to-talk, or the mute or deafen hotkey. A key has at most one. */
+export type KeySlot = "ptt" | "mute" | "deafen";
 
 export type Settings = {
   serverUrl: string | null;
@@ -38,6 +42,10 @@ export type Settings = {
   callSoundsVolume: number;
   /** Which sound those tones use. */
   callSoundsKind: CallSoundKind;
+  /** Global key that toggles the mic mute during a call (the mic button); null = none. */
+  hotkeyMute: PttBinding | null;
+  /** Global key that toggles deafen during a call (the audio button); null = none. */
+  hotkeyDeafen: PttBinding | null;
 };
 
 export type Session = { serverUrl: string; token: string; userId: number };
@@ -64,6 +72,8 @@ export const defaultSettings: Settings = {
   callSounds: true,
   callSoundsVolume: 50,
   callSoundsKind: "madeira",
+  hotkeyMute: null,
+  hotkeyDeafen: null,
 };
 
 const SETTINGS_KEY = "settings.v1";
@@ -109,6 +119,28 @@ function pttBindingOf(v: unknown): PttBinding | null {
   return null;
 }
 
+/** The binding of a slot (push-to-talk's counts while it is off: its key is kept). */
+function slotBinding(s: Settings, slot: KeySlot): PttBinding | null {
+  if (slot === "ptt") return s.pttBinding;
+  return slot === "mute" ? s.hotkeyMute : s.hotkeyDeafen;
+}
+
+/** The other slot that already uses `binding`, if any; `slot` itself does not count. */
+export function bindingOwner(s: Settings, binding: PttBinding, slot: KeySlot): KeySlot | null {
+  for (const other of ["ptt", "mute", "deafen"] as const) {
+    if (other !== slot && sameBinding(slotBinding(s, other), binding)) return other;
+  }
+  return null;
+}
+
+/** A hotkey on a key an earlier slot (push-to-talk, then mute) already uses is dropped. */
+function withoutConflicts(s: Settings): Settings {
+  const hotkeyMute = s.hotkeyMute && sameBinding(s.hotkeyMute, s.pttBinding) ? null : s.hotkeyMute;
+  const taken = [s.pttBinding, hotkeyMute];
+  const hotkeyDeafen = s.hotkeyDeafen && taken.some((b) => sameBinding(b, s.hotkeyDeafen)) ? null : s.hotkeyDeafen;
+  return { ...s, hotkeyMute, hotkeyDeafen };
+}
+
 function readJson(storage: StorageLike, key: string): unknown {
   try {
     const raw = storage.getItem(key);
@@ -123,7 +155,7 @@ export function loadSettings(storage: StorageLike): Settings {
   const raw = readJson(storage, SETTINGS_KEY);
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ...d };
   const r = raw as Record<string, unknown>;
-  return {
+  return withoutConflicts({
     serverUrl: str(r.serverUrl, d.serverUrl),
     inputDeviceId: str(r.inputDeviceId, d.inputDeviceId),
     outputDeviceId: str(r.outputDeviceId, d.outputDeviceId),
@@ -143,7 +175,9 @@ export function loadSettings(storage: StorageLike): Settings {
     callSounds: bool(r.callSounds, d.callSounds),
     callSoundsVolume: Math.round(num(r.callSoundsVolume, d.callSoundsVolume, 0, 100)),
     callSoundsKind: r.callSoundsKind === "madeira" || r.callSoundsKind === "poleiro" ? r.callSoundsKind : d.callSoundsKind,
-  };
+    hotkeyMute: pttBindingOf(r.hotkeyMute),
+    hotkeyDeafen: pttBindingOf(r.hotkeyDeafen),
+  });
 }
 
 /** Writes never throw into the UI: a full or blocked storage is logged and ignored. */
