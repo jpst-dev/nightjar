@@ -56,6 +56,27 @@ async fn connected(app: &TestApp, token: &str) -> WsStream {
 }
 
 #[tokio::test]
+async fn ws_hello_renews_an_old_session() {
+    let app = TestApp::spawn().await;
+    let (token, _) = register_admin(&app).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    sqlx::query("UPDATE sessions SET expires_at = ?")
+        .bind(now + 10 * 86400)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let _ws = connected(&app, &token).await;
+    let expires_at: i64 = sqlx::query_scalar("SELECT expires_at FROM sessions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(expires_at >= now + 180 * 86400 - 60);
+}
+
+#[tokio::test]
 async fn password_change_closes_other_sockets_keeps_current() {
     let app = TestApp::spawn().await;
     register_admin(&app).await;

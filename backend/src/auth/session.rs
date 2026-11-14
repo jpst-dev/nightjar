@@ -176,10 +176,16 @@ impl FromRequestParts<AppState> for AuthUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(&parts.headers).ok_or_else(ApiError::unauthorized)?;
-        lookup(&state.pool, token)
+        let user = lookup(&state.pool, token)
             .await?
-            .map(AuthUser)
-            .ok_or_else(ApiError::unauthorized)
+            .ok_or_else(ApiError::unauthorized)?;
+        renew_logged(
+            &state.pool,
+            &hash_token(token),
+            state.config.auth.session_ttl_days,
+        )
+        .await;
+        Ok(AuthUser(user))
     }
 }
 

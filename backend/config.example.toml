@@ -8,6 +8,7 @@ ws_hub_capacity = 256                     # per-client event backlog; a client t
 ws_send_timeout_ms = 10000                # a websocket send that takes longer drops the client
 
 [auth]
+# Sliding: a session in use is extended to this many days from now (about once a day).
 session_ttl_days = 180
 invite_default_hours = 168
 login_window_secs = 300

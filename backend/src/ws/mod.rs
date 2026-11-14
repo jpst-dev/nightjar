@@ -335,7 +335,15 @@ async fn handshake<S: WsSink>(
     }
 
     let user = match session::lookup(&state.pool, &token).await {
-        Ok(Some(user)) => user,
+        Ok(Some(user)) => {
+            session::renew_logged(
+                &state.pool,
+                &session::hash_token(&token),
+                state.config.auth.session_ttl_days,
+            )
+            .await;
+            user
+        }
         Ok(None) => {
             let _ =
                 send_bounded(sink, text_frame(&ServerMessage::Unauthorized), send_timeout).await;
@@ -417,16 +425,26 @@ async fn handshake<S: WsSink>(
 struct DbSessionCheck {
     pool: SqlitePool,
     token_hash: Vec<u8>,
+    ttl_days: u32,
 }
 
 impl SessionCheck for DbSessionCheck {
     async fn is_live(&mut self) -> Result<bool, ApiError> {
-        tokio::time::timeout(
+        let live = tokio::time::timeout(
             SESSION_CHECK_TIMEOUT,
             session::is_live(&self.pool, &self.token_hash),
         )
         .await
-        .map_err(|_| ApiError::internal("session check timed out"))?
+        .map_err(|_| ApiError::internal("session check timed out"))??;
+        if live {
+            // Best effort: a slow or failed write never closes the connection.
+            let _ = tokio::time::timeout(
+                SESSION_CHECK_TIMEOUT,
+                session::renew_logged(&self.pool, &self.token_hash, self.ttl_days),
+            )
+            .await;
+        }
+        Ok(live)
     }
 }
 
@@ -470,6 +488,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
     let check = DbSessionCheck {
         pool: state.pool.clone(),
         token_hash,
+        ttl_days: state.config.auth.session_ttl_days,
     };
     // No flag is stored before `on_client` runs, so the guard starts here.
     let viewers_guard = ViewersGuard::new(state.clone(), user_id, conn);

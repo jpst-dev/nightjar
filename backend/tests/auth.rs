@@ -187,6 +187,57 @@ async fn login_prunes_expired_sessions() {
     assert_eq!(app.get_authed("/api/me", token).await.status(), 200);
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+async fn set_expiry(app: &TestApp, expires_at: i64) {
+    sqlx::query("UPDATE sessions SET expires_at = ?")
+        .bind(expires_at)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+async fn expiry(app: &TestApp) -> i64 {
+    sqlx::query_scalar("SELECT expires_at FROM sessions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn authenticated_request_renews_an_old_session() {
+    let app = TestApp::spawn().await;
+    let token = register_admin(&app).await;
+    set_expiry(&app, unix_now() + 10 * 86400).await;
+    assert_eq!(app.get_authed("/api/me", &token).await.status(), 200);
+    assert!(expiry(&app).await >= unix_now() + 180 * 86400 - 60);
+}
+
+#[tokio::test]
+async fn fresh_session_is_not_rewritten() {
+    let app = TestApp::spawn().await;
+    let token = register_admin(&app).await;
+    let fresh = unix_now() + 180 * 86400 - 3600;
+    set_expiry(&app, fresh).await;
+    assert_eq!(app.get_authed("/api/me", &token).await.status(), 200);
+    assert_eq!(expiry(&app).await, fresh);
+}
+
+#[tokio::test]
+async fn expired_session_stays_rejected() {
+    let app = TestApp::spawn().await;
+    let token = register_admin(&app).await;
+    let past = unix_now() - 1;
+    set_expiry(&app, past).await;
+    assert_eq!(app.get_authed("/api/me", &token).await.status(), 401);
+    assert_eq!(expiry(&app).await, past);
+}
+
 #[tokio::test]
 async fn users_list_requires_auth() {
     let app = TestApp::spawn().await;
