@@ -461,6 +461,16 @@ describe("shell.css", () => {
   });
 });
 
+describe("the test build's tag", () => {
+  const rules = parse(shellCss);
+  it("is_muted_text_that_leaves_the_strip_draggable", () => {
+    // The strip is the drag region; a child without the attribute would block the drag where it sits.
+    expect(ownDecl(rules, ".build-tag", "pointer-events")).toBe("none");
+    expect(ownDecl(rules, ".build-tag", "color")).toBe("var(--muted)");
+    expect(ownDecl(rules, ".build-tag", "font-size")).toMatch(/^var\(--t-/);
+  });
+});
+
 /** The rules inside every `@media (max-width: <maxWidth>px) { ... }` block (default: the people column's breakpoint). */
 function narrowRules(css: string, maxWidth = 1095): Rule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");

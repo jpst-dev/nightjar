@@ -59,6 +59,7 @@ export const copy = {
     maximize: "Maximizar",
     restore: "Restaurar",
     close: "Fechar",
+    testBuild: (commit: string) => `TESTE · ${commit}`,
   },
   shell: {
     voiceChannels: "Canais de voz",

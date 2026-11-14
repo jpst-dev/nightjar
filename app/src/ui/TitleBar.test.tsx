@@ -11,8 +11,10 @@ const fake: WindowControls = {
   watchMaximized: () => () => {},
 };
 
-const html = (p: { wide?: boolean; controls?: WindowControls | null } = {}) =>
-  renderToStaticMarkup(<TitleBar wide={p.wide ?? false} controls={p.controls === undefined ? fake : p.controls} />);
+const html = (p: { wide?: boolean; controls?: WindowControls | null; tag?: string | null } = {}) =>
+  renderToStaticMarkup(
+    <TitleBar wide={p.wide ?? false} controls={p.controls === undefined ? fake : p.controls} tag={p.tag} />,
+  );
 
 const buttons = (h: string) => h.match(/<button\b[^>]*>/g) ?? [];
 
@@ -51,6 +53,13 @@ describe("TitleBar", () => {
     expect(prevented).toBe(true);
     props.onClick();
     expect(pressed).toBe(1);
+  });
+
+  it("a_test_build_shows_its_tag_before_the_buttons", () => {
+    const h = html({ tag: "TESTE · 6d28ebb" });
+    expect(h).toContain('<span class="build-tag">TESTE · 6d28ebb</span><div class="win-ctl"');
+    expect(html()).not.toContain("build-tag");
+    expect(html({ tag: null })).not.toContain("build-tag");
   });
 
   it("tab_order_follows_the_frame_check", () => {
