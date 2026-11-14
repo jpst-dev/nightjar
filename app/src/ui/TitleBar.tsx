@@ -10,8 +10,16 @@ import { windowButtons, type WindowButton } from "./titlebar-model";
  */
 export const IN_TAB_ORDER = false;
 
-/** The 32 px strip with the window controls; null outside Tauri. */
-export function TitleBar({ wide, controls }: { wide: boolean; controls: WindowControls | null }): ReactElement | null {
+/** The 32 px strip with the window controls; null outside Tauri. `tag`: the test build's "TESTE · <commit>". */
+export function TitleBar({
+  wide,
+  controls,
+  tag,
+}: {
+  wide: boolean;
+  controls: WindowControls | null;
+  tag?: string | null;
+}): ReactElement | null {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -22,6 +30,7 @@ export function TitleBar({ wide, controls }: { wide: boolean; controls: WindowCo
   if (!controls) return null;
   return (
     <div className={wide ? "titlebar wide" : "titlebar"} data-tauri-drag-region="">
+      {tag && <span className="build-tag">{tag}</span>}
       <div className="win-ctl" role="group" aria-label={copy.window.group}>
         {windowButtons(maximized).map((b) => (
           <WinButton key={b.action} button={b} onPress={() => controls[b.action]()} />

@@ -19,6 +19,15 @@ export function peopleView(v: { saved: boolean; watching: boolean; watchOpen: bo
 }
 
 /**
+ * Whether the column beside the stage has only the stage head above it: no chat on screen (a chat brings its band,
+ * and maybe a title row with an X). Below 1096 px the overlaid column then starts right under the head (user,
+ * 2026-11-13); with a chat it keeps clearing the band and that row.
+ */
+export function peopleUnderHead(v: { beside: boolean; chatShown: boolean }): boolean {
+  return v.beside && !v.chatShown;
+}
+
+/**
  * A click on the toggle. Watching: only the share's own choice flips (the saved choice never changes), and opening
  * asks Shell to close the chat panel as its X would. Not watching: the saved choice flips.
  */

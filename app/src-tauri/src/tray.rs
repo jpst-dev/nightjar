@@ -20,9 +20,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::tray_icon::{TrayState, tray_image, tray_size, tray_state};
 
-const TOOLTIP: &str = "Nightjar";
-const TOOLTIP_IN_CALL: &str = "Nightjar — em chamada";
-const OPEN_TEXT: &str = "Abrir Nightjar";
 const MUTE_TEXT: &str = "Silenciar microfone";
 const UNMUTE_TEXT: &str = "Ligar microfone";
 const QUIT_TEXT: &str = "Sair";
@@ -69,8 +66,17 @@ fn mute_text(muted: bool) -> &'static str {
     if muted { UNMUTE_TEXT } else { MUTE_TEXT }
 }
 
-fn tooltip(in_call: bool) -> &'static str {
-    if in_call { TOOLTIP_IN_CALL } else { TOOLTIP }
+/// `name` is the product name ("Nightjar", or "Nightjar Teste" for the test build).
+fn tooltip(name: &str, in_call: bool) -> String {
+    if in_call {
+        format!("{name} — em chamada")
+    } else {
+        name.to_owned()
+    }
+}
+
+fn open_text(name: &str) -> String {
+    format!("Abrir {name}")
 }
 
 /// The tray's live parts (the icon itself stays registered in the app by its id).
@@ -114,7 +120,8 @@ pub fn setup(app: &AppHandle) -> Tray {
 }
 
 fn build_ui(app: &AppHandle) -> tauri::Result<TrayUi> {
-    let open = MenuItem::with_id(app, "open", OPEN_TEXT, true, None::<&str>)?;
+    let name = &app.package_info().name;
+    let open = MenuItem::with_id(app, "open", open_text(name), true, None::<&str>)?;
     // Disabled until the page reports a call (`tray_set_state`); the login screen never does.
     let mute = MenuItem::with_id(app, "mute", mute_text(false), false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", QUIT_TEXT, true, None::<&str>)?;
@@ -122,7 +129,7 @@ fn build_ui(app: &AppHandle) -> tauri::Result<TrayUi> {
     let menu = Menu::with_items(app, &[&open, &mute, &separator, &quit])?;
     let icon = TrayIconBuilder::with_id("main")
         .icon(icon_for(app, TrayState::Idle))
-        .tooltip(TOOLTIP)
+        .tooltip(tooltip(name, false))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -338,7 +345,10 @@ pub fn tray_set_state(tray: State<'_, Tray>, in_call: bool, muted: bool) -> Resu
         *last = state;
     }
     ui.icon
-        .set_tooltip(Some(tooltip(in_call)))
+        .set_tooltip(Some(tooltip(
+            &ui.icon.app_handle().package_info().name,
+            in_call,
+        )))
         .map_err(|e| e.to_string())?;
     ui.icon
         .set_icon(Some(icon_for(ui.icon.app_handle(), state)))
@@ -406,7 +416,19 @@ mod tests {
     fn texts_follow_the_state() {
         assert_eq!(mute_text(false), "Silenciar microfone");
         assert_eq!(mute_text(true), "Ligar microfone");
-        assert_eq!(tooltip(false), "Nightjar");
-        assert_eq!(tooltip(true), "Nightjar — em chamada");
+        assert_eq!(tooltip("Nightjar", false), "Nightjar");
+        assert_eq!(tooltip("Nightjar", true), "Nightjar — em chamada");
+    }
+
+    #[test]
+    fn texts_carry_the_product_name() {
+        // "Nightjar Teste" sits beside Nightjar in the tray: its texts must say which one it is.
+        assert_eq!(tooltip("Nightjar Teste", false), "Nightjar Teste");
+        assert_eq!(
+            tooltip("Nightjar Teste", true),
+            "Nightjar Teste — em chamada"
+        );
+        assert_eq!(open_text("Nightjar"), "Abrir Nightjar");
+        assert_eq!(open_text("Nightjar Teste"), "Abrir Nightjar Teste");
     }
 }

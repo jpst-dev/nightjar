@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { peopleToggle, peopleView, watchOpenAfter } from "./people-place";
+import { peopleToggle, peopleUnderHead, peopleView, watchOpenAfter } from "./people-place";
+
+describe("peopleUnderHead", () => {
+  it("only_beside_the_stage_with_no_chat_on_screen", () => {
+    // The stage head is then the only row above the column; a chat brings its band (and maybe a title row with an X).
+    expect(peopleUnderHead({ beside: true, chatShown: false })).toBe(true);
+    expect(peopleUnderHead({ beside: true, chatShown: true })).toBe(false);
+    expect(peopleUnderHead({ beside: false, chatShown: false })).toBe(false);
+    expect(peopleUnderHead({ beside: false, chatShown: true })).toBe(false);
+  });
+});
 
 describe("peopleView", () => {
   const base = { saved: true, watching: false, watchOpen: false, fullscreen: false };

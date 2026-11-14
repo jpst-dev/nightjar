@@ -89,6 +89,12 @@ function Invoke-Signing([string]$installer, [string]$keyPath, [string]$version, 
 
 if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw "Version must be x.y.z (got '$Version')" }
 $tag = "v$Version"
+# deploy/test-build.ps1 sets it for "Nightjar Teste" builds only: the app would show the TESTE tag.
+if ($env:VITE_NIGHTJAR_TEST_BUILD) { throw 'VITE_NIGHTJAR_TEST_BUILD is set in this shell; a release never carries the test tag.' }
+# Vite also reads app/.env* files (git-ignored *.local ones included).
+$envFiles = @(Get-ChildItem (Join-Path $PSScriptRoot '..\app') -Filter '.env*' -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { Select-String -Path $_.FullName -Pattern '^\s*VITE_NIGHTJAR_TEST_BUILD\s*=' -Quiet })
+if ($envFiles.Count -gt 0) { throw ('VITE_NIGHTJAR_TEST_BUILD is set in ' + ($envFiles.Name -join ', ') + '; a release never carries the test tag.') }
 
 # Environment changed by this script; restored in the finally below.
 $savedEnv = @{}

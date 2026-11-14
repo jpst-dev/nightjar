@@ -39,11 +39,23 @@ const CHECK_FAILED: &str = "check_failed";
 const DOWNLOAD_FAILED: &str = "download_failed";
 const INSTALL_FAILED: &str = "install_failed";
 
+/// The identifier of the "Nightjar Teste" build (`tauri.test.conf.json`). Installed beside the real
+/// Nightjar, it must never fetch the real feed: an update would run the real installer.
+pub const TEST_IDENTIFIER: &str = "dev.jpst.voiceapp.test";
+
 /// Why the updater is off, or `None` when it works. The env var first (harnesses set it on any
-/// build), then `tauri dev` (its exe has no uninstaller either), then a build that is not installed.
-fn off_reason(is_dev: bool, installed: bool, off_env: Option<&str>) -> Option<&'static str> {
+/// build), then the test build, then `tauri dev` (its exe has no uninstaller either), then a build
+/// that is not installed.
+fn off_reason(
+    is_dev: bool,
+    installed: bool,
+    off_env: Option<&str>,
+    test_build: bool,
+) -> Option<&'static str> {
     if off_env == Some("1") {
         Some("off")
+    } else if test_build {
+        Some("test build")
     } else if is_dev {
         Some("dev build")
     } else if !installed {
@@ -53,9 +65,10 @@ fn off_reason(is_dev: bool, installed: bool, off_env: Option<&str>) -> Option<&'
     }
 }
 
-/// Only an installed release build that is not switched off (exact value `1`) updates itself.
-fn enabled(is_dev: bool, installed: bool, off_env: Option<&str>) -> bool {
-    off_reason(is_dev, installed, off_env).is_none()
+/// Only an installed release build that is not switched off (exact value `1`) and is not the test
+/// build updates itself.
+fn enabled(is_dev: bool, installed: bool, off_env: Option<&str>, test_build: bool) -> bool {
+    off_reason(is_dev, installed, off_env, test_build).is_none()
 }
 
 /// "Installed" is tested, not assumed: the NSIS uninstaller sits next to the exe.
@@ -121,8 +134,9 @@ struct Kept {
 }
 
 /// The updater's state, managed by the app (`lib.rs`, before the window exists).
-#[derive(Default)]
 pub struct Updater {
+    /// The app's identifier is the test build's (`TEST_IDENTIFIER`).
+    test_build: bool,
     /// Whether the updater works, decided (and its reason logged) once per process.
     enabled: OnceLock<bool>,
     kept: Mutex<Option<Kept>>,
@@ -131,6 +145,16 @@ pub struct Updater {
 }
 
 impl Updater {
+    /// The state for the app with this identifier (its config's `identifier`).
+    pub fn new(identifier: &str) -> Updater {
+        Updater {
+            test_build: identifier == TEST_IDENTIFIER,
+            enabled: OnceLock::new(),
+            kept: Mutex::new(None),
+            hook_ran: AtomicBool::new(false),
+        }
+    }
+
     fn enabled(&self) -> bool {
         *self.enabled.get_or_init(|| {
             let installed = std::env::current_exe()
@@ -139,10 +163,10 @@ impl Updater {
                 .unwrap_or(false);
             let off_env = std::env::var(OFF_ENV).ok();
             let (is_dev, off_env) = (tauri::is_dev(), off_env.as_deref());
-            if let Some(reason) = off_reason(is_dev, installed, off_env) {
+            if let Some(reason) = off_reason(is_dev, installed, off_env, self.test_build) {
                 log(format_args!("{reason}"));
             }
-            enabled(is_dev, installed, off_env)
+            enabled(is_dev, installed, off_env, self.test_build)
         })
     }
 
@@ -316,12 +340,39 @@ mod tests {
 
     #[test]
     fn enabled_only_for_an_installed_release_build_that_is_not_switched_off() {
-        assert!(enabled(false, true, None));
-        assert!(!enabled(true, true, None)); // tauri dev
-        assert!(!enabled(false, false, None)); // target\release\patio.exe run by a harness
-        assert!(!enabled(false, true, Some("1"))); // NIGHTJAR_UPDATER_OFF=1
-        assert!(enabled(false, true, Some("0"))); // only the exact value 1 switches it off
-        assert!(enabled(false, true, Some("")));
+        assert!(enabled(false, true, None, false));
+        assert!(!enabled(true, true, None, false)); // tauri dev
+        assert!(!enabled(false, false, None, false)); // target\release\patio.exe run by a harness
+        assert!(!enabled(false, true, Some("1"), false)); // NIGHTJAR_UPDATER_OFF=1
+        assert!(enabled(false, true, Some("0"), false)); // only the exact value 1 switches it off
+        assert!(enabled(false, true, Some(""), false));
+    }
+
+    #[test]
+    fn test_build_is_off_even_when_installed() {
+        // An installed "Nightjar Teste" would otherwise fetch the real feed and run the real installer.
+        assert_eq!(off_reason(false, true, None, true), Some("test build"));
+        assert!(!enabled(false, true, None, true));
+    }
+
+    #[test]
+    fn off_env_still_wins_in_a_test_build() {
+        assert_eq!(off_reason(false, true, Some("1"), true), Some("off"));
+    }
+
+    #[test]
+    fn test_config_identifier_matches_the_updater_gate() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.test.conf.json")).expect("valid JSON");
+        assert_eq!(conf["identifier"], TEST_IDENTIFIER);
+        assert_eq!(conf["productName"], "Nightjar Teste");
+        // A second lock: even with the gate gone, the test build would ask a closed local port, never the real feed.
+        assert_eq!(
+            conf["plugins"]["updater"]["endpoints"],
+            serde_json::json!(["https://127.0.0.1:9/nightjar-teste-has-no-updates"])
+        );
+        assert!(Updater::new(TEST_IDENTIFIER).test_build);
+        assert!(!Updater::new("dev.jpst.voiceapp").test_build);
     }
 
     #[test]

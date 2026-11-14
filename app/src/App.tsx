@@ -23,6 +23,7 @@ import { Gate } from "./ui/Gate";
 import { LoginScreen } from "./ui/LoginScreen";
 import { Shell } from "./ui/Shell";
 import { TitleBar } from "./ui/TitleBar";
+import { testBuildTag } from "./ui/titlebar-model";
 import { UpdateGate } from "./ui/UpdateGate";
 import { UpdateNotice } from "./ui/UpdateNotice";
 import { UpdateNow } from "./ui/UpdateNow";
@@ -227,7 +228,11 @@ export function App() {
   return (
     <>
       {content}
-      <TitleBar wide={launch !== "done" || screen.name !== "main"} controls={windowControls} />
+      <TitleBar
+        wide={launch !== "done" || screen.name !== "main"}
+        controls={windowControls}
+        tag={testBuildTag(import.meta.env.VITE_NIGHTJAR_TEST_BUILD)}
+      />
     </>
   );
 }

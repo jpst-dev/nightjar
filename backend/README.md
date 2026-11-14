@@ -330,3 +330,28 @@ powershell -ExecutionPolicy Bypass -File deploy\release.ps1 -Version X.Y.Z [-Bui
   (`git checkout -- <the four files> app/src-tauri/Cargo.lock`); a new run refuses a dirty tree.
   After a successful publish it says to commit them instead.
 - A bad release is fixed by publishing a higher version.
+- The script refuses to run while `VITE_NIGHTJAR_TEST_BUILD` is set (a release never carries the test tag).
+
+### Test builds ("Nightjar Teste")
+
+To try `main` (or any clean commit) before a release, `deploy\test-build.ps1` builds a second app that installs
+beside the real Nightjar (spec `docs/superpowers/specs/2026-11-13-test-build-design.md`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\test-build.ps1
+```
+
+- `app/src-tauri/tauri.test.conf.json` gives it the name "Nightjar Teste" and the identifier `dev.jpst.voiceapp.test`:
+  its own install folder, Start menu entry, WebView2 profile (log in and set the preferences once), single instance
+  and toasts. Its updater is off (`updater: test build` in the log), and its feed is a closed local port. The title strip shows `TESTE · <commit>`
+  (`VITE_NIGHTJAR_TEST_BUILD`, set only by this script).
+- Anyone may run it, an agent too: clean tree, no key, nothing published, the version files untouched. Like
+  `release.ps1` it remaps the profile path and scans with Defender (it does not search `patio.exe` for the profile
+  path: the build is never handed out), and moves the installer to the git-ignored
+  `deploy\test-builds\Nightjar-Teste_<version>_<commit>_x64-setup.exe`.
+- Only the user installs it; it is never handed out (unsigned build). Uninstall it from Windows' Apps list.
+- It talks to the real server with the user's own account. Both apps can be open, but not in a call at the same time
+  with one account (LiveKit drops the older connection); a mention can toast in both. A `main` that needs a newer
+  server API shows the version screen until the server is deployed, as for a release.
+- After it, `target\release\patio.exe` is the test build: harness scripts that run that exe need a normal build first.
+- When the test build is right, the same commit is released with `release.ps1` as above.

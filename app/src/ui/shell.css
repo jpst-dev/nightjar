@@ -42,6 +42,22 @@
 .titlebar.wide {
   left: 0;
 }
+/* "TESTE · <commit>" in a "Nightjar Teste" build only, at the strip's left, centred in its 32 px. It takes no
+   pointer events, so the strip still drags (and double-clicks) where it sits. */
+.build-tag {
+  position: absolute;
+  top: 7px;
+  left: 10px;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .win-ctl {
   position: absolute;
   top: 0;
@@ -3671,6 +3687,22 @@ button.chat-img {
     bottom: 10px;
     margin-top: 0;
     z-index: 3;
+  }
+  /* With no chat on screen the stage head is the only row above (user, 2026-11-13): the column starts under it. The
+     parts: the strip 32 (the stage starts there); the head's padding, 8 + 12; its row, 29 (the title, 24 px at a 1.2
+     line-height; the 40 px people toggle and chat button take 28 with their -6 px margins); the gap of 8: 89 px. */
+  .shell.people-under-head > .people-col {
+    --head-pad: 20px;
+    --head-row: 29px;
+    top: calc(var(--titlebar-h) + var(--head-pad) + var(--head-row) + var(--clear));
+  }
+  /* Under the head the column reaches the banners' row (an error, the update notice, "Reiniciar"): they leave its room
+     like the call split below, so their action buttons at the right stay clear. Centred in that free part, at most
+     560 px wide as anywhere, never wider than it (at 960 px it gets 434). With a chat the column starts at 177 px,
+     below the banners' row, and they keep their width. */
+  .shell.people-under-head .stage-banner {
+    margin-right: 220px;
+    width: min(560px, calc(100% - 220px));
   }
   /* The call dock centres in the part of the stage the column leaves: 220 px under the column plus a 10 px gap.
      At 960 px the bar gets 444 px (below 1000 px the microphone and audio buttons are icons only); at 1095 it keeps
