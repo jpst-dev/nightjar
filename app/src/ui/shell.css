@@ -2666,11 +2666,19 @@ input[type="range"]::-webkit-slider-thumb {
 .gate-switch button:hover {
   color: var(--text);
 }
-/* "Criar conta": the account rules under their fields; a broken rule turns the line --danger. */
+/* "Criar conta": the account rules under their fields; a broken rule turns the line --danger. The hint is
+   the label's sibling in a .field-group; an empty (silent) hint takes no room. */
+.field-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
 .field-hint {
   margin: 0;
   font-size: var(--t-xs);
   color: var(--muted);
+}
+.field-hint:not(:empty) {
+  margin-top: 5px;
 }
 .field-hint.bad {
   color: var(--danger);
@@ -2717,6 +2725,9 @@ input[type="range"]::-webkit-slider-thumb {
   }
   .gate-card .field {
     gap: 3px;
+  }
+  .gate-card .field-hint:not(:empty) {
+    margin-top: 3px;
   }
   .gate-card .field input {
     height: 34px;

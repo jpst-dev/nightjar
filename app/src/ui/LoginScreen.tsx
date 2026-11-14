@@ -7,12 +7,16 @@ import { Api } from "../lib/api";
 import { messageFor, type AppError } from "../lib/errors";
 import { normalizeServerUrl } from "../lib/server-url";
 import type { Session } from "../settings/settings";
-import { registerHints } from "./auth-rules";
+import { registerHints, type FieldHint } from "./auth-rules";
 import { Banner } from "./Banner";
 import { Gate } from "./Gate";
 import { createSetupCheck, serverLabel } from "./login-model";
 
 const UNTOUCHED = { username: false, password: false, repeat: false };
+
+function hintClass(h: FieldHint): string {
+  return h?.bad ? "field-hint bad" : "field-hint";
+}
 
 function isAppError(e: unknown): e is AppError {
   return typeof e === "object" && e !== null && "kind" in e;
@@ -230,59 +234,65 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
             />
           </label>
         )}
-        <label className="field">
-          <span>{copy.login.username}</span>
-          <input
-            ref={userInput}
-            value={username}
-            onChange={(e) => edited(setUsername)(e.target.value)}
-            onBlur={() => blurred("username")}
-            autoComplete="username"
-            spellCheck={false}
-            aria-describedby={registering ? "reg-user-hint" : undefined}
-            aria-invalid={registering && hints.username.bad ? true : undefined}
-          />
+        {/* Each hint is the label's sibling (tied by aria-describedby) and a polite live region: it stays
+            mounted on "Criar conta", empty while there is nothing to say, so a change is announced. */}
+        <div className="field-group">
+          <label className="field">
+            <span>{copy.login.username}</span>
+            <input
+              ref={userInput}
+              value={username}
+              onChange={(e) => edited(setUsername)(e.target.value)}
+              onBlur={() => blurred("username")}
+              autoComplete="username"
+              spellCheck={false}
+              aria-describedby={registering ? "reg-user-hint" : undefined}
+              aria-invalid={registering && hints.username.bad ? true : undefined}
+            />
+          </label>
           {registering && (
-            <p id="reg-user-hint" className={hints.username.bad ? "field-hint bad" : "field-hint"}>
+            <p id="reg-user-hint" className={hintClass(hints.username)} aria-live="polite">
               {hints.username.text}
             </p>
           )}
-        </label>
-        <label className="field">
-          <span>{registering ? copy.login.passwordWithRule : copy.login.password}</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => edited(setPassword)(e.target.value)}
-            onBlur={() => blurred("password")}
-            autoComplete={registering ? "new-password" : "current-password"}
-            aria-describedby={registering && hints.password ? "reg-pass-hint" : undefined}
-            aria-invalid={registering && hints.password?.bad ? true : undefined}
-          />
-          {registering && hints.password && (
-            <p id="reg-pass-hint" className="field-hint bad">
-              {hints.password.text}
-            </p>
-          )}
-        </label>
-        {registering && (
+        </div>
+        <div className="field-group">
           <label className="field">
-            <span>{copy.login.repeatPassword}</span>
+            <span>{registering ? copy.login.passwordWithRule : copy.login.password}</span>
             <input
               type="password"
-              value={repeat}
-              onChange={(e) => edited(setRepeat)(e.target.value)}
-              onBlur={() => blurred("repeat")}
-              autoComplete="new-password"
-              aria-describedby={hints.repeat ? "reg-repeat-hint" : undefined}
-              aria-invalid={hints.repeat?.bad ? true : undefined}
+              value={password}
+              onChange={(e) => edited(setPassword)(e.target.value)}
+              onBlur={() => blurred("password")}
+              autoComplete={registering ? "new-password" : "current-password"}
+              aria-describedby={registering && hints.password ? "reg-pass-hint" : undefined}
+              aria-invalid={registering && hints.password?.bad ? true : undefined}
             />
-            {hints.repeat && (
-              <p id="reg-repeat-hint" className="field-hint bad">
-                {hints.repeat.text}
-              </p>
-            )}
           </label>
+          {registering && (
+            <p id="reg-pass-hint" className={hintClass(hints.password)} aria-live="polite">
+              {hints.password?.text}
+            </p>
+          )}
+        </div>
+        {registering && (
+          <div className="field-group">
+            <label className="field">
+              <span>{copy.login.repeatPassword}</span>
+              <input
+                type="password"
+                value={repeat}
+                onChange={(e) => edited(setRepeat)(e.target.value)}
+                onBlur={() => blurred("repeat")}
+                autoComplete="new-password"
+                aria-describedby={hints.repeat ? "reg-repeat-hint" : undefined}
+                aria-invalid={hints.repeat?.bad ? true : undefined}
+              />
+            </label>
+            <p id="reg-repeat-hint" className={hintClass(hints.repeat)} aria-live="polite">
+              {hints.repeat?.text}
+            </p>
+          </div>
         )}
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? copy.login.working : mode === "login" ? copy.login.submitLogin : copy.login.submitRegister}
