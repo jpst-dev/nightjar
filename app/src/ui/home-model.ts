@@ -7,7 +7,14 @@ export type HomeRoom = { id: number; name: string; people: { id: number; name: s
 export type HomeView =
   | { kind: "loading" }
   | { kind: "no-rooms"; isAdmin: boolean }
-  | { kind: "rooms"; headline: string; line: string | null; primary: HomeRoom; others: HomeRoom[] };
+  | { kind: "rooms"; headline: string; line: string | null; primary: HomeRoom; others: HomeRoom[] }
+  | { kind: "away"; rooms: HomeRoom[] | null };
+
+/** No connection (`connecting` or `offline`): `last` is the server state the app still holds, or null. */
+export type HomeAway = { kind: "away"; last: SidebarChannel[] | null };
+
+/** The away state shows only after the connection has been missing this long: a fast start or a blip never flashes. */
+export const AWAY_GRACE_MS = 2000;
 
 const COUNT_WORDS: readonly string[] = ["Uma", "Duas", "Três", "Quatro", "Cinco", "Seis"];
 
@@ -27,19 +34,33 @@ function headline(room: HomeRoom): string {
   return `${countWord(n)} ${n === 1 ? "pessoa" : "pessoas"} em ${room.name}`;
 }
 
-/** A dropped connection keeps the last-known server state: only `online` may show it. */
-export function homeChannels(status: ConnectionStatus, channels: SidebarChannel[] | null): SidebarChannel[] | null {
-  return status === "online" ? channels : null;
+/**
+ * A dropped connection keeps the last-known server state: only `online` may show it live. `connecting` and `offline`
+ * are one away state (the reconnect loop flips between them), carrying that state for a read-only list.
+ */
+export function homeChannels(
+  status: ConnectionStatus,
+  channels: SidebarChannel[] | null,
+): SidebarChannel[] | HomeAway | null {
+  return status === "online" ? channels : { kind: "away", last: channels };
 }
 
-/** `channels` is null when there is nothing to show yet: see `homeChannels`. */
-export function homeView(channels: SidebarChannel[] | null, isAdmin: boolean): HomeView {
-  if (channels === null) return { kind: "loading" };
-  const rooms: HomeRoom[] = channels.map((ch) => ({
+function homeRooms(channels: SidebarChannel[]): HomeRoom[] {
+  return channels.map((ch) => ({
     id: ch.id,
     name: ch.name,
     people: ch.people.map((p) => ({ id: p.id, name: p.name, photo: p.photo })),
   }));
+}
+
+/** `channels` is null when there is nothing to show yet: see `homeChannels`. */
+export function homeView(channels: SidebarChannel[] | HomeAway | null, isAdmin: boolean): HomeView {
+  if (channels === null) return { kind: "loading" };
+  if (!Array.isArray(channels)) {
+    const last = channels.last;
+    return { kind: "away", rooms: last !== null && last.length > 0 ? homeRooms(last) : null };
+  }
+  const rooms = homeRooms(channels);
   const [first] = rooms;
   if (!first) return { kind: "no-rooms", isAdmin };
   const primary = rooms.reduce((best, r) => (r.people.length > best.people.length ? r : best), first);

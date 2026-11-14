@@ -12,7 +12,7 @@ export type HomeProps = {
 
 /** The stage out of a call: where everyone is. */
 export function Home({ view, onJoin, onOpenAdmin }: HomeProps) {
-  if (view.kind === "loading") return null;
+  if (view.kind === "loading" || view.kind === "away") return null;
   if (view.kind === "no-rooms") {
     return (
       <HomeLayout>

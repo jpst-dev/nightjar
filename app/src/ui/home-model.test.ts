@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countWord, homeChannels, homeView, namesLine, type HomeView } from "./home-model";
+import { AWAY_GRACE_MS, countWord, homeChannels, homeView, namesLine, type HomeView } from "./home-model";
 import type { SidebarChannel } from "./shell-model";
 
 const room = (id: number, name: string, people: string[] = []): SidebarChannel => ({
@@ -111,14 +111,47 @@ describe("homeChannels", () => {
     expect(homeChannels("online", channels)).toBe(channels);
   });
 
-  it("connecting hides them, even with a last-known list", () => {
-    expect(homeChannels("connecting", channels)).toBeNull();
-    expect(homeChannels("connecting", [])).toBeNull();
+  it("online with no state yet stays null", () => {
+    expect(homeChannels("online", null)).toBeNull();
   });
 
-  it("offline hides them, even with a last-known list", () => {
-    expect(homeChannels("offline", channels)).toBeNull();
-    expect(homeChannels("offline", [])).toBeNull();
+  it("connecting is away, with the last-known list as is", () => {
+    expect(homeChannels("connecting", channels)).toEqual({ kind: "away", last: channels });
+    expect(homeChannels("connecting", null)).toEqual({ kind: "away", last: null });
+  });
+
+  it("offline is away, with the last-known list as is", () => {
+    expect(homeChannels("offline", channels)).toEqual({ kind: "away", last: channels });
+    expect(homeChannels("offline", [])).toEqual({ kind: "away", last: [] });
+  });
+});
+
+describe("homeView while away", () => {
+  it("keeps every room in list order, with who was there", () => {
+    const view = homeView({ kind: "away", last: [room(1, "Geral"), room(2, "Jogatina", ["ana", "bia"])] }, true);
+    expect(view).toEqual({
+      kind: "away",
+      rooms: [
+        { id: 1, name: "Geral", people: [] },
+        {
+          id: 2,
+          name: "Jogatina",
+          people: [
+            { id: 200, name: "ana", photo: null },
+            { id: 201, name: "bia", photo: null },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("no list or an empty one shows no rooms", () => {
+    expect(homeView({ kind: "away", last: null }, false)).toEqual({ kind: "away", rooms: null });
+    expect(homeView({ kind: "away", last: [] }, true)).toEqual({ kind: "away", rooms: null });
+  });
+
+  it("the grace is two seconds", () => {
+    expect(AWAY_GRACE_MS).toBe(2000);
   });
 });
 
