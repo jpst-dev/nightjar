@@ -95,6 +95,7 @@ const viewExtras = {
   lastDrop: null,
   micHeld: false,
   server: { micAllowed: true, receiveAllowed: true },
+  micProblem: null,
 };
 const idle: CallView = { channelId: null, status: "idle", participants: new Map(), share: idleShare, ...viewExtras };
 function inCall(
