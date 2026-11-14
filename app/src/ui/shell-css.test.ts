@@ -724,6 +724,7 @@ function underHeadClearance(css: string, tokens: string): number {
 }
 
 describe("the narrow people column under the stage head (user, 2026-11-13)", () => {
+  const rules = parse(shellCss);
   const narrow = narrowRules(shellCss);
 
   it("starts_below_the_stage_head_with_a_gap", () => {
@@ -749,9 +750,12 @@ describe("the narrow people column under the stage head (user, 2026-11-13)", () 
 
   it("below_1096px_the_stage_banners_leave_the_column_room_like_the_call_split", () => {
     // The column now reaches the banners' row: their action buttons (Reiniciar, the update) sit at the right.
-    expect(ownDecl(narrow, ".shell.with-people .stage-banner", "margin-right")).toBe(
-      ownDecl(narrow, ".shell.with-people .call-split", "margin-right"),
-    );
+    const margin = ownDecl(narrow, ".shell.with-people .stage-banner", "margin-right");
+    expect(margin).toBe(ownDecl(narrow, ".shell.with-people .call-split", "margin-right"));
+    // A centred banner keeps at most 560 px: in the narrower free part it would spill out on both sides (the visual
+    // check put its button under the column and its left edge over the sidebar), so its width follows the margin.
+    expect(ownDecl(rules, ".stage-banner", "width")).toBe("min(560px, 100%)");
+    expect(ownDecl(narrow, ".shell.with-people .stage-banner", "width")).toBe(`min(560px, calc(100% - ${margin}))`);
   });
 });
 

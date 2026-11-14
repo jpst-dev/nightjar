@@ -3697,9 +3697,11 @@ button.chat-img {
     top: calc(var(--titlebar-h) + var(--head-pad) + var(--head-row) + var(--clear));
   }
   /* The column now reaches the banners' row (an error, the update notice, "Reiniciar"): they leave its room like the
-     call split below, so their action buttons at the right stay clear. */
+     call split below, so their action buttons at the right stay clear. Centred in that free part, at most 560 px
+     wide as anywhere, never wider than it (at 960 px it gets 434). */
   .shell.with-people .stage-banner {
     margin-right: 220px;
+    width: min(560px, calc(100% - 220px));
   }
   /* The call dock centres in the part of the stage the column leaves: 220 px under the column plus a 10 px gap.
      At 960 px the bar gets 444 px (below 1000 px the microphone and audio buttons are icons only); at 1095 it keeps
