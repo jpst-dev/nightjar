@@ -1010,6 +1010,16 @@ describe("speaking ring", () => {
     expect(entries).toHaveLength(1); // the mic's only
     expect(speaking(call, 2)).toBe(false);
   });
+
+  it("attaches audio only from a mic or share-audio publication", async () => {
+    const { room, remote } = await inCall();
+    const attached: string[] = [];
+    for (const source of ["microphone", "screen_share_audio", "screen_share"]) {
+      const track = { ...remoteAudio(source), attach: () => (attached.push(source), { remove() {} }) };
+      room.emit("TrackSubscribed", track, { ...mutablePub(), source }, remote);
+    }
+    expect(attached).toEqual(["microphone", "screen_share_audio"]);
+  });
 });
 
 describe("server permissions (LiveKit)", () => {

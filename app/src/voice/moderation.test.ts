@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { User } from "@api/User";
 import { toggleDeafen, toggleMute, type Audio } from "./call-state";
 import { canModerate, effectiveAudio, guardToggle, serverBlock } from "./moderation";
 
@@ -16,6 +17,15 @@ describe("serverBlock", () => {
 
   it("server deafen blocks the mic and the audio", () => {
     expect(serverBlock({ server_muted: false, server_deafened: true })).toEqual({ mic: true, receive: true });
+  });
+
+  it("gives strict booleans for a user from an older server (no flags)", () => {
+    const old = { id: 1, username: "ana", is_admin: false } as unknown as User;
+    const b = serverBlock(old);
+    expect(b.mic).toBe(false);
+    expect(b.receive).toBe(false);
+    const e = effectiveAudio(base, b);
+    expect(e).toStrictEqual({ micMuted: false, deafened: false, micLocked: false, audioLocked: false });
   });
 });
 
@@ -40,7 +50,11 @@ describe("effectiveAudio", () => {
   });
 
   it("a lifted deafen keeps the mic lock while the mute stays", () => {
-    expect(effectiveAudio(base, { mic: true, receive: false })).toMatchObject({ micLocked: true, audioLocked: false });
+    expect(effectiveAudio({ ...base, micMuted: true }, { mic: true, receive: false })).toMatchObject({
+      micLocked: true,
+      audioLocked: false,
+      micMuted: true,
+    });
   });
 
   it("receive block deafens and locks the audio", () => {

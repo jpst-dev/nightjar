@@ -784,9 +784,10 @@ export function Shell(props: ShellProps) {
   useEffect(
     () =>
       onServerMessage((m) => {
-        if (m.type === "voice_move" && moveAction(call.current, m.channel_id) === "join") joinRef.current(m.channel_id);
+        if (m.type !== "voice_move") return;
+        if (moveAction(call.current, m.channel_id, serverStore.get()?.channels) === "join") joinRef.current(m.channel_id);
       }),
-    [onServerMessage, call],
+    [onServerMessage, call, serverStore],
   );
 
   const openShareDialog = () => {

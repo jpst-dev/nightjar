@@ -43,6 +43,11 @@ export type ServerPermissions = { micAllowed: boolean; receiveAllowed: boolean }
 
 const ALLOWED: ServerPermissions = { micAllowed: true, receiveAllowed: true };
 
+/** The publication sources whose audio is played. */
+function audioSource(source: Track.Source): boolean {
+  return source === Track.Source.Microphone || source === Track.Source.ScreenShareAudio;
+}
+
 /** An empty or missing `canPublishSources` allows every source (LiveKit's rule). */
 function sourceAllowed(sources: number[] | undefined, source: Track.Source): boolean {
   return !sources || sources.length === 0 || sources.includes(Track.sourceToProto(source));
@@ -770,10 +775,14 @@ export class Call {
       if (mine() || this.pendingRoom === room) this.applySubscriptions(room);
     };
     room
-      .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant) => {
+      .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub, participant) => {
         // Volume first: attach() applies LiveKit's stored element volume.
         this.applyVolume(room, participant);
-        if (track.kind === Track.Kind.Audio) this.host().appendChild(track.attach());
+        // Only mic and share audio are played: audio published under another source
+        // (a modified app) would bypass volume, deafen and local mute.
+        if (track.kind === Track.Kind.Audio && audioSource(pub.source)) {
+          this.host().appendChild(track.attach());
+        }
         // Share audio never lights a ring.
         if (track.kind === Track.Kind.Audio && track.source === Track.Source.Microphone) {
           this.addDetector(room, participant, track);

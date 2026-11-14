@@ -4,10 +4,13 @@ import { toggleDeafen, toggleMute, type Audio } from "./call-state";
 
 export type ServerBlock = { mic: boolean; receive: boolean };
 
-/** What the server forces on a person: a server deafen also blocks the mic. */
+/** What the server forces on a person: a server deafen also blocks the mic. An older
+ *  server sends neither flag, so both are coerced to real booleans. */
 export function serverBlock(u: Pick<User, "server_muted" | "server_deafened"> | undefined): ServerBlock {
   if (!u) return { mic: false, receive: false };
-  return { mic: u.server_muted || u.server_deafened, receive: u.server_deafened };
+  const muted = u.server_muted === true;
+  const deafened = u.server_deafened === true;
+  return { mic: muted || deafened, receive: deafened };
 }
 
 /** The one permission check for moderation in the app. */

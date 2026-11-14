@@ -101,8 +101,14 @@ export function joinAction(call: CallView, channelId: number): "join" | "ignore"
   return inCallChannel(call) === channelId ? "ignore" : "join";
 }
 
-/** A `voice_move` to a room: only a connected call follows it, and not into the room it is already in. */
-export function moveAction(call: CallView, channelId: number): "join" | "ignore" {
+/** A `voice_move` to a room: only a connected call follows it, only into a voice room the app knows, and not into
+ *  the room it is already in. */
+export function moveAction(
+  call: CallView,
+  channelId: number,
+  channels: ReadonlyMap<number, Channel> | undefined,
+): "join" | "ignore" {
+  if (channels?.get(channelId)?.kind !== "voice") return "ignore";
   return call.status === "connected" && call.channelId !== channelId ? "join" : "ignore";
 }
 

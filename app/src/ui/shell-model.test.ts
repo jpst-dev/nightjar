@@ -321,12 +321,21 @@ describe("joinAction", () => {
 });
 
 describe("moveAction", () => {
+  const channels = state().channels;
+
   it("follows a move only from a connected call into another room", () => {
-    expect(moveAction(idle, 10)).toBe("ignore");
-    expect(moveAction({ ...idle, channelId: 10 }, 10)).toBe("ignore");
-    expect(moveAction(inCall(10, {}, "connecting"), 11)).toBe("ignore");
-    expect(moveAction(inCall(10, {}), 10)).toBe("ignore");
-    expect(moveAction(inCall(10, {}), 11)).toBe("join");
+    expect(moveAction(idle, 10, channels)).toBe("ignore");
+    expect(moveAction({ ...idle, channelId: 10 }, 10, channels)).toBe("ignore");
+    expect(moveAction(inCall(10, {}, "connecting"), 11, channels)).toBe("ignore");
+    expect(moveAction(inCall(10, {}), 10, channels)).toBe("ignore");
+    expect(moveAction(inCall(10, {}), 11, channels)).toBe("join");
+  });
+
+  it("ignores a move to a channel the app does not know as a voice room", () => {
+    const withText = new Map(channels).set(12, { ...channel(12, "geral"), kind: "text" });
+    expect(moveAction(inCall(10, {}), 99, withText)).toBe("ignore");
+    expect(moveAction(inCall(10, {}), 12, withText)).toBe("ignore");
+    expect(moveAction(inCall(10, {}), 11, undefined)).toBe("ignore");
   });
 });
 

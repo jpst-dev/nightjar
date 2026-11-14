@@ -497,7 +497,7 @@ describe("online presence", () => {
   it("hello_ok from an older server", () => {
     const old = {
       ...(hello([channel(1, "a")]) as object),
-      users: [{ id: 1, username: "ana", is_admin: false, server_muted: false, server_deafened: false, disabled: false }],
+      users: [{ id: 1, username: "ana", is_admin: false, disabled: false }],
     } as Record<string, unknown>;
     delete old.server;
     delete old.share_viewers;
