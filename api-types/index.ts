@@ -20,6 +20,7 @@ export * from "./MessagePreview";
 export * from "./PresenceState";
 export * from "./ReadRequest";
 export * from "./RegisterRequest";
+export * from "./ResetPasswordResponse";
 export * from "./ServerIdentity";
 export * from "./ServerMessage";
 export * from "./SetMuteRequest";

@@ -494,3 +494,117 @@ async fn new_user_has_no_moderation_flags() {
         assert_eq!(u["server_deafened"], json!(false), "{u}");
     }
 }
+
+async fn sessions_of(app: &TestApp, id: i64) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ?")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn admin_resets_member_password() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    assert!(sessions_of(&app, bob).await > 0);
+
+    let res = post_user(&app, &admin, bob, "reset-password").await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.headers()
+            .get("cache-control")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-store"
+    );
+    let body: Value = res.json().await.unwrap();
+    let temp = body["temporary_password"].as_str().unwrap().to_string();
+    assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
+    assert_eq!(temp.len(), 16);
+    assert!(temp.chars().all(|c| c.is_ascii_alphanumeric()), "{temp}");
+
+    assert_eq!(sessions_of(&app, bob).await, 0);
+    assert_eq!(app.get_authed("/api/me", &bob_token).await.status(), 401);
+    // The admin's own session survives.
+    assert_eq!(app.get_authed("/api/me", &admin).await.status(), 200);
+    let (status, _) = app.login("bob", PW).await;
+    assert_eq!(status, 401);
+    let (status, body) = app.login("bob", &temp).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn reset_password_route_refusals() {
+    let app = TestApp::spawn().await;
+    let (admin, admin_id) = register_admin(&app).await;
+    let (bob_token, bob) = register_member(&app, &admin, "bob").await;
+    let (_, cid) = register_member(&app, &admin, "cid").await;
+    disable(&app, cid).await;
+    let hashes = [
+        hash_of(&app, admin_id).await,
+        hash_of(&app, bob).await,
+        hash_of(&app, cid).await,
+    ];
+
+    // A member is not an admin.
+    let res = post_user(&app, &bob_token, admin_id, "reset-password").await;
+    assert_eq!(res.status(), 403);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "code": "forbidden" })
+    );
+    // No session.
+    let res = app
+        .client
+        .post(app.url(&format!("/api/users/{bob}/reset-password")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+    // Unknown and non-numeric ids.
+    for path in [
+        "/api/users/9999/reset-password",
+        "/api/users/abc/reset-password",
+    ] {
+        let res = app
+            .client
+            .post(app.url(path))
+            .bearer_auth(&admin)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 404, "{path}");
+        assert_eq!(
+            res.json::<Value>().await.unwrap(),
+            json!({ "code": "not_found" })
+        );
+    }
+    // An admin (here: myself) is never reset from the app.
+    let res = post_user(&app, &admin, admin_id, "reset-password").await;
+    assert_eq!(res.status(), 409);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "code": "cannot_reset_admin" })
+    );
+    // A disabled person: reactivate first.
+    let res = post_user(&app, &admin, cid, "reset-password").await;
+    assert_eq!(res.status(), 409);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "code": "user_disabled" })
+    );
+
+    assert_eq!(
+        [
+            hash_of(&app, admin_id).await,
+            hash_of(&app, bob).await,
+            hash_of(&app, cid).await,
+        ],
+        hashes
+    );
+    assert_eq!(app.get_authed("/api/me", &admin).await.status(), 200);
+    assert_eq!(app.get_authed("/api/me", &bob_token).await.status(), 200);
+}

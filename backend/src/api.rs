@@ -105,6 +105,20 @@ impl std::fmt::Debug for ChangePasswordRequest {
     }
 }
 
+/// `POST /api/users/{id}/reset-password` (admin): the new temporary password, shown once.
+#[derive(Serialize, TS)]
+pub struct ResetPasswordResponse {
+    pub temporary_password: String,
+}
+
+impl std::fmt::Debug for ResetPasswordResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResetPasswordResponse")
+            .field("temporary_password", &"<redacted>")
+            .finish()
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct SetupStatus {
     pub needs_first_user: bool,
@@ -618,6 +632,7 @@ pub fn export_all(dir: &Path) -> std::io::Result<()> {
     RegisterRequest::export_all(&cfg).map_err(to_io)?;
     LoginRequest::export_all(&cfg).map_err(to_io)?;
     ChangePasswordRequest::export_all(&cfg).map_err(to_io)?;
+    ResetPasswordResponse::export_all(&cfg).map_err(to_io)?;
     SetupStatus::export_all(&cfg).map_err(to_io)?;
     Invite::export_all(&cfg).map_err(to_io)?;
     CreateInviteRequest::export_all(&cfg).map_err(to_io)?;

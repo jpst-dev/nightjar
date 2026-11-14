@@ -89,6 +89,10 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/users/{id}/disable", post(users::disable))
         .route("/api/users/{id}/enable", post(users::enable))
         .route(
+            "/api/users/{id}/reset-password",
+            post(users::reset_password_by_admin),
+        )
+        .route(
             "/api/users/{id}/voice-moderation",
             post(moderation::voice_moderation),
         )

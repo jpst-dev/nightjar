@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import type { Channel, Invite, ServerIdentity, User } from "@api/index";
 import { copy } from "../copy";
 import { pickImage } from "../profile/pick-image";
@@ -8,6 +8,7 @@ import type { Api } from "../lib/api";
 import {
   AdminApi,
   adminErrorText,
+  copyResetPassword,
   applyInviteChange,
   channelNameError,
   imageUploadErrorText,
@@ -19,7 +20,10 @@ import {
   inviteUsesText,
   nextTypedName,
   parseInviteForm,
+  resetPasswordErrorText,
   splitUsers,
+  USERS_PANEL_IDLE,
+  usersPanel,
   type InviteChange,
 } from "./admin-model";
 import { Avatar } from "./Avatar";
@@ -74,7 +78,7 @@ export function AdminPage(p: AdminPageProps) {
 function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function run(fn: () => Promise<unknown>): Promise<boolean> {
+  async function run(fn: () => Promise<unknown>, toText: (e: unknown) => string = adminErrorText): Promise<boolean> {
     if (busy) return false;
     setBusy(true);
     setError(null);
@@ -82,7 +86,7 @@ function useAction() {
       await fn();
       return true;
     } catch (e) {
-      setError(adminErrorText(e));
+      setError(toText(e));
       return false;
     } finally {
       setBusy(false);
@@ -542,12 +546,42 @@ export function InviteList({
 
 function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]; serverUrl: string }) {
   const { busy, error, setError, run } = useAction();
-  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [panel, dispatch] = useReducer(usersPanel, USERS_PANEL_IDLE);
+  const { confirm, result, copied } = panel;
   const { active, disabled } = useMemo(() => splitUsers(users), [users]);
   const t = copy.admin.users;
 
+  // A person who leaves the active list (disabled meanwhile) takes the confirm or the shown password along.
+  useEffect(() => dispatch({ type: "active", ids: active.map((u) => u.id) }), [active]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => dispatch({ type: "copy_expired" }), 1500);
+    return () => clearTimeout(id);
+  }, [copied]);
+
+  function ask(kind: "disable" | "reset", id: number) {
+    setError(null);
+    dispatch({ type: "ask", kind, id });
+  }
+
   async function disable(id: number) {
-    if (await run(() => admin.disableUser(id))) setConfirmId(null);
+    if (await run(() => admin.disableUser(id))) dispatch({ type: "disabled" });
+  }
+
+  async function reset(u: User) {
+    let password = "";
+    const ok = await run(async () => {
+      password = await admin.resetPassword(u.id);
+    }, resetPasswordErrorText);
+    if (ok) dispatch({ type: "reset_done", id: u.id, name: shownName(u), password });
+  }
+
+  async function copyPassword(password: string) {
+    setError(null);
+    const failed = await copyResetPassword(password, (text) => navigator.clipboard.writeText(text));
+    if (failed === null) dispatch({ type: "copied" });
+    else setError(failed);
   }
 
   return (
@@ -558,7 +592,30 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
       </div>
       <ul className="rows">
         {active.map((u) =>
-          confirmId === u.id ? (
+          result?.id === u.id ? (
+            <ResetResultRow
+              key={u.id}
+              name={result.name}
+              password={result.password}
+              copied={copied}
+              onCopy={() => void copyPassword(result.password)}
+              onClose={() => dispatch({ type: "close_result" })}
+            />
+          ) : confirm?.kind === "reset" && confirm.id === u.id ? (
+            <li key={u.id} className="r confirm">
+              <div className="main">
+                <span>{t.confirmReset(shownName(u))}</span>
+              </div>
+              <div className="acts">
+                <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={() => reset(u)}>
+                  {t.reset}
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "cancel" })}>
+                  {copy.admin.cancel}
+                </button>
+              </div>
+            </li>
+          ) : confirm?.kind === "disable" && confirm.id === u.id ? (
             <li key={u.id} className="r confirm">
               <div className="main">
                 <span>{t.confirmDisable(shownName(u))}</span>
@@ -567,7 +624,7 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
                 <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={() => disable(u.id)}>
                   {t.disable}
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => setConfirmId(null)}>
+                <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "cancel" })}>
                   {copy.admin.cancel}
                 </button>
               </div>
@@ -596,6 +653,11 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
                     {copy.admin.removeName}
                   </button>
                 )}
+                {!u.is_admin && (
+                  <button type="button" className="btn" disabled={busy} onClick={() => ask("reset", u.id)}>
+                    {t.reset}
+                  </button>
+                )}
                 {u.is_admin ? (
                   <span title={t.adminCannot}>
                     <button type="button" className="btn" disabled title={t.adminCannot}>
@@ -606,10 +668,7 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
                   <button
                     type="button"
                     className="btn btn-danger"
-                    onClick={() => {
-                      setError(null);
-                      setConfirmId(u.id);
-                    }}
+                    onClick={() => ask("disable", u.id)}
                   >
                     {t.disable}
                   </button>
@@ -666,5 +725,35 @@ function UsersCard({ admin, users, serverUrl }: { admin: AdminApi; users: User[]
         </p>
       </div>
     </section>
+  );
+}
+
+/** The one-time result of a password reset: the password, "Copiar" (clipboard only on click) and "Fechar". */
+export function ResetResultRow(p: {
+  name: string;
+  password: string;
+  copied: boolean;
+  onCopy(): void;
+  onClose(): void;
+}) {
+  const t = copy.admin.users;
+  const copyRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => copyRef.current?.focus(), []);
+  return (
+    <li className="r user reset-result">
+      <div className="main">
+        <span>{t.resetResult(p.name)}</span>
+        <span className="code reset-pw">{p.password}</span>
+        <span className="sub">{t.resetOnce}</span>
+      </div>
+      <div className="acts">
+        <button ref={copyRef} type="button" className="btn" onClick={p.onCopy}>
+          <span aria-live="polite">{p.copied ? t.resetCopied : t.resetCopy}</span>
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={p.onClose}>
+          {t.resetClose}
+        </button>
+      </div>
+    </li>
   );
 }

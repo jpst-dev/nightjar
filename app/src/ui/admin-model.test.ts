@@ -15,7 +15,12 @@ import {
   inviteUsesText,
   nextTypedName,
   parseInviteForm,
+  copyResetPassword,
+  resetPasswordErrorText,
   splitUsers,
+  USERS_PANEL_IDLE,
+  usersPanel,
+  type UsersPanel,
   type AdminTransport,
 } from "./admin-model";
 
@@ -371,5 +376,115 @@ describe("nextTypedName", () => {
   it("an_echo_before_my_save_returns_keeps_the_untrimmed_text", () => {
     // The server broadcasts before it answers: the field still has the spaces, which the save's own end trims.
     expect(nextTypedName(" Ninho ", "Os Amigos", "Ninho")).toBe(" Ninho ");
+  });
+});
+
+describe("password reset (audit A1)", () => {
+  it("posts without a body and returns the temporary password", async () => {
+    const { t, calls } = fakeTransport({
+      "POST /api/users/4/reset-password": { temporary_password: "Abc123def456GHI7" },
+    });
+    expect(await new AdminApi(t).resetPassword(4)).toBe("Abc123def456GHI7");
+    expect(calls).toEqual([["POST", "/api/users/4/reset-password"]]);
+  });
+
+  it("an older server (404 or 405) is told to update", () => {
+    for (const status of [404, 405]) {
+      const code = status === 404 ? "not_found" : "method_not_allowed";
+      expect(resetPasswordErrorText({ kind: "api", status, code })).toBe(
+        "O servidor ainda não tem essa opção. Atualize o servidor.",
+      );
+    }
+  });
+
+  it("names the refusals", () => {
+    expect(resetPasswordErrorText({ kind: "api", status: 409, code: "cannot_reset_admin" })).toBe(
+      "A senha de um admin não pode ser redefinida por aqui.",
+    );
+    expect(resetPasswordErrorText({ kind: "api", status: 409, code: "user_disabled" })).toBe(
+      "Reative a pessoa antes de redefinir a senha.",
+    );
+  });
+
+  it("other errors read like the rest of the page", () => {
+    const e = { kind: "api", status: 403, code: "forbidden" };
+    expect(resetPasswordErrorText(e)).toBe(adminErrorText(e));
+    expect(resetPasswordErrorText({ kind: "unreachable" })).toBe(adminErrorText({ kind: "unreachable" }));
+  });
+});
+
+describe("users card panel (confirm rows and the one-time reset result)", () => {
+  const shown: UsersPanel = {
+    confirm: null,
+    result: { id: 2, name: "Bia", password: "Abc123def456GHI7" },
+    copied: true,
+  };
+
+  it("ask opens a confirm row", () => {
+    expect(usersPanel(USERS_PANEL_IDLE, { type: "ask", kind: "reset", id: 2 })).toEqual({
+      confirm: { kind: "reset", id: 2 },
+      result: null,
+      copied: false,
+    });
+  });
+
+  it("another row's confirm drops the shown password", () => {
+    const next = usersPanel(shown, { type: "ask", kind: "disable", id: 3 });
+    expect(next.result).toBeNull();
+    expect(next.copied).toBe(false);
+    expect(next.confirm).toEqual({ kind: "disable", id: 3 });
+  });
+
+  it("cancel and a done disable close the confirm", () => {
+    const asked = usersPanel(USERS_PANEL_IDLE, { type: "ask", kind: "disable", id: 3 });
+    expect(usersPanel(asked, { type: "cancel" })).toEqual(USERS_PANEL_IDLE);
+    expect(usersPanel(asked, { type: "disabled" })).toEqual(USERS_PANEL_IDLE);
+  });
+
+  it("a done reset closes the confirm and shows the result", () => {
+    const asked = usersPanel(USERS_PANEL_IDLE, { type: "ask", kind: "reset", id: 2 });
+    expect(usersPanel(asked, { type: "reset_done", id: 2, name: "Bia", password: "Abc123def456GHI7" })).toEqual({
+      confirm: null,
+      result: { id: 2, name: "Bia", password: "Abc123def456GHI7" },
+      copied: false,
+    });
+  });
+
+  it("Fechar drops the password", () => {
+    expect(usersPanel(shown, { type: "close_result" })).toEqual(USERS_PANEL_IDLE);
+  });
+
+  it("Copiado shows after a copy and goes back after the timer", () => {
+    const fresh = { ...shown, copied: false };
+    expect(usersPanel(fresh, { type: "copied" }).copied).toBe(true);
+    expect(usersPanel(shown, { type: "copy_expired" }).copied).toBe(false);
+  });
+
+  it("the result is dropped when its person leaves the active list (disabled meanwhile)", () => {
+    expect(usersPanel(shown, { type: "active", ids: [1, 3] })).toEqual(USERS_PANEL_IDLE);
+  });
+
+  it("a confirm on someone who left the active list closes too", () => {
+    const asked = usersPanel(USERS_PANEL_IDLE, { type: "ask", kind: "reset", id: 2 });
+    expect(usersPanel(asked, { type: "active", ids: [1] })).toEqual(USERS_PANEL_IDLE);
+  });
+
+  it("an unchanged active list keeps the same state object (no re-render)", () => {
+    expect(usersPanel(shown, { type: "active", ids: [1, 2] })).toBe(shown);
+    expect(usersPanel(USERS_PANEL_IDLE, { type: "active", ids: [] })).toBe(USERS_PANEL_IDLE);
+  });
+});
+
+describe("copying the temporary password", () => {
+  it("writes the password and reports no error", async () => {
+    const written: string[] = [];
+    expect(await copyResetPassword("Abc123", async (t) => void written.push(t))).toBeNull();
+    expect(written).toEqual(["Abc123"]);
+  });
+
+  it("a refused clipboard reads the copy-failure text", async () => {
+    expect(await copyResetPassword("Abc123", () => Promise.reject(new Error("denied")))).toBe(
+      "Não foi possível copiar. Selecione a senha e use Ctrl+C.",
+    );
   });
 });

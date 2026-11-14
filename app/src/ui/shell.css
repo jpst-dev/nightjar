@@ -2344,6 +2344,17 @@ input[type="range"]::-webkit-slider-thumb {
 .r.confirm {
   background: color-mix(in srgb, var(--danger) 10%, var(--panel));
 }
+/* A password reset's one-time result (audit A1): the note takes its own line under the password. */
+.r.reset-result .main {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.r.reset-result .sub {
+  flex-basis: 100%;
+}
+.reset-pw {
+  user-select: text;
+}
 .r.empty-row {
   color: var(--muted);
   display: block;
