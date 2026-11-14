@@ -79,3 +79,22 @@ never run and Windows Settings was never opened.
 - User (Task 8): test build, mic access off in Windows, check which notice shows, click the button, turn access back on.
 - Suggested CLAUDE.md line after the merge: "`open_mic_settings` opens only the constant `ms-settings:privacy-microphone`;
   agent checks set `NIGHTJAR_MIC_SETTINGS_DRY_RUN=1`".
+
+## QA visual (2026-11-14)
+Headless only: `ui-shots.ps1 -Start` from this worktree (vite + Edge), driven with `cdp.mjs`, test stack (`config.e2e.local.toml`),
+account `e2e-member`. Blocked/missing mic simulated by overriding `navigator.mediaDevices.getUserMedia` (audio) to reject with a
+`DOMException` named `NotAllowedError` / `NotFoundError` before joining "E2E voice". The Tauri command was not reachable here.
+- Blocked notice, 1280x800: pass. "Você entrou só para ouvir: o acesso ao microfone está bloqueado..." with "Abrir configurações do
+  Windows" in `.banner-action` to the right of the text, `class="btn"`, `type=button`, `tabIndex` 0, accessible name = its text.
+- Tab order: pass. Stage head (Pessoas, Chat da sala) → the button → the perch → the dock's mic button.
+- Click: pass. Logs only `mic settings: not in Tauri, nothing opened` (info); nothing else.
+- "Ainda sem microfone" (click the mic again, still blocked): pass, the button stays.
+- Voz e áudio while blocked (in a call): pass. The button sits right under the meter hint "O acesso ao microfone está
+  bloqueado..."; not repeated under "Testar microfone".
+- Missing mic (`NotFoundError`): pass. Notice "nenhum microfone encontrado..." with no button; Voz e áudio "Nenhum microfone
+  encontrado..." with no button.
+- 960x600: pass. The button wraps under the text, right-aligned, one line (no wrap inside it), no overflow.
+- Server mic lock: not checked (no time to set one with an admin over the test API).
+- No problems found. Screenshots (agent scratchpad, not in the repo): `qa-01-blocked-1280.png`, `qa-02-still-blocked-1280.png`,
+  `qa-03-settings-blocked-1280.png`, `qa-04-missing-1280.png`, `qa-05-blocked-960.png`.
+- Harness: the first `-Start` failed its size check (1280x847, the known Edge bar race); the second start passed.
