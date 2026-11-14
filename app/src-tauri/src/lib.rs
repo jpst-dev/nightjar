@@ -104,7 +104,8 @@ pub fn run() {
                 },
             )?);
             // Before the window, like push-to-talk: no `updater_*` command can run without it.
-            app.manage(updater::Updater::default());
+            // The test build ("Nightjar Teste") keeps it off.
+            app.manage(updater::Updater::new(&app.config().identifier));
             // The main window comes from tauri.conf.json (`create: false`) but is built here so it can
             // answer WebView2's new-window request (without a handler WebView2 opens its default popup)
             // and refuse every navigation away from the app.
