@@ -560,6 +560,12 @@ button.person:hover,
 button.person[aria-expanded="true"] {
   background: var(--hover);
 }
+/* A voice room a dragged person would move to (header and people). */
+.drop-target {
+  background: var(--hover);
+  border-radius: var(--radius-sm);
+  transition: background 120ms;
+}
 /* A control the server locks: it keeps its place in the Tab order but looks inactive. */
 .btn[aria-disabled="true"] {
   cursor: not-allowed;

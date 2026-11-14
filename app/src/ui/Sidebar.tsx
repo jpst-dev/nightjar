@@ -8,6 +8,7 @@ import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { MenuButton, type MenuItem } from "./Menu";
 import type { ShownState } from "./people-model";
+import { dropTarget, isPersonDrag, PERSON_MIME, type PersonDrag } from "./person-drag";
 import { personTrigger, type OpenPerson } from "./person-menu-model";
 import { ServerIcon } from "./ServerIcon";
 import { statusMarks, type SidebarChannel, type SidebarTextChannel } from "./shell-model";
@@ -45,6 +46,15 @@ export type SidebarProps = {
   openPersonId: number | null;
   /** A click, a right-click or the context-menu keys on a person under a room open their menu. */
   onOpenPerson: OpenPerson;
+  /** A moderator's people rows can be dragged to another room (`canModerate`). */
+  canMove?: boolean;
+  /** The person being dragged and the room under the pointer: Shell's state (a drag's data is unreadable in `dragover`). */
+  dragging?: PersonDrag | null;
+  overChannel?: number | null;
+  onDragPerson?(drag: PersonDrag | null): void;
+  onDragOver?(channelId: number | null): void;
+  /** A person dropped on another voice room. */
+  onMovePerson?(userId: number, channelId: number): void;
 };
 
 const STATUS_ORDER: { id: UserStatus; hint?: string }[] = [
@@ -74,6 +84,9 @@ function statusItems(chosen: UserStatus): MenuItem<MeChoice>[] {
 }
 
 export function Sidebar(p: SidebarProps) {
+  /** The room a person drag over `channelId` would move to; null when this is not a person drag or not a target. */
+  const target = (types: readonly string[], channelId: number) =>
+    p.dragging && isPersonDrag(types) ? dropTarget(p.dragging, channelId) : null;
   const who = (
     <>
       <b>{p.me.name}</b>
@@ -109,7 +122,28 @@ export function Sidebar(p: SidebarProps) {
         )}
         <h3 className="side-label">{copy.shell.voiceChannels}</h3>
         {p.channels.map((ch) => (
-          <div key={ch.id}>
+          <div
+            key={ch.id}
+            data-drop-room={ch.id}
+            className={p.dragging && dropTarget(p.dragging, ch.id) !== null && p.overChannel === ch.id ? "drop-target" : undefined}
+            onDragOver={(e) => {
+              if (target(e.dataTransfer.types, ch.id) === null) return p.onDragOver?.(null);
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              p.onDragOver?.(ch.id);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) p.onDragOver?.(null);
+            }}
+            onDrop={(e) => {
+              const to = target(e.dataTransfer.types, ch.id);
+              if (to === null) return;
+              e.preventDefault();
+              p.onDragOver?.(null);
+              p.onMovePerson?.(p.dragging!.userId, to);
+              p.onDragPerson?.(null);
+            }}
+          >
             {/* The room button joins the call; the chat button and the ⋯ menu after it show on hover and on keyboard
                 focus in the row (the chat button also while it carries a mention count). The data attributes are where
                 Shell puts the focus back when that room's chat closes. */}
@@ -154,6 +188,16 @@ export function Sidebar(p: SidebarProps) {
                       type="button"
                       className="person"
                       data-person={person.id}
+                      draggable={p.canMove && person.id !== p.me.id ? true : undefined}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(PERSON_MIME, String(person.id));
+                        e.dataTransfer.effectAllowed = "move";
+                        p.onDragPerson?.({ userId: person.id, fromChannel: ch.id });
+                      }}
+                      onDragEnd={() => {
+                        p.onDragPerson?.(null);
+                        p.onDragOver?.(null);
+                      }}
                       aria-haspopup="dialog"
                       aria-expanded={p.openPersonId === person.id}
                       {...personTrigger(person.id, p.onOpenPerson)}

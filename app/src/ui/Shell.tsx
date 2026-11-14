@@ -34,7 +34,7 @@ import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound
 import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
 import { applyMuteFailure, type Audio } from "../voice/call-state";
-import { effectiveAudio, guardToggle, serverBlock, type ServerBlock } from "../voice/moderation";
+import { canModerate, effectiveAudio, guardToggle, serverBlock, type ServerBlock } from "../voice/moderation";
 import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
@@ -72,6 +72,7 @@ import {
   chatHeading,
   dockShare,
   joinAction,
+  moveAction,
   joinErrorText,
   meLocation,
   callRowStatus,
@@ -93,6 +94,7 @@ import { myShown, peopleColumn } from "./people-model";
 import { peopleToggle, peopleUnderHead, peopleView, watchOpenAfter } from "./people-place";
 import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 import { personActions } from "./person-actions";
+import type { PersonDrag } from "./person-drag";
 import { openerSelector, personMenu, type PersonAnchor, type PersonList } from "./person-menu-model";
 import { PersonMenu } from "./PersonMenu";
 import { ProfileCard } from "./ProfileCard";
@@ -525,6 +527,15 @@ export function Shell(props: ShellProps) {
     }, 0);
   }, []);
   const actions = useMemo(() => personActions(api), [api]);
+  // Dragging a person (a moderator) to another room: what is dragged and the room under the pointer. A drag that
+  // starts closes an open menu.
+  const [dragging, setDragging] = useState<PersonDrag | null>(null);
+  const [overChannel, setOverChannel] = useState<number | null>(null);
+  const dragPerson = (d: PersonDrag | null) => {
+    setDragging(d);
+    if (d !== null) setPersonOpen(null);
+    else setOverChannel(null);
+  };
   // "Mencionar": each new seq inserts `@login ` into the composer of the chat on screen.
   const [mention, setMention] = useState<MentionRequest | undefined>(undefined);
 
@@ -766,6 +777,17 @@ export function Shell(props: ShellProps) {
       })
       .catch((e: unknown) => setError(joinErrorText(e)));
   };
+
+  // `voice_move`: an admin moved me; the same path as a click on that room, only from a connected call.
+  const joinRef = useRef(join);
+  joinRef.current = join;
+  useEffect(
+    () =>
+      onServerMessage((m) => {
+        if (m.type === "voice_move" && moveAction(call.current, m.channel_id) === "join") joinRef.current(m.channel_id);
+      }),
+    [onServerMessage, call],
+  );
 
   const openShareDialog = () => {
     if (shareSettings && view.channelId !== null) setShareDialogFor(view.channelId);
@@ -1138,6 +1160,17 @@ export function Shell(props: ShellProps) {
         }
         openPersonId={openIn("side")}
         onOpenPerson={openPerson("side")}
+        canMove={canModerate(me)}
+        dragging={dragging}
+        overChannel={overChannel}
+        onDragPerson={dragPerson}
+        onDragOver={setOverChannel}
+        onMovePerson={(userId, channelId) =>
+          actions.move(userId, channelId).catch((e: unknown) => {
+            console.warn("person drag: move failed", e);
+            setError(copy.personMenu.actionFailed);
+          })
+        }
       />
       {showAdmin ? (
         <AdminPage

@@ -20,6 +20,7 @@ import {
   joinAction,
   joinErrorText,
   meLocation,
+  moveAction,
   rememberChannel,
   shareCards,
   shareLayout,
@@ -316,6 +317,16 @@ describe("joinAction", () => {
     expect(joinAction(inCall(10, {}), 10)).toBe("ignore");
     expect(joinAction(inCall(10, {}, "connecting"), 10)).toBe("ignore");
     expect(joinAction(inCall(10, {}, "reconnecting"), 10)).toBe("ignore");
+  });
+});
+
+describe("moveAction", () => {
+  it("follows a move only from a connected call into another room", () => {
+    expect(moveAction(idle, 10)).toBe("ignore");
+    expect(moveAction({ ...idle, channelId: 10 }, 10)).toBe("ignore");
+    expect(moveAction(inCall(10, {}, "connecting"), 11)).toBe("ignore");
+    expect(moveAction(inCall(10, {}), 10)).toBe("ignore");
+    expect(moveAction(inCall(10, {}), 11)).toBe("join");
   });
 });
 

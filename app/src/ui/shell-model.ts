@@ -101,6 +101,11 @@ export function joinAction(call: CallView, channelId: number): "join" | "ignore"
   return inCallChannel(call) === channelId ? "ignore" : "join";
 }
 
+/** A `voice_move` to a room: only a connected call follows it, and not into the room it is already in. */
+export function moveAction(call: CallView, channelId: number): "join" | "ignore" {
+  return call.status === "connected" && call.channelId !== channelId ? "join" : "ignore";
+}
+
 /** Shown name and photo of a person; null for a disabled user, `#id` for an unknown one. */
 function displayName(s: ServerState, id: number, serverUrl: string): { name: string; photo: string | null } | null {
   const u = s.users.get(id);

@@ -519,3 +519,104 @@ describe("Sidebar person rows", () => {
     expect(renderToStaticMarkup(<Sidebar {...withAna()} />)).not.toContain("Silenciado para mim");
   });
 });
+
+describe("Sidebar person drag", () => {
+  const person = (id: number) => ({
+    id,
+    name: `p${id}`,
+    photo: null,
+    screenSharing: false,
+    speaking: false,
+    micMuted: false,
+    deafened: false,
+    serverMuted: false,
+    serverDeafened: false,
+    localMuted: false,
+  });
+  const room2: SidebarChannel = { ...room, id: 2, name: "Jogos" };
+  const withRooms = (over: Partial<SidebarProps> = {}): SidebarProps => ({
+    ...props(over),
+    channels: [{ ...room, people: [person(2)] }, room2],
+  });
+  const tag = (h: string) => /<button[^>]*data-person="2"[^>]*>/.exec(h)?.[0] ?? "";
+  type Handlers = {
+    onDragStart(e: unknown): void;
+    onDragEnd(): void;
+    onDragOver(e: unknown): void;
+    onDragLeave(e: unknown): void;
+    onDrop(e: unknown): void;
+  };
+  const group = (p: SidebarProps, id: number) =>
+    findAll(Sidebar(p), "div").find((d) => (d.props as { "data-drop-room"?: number })["data-drop-room"] === id) as
+      | { props: Handlers & { className: string } }
+      | undefined;
+  const personEl = (p: SidebarProps) =>
+    findAll(Sidebar(p), "button").find((b) => (b.props as { "data-person"?: number })["data-person"] === 2) as
+      | { props: Handlers }
+      | undefined;
+  const ev = (types: string[]) => {
+    const log: string[] = [];
+    const dt = { types, dropEffect: "none", effectAllowed: "none", setData: (t: string) => log.push(`set ${t}`) };
+    return { e: { dataTransfer: dt, preventDefault: () => log.push("prevented"), currentTarget: { contains: () => false }, relatedTarget: null }, log, dt };
+  };
+
+  it("an admin's people rows are draggable, a member's are not", () => {
+    expect(tag(renderToStaticMarkup(<Sidebar {...withRooms({ canMove: true })} />))).toContain('draggable="true"');
+    expect(tag(renderToStaticMarkup(<Sidebar {...withRooms({ canMove: false })} />))).not.toContain("draggable");
+  });
+
+  it("starting a drag marks it, reports it and ends cleanly", () => {
+    const log: unknown[] = [];
+    const p = withRooms({ canMove: true, onDragPerson: (d) => log.push(d) });
+    const { e, dt } = ev([]);
+    personEl(p)!.props.onDragStart(e);
+    personEl(p)!.props.onDragEnd();
+    expect(log).toEqual([{ userId: 2, fromChannel: 1 }, null]);
+    expect(dt.effectAllowed).toBe("move");
+  });
+
+  it("dropping a person on another room moves them; the own room and a file drag do nothing", () => {
+    const moved: [number, number][] = [];
+    const p = withRooms({
+      canMove: true,
+      dragging: { userId: 2, fromChannel: 1 },
+      onMovePerson: (u, c) => moved.push([u, c]),
+    });
+    const ok = ev(["application/x-nightjar-person"]);
+    group(p, 2)!.props.onDrop(ok.e);
+    expect(moved).toEqual([[2, 2]]);
+    expect(ok.log).toContain("prevented");
+    const same = ev(["application/x-nightjar-person"]);
+    group(p, 1)!.props.onDrop(same.e);
+    expect(same.log).toEqual([]);
+    const file = ev(["Files"]);
+    group(p, 2)!.props.onDrop(file.e);
+    expect(file.log).toEqual([]);
+    expect(moved).toEqual([[2, 2]]);
+  });
+
+  it("dragover over a valid target is allowed and reported; elsewhere it is left alone", () => {
+    const over: (number | null)[] = [];
+    const p = withRooms({ canMove: true, dragging: { userId: 2, fromChannel: 1 }, onDragOver: (c) => over.push(c) });
+    const ok = ev(["application/x-nightjar-person"]);
+    group(p, 2)!.props.onDragOver(ok.e);
+    expect(ok.log).toEqual(["prevented"]);
+    expect(ok.dt.dropEffect).toBe("move");
+    const own = ev(["application/x-nightjar-person"]);
+    group(p, 1)!.props.onDragOver(own.e);
+    expect(own.log).toEqual([]);
+    expect(over).toEqual([2, null]);
+  });
+
+  it("only the hovered target room gets drop-target", () => {
+    const h = renderToStaticMarkup(
+      <Sidebar {...withRooms({ canMove: true, dragging: { userId: 2, fromChannel: 1 }, overChannel: 2 })} />,
+    );
+    expect(h.match(/drop-target/g)?.length).toBe(1);
+    const own = renderToStaticMarkup(
+      <Sidebar {...withRooms({ canMove: true, dragging: { userId: 2, fromChannel: 1 }, overChannel: 1 })} />,
+    );
+    expect(own).not.toContain("drop-target");
+    expect(renderToStaticMarkup(<Sidebar {...withRooms({ canMove: true, overChannel: 2 })} />)).not.toContain("drop-target");
+  });
+});
