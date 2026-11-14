@@ -71,8 +71,11 @@ backend was started again at the end (`listening on 127.0.0.1:3100`). LiveKit an
 Shots in the session scratchpad (`shots-tb\`), not in the repo. The tag itself shows only in Tauri (the strip is not
 rendered in a browser): unit tests plus the user's M1.
 
+## M1
+
+Done (user, 2026-11-13: "tudo funcionando"): installed `Nightjar-Teste_0.2.2_4b56046_x64-setup.exe` beside Nightjar,
+logged in to the real server with their own account; the tag, the tray name and the column checked.
+
 ## Pending
 
-- M1 (the user): install `deploy\test-builds\Nightjar-Teste_0.2.2_<commit>_x64-setup.exe`, log in, see the tag, the
-  tray name ("Nightjar Teste"), the column at a narrow width; Nightjar keeps working beside it.
-- Merge into `main` (the user's ok). The test installer is built from the branch's last commit.
+- Merge into `main` (user ok, 2026-11-13).
