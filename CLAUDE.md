@@ -338,3 +338,20 @@ group on Windows. Success = voice calls and screen share that work well.
 - Left as they were (pre-existing): the crop editor's title says "Trocar foto" for the server icon too; closing it does
   not return the focus to "Trocar ícone". `ui-shots.ps1`'s size check can read Edge before its 47 px bar shows (results,
   "Harness issue seen"); not fixed yet.
+
+## Test builds ("Nightjar Teste"; merged 2026-11-13, not released yet)
+- Spec `docs/superpowers/specs/2026-11-13-test-build-design.md`; plan and results `docs/plans/2026-11-13-plan-test-build.md`,
+  `docs/plans/2026-11-13-plan-test-build-results.md` (M1 ok, user); how-to in `backend/README.md`, "Test builds".
+- The user tries `main` before a release with `deploy\test-build.ps1` (anyone, an agent too: clean tree, no key, nothing
+  published). It builds "Nightjar Teste" (`tauri.test.conf.json`, identifier `dev.jpst.voiceapp.test`) into the git-ignored
+  `deploy\test-builds\`. Only the user installs it; never handed out. Promotion stays `release.ps1` from the same commit.
+- It installs beside Nightjar (own folder, WebView2 profile, single instance, toasts; the NSIS running-app check is by full
+  path). It talks to the real server with the user's own account; not in a call from both apps at once.
+- Its updater is off twice: the identifier gate in `updater.rs` (`TEST_IDENTIFIER`, log `updater: test build`) and a closed
+  local endpoint in the test config; a guard test pins both. The tray and window title read the product name.
+- `VITE_NIGHTJAR_TEST_BUILD=<short commit>` (set only by the script) shows `TESTE · <commit>` in the title strip;
+  `release.ps1` refuses to run with it in the shell or in an `app/.env*` file.
+- After a test build `target\release\patio.exe` is the test app: harness scripts that run it need a normal build first.
+- Same branch: below 1096 px with no chat on screen (`.shell.people-under-head`, exactly when the stage renders its head),
+  the overlaid people column starts under the stage head (89 px); with a chat it keeps 177 px. Stage banners then leave
+  the column's room (`min(560px, calc(100% - 220px))`).
