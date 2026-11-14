@@ -67,9 +67,15 @@ At every start of an allowed build:
 | absent (first start with this feature) | absent | marker `on`; only if that worked, write the Run value (the default) |
 | `on` | absent | write the Run value (a reinstall's uninstaller deleted it) |
 | `off` or unreadable | absent | nothing (off) |
-| any | our exact command | nothing; marker `on` if it said otherwise |
+| any | our command | nothing; marker `on` if it said otherwise |
 | any | another command | marker `on`, then rewrite the value with the current command (repair) |
 
+- "Our command": the same exe path compared without case, quotes or slash direction (an unquoted path ends at the
+  first space; a closing quote must be followed by a space), then the same arguments, exactly (`--autostart` is
+  compared byte for byte at start-up). The value is read as `REG_SZ` or, unexpanded (`RRF_NOEXPAND`), as
+  `REG_EXPAND_SZ` (a path written with `%LOCALAPPDATA%` then compares as another command and is rewritten as
+  `REG_SZ`). Any other type fails the
+  read: the start-up pass logs it and the switch shows the read failure.
 - An unreadable marker counts as `off`: a broken file never turns autostart on over the user.
 - If the marker cannot be written, the registry is not changed (the default is not applied; the switch reports a
   failure). Failure = nothing changes, never a lost "off".
@@ -88,7 +94,10 @@ value name, not the data).
 ### Starting hidden
 
 - The main window is built in `lib.rs` (`create: false`), so `tauri.conf.json` keeps `"visible"` unset; the builder
-  gets `.visible(false)` when the app starts hidden. Nothing flashes: the window is never shown.
+  gets `.visible(false).focused(false)` when the app starts hidden. Nothing flashes: the window is never shown. The
+  `focused(false)` matters even hidden: otherwise wry calls WebView2's `MoveFocus(PROGRAMMATIC)` at creation. When
+  the window is shown later (`tray::show_main`), its `set_focus` gives the window `WM_SETFOCUS`, on which wry moves
+  the focus into the webview.
 - The page loads and logs in as usual in the hidden window; `watchWindowHidden` asks the window state at start, so
   share video and the canto behave as in the tray.
 - The flag is honored in any build (it is the registry write that is gated), so a test-like build can be checked
@@ -121,9 +130,12 @@ In "Janela", under "Fechar a janela deixa o Nightjar na bandeja", only in Tauri:
 
 - label **"Iniciar com o Windows"**; hint **"Abre escondido na bandeja quando você entra no Windows."**
 - outside an installed Nightjar (dev, harness, "Nightjar Teste"): the row is dimmed and the switch disabled, hint
-  **"Só no Nightjar instalado."**
-- while the answer is not in: the switch is disabled.
+  **"Só no Nightjar instalado."**, linked to the switch with `aria-describedby` (a disabled switch leaves the Tab
+  order; screen readers still read the hint with it).
+- while the answer is not in, and while a change is in flight: the switch is disabled (not dimmed).
 - a failed change: **"Não foi possível mudar. Tente de novo."**, and the switch shows what the registry holds.
+- a failed read: **"Não foi possível saber se o Nightjar inicia com o Windows."** (never a "change" text); the
+  switch shows off and stays usable.
 
 All texts are provisional (orquestrador, 2026-11-14).
 
@@ -135,7 +147,8 @@ All texts are provisional (orquestrador, 2026-11-14).
   deletes), and the commands `autostart_status` / `autostart_set`.
 - `lib.rs`: the single-instance callback, the startup pass, `.visible` / `.focused` on the main window.
 - `updater.rs`: `before_exit` writes `show-after-update`; `is_installed` is shared.
-- App: `lib/autostart.ts` (commands; outside Tauri unavailable), `ui/autostart-model.ts` (store), `ui/AutostartToggle.tsx`.
+- App: `lib/autostart.ts` (commands; outside Tauri unavailable), `ui/autostart-model.ts` (store), and the row
+  (`AutostartSetting` / `AutostartRow`) in `ui/VoiceSettings.tsx`, beside the `Toggle` it uses.
 
 ## Known items
 
