@@ -4,7 +4,7 @@
 #
 #   pwsh app/scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<source title>"]
 #                                      [-ExePath <patio.exe>] [-TargetQuery "?still=1"] [-RealMedia]
-#                                      [-MicFileA <wav>] [-MicFileB <wav>] [-TargetSize <WxH>]
+#                                      [-MicFileA <wav>] [-MicFileB <wav>] [-TargetSize <WxH>] [-KeepMicNudge]
 #   pwsh app/scripts/share-clients.ps1 -Stop
 #
 # -RealMedia drops the fake media device: it also replaces getDisplayMedia's loopback audio with a beep, so
@@ -13,6 +13,9 @@
 # beep (make-test-audio.ps1 writes speech.wav and noise.wav); not with -RealMedia.
 # -TargetSize sizes the capture target window (e.g. 2560x1080; default 1000x600) and places it at 0,0. Chromium may
 # shrink a window that does not fit the monitor, so the script prints the real window size (CSS px and physical px).
+# -Start marks the one-time "Testar microfone" nudge done in both clients (micNudge.v1 = "done" over CDP).
+# -KeepMicNudge leaves it alone; the nudge then shows only on a profile that never logged in, so delete
+# edge-profile and webview2-profile in the scratch dir first.
 # Client A inherits this script's environment (e.g. NIGHTJAR_PTT_ALLOW_INJECTED=1 for push-to-talk checks).
 # Client A: Tauri (npm run tauri dev, or -App exe = built exe), CDP port 9222.
 # Client B: Edge on http://localhost:1420 (vite), temp --user-data-dir, CDP port 9223.
@@ -36,7 +39,8 @@ param(
   [string]$TargetQuery = '',
   [string]$MicFileA = '',
   [string]$MicFileB = '',
-  [ValidatePattern('^\d+x\d+$')][string]$TargetSize = ''
+  [ValidatePattern('^\d+x\d+$')][string]$TargetSize = '',
+  [switch]$KeepMicNudge
 )
 $ErrorActionPreference = 'Stop'
 # Agent checks never play a real call sound (Rust command and the vite build read these).
@@ -105,6 +109,30 @@ function Stop-Recorded {
     Write-Host "stopped $($p.name) (pid $($p.pid))"
   }
   Remove-Item $pidFile -Force
+}
+
+# The app shows the nudge while micNudge.v1 is "pending" (app/src/ui/mic-nudge.ts), read when the home mounts; a nudge
+# already on screen (a saved login) goes away only with a reload. Template literals keep the JS free of quotes for the
+# native call.
+function Set-MicNudgeDone([int]$port) {
+  $cdp = Join-Path $PSScriptRoot 'cdp.mjs'
+  $js = '(() => { localStorage.setItem(`micNudge.v1`, `done`); if (!document.querySelector(`.home-nudge`)) return `seeded`; ' +
+    'setTimeout(() => location.reload(), 0); return `reloading`; })()'
+  $back = 'document.readyState === `complete` && localStorage.getItem(`micNudge.v1`) === `done` && ' +
+    '!document.querySelector(`.home-nudge`)'
+  # Cosmetic: a few tries, then only a warning. It never stops the harness.
+  for ($try = 1; $try -le 3; $try++) {
+    try {
+      $raw = & node $cdp $port eval $js 2>$null
+      if ($LASTEXITCODE -eq 0) {
+        if ((($raw | Select-Object -Last 1) | ConvertFrom-Json) -ne 'reloading') { return }
+        & node $cdp $port wait $back 15000 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return }
+      }
+    } catch { }
+    Start-Sleep -Seconds 1
+  }
+  Write-Warning "could not mark the mic nudge done on CDP port $port after 3 tries: it may show in the shots"
 }
 
 if ($Stop) { Stop-Recorded; if (-not $Start) { return } }
@@ -208,6 +236,8 @@ try {
       if (-not $ready) { Start-Sleep -Seconds 2 }
     }
   }
+  # 5b. The one-time mic nudge, unless -KeepMicNudge.
+  if (-not $KeepMicNudge) { foreach ($port in 9222, 9223) { Set-MicNudgeDone $port } }
 
   # 6. Real target window size (the monitor may be narrower than -TargetSize).
   if ($TargetSize) {
@@ -228,6 +258,7 @@ try {
 Write-Host 'Client A (Tauri/WebView2): CDP port 9222'
 Write-Host 'Client B (Edge):           CDP port 9223'
 Write-Host "Capture source: '$Capture'"
+Write-Host "Mic nudge: $(if ($KeepMicNudge) { 'kept' } else { 'marked done' })"
 if ($TargetSize) {
   Write-Host $targetReport
   $tw = [int]($TargetSize -split 'x')[0]
