@@ -94,7 +94,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
     try {
       const urls = await checkServer();
       if (!urls) return;
-      const bad = validateAuthForm(mode, { username, password, invite, needsFirstUser });
+      const bad = validateAuthForm(mode, { username, password, repeat: password, invite, needsFirstUser });
       if (bad) {
         setError(bad);
         return;

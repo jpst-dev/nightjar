@@ -43,6 +43,13 @@ export const copy = {
     working: "Aguarde...",
     missingFields: "Preencha usuário e senha.",
     invalidServer: "Endereço do servidor inválido. Use https:// ou o nome do servidor.",
+    usernameHint: "3 a 32 caracteres: letras sem acento, números, ponto, hífen ou sublinhado.",
+    passwordWithRule: "Senha (pelo menos 8 caracteres)",
+    repeatPassword: "Repita a senha",
+    passwordMismatch: "As senhas não são iguais.",
+    invitePlaceholder: "Está na mensagem do convite",
+    haveInvite: "Recebeu um convite?",
+    haveInviteAction: "Criar conta",
   },
   main: {
     loggedAs: (name: string) => `Conectado como ${name}`,

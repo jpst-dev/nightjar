@@ -48,7 +48,7 @@ describe("appIsOutdated", () => {
 });
 
 describe("validateAuthForm", () => {
-  const ok = { username: "ana", password: "12345678", invite: "abc", needsFirstUser: false };
+  const ok = { username: "ana", password: "12345678", repeat: "12345678", invite: "abc", needsFirstUser: false };
   it("login_needs_username_and_password", () => {
     expect(validateAuthForm("login", { ...ok, username: " " })).toBe(copy.login.missingFields);
     expect(validateAuthForm("login", { ...ok, password: "" })).toBe(copy.login.missingFields);
@@ -58,5 +58,15 @@ describe("validateAuthForm", () => {
     expect(validateAuthForm("register", { ...ok, invite: " " })).toBe(copy.errors.byCode.invite_required);
     expect(validateAuthForm("register", { ...ok, invite: "", needsFirstUser: true })).toBeNull();
     expect(validateAuthForm("register", ok)).toBeNull();
+  });
+  it("register_checks_rules_in_order", () => {
+    expect(validateAuthForm("register", { ...ok, username: "joão" })).toBe(copy.errors.byCode.invalid_username);
+    expect(validateAuthForm("register", { ...ok, username: "admin" })).toBe(copy.errors.byCode.reserved_username);
+    expect(validateAuthForm("register", { ...ok, password: "1234567", repeat: "1234567" })).toBe(
+      copy.errors.byCode.invalid_password,
+    );
+    expect(validateAuthForm("register", { ...ok, repeat: "x" })).toBe(copy.login.passwordMismatch);
+    expect(validateAuthForm("register", { ...ok, repeat: "x", invite: "" })).toBe(copy.login.passwordMismatch);
+    expect(validateAuthForm("login", { ...ok, username: "joão", repeat: "" })).toBeNull();
   });
 });
