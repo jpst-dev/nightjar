@@ -151,11 +151,12 @@ LiveKit 1.13.11 itself unpublishes a track whose source leaves `canPublishSource
 | 9 | Locks (`aria-disabled` + tooltip) on the me-bar, dock and call band; red server marks; share dialog audio lock; "Assistir" lock | `a32a102`, `8e39788` |
 | 10 | `PersonMenu`, profile card, "Mencionar"; opener re-found by `[data-person]`; native context menu kept away | `79d0cbc`, `a0b13d6` |
 | 11 | Drag and drop onto another voice room; the app obeys `voice_move` | `881fcce` |
-| 12 | Checks and this record | this commit |
+| 12 | Checks and this record | `e2b43e6` |
+| Final review | One fix wave for the whole-branch review and the headless findings (see "Final review") | `7e884d6`, `d304c9a`, `8667328`, and the docs commit |
 
 ## Checks (Task 12, 2026-11-14)
 
-### Step 1 — full checks (worktree at `881fcce`)
+### Step 1 — full checks (run on the branch head `881fcce`, Task 11's commit; the branch base is `a4e789c`)
 - Backend, `cargo test` (agent target dir): 26 test binaries, every one `test result: ok`; **484 passed, 0 failed,
   0 ignored** (largest binary: `test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`).
 - `cargo clippy --all-targets -- -D warnings`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s)`, no warning.
@@ -230,7 +231,8 @@ Setup, as the probe did:
   `TrackSubscribed`, and inbound packets grew. Audible.
 - Unchecked, member self-muted before the block: `LocalTrackPublished`, then `TrackMuted` about 100 ms later. The track
   is disabled before the publish (`room.ts` `republishMic`), so only silence went out (24 packets, 1.7 KB). The member
-  stays muted, with the grey "microfone desligado" mark.
+  stays muted, with the own "microfone desligado" mark (at `881fcce` that mark was still `--danger`; it is grey only
+  after the final fix wave, see "Final review", I2).
 - The admin's box followed the server state each time (checked, then unchecked).
 
 **c.**
@@ -377,7 +379,7 @@ Every `Ruling` line of the ledger, in order, with what it costs if it is wrong.
    restored after an unmute (spec). Presence during a failed blocked join is left to the final review. Cost if wrong:
    that last point is checked later.
 7. T6 is docs-only and T7 touches only app files, so they ran in parallel; T8 waited for the T6 review. Cost if wrong:
-   none seen.
+   not stated in the ledger.
 8. T6 list, binding T8:
    - The trigger for media actions is LiveKit's local `ParticipantPermissionsChanged`; the `User` flags are for the UI
      only.
@@ -389,7 +391,8 @@ Every `Ruling` line of the ledger, in order, with what it costs if it is wrong.
 9. T8:
    - Blocked share audio → `ShareResult` `"live"` (video-only); `"audio-missing"` stays for a capture without audio.
      Cost if wrong: a one-line result change.
-   - A failed `mute()` after a republish → the mic is unpublished again (silent, shown muted).
+   - A failed `mute()` after a republish → the mic is unpublished again (silent, shown muted). Cost if wrong: not
+     stated in the ledger.
 10. T9: no "Áudio desativado no servidor" notice pane in the share's place. The spec as amended (the app stops
     watching; "Assistir" is disabled) wins over the plan's Step 3. Cost if wrong: one small pane to add.
 11. T10/T11 tests:
@@ -403,22 +406,66 @@ Every `Ruling` line of the ledger, in order, with what it costs if it is wrong.
 14. T12 headless checks stay page-only CDP; the native WebView2 context menu and a real mouse drag go to the user's M1.
     Cost if wrong: two behaviours confirmed later.
 
+## Final review (2026-11-14)
+One fix wave took the whole-branch review's findings and the two headless findings above. Commits: `7e884d6` (backend),
+`d304c9a` (app: engine and models), `8667328` (app: UI), then the docs commit. Details, the failing tests first and the
+full checks: `.superpowers/sdd/2026-11-14-plan-person-menu/final-fix-report.md` (git-ignored working notes).
+
+What was done:
+- **I1** (move fallback kicked a person who obeyed): the timer keeps the participant sid of each old room at request
+  time and removes only that same session (`Presence::sid_of`). Tests: moved A→B→A within the timeout, and a second
+  move A→C obeyed, remove nobody; a person who never moved is still removed.
+- **T5 test:** a member calling `voice-move` gets `403 {"code":"forbidden"}`.
+- **M2** (reconcile stale flags): before correcting a permission the reconcile re-reads that user's flags; a failed
+  read skips the correction. Test: a mute made while `list_participants` is paused is not undone.
+- **M4b:** `livekit.move_timeout_ms` is in `backend/README.md`.
+- **I3** (new app, older server): `serverBlock` coerces missing flags to `false`, so the tray and the audio path never
+  get `undefined`. The older-server reducer fixture lost the new fields again.
+- **M1** (audio labelled as screen share): remote audio is attached only from a Microphone or ScreenShareAudio
+  publication.
+- **T7 test:** "a lifted deafen keeps the mic lock while the mute stays" has its own input (own-muted, mic block).
+- **M3** (`voice_move` for an unknown channel): `moveAction` follows only into a voice channel the app knows.
+- **I2** (server marks not distinct): own marks beside names are grey (`--muted`), server marks `--danger` with the
+  class `server` in the channel list, the people column and the perch badge (titled with the server label).
+- **F1** (focus lost in the open menu): the popover root has `tabindex="-1"`; after a render that left the focus on
+  the body, it goes back to the first control (or the root). The two server boxes stay while the menu that showed them
+  is open; "Mover para" and "Desconectar da chamada" still need the person in voice.
+- **F2** (disabled "Incluir áudio" looked enabled): a visible hint "Silenciado no servidor: a transmissão vai sem som."
+  (provisional wording) tied with `aria-describedby`, the row dimmed (`.check-row:has(input:disabled)`), and no
+  whole-screen warning while blocked.
+
+Rulings of the final review, with what each costs if it is wrong:
+- I2: follow the spec ("a server mark replaces the matching own (grey) mark"); this changes the own-mark colour (red
+  → grey), for the user's M1. Cost if wrong: a one-line CSS revert plus another cue for the server mark.
+- F1: fix the focus and keep the server boxes while the menu is open. Cost if wrong: remove the input.
+- F2: a visible hint, a dimmed row, no whole-screen warning while blocked; wording provisional. Cost if wrong: a copy
+  change.
+- M1, M2, M3 folded into the wave. Cost if wrong: a small extra diff.
+
+### Known items after the final review
+- The presence blip of a blocked 0.2.2 join (not checked).
+- The sub-second window when a modified app rejoins with a pre-mute token (closed by the webhook re-apply).
+- Every person row is its own Tab stop.
+- The whole-screen warning also shows when the user unchecks audio themselves (pre-existing).
+
 ## Known items (deferred minors from the reviews)
 - **T1:** the migration test reads a post-migration row; the login path is not asserted.
 - **T2:** `permission_from_sources` reads only the mic; it relies on the mic + share-audio invariant.
 - **T3:** a race between concurrent `apply_permission` calls, and a no-op that skips re-applying. Both heal at the
   next join or reconcile.
 - **T4:**
-  - flags are read before `list_participants` awaits (a stale-map race that heals itself);
+  - flags are read before `list_participants` awaits (a stale-map race that heals itself; fixed in the final review, M2);
   - a duplicated "log failed set_permission" pattern.
 - **T5:**
   - `voice-disconnect` returns `409` (not `404`) for an unknown or disabled id;
-  - two moves in a row to different rooms: the first timer may remove the person while the second move is pending;
-  - untested: a disabled target on move, a non-admin `voice-move`, and a failed remove that still returns `204`;
+  - two moves in a row to different rooms: the first timer may remove the person while the second move is pending
+    (fixed in the final review, I1: a person who obeyed the second move is not removed);
+  - untested: a disabled target on move and a failed remove that still returns `204` (a non-admin `voice-move` is
+    tested since the final review);
   - 0.2.2's harmlessness for `voice_move` rests on its reducer's default case.
 - **T6:** the probe's wording slip (item 5) is corrected above.
 - **T7:**
-  - the moderation test "a lifted deafen keeps the mic lock" reuses the first test's input;
+  - the moderation test "a lifted deafen keeps the mic lock" reused the first test's input (fixed in the final review);
   - the `statusMarks` text drops "audio off" for a server mute + own deafen;
   - no `statusMarks` test with both server flags;
   - long fixture lines.
@@ -442,7 +489,8 @@ Every `Ruling` line of the ledger, in order, with what it costs if it is wrong.
   - perch tiles have no tooltip;
   - the open menu follows a person who moves to another room in the channel list;
   - `closePerson`'s focus restore can briefly focus the old opener;
-  - m1/m3/m5 have no unit tests (covered here, except the perch re-row).
+  - m1/m3/m5 have no unit tests (partly covered here: the perch re-row, disabling the person and leaving the call
+    closing the menu were not exercised).
 - **T11:**
   - stale drag state if the dragged row unmounts mid-drag;
   - the `dragstart` test does not assert `setData`;
@@ -466,3 +514,9 @@ Every `Ruling` line of the ledger, in order, with what it costs if it is wrong.
 - (b) The backend deploy applies migration `0009`: take a `--backup-now` with the new binary (or the manual
   `app.db.<date>-before-0009` copy) first.
 - (c) Server first, then the app release (`deploy/release.ps1`, by the user).
+- (d) A person on app 0.2.2 who is moved by an admin is removed from the call after the 10 s fallback: their app
+  ignores `voice_move`.
+- (e) A person on 0.2.2 who is server-muted and then unmuted mid-call stays silent until they rejoin: their app does not
+  republish the mic.
+- (f) Rollback: the old backend binary does not start on a database that has migration `0009`. The backup before the
+  deploy is mandatory, and a rollback means restoring it.

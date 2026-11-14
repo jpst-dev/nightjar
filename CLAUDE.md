@@ -380,6 +380,8 @@ group on Windows. Success = voice calls and screen share that work well.
   (token and `update_participant`); a running share does not get its audio back.
 - After an undeafen the app never re-watches shares by itself (the person clicks "Assistir"); on deafen it unsubscribes
   watched shares explicitly, because LiveKit resubscribes whatever is still `desired`.
+- Own mute/deafen marks beside names are grey (`--muted`); server marks are `--danger` with the class `server` (channel
+  list, people column, perch badge).
 - A move is asked of the person's app (`voice_move`); the backend removes them from the old room after 10 s if they
   are not in the target.
 - The reconcile never restores permissions when the flags read fails: it skips the correction for that pass.
