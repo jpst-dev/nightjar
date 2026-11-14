@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Invite } from "@api/Invite";
 import { normalizeServerUrl } from "../lib/server-url";
 import { GUIDE_URL, buildInviteMessage, inviteAddress, inviteDeadline, invitePeople } from "./invite-message";
-import { RELEASES_URL } from "./UpdateNotice";
+import { RELEASES_URL } from "../update/releases";
 
 const inv = (o: Partial<Invite> = {}): Invite =>
   ({ code: "K7MPQ2XRTA", created_at: 0, expires_at: 1795282200, max_uses: 1, uses: 0, ...o }) as Invite;

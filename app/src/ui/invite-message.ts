@@ -1,7 +1,7 @@
 // The message "Copiar convite" puts on the clipboard (spec "N1"): everything a new friend needs in one paste.
 import type { Invite } from "@api/Invite";
 import { copy } from "../copy";
-import { RELEASES_URL } from "./UpdateNotice";
+import { RELEASES_URL } from "../update/releases";
 
 export const GUIDE_URL = "https://github.com/jpst-dev/nightjar-releases#readme";
 export const TAILSCALE_URL = "https://tailscale.com/download";

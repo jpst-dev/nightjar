@@ -6,10 +6,8 @@ import { openUrl } from "../chat/open-url";
 import { copy } from "../copy";
 import type { UpdateController } from "../update/controller";
 import { noticeView } from "../update/notice";
+import { RELEASES_URL } from "../update/releases";
 import { Banner } from "./Banner";
-
-/** Where "Baixar o instalador" goes after an install that did not happen. */
-export const RELEASES_URL = "https://github.com/jpst-dev/nightjar-releases/releases/latest";
 
 export function UpdateNotice({
   update,
