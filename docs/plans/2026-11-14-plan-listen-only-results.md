@@ -225,3 +225,100 @@ injection, never `tailscale serve`; leave the definitive stack running at the en
 - Push-to-talk while listen-only does nothing. The tray shows muted, and its mute item retries the mic.
 - A friend sees a listen-only person with the grey muted mark and no speaking ring.
 - A server mute while listen-only locks the button ("Silenciado pelo servidor"). Lifting it leaves "Sem microfone".
+
+## QA and visual check (2026-11-14)
+
+QA agent (design eye), branch at `8b621af`, worktree `.claude/worktrees/listen-only`. Headless only (`app/scripts/ui-shots.ps1`
+from the worktree: temporary Edge profiles, sounds dry-run, updater off), test stack and test accounts only (A = `e2e-member`
+on 9231, B = `e2e-admin` on 9232), login through the form over CDP. Clicks were element `.click()` through `cdp.mjs eval`;
+no OS input. Screenshots (not in the repo): `%TEMP%\nightjar-qa-listen-only\` (`00`–`19`).
+
+### Checks (from `app/`, at `8b621af`)
+
+`npm run check`:
+
+```
+ Test Files  107 passed (107)
+      Tests  1651 passed (1651)
+```
+
+`npm run build`:
+
+```
+✓ 154 modules transformed.
+✓ built in 298ms
+```
+
+(plus vite's existing "Some chunks are larger than 500 kB" warning).
+
+### Stack switch
+
+Only the backend was switched (LiveKit and `tailscale serve` untouched), not `deploy/stop-local.ps1` / `start-local.ps1`.
+
+- Before: the only established link on 7880/8443/3100 was the definitive backend's own link to LiveKit
+  (`127.0.0.1:64773` → `7880`, pid 3416); no call, no friend. Port 1420 free.
+- 18:14:56 stopped the definitive backend (pid 3416, `--config backend\config.local.toml`).
+- 18:14:57 started the test backend hidden from the main checkout (pid 33484, `--config backend\config.e2e.local.toml`),
+  logs `%TEMP%\nightjar-stack-logs\qa-listen-only-e2e.*.log`: `listening on 127.0.0.1:3100`.
+- 18:24:42 stopped the test backend (after `ui-shots.ps1 -Stop`: vite and both clients stopped).
+- 18:24:43 started the definitive backend hidden (pid 39864), logs `qa-listen-only-main.*.log`:
+  `listening on 127.0.0.1:3100`; `GET /api/setup` → `200 {"needs_first_user":false}`.
+
+Test-database side effect: A was server-muted and unmuted again by B (person menu); the flag is off at the end.
+
+### Steps
+
+Publications were read from `RTCPeerConnection.getStats()` (a CDP hook that records the page's peer connections before
+the join); sound and call logs from a `console` hook (`call sound (dry run): ...`, `call: ...`).
+
+| Step | Result | What I saw |
+|---|---|---|
+| 2. Join with `NotFoundError` | pass | `getUserMedia` called once; log `call: joined listen-only (missing)` then `selfJoin`. Stage notice (info) "Você entrou só para ouvir: nenhum microfone encontrado. Conecte um e clique no microfone."; dock pill `dock-mic off`, label "Sem microfone", title "Sem microfone. Clique para tentar de novo.", `aria-pressed=false`, not `aria-disabled`; me-bar icon button same title and `aria-label` (`01`). A hears B: `inbound-rtp` audio (1091 packets) and one attached `<audio>`; no `outbound-rtp` audio. B: A with the grey mark in the channel list and the perch, "microfone desligado", no ring (`02`). |
+| 2. Call row, chat band | pass | In `geral` (stage-in-call) the call row shows the connection and room; the me-bar mic is the only mic control there and says "Sem microfone" (`03`). Room chat: the band's mic `band-cb off` with the same title (`04`). |
+| 2. Share while listen-only | pass | A shares the fake screen (dialog → "Escolher o que compartilhar"); A keeps "Sem microfone" and shows "Compartilhando" with 1 viewer (`05-a`); B watches it, `<video>` 1920x1080 playing (`05-b`). Share audio not checked (needs `share-clients.ps1 -RealMedia`). |
+| 3. Click retry, override on | pass | One more `getUserMedia` call; log `call: mic retry failed (missing)`; same notice, still "Sem microfone", no `outbound-rtp` audio, no sound (`06`). See finding S1. |
+| 3. Restore + `devicechange` | pass | 687 ms after the event the dock still said "Sem microfone" (debounce); by ~3 s: log `call: mic retry started the mic`, `call sound (dry run): unmute` (once), `outbound-rtp` audio, sender audio `enabled=true`, notice "Microfone conectado. Os outros já podem ouvir você.", dock "Microfone" / "Silenciar microfone" (`07`). B sees A with no mark and a speaking ring (`08`). The share kept running through the retry. |
+| 3. `NotAllowedError` | pass | Notice "Você entrou só para ouvir: o acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone e clique no microfone." (`09`). `devicechange`: no `getUserMedia` call, no log, notice unchanged. Click with the original restored: published unmuted, notice cleared, `unmute` once (`10`). |
+| 3. `NotReadableError` | pass | Notice "Você entrou só para ouvir: não foi possível ligar o microfone. Clique no microfone para tentar de novo." (`11`). Extra: A self-muted before the join; restore + `devicechange` → "Microfone conectado. Você continua silenciado.", published with `enabled=false`, no sound, dock "Microfone" muted (`12`). |
+| Extra: server mute while listen-only | pass | B server-mutes A: both mic controls locked (`aria-disabled=true`), title "Silenciado no servidor", dock label "Microfone", red marks (`17`). Lifted: back to "Sem microfone", clickable. See N1. |
+| 4. Settings out of a call | pass | `NotFoundError`: "Nenhum microfone encontrado. Conecte um para medir o nível." (`13`); `NotAllowedError`: "O acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade e segurança › Microfone." (`14`, `15`). "Testar microfone" `disabled` in both. Extra, in a listen-only call (`NotReadableError`): "Não foi possível ligar o microfone para medir o nível.", "Testar microfone" disabled (`16`). |
+| 4. 960x600 | pass | People column open: the dock pill is icon only (label kept for screen readers), off style; the notice fits beside the column (`18`). Column closed: "Sem microfone" label shown, dock fits (`19`). |
+
+Not run here: the mid-call "lost" path (`onInputLost(null)`), push-to-talk and the tray (Tauri only), a real device.
+
+### Design findings
+
+No blocker. Judged against the spec's "Visual identity" and `ui/shell.css`; the branch changes no CSS.
+
+Should-fix:
+
+- **S1. A failed click retry gives no feedback when the cause is the same** (A's stage, `06`). The click sets the notice to
+  the text that is already there and the button never changes, so nothing on screen (and nothing for a screen reader)
+  shows that the retry ran. A person who just plugged in a headset that Windows has not picked up yet cannot tell the
+  click did anything. Suggestion: a distinct text for a click retry that fails (e.g. "Ainda sem microfone: ..."), or clear
+  the notice at the click and set it again, so the banner visibly changes and is announced again.
+- **S2. Listen-only notices stay for the whole call and cannot be closed** (`03`, `04`, `07`, `12`). The stage notice has
+  no close and no timeout (existing `notice` behaviour), so a friend without a headset keeps the banner for the whole
+  call; in a text channel or the room's chat it floats over the top of the message list. The success texts ("Microfone
+  conectado...") also stay until leave. Suggestion: let the two "Microfone conectado..." texts clear after a few seconds,
+  and give the listen-only banner a close (or show it once and rely on the "Sem microfone" pill). Touches the shared
+  notice, so a small follow-up item.
+
+Nits:
+
+- **N1.** Server-muted while listen-only, the notice still says "Clique no microfone para tentar de novo." while every mic
+  control is locked (`17`). Rare (an admin muting a listen-only person).
+- **N2.** In the me-bar, the chat band and the icon-only dock at 960 px, listen-only looks exactly like self-muted (red
+  mic-off); only the tooltip differs. As the spec says; the dock pill's label and the notice carry the difference.
+- **N3. Pre-existing:** the chat band's badge (`.band-badge`, `color: var(--danger)`) is red for any mute, so a listen-only
+  or self-muted person is red in the band (`04z`) and grey everywhere else, against the "own mute grey, server mute red"
+  rule.
+- **N4. Pre-existing:** "Voz e áudio" repeats the cause under the meter and under "Testar microfone" (`15`); with the long
+  blocked sentence the repeat is noticeable.
+- **N5. Copy:** the blocked notice ends "› Microfone e clique no microfone": the path's last word and the instruction run
+  together. E.g. "...› Microfone. Depois clique no microfone." (spec text, so the orchestrator's call).
+- **N6. Docs:** the spec, the M1 list above and this file say "Silenciado pelo servidor"; the app's (existing) text is
+  "Silenciado no servidor".
+
+Seen, outside this branch: after each leave one empty hidden `<audio autoplay>` stays in the page (A had 1, 2, then 3
+across three calls); the `track.detach()` code in `room.ts` is unchanged by this branch. Not investigated further.
