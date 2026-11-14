@@ -596,7 +596,7 @@
   flex-wrap: wrap;
 }
 .call-row {
-  flex-basis: 100%;
+  flex: 1 0 100%; /* grows into the bar's padding: the negative margins alone only shift the row */
   display: flex;
   align-items: center;
   gap: 2px;
