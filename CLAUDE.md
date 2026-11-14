@@ -358,7 +358,8 @@ group on Windows. Success = voice calls and screen share that work well.
 
 ## Call row (merged 2026-11-14; app only, not released yet)
 - Design `docs/superpowers/specs/2026-11-13-call-row-design.md` (option C2, user, 2026-11-13). Plan and results:
-  `docs/plans/2026-11-13-plan-call-row.md`, `docs/plans/2026-11-13-plan-call-row-results.md`. App only.
+  `docs/plans/2026-11-13-plan-call-row.md`, `docs/plans/2026-11-13-plan-call-row-results.md` (M1 ok, user,
+  2026-11-14, test build from `f2151a3`). App only.
 - In a call the call band shows only above my room's chat. A text channel or another room's chat (layout `stage-in-call`)
   gets its out-of-call head with no connection mark, and my room's chat button sits before the X.
 - During a call `.me-bar` gets the call row on top (`CallRow`), in this order:

@@ -128,8 +128,11 @@ No product code was changed in this task.
   approved the refactor (2026-11-14): `SHARE_MENU` now lives in `shell-model.ts` beside `DockShare`, like
   `noiseMenuItems` in `settings-model.ts`; `Stage`, `ChatBand` and `CallRow` import it from there.
 
-## Pending
+## Status
 
-- The review fix wave (findings 1 and 2, and the review's other items), then a re-check of both heads.
-- **M1 with the user:** a real call in which the user tries the bar's noise menu and leave.
-- Merge into `main` (the user). No server deploy; the app release stays with the user (`deploy/release.ps1`).
+- Review fix wave done (`ba26785`, `243f1c2`, `a68ee40`); its scoped re-review found all items addressed.
+- Merged into `main` (fast-forward to `f2151a3`, user, 2026-11-14); `npm run check` 1468 tests and `npm run build`
+  green on the merged result.
+- **M1 ok (user, 2026-11-14):** test build `Nightjar-Teste_0.2.2_f2151a3_x64-setup.exe`, a real call; the user tried
+  the call row and the chats during a call: all ok.
+- Left: no server deploy; the app release stays with the user (`deploy/release.ps1`).
