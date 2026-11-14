@@ -47,6 +47,7 @@ export const copy = {
     passwordWithRule: "Senha (pelo menos 8 caracteres)",
     repeatPassword: "Repita a senha",
     passwordMismatch: "As senhas não são iguais.",
+    repeatMissing: "Repita a senha.",
     invitePlaceholder: "Está na mensagem do convite",
     haveInvite: "Recebeu um convite?",
     haveInviteAction: "Criar conta",

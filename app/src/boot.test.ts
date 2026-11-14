@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { copy } from "./copy";
-import { appIsOutdated, decideStartup, validateAuthForm, versionScreenText } from "./boot";
+import { accountFormError, appIsOutdated, decideStartup, validateAuthForm, versionScreenText } from "./boot";
 
 const session = { serverUrl: "https://x.ts.net", token: "t", userId: 3 };
 
@@ -68,5 +68,26 @@ describe("validateAuthForm", () => {
     expect(validateAuthForm("register", { ...ok, repeat: "x" })).toBe(copy.login.passwordMismatch);
     expect(validateAuthForm("register", { ...ok, repeat: "x", invite: "" })).toBe(copy.login.passwordMismatch);
     expect(validateAuthForm("login", { ...ok, username: "joão", repeat: "" })).toBeNull();
+  });
+  it("register_empty_repeat_asks_for_it", () => {
+    expect(validateAuthForm("register", { ...ok, repeat: "" })).toBe(copy.login.repeatMissing);
+    expect(copy.login.repeatMissing).toBe("Repita a senha.");
+  });
+});
+
+describe("accountFormError", () => {
+  const ok = { username: "ana", password: "12345678", repeat: "12345678" };
+  it("judges_the_account_without_the_server", () => {
+    expect(accountFormError("register", { ...ok, username: "joão" })).toBe(copy.errors.byCode.invalid_username);
+    expect(accountFormError("register", { ...ok, repeat: "x" })).toBe(copy.login.passwordMismatch);
+    expect(accountFormError("register", { ...ok, username: "" })).toBe(copy.login.missingFields);
+    expect(accountFormError("register", ok)).toBeNull();
+    expect(accountFormError("login", { ...ok, username: "joão", repeat: "" })).toBeNull();
+  });
+  it("matches_validateAuthForm_apart_from_the_invite", () => {
+    const cases = [ok, { ...ok, username: "ab" }, { ...ok, password: "1234567", repeat: "1234567" }, { ...ok, repeat: "" }];
+    for (const c of cases) {
+      expect(accountFormError("register", c)).toBe(validateAuthForm("register", { ...c, invite: "", needsFirstUser: true }));
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AuthResponse } from "@api/AuthResponse";
 import type { SetupStatus } from "@api/SetupStatus";
-import { validateAuthForm, type AuthMode } from "../boot";
+import { accountFormError, validateAuthForm, type AuthMode } from "../boot";
 import { copy } from "../copy";
 import { Api } from "../lib/api";
 import { messageFor, type AppError } from "../lib/errors";
@@ -125,6 +125,12 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
     if (busy) return;
     setError(null);
     setTouched({ username: true, password: true, repeat: true });
+    // Rules that need no server answer go first: a broken one sends no request at all.
+    const early = accountFormError(mode, { username, password, repeat });
+    if (early) {
+      setError(early);
+      return;
+    }
     setBusy(true);
     try {
       const urls = await checkServer();
