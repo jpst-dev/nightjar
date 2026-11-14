@@ -10,6 +10,8 @@ export type PersonMenuInput = {
   chatOnScreen: boolean;
   /** The voice rooms other than the person's own. */
   otherVoiceRooms: { id: number; name: string }[];
+  /** This open menu has shown the moderation group: the server boxes stay (a mis-unchecked box can be re-checked). */
+  moderationShown?: boolean;
 };
 
 export type PersonMenuModel = {
@@ -26,7 +28,8 @@ export type PersonMenuModel = {
 
 /**
  * The menu's groups. Moderation shows for a person in a voice room or one who carries a server flag (so a muted person
- * who left can still be unmuted); "Mover para" and "Desconectar" only in a voice room, and never on my own menu.
+ * who left can still be unmuted), and for as long as the open menu has shown it; "Mover para" and "Desconectar" only
+ * in a voice room, and never on my own menu.
  */
 export function personMenu(i: PersonMenuInput): PersonMenuModel {
   const self = i.person.id === i.me.id;
@@ -37,7 +40,7 @@ export function personMenu(i: PersonMenuInput): PersonMenuModel {
     local: !self,
     shareVolume: !self && i.sharingWithAudio,
     moderation:
-      canModerate(i.me) && (i.inVoice || flagged)
+      canModerate(i.me) && (i.inVoice || flagged || i.moderationShown === true)
         ? {
             move: inVoice ? i.otherVoiceRooms : null,
             serverMute: { checked: flagged, disabled: i.person.server_deafened },
@@ -46,6 +49,14 @@ export function personMenu(i: PersonMenuInput): PersonMenuModel {
           }
         : null,
   };
+}
+
+/**
+ * After a render of an open popover: the focus fell to the body (the focused control was removed, for example the
+ * moderation group or a slider vanished), so it goes back into the popover and Tab stays inside.
+ */
+export function needsRefocus(a: { active: Element | null; body: Element | null; root: Element | null }): boolean {
+  return a.root !== null && (a.active === null || a.active === a.body);
 }
 
 /** Where the menu was asked for: the person's element, and the pointer for a right-click. */

@@ -177,6 +177,8 @@ export const copy = {
     codec: "Codec",
     includeAudio: "Incluir áudio",
     audioHint: "No seletor do Windows que vai abrir, ligue também a opção de áudio. Ela vem desligada.",
+    // Provisional wording (final review, 2026-11-14).
+    audioServerMuted: "Silenciado no servidor: a transmissão vai sem som.",
     fullScreenWarning: "Tela inteira manda todo o som do PC. Para mandar só o som do jogo, compartilhe a janela dele.",
     choose: "Escolher o que compartilhar",
     cancel: "Cancelar",

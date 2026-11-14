@@ -106,6 +106,11 @@ describe("PersonMenu", () => {
     expect(html).not.toContain('role="menu"');
   });
 
+  it("the root takes the focus when no control can (tabindex -1)", () => {
+    const html = renderToStaticMarkup(<PersonMenu {...props()} />);
+    expect(html).toMatch(/<div class="person-pop" role="dialog" aria-labelledby="[^"]+" tabindex="-1"/);
+  });
+
   it("the three moderation items use the danger styling", () => {
     const html = renderToStaticMarkup(<PersonMenu {...props()} />);
     for (const label of ["Silenciar no servidor", "Desativar áudio no servidor", "Desconectar da chamada"]) {

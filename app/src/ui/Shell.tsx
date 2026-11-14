@@ -506,6 +506,8 @@ export function Shell(props: ShellProps) {
     from: PersonList;
     anchor: PersonAnchor;
     view: "menu" | "profile";
+    /** This open menu has shown the moderation group (its server boxes then stay while it is open). */
+    moderationShown?: boolean;
   } | null>(null);
   const personOpenerRef = useRef<HTMLElement | null>(null);
   const openPerson = (from: PersonList) => (id: number, anchor: PersonAnchor) => {
@@ -1010,6 +1012,22 @@ export function Shell(props: ShellProps) {
   // closes it.
   const menuPerson = personOpen !== null ? state?.users.get(personOpen.id) : undefined;
   const menuShown = personOpen !== null && menuPerson !== undefined && !menuPerson.disabled && state !== null;
+  const menuRoom = menuShown && menuPerson !== undefined && state !== null ? channelOf(state, menuPerson.id) : null;
+  const menuModel =
+    menuShown && personOpen !== null && menuPerson !== undefined && state !== null
+      ? personMenu({
+          me,
+          person: menuPerson,
+          inVoice: menuRoom !== null,
+          // Share audio is only known for the people in my call.
+          sharingWithAudio: cards.some((c) => c.id === menuPerson.id && c.sharing && c.audio),
+          chatOnScreen: shownView !== null,
+          otherVoiceRooms: voiceChannels(state)
+            .filter((c) => c.id !== menuRoom)
+            .map((c) => ({ id: c.id, name: c.name })),
+          moderationShown: personOpen.moderationShown,
+        })
+      : null;
   // After each render: a disabled or unknown person closes the menu (the focus goes back to the opener). A list that
   // re-created the person's button (the perch re-rows, the people column moves them between Online and Offline, or
   // goes from beside to the split) re-anchors it; a person no longer in that list closes it.
@@ -1018,6 +1036,10 @@ export function Shell(props: ShellProps) {
     if (!menuShown) {
       closePerson();
       return;
+    }
+    // Once shown, the moderation group stays for as long as this menu is open.
+    if (menuModel?.moderation && !personOpen.moderationShown) {
+      setPersonOpen((o) => (o === null ? o : { ...o, moderationShown: true }));
     }
     if (personOpen.anchor.el.isConnected) return;
     const again = document.querySelector<HTMLElement>(openerSelector(personOpen.from, personOpen.id));
@@ -1030,9 +1052,8 @@ export function Shell(props: ShellProps) {
   });
   const openIn = (from: PersonList) => (personOpen?.from === from ? personOpen.id : null);
   let personLayer = null;
-  if (menuShown && personOpen !== null && menuPerson !== undefined && state !== null) {
+  if (menuShown && personOpen !== null && menuPerson !== undefined && state !== null && menuModel !== null) {
     const id = menuPerson.id;
-    const room = channelOf(state, id);
     const failed = (what: string) => (e: unknown) => {
       console.warn(`person menu: ${what} failed`, e);
       setError(copy.personMenu.actionFailed);
@@ -1050,17 +1071,7 @@ export function Shell(props: ShellProps) {
       ) : (
         <PersonMenu
           key={`menu-${id}`}
-          model={personMenu({
-            me,
-            person: menuPerson,
-            inVoice: room !== null,
-            // Share audio is only known for the people in my call.
-            sharingWithAudio: cards.some((c) => c.id === id && c.sharing && c.audio),
-            chatOnScreen: shownView !== null,
-            otherVoiceRooms: voiceChannels(state)
-              .filter((c) => c.id !== room)
-              .map((c) => ({ id: c.id, name: c.name })),
-          })}
+          model={menuModel}
           person={menuPerson}
           anchor={personOpen.anchor}
           volume={getVolume(perServer, id)}

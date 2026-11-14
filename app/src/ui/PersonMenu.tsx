@@ -4,7 +4,7 @@ import { copy } from "../copy";
 import { shownName } from "../state/people";
 import { Icon } from "./icons";
 import { trapTab, useEscapeLayer } from "./layers";
-import { placePopover, type PersonAnchor, type PersonMenuModel } from "./person-menu-model";
+import { needsRefocus, placePopover, type PersonAnchor, type PersonMenuModel } from "./person-menu-model";
 
 const FIRST_CONTROL = "button:not([disabled]), input:not([disabled])";
 
@@ -77,9 +77,16 @@ export function usePersonPop(ref: RefObject<HTMLElement | null>, anchor: PersonA
     window.addEventListener("pointerdown", onDown);
     return () => window.removeEventListener("pointerdown", onDown);
   }, [ref, onClose]);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>(FIRST_CONTROL)?.focus();
+  const focusInside = useCallback(() => {
+    const el = ref.current;
+    (el?.querySelector<HTMLElement>(FIRST_CONTROL) ?? el)?.focus();
   }, [ref]);
+  useEffect(focusInside, [focusInside]);
+  // After every render: a focused control that disappeared (the person left the call, a share stopped) leaves the
+  // focus on the body while the popover stays open; it goes back in.
+  useEffect(() => {
+    if (needsRefocus({ active: document.activeElement, body: document.body, root: ref.current })) focusInside();
+  });
 }
 
 export type PersonMenuProps = {
@@ -173,7 +180,14 @@ export function PersonMenuView(
   const mod = p.model.moderation;
   const roomsId = `${p.nameId}-rooms`;
   return (
-    <div ref={p.rootRef} className="person-pop" role="dialog" aria-labelledby={p.nameId} {...popRootHandlers}>
+    <div
+      ref={p.rootRef}
+      className="person-pop"
+      role="dialog"
+      aria-labelledby={p.nameId}
+      tabIndex={-1}
+      {...popRootHandlers}
+    >
       <div className="pm-group">
         <h3 id={p.nameId} className="pm-name">
           {shownName(p.person)}

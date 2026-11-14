@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { copy } from "../copy";
 import { Perch, type PerchProps } from "./Perch";
 import type { Tile } from "./shell-model";
 
@@ -47,6 +48,16 @@ describe("Perch", () => {
     expect(render(muted, { strip: true })).toContain('<span class="sr-only">microfone desligado</span>');
     expect(render(muted, { strip: false })).not.toContain("sr-only");
     expect(render(tile({ speaking: true }), { strip: true })).not.toContain("sr-only");
+  });
+
+  it("a server mark on the badge carries the server class and label; an own mark does not", () => {
+    const muted = render(tile({ serverMuted: true }));
+    expect(muted).toContain(`<span class="perch-badge server" title="${copy.moderation.serverMuted}">`);
+    const deafened = render(tile({ serverDeafened: true }));
+    expect(deafened).toContain(`<span class="perch-badge server" title="${copy.moderation.serverDeafened}">`);
+    const own = render(tile({ micMuted: true }));
+    expect(own).toContain('<span class="perch-badge">');
+    expect(own).not.toContain("perch-badge server");
   });
 
   it("every tile, mine too, is a button that opens the person's dialog", () => {

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ShareSettings } from "@api/ShareSettings";
+import { copy } from "../copy";
 import { ShareDialog, startPrefs, type ShareDialogProps } from "./ShareDialog";
 
 const share: ShareSettings = {
@@ -40,7 +41,22 @@ describe("ShareDialog audio while the server blocks receiving", () => {
     const box = checkbox(h);
     expect(box).not.toContain('checked=""');
     expect(box).toContain('disabled=""');
-    expect(h).toContain('title="Silenciado no servidor"');
+  });
+
+  it("explains the block in a visible hint tied to the box, and drops the whole-screen warning", () => {
+    const h = render({ audioBlocked: true });
+    const id = /aria-describedby="([^"]+)"/.exec(checkbox(h))?.[1];
+    expect(id).toBeTruthy();
+    expect(h).toContain(`<p id="${id}" class="hint">${copy.share.audioServerMuted}</p>`);
+    expect(copy.share.audioServerMuted).toBe("Silenciado no servidor: a transmissão vai sem som.");
+    expect(h).not.toContain(copy.share.fullScreenWarning);
+  });
+
+  it("has no block hint and keeps the whole-screen warning when not blocked", () => {
+    const h = render();
+    expect(checkbox(h)).not.toContain("aria-describedby");
+    expect(h).not.toContain("Silenciado no servidor");
+    expect(h).toContain(copy.share.fullScreenWarning);
   });
 
   it("starts without audio whatever the saved choice", () => {

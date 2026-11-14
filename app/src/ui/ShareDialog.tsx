@@ -130,16 +130,23 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose, au
           </div>
         </section>
         <section>
-          <label className="check-row" title={audioBlocked ? copy.moderation.serverMuted : undefined}>
+          <label className="check-row">
             <input
               type="checkbox"
               checked={includeAudio}
               disabled={audioBlocked}
+              aria-describedby={audioBlocked ? "share-audio-blocked" : undefined}
               onChange={(e) => setIncludeAudio(e.target.checked)} />
             <span>{copy.share.includeAudio}</span>
           </label>
+          {/* Like the AV1 hint: an unavailable option says why in a visible line (a disabled box takes no focus). */}
+          {audioBlocked && (
+            <p id="share-audio-blocked" className="hint">
+              {copy.share.audioServerMuted}
+            </p>
+          )}
           {includeAudio && <p className="hint">{copy.share.audioHint}</p>}
-          <p className="hint warn-text">{copy.share.fullScreenWarning}</p>
+          {!audioBlocked && <p className="hint warn-text">{copy.share.fullScreenWarning}</p>}
         </section>
         <footer className="dialog-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>

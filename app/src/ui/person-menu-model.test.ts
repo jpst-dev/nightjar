@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { User } from "@api/index";
 import {
+  needsRefocus,
   openerSelector,
   opensPersonMenu,
   personMenu,
@@ -38,6 +39,25 @@ const input = (over: Partial<PersonMenuInput>): PersonMenuInput => ({
 });
 
 describe("personMenu", () => {
+  it("keeps the server boxes while the menu that showed them stays open (flags cleared, not in voice)", () => {
+    const m = personMenu(input({ me: admin, person: user(2), inVoice: false, moderationShown: true }));
+    expect(m.moderation).toEqual({
+      move: null,
+      serverMute: { checked: false, disabled: false },
+      serverDeafen: { checked: false },
+      disconnect: false,
+    });
+  });
+
+  it("a fresh open with no flags and not in voice has no moderation", () => {
+    expect(personMenu(input({ me: admin, person: user(2), inVoice: false })).moderation).toBeNull();
+    expect(personMenu(input({ me: admin, person: user(2), inVoice: false, moderationShown: false })).moderation).toBeNull();
+  });
+
+  it("the sticky boxes never give moderation to a member", () => {
+    expect(personMenu(input({ inVoice: false, moderationShown: true })).moderation).toBeNull();
+  });
+
   it("member opening another member in voice: no moderation, local controls", () => {
     const m = personMenu(input({}));
     expect(m.moderation).toBeNull();
@@ -202,5 +222,21 @@ describe("placePopover", () => {
       x: 300,
       y: 300,
     });
+  });
+});
+
+describe("needsRefocus", () => {
+  const body = { tag: "body" } as unknown as Element;
+  const root = { tag: "root" } as unknown as Element;
+  const inside = { tag: "button" } as unknown as Element;
+
+  it("pulls the focus back when it fell to the body (a focused control was removed)", () => {
+    expect(needsRefocus({ active: body, body, root })).toBe(true);
+    expect(needsRefocus({ active: null, body, root })).toBe(true);
+  });
+
+  it("leaves a focus that is somewhere, or a popover that is not there", () => {
+    expect(needsRefocus({ active: inside, body, root })).toBe(false);
+    expect(needsRefocus({ active: body, body, root: null })).toBe(false);
   });
 });

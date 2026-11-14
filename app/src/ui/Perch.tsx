@@ -68,7 +68,7 @@ function Person({
   onOpenPerson: OpenPerson;
 }) {
   const marks = statusMarks(tile);
-  const badge = marks.icons.at(-1)?.name;
+  const badge = marks.icons.at(-1);
   const status = marks.text ?? (tile.isMe ? copy.shell.you : tile.speaking ? copy.shell.speaking : null);
   return (
     <button
@@ -87,9 +87,13 @@ function Person({
           </>
         )}
         <Avatar id={tile.id} name={tile.name} size="xl" speaking={tile.speaking} photo={tile.photo} />
+        {/* Aria-hidden icon (.st or the strip's sr-only text says it); a server mark is red and titled. */}
         {badge && (
-          <span className="perch-badge">
-            <Icon name={badge} size={15} />
+          <span
+            className={badge.server ? "perch-badge server" : "perch-badge"}
+            title={badge.server ? (badge.name === "micOff" ? copy.moderation.serverMuted : copy.moderation.serverDeafened) : undefined}
+          >
+            <Icon name={badge.name} size={15} />
           </span>
         )}
         {/* Grey, on the avatar's other side: I muted this person's voice for myself. */}

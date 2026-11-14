@@ -457,6 +457,30 @@ describe("shell.css", () => {
     expect(decl(".pm-check.danger:has(input:disabled)", "color")).toBe("var(--faint)");
   });
 
+  it("own_marks_beside_names_are_grey_and_server_marks_red", () => {
+    const decl = (selector: string, prop: string) =>
+      parse(shellCss)
+        .find((r) => r.selectors.includes(selector) && r.declarations.some((x) => x.prop === prop))
+        ?.declarations.find((x) => x.prop === prop)?.value;
+    // A server mark replaces the matching own mark: own grey (--muted), server --danger.
+    for (const own of [".icon-off", ".person .icon-off .icon", ".perch-badge"]) {
+      expect(decl(own, "color")).toBe("var(--muted)");
+    }
+    for (const server of [".icon-off.server", ".icon-off.server .icon", ".perch-badge.server"]) {
+      expect(decl(server, "color")).toBe("var(--danger)");
+    }
+  });
+
+  it("a_disabled_check_row_is_dimmed_in_the_tokens", () => {
+    const decl = (selector: string, prop: string) =>
+      parse(shellCss)
+        .find((r) => r.selectors.includes(selector) && r.declarations.some((x) => x.prop === prop))
+        ?.declarations.find((x) => x.prop === prop)?.value;
+    // "Incluir áudio" while the server blocks the mic: it looks unavailable, not unchecked.
+    expect(decl(".check-row:has(input:disabled)", "color")).toBe("var(--faint)");
+    expect(decl(".check-row:has(input:disabled)", "cursor")).toBe("not-allowed");
+  });
+
   it("the_close_button_reaches_the_corner", () => {
     const decl = (selector: string, prop: string) =>
       parse(shellCss)

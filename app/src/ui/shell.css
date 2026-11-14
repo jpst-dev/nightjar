@@ -532,9 +532,10 @@
 .person .icon-live .icon {
   color: var(--live);
 }
+/* Mute marks beside a name: my own choice grey; a server mark (it replaces the own one) in the danger red. */
 .icon-off,
 .person .icon-off .icon {
-  color: var(--danger);
+  color: var(--muted);
 }
 .icon-off.server,
 .icon-off.server .icon {
@@ -1040,8 +1041,12 @@ button.perch-person:hover {
   display: grid;
   place-items: center;
   background: var(--raised);
-  color: var(--danger);
+  color: var(--muted);
   box-shadow: 0 0 0 2px var(--bg);
+}
+/* A server mark replaces the own (grey) one: the danger red. */
+.perch-badge.server {
+  color: var(--danger);
 }
 /* "Silenciado para mim": on the avatar's other side, grey. */
 .perch-badge.local {
@@ -2431,6 +2436,11 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: center;
   gap: 10px;
   cursor: pointer;
+}
+/* An option that cannot be used now ("Incluir áudio" while server-muted): dimmed, in the tokens. */
+.check-row:has(input:disabled) {
+  color: var(--faint);
+  cursor: not-allowed;
 }
 .check-row input {
   width: 18px;
