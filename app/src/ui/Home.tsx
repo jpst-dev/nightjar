@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { copy } from "../copy";
+import type { ConnectionStatus } from "../lib/ws";
+import { loadSession } from "../settings/settings";
 import { Avatar } from "./Avatar";
-import { AWAY_GRACE_MS, type HomeRoom, type HomeView } from "./home-model";
+import { createAwayGrace, withoutMe, type HomeRoom, type HomeView } from "./home-model";
 import { Logo } from "./Logo";
 
 export type HomeProps = {
@@ -12,8 +14,10 @@ export type HomeProps = {
 
 /** The stage out of a call: where everyone is. */
 export function Home({ view, onJoin, onOpenAdmin }: HomeProps) {
+  const away = view.kind === "away";
+  const awayShown = useAwayGrace(away ? view.status : "online", away && view.rooms !== null);
   if (view.kind === "loading") return null;
-  if (view.kind === "away") return <HomeAwayAfterGrace rooms={view.rooms} />;
+  if (view.kind === "away") return awayShown ? <HomeAway rooms={withoutMe(view.rooms, savedUserId())} /> : null;
   if (view.kind === "no-rooms") {
     return (
       <HomeLayout>
@@ -46,20 +50,22 @@ export function Home({ view, onJoin, onOpenAdmin }: HomeProps) {
   );
 }
 
-/** False until `ms` have passed since the component mounted. */
-function useElapsed(ms: number): boolean {
-  const [elapsed, setElapsed] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setElapsed(true), ms);
-    return () => clearTimeout(timer);
-  }, [ms]);
-  return elapsed;
+/** `createAwayGrace` for the life of the home (the rules live there). */
+function useAwayGrace(status: ConnectionStatus, known: boolean): boolean {
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const [grace] = useState(() => createAwayGrace(rerender));
+  useEffect(() => grace.update(status, known), [grace, status, known]);
+  useEffect(() => () => grace.dispose(), [grace]);
+  return grace.shown();
 }
 
-// Mounted only while away (`connecting` and `offline` are one kind), so the grace counts from the moment the home lost
-// its connection or opened without one, and a reconnect resets it.
-function HomeAwayAfterGrace({ rooms }: { rooms: HomeRoom[] | null }) {
-  return useElapsed(AWAY_GRACE_MS) ? <HomeAway rooms={rooms} /> : null;
+// Shell does not hand the home my id (D2 stays out of `Shell.tsx`); the saved session is the signed-in user.
+function savedUserId(): number | null {
+  try {
+    return loadSession(window.localStorage)?.userId ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -71,7 +77,7 @@ export function HomeAway({ rooms }: { rooms: HomeRoom[] | null }) {
     <HomeLayout>
       <h1>{copy.home.away.title}</h1>
       <p>{copy.home.away.hint}</p>
-      {rooms !== null && (
+      {rooms !== null && rooms.length > 0 && (
         <>
           <p className="home-caption">{copy.home.away.lastList}</p>
           <ul className="home-rooms stale">

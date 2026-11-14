@@ -18,10 +18,12 @@ describe("HomeAway", () => {
     expect(copy.home.away.hint).toContain("Tailscale");
   });
 
-  it("without a last list shows no caption and no list", () => {
-    const html = renderToStaticMarkup(<HomeAway rooms={null} />);
-    expect(html).not.toContain(copy.home.away.lastList);
-    expect(html).not.toContain("<ul");
+  it("without a last list, or with no rooms in it, shows no caption and no list", () => {
+    for (const none of [null, []]) {
+      const html = renderToStaticMarkup(<HomeAway rooms={none} />);
+      expect(html).not.toContain(copy.home.away.lastList);
+      expect(html).not.toContain("<ul");
+    }
   });
 
   it("shows the last list read-only: rooms and people, nothing to click", () => {
@@ -39,11 +41,6 @@ describe("HomeAway", () => {
 });
 
 describe("Home", () => {
-  it("renders nothing while away until the grace ends", () => {
-    const html = renderToStaticMarkup(<Home view={{ kind: "away", rooms }} onJoin={noop} onOpenAdmin={noop} />);
-    expect(html).toBe("");
-  });
-
   it("online rooms still offer Entrar", () => {
     const [primary, other] = rooms as [HomeRoom, HomeRoom];
     const html = renderToStaticMarkup(

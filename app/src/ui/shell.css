@@ -921,6 +921,9 @@ button.person[aria-expanded="true"] {
 .home-rooms.stale .home-room .name {
   color: var(--muted);
 }
+.home-rooms.stale .avatar {
+  opacity: 0.55;
+}
 .home-logo {
   width: 230px;
   height: 230px;
