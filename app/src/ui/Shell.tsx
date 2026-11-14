@@ -104,6 +104,8 @@ import {
   createRetrySound,
   finishClickRetry,
   micClickAction,
+  noticeClearMs,
+  noticeForLock,
 } from "./listen-only";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
 import { useEscapeLayer } from "./layers";
@@ -220,6 +222,14 @@ export function Shell(props: ShellProps) {
   const { session, onUnauthorized, serverStore, onServerMessage } = props;
   const state = useStore(props.serverStore);
   const [notice, setNotice] = useState<string | null>(null);
+  // The two "Microfone conectado..." texts clear by themselves, only while still shown (leave and unmount clear the timer).
+  useEffect(() => {
+    const ms = noticeClearMs(notice);
+    if (ms === null) return;
+    const shown = notice;
+    const timer = setTimeout(() => setNotice((n) => (n === shown ? null : n)), ms);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const { api, call, settings, perServer } = useMemo(() => {
     const api = new Api(session.serverUrl, session.token, onUnauthorized);
     const settings = createSettingsStore(storage);
@@ -485,6 +495,7 @@ export function Shell(props: ShellProps) {
     });
     if (action === "toggle") toggleAudio("mute");
     if (action !== "retry" || clickRetryRef.current) return;
+    const before = call.current.micProblem;
     const prev = audioRef.current;
     const { next, muted } = clickRetryStart(prev, blockRef.current);
     // No sound here: the retry's outcome decides it.
@@ -495,7 +506,7 @@ export function Shell(props: ShellProps) {
     void run.then((ok) => {
       if (clickRetryRef.current === run) clickRetryRef.current = null;
       finishClickRetry(
-        { ok, run, prev, next, current: audioRef.current, problem: call.current.micProblem, block: blockRef.current },
+        { ok, run, before, prev, next, current: audioRef.current, problem: call.current.micProblem, block: blockRef.current },
         {
           setAudio: (a) => {
             audioRef.current = a;
@@ -1385,7 +1396,7 @@ export function Shell(props: ShellProps) {
           error={error}
           dropText={banners.drop}
           rejoin={banners.rejoin !== null ? { text: banners.rejoin, onCancel: cancelRejoin } : null}
-          notice={notice}
+          notice={noticeForLock(notice, block.mic)}
           updateNotice={<UpdateNotice update={props.update} inCall={inCall} />}
           audio={eff}
           receiveBlocked={block.receive || !view.server.receiveAllowed}

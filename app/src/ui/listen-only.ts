@@ -9,7 +9,41 @@ import { listenOnlyNotice } from "./shell-model";
 /** What the stage notice does after a retry. */
 export type NoticeUpdate = { kind: "keep" } | { kind: "set"; text: string } | { kind: "clearListenOnly" };
 
-const LISTEN_ONLY_TEXTS: readonly string[] = Object.values(copy.stage.listenOnly);
+const lo = copy.stage.listenOnly;
+const LISTEN_ONLY_TEXTS: readonly string[] = [
+  lo.missing,
+  lo.blocked,
+  lo.failed,
+  lo.lost,
+  lo.back,
+  lo.backMuted,
+  ...Object.values(lo.still),
+  ...Object.values(lo.locked),
+];
+
+/** Each listen-only text that tells to click the mic, and the same cause without it (shown while server-muted). */
+const LOCKED_TEXT = new Map<string, string>([
+  [lo.missing, lo.locked.missing],
+  [lo.blocked, lo.locked.blocked],
+  [lo.failed, lo.locked.failed],
+  [lo.lost, lo.locked.lost],
+  [lo.still.missing, lo.locked.missing],
+  [lo.still.blocked, lo.locked.blocked],
+  [lo.still.failed, lo.locked.failed],
+]);
+
+/** The notice as shown: while the server locks the mic, no "clique no microfone" (the click does nothing then). */
+export function noticeForLock(n: string | null, locked: boolean): string | null {
+  return locked && n !== null ? (LOCKED_TEXT.get(n) ?? n) : n;
+}
+
+/** How long the two "Microfone conectado..." texts stay before they clear by themselves. */
+export const NOTICE_CLEAR_MS = 5000;
+
+/** `NOTICE_CLEAR_MS` for a notice that clears by itself (the two success texts), else null (it stays). */
+export function noticeClearMs(n: string | null): number | null {
+  return n === lo.back || n === lo.backMuted ? NOTICE_CLEAR_MS : null;
+}
 
 /** The notice after `u`: "clearListenOnly" clears only a listen-only text (another notice stays). */
 export function applyNotice(current: string | null, u: NoticeUpdate): string | null {
@@ -36,11 +70,13 @@ export function clickRetryStart(a: Audio, b: ServerBlock): { next: Audio; muted:
 
 /**
  * A finished click retry. Failure: my state goes back to `prev` (only if nothing changed it since the click) and the
- * notice says the new cause (nothing when the call it was for is gone). Success: an open mic clears the listen-only
- * notice; a mic that ends muted (deafened, server-muted) says so. `open`: play "unmute".
+ * notice says the cause: "Ainda sem microfone..." when it is the one from before the click (`before`), so the banner
+ * changes; nothing when the call it was for is gone. Success: an open mic clears the listen-only notice; a mic that ends
+ * muted (deafened, server-muted) says so. `open`: play "unmute".
  */
 export function clickRetryDone(r: {
   ok: boolean;
+  before: MicProblem | null;
   prev: Audio;
   next: Audio;
   current: Audio;
@@ -50,7 +86,9 @@ export function clickRetryDone(r: {
   if (!r.ok) {
     return {
       audio: r.current === r.next ? r.prev : null,
-      notice: r.problem ? { kind: "set", text: listenOnlyNotice(r.problem) } : { kind: "keep" },
+      notice: r.problem
+        ? { kind: "set", text: r.problem === r.before ? lo.still[r.problem] : listenOnlyNotice(r.problem) }
+        : { kind: "keep" },
       open: false,
     };
   }
