@@ -389,3 +389,12 @@ group on Windows. Success = voice calls and screen share that work well.
 - Deployed 2026-11-14 (user ok): migration `0009`; backups `backend\data\main\app.db.2026-11-14-before-0009` and a
   `--backup-now` copy taken with the old binary. Only the backend was restarted. Binaries older than `93a95b8` do not start
   on a database with `0009` (rollback = restore the backup).
+
+## New-friend kit (branch `feature/friend-kit`, not merged yet; app only)
+- Design `docs/superpowers/specs/2026-11-14-friend-kit-design.md` (provisional decisions wait for the user's review); plan
+  and results `docs/plans/2026-11-14-plan-friend-kit.md`, `docs/plans/2026-11-14-plan-friend-kit-results.md`.
+- "Copiar convite" copies a pt-BR message (`ui/invite-message.ts`): the address comes from the current origin and goes only
+  in that message, never on a public page. The public guide draft is `docs/releases-repo/README.md` (no IP, no `ts.net`
+  name, no real names); the user publishes it.
+- The account rules in `ui/auth-rules.ts` mirror `validate_username` / `validate_password` in `backend/src/auth/mod.rs`:
+  change both together. The backend stays the authority; "Entrar" never judges a username.
