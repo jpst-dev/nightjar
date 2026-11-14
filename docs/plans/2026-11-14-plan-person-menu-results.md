@@ -521,6 +521,22 @@ Rulings of the final review, with what each costs if it is wrong:
 - (f) Rollback: the old backend binary does not start on a database that has migration `0009`. The backup before the
   deploy is mandatory, and a rollback means restoring it.
 
+## Merge and server deploy (2026-11-14, user ok)
+- Merged into `main` (`93a95b8`, `--no-ff`; status in `CLAUDE.md` `7e829ce`). On the merged tree: `cargo test` 489 passed,
+  0 failed; `npm run check` 105 files, 1603 passed. Test build `Nightjar-Teste_0.2.2_7e829ce_x64-setup.exe` (2947086 bytes,
+  SHA-256 `6DD9F4D9E7E84D51018F98B259F54C1C1946C5C4263CC1BB066438AEDDCDB47B`, Defender clean).
+- Nobody was in a call (only the backend's own connection to LiveKit on 7880). Only the backend was restarted; LiveKit
+  (pid 29040) kept running.
+- Backups: `--backup-now` with the old binary beside the running server (`backup done: db app-20261114T195950Z.db
+  (106496 bytes), 2 new uploads, pruned 0 db copies and 0 uploads`), then, after the stop, the manual copy
+  `backend\data\main\app.db.2026-11-14-before-0009` (plus `-wal`, `-shm`; same SHA-256 as `app.db`, `6919DB2D...9F34F69`).
+- Debug build of `7e829ce` into `backend\target`, started hidden with `backend\config.local.toml` (logs in
+  `%TEMP%\nightjar-stack-logs\backend-20261114-170047.*`; a first start with an absolute config path split on the space in the
+  profile path and exited before opening the database).
+- Checks: `/health` 200 locally and on the tailnet; `/api/setup` 200; `_sqlx_migrations` 1 to 9 all successful
+  (`(9, 'voice moderation', 1)`); `users` has `server_muted` and `server_deafened`, all 0 for the 3 users. No backup line at
+  the start (the `--backup-now` copy was a minute old).
+
 ## Re-check after the final fix wave (2026-11-14)
 
 Commit checked: `fa01f45` (the worktree head; backend built from it in the agent target dir).

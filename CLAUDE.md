@@ -370,7 +370,7 @@ group on Windows. Success = voice calls and screen share that work well.
 - `applyNoiseMode` (`voice/apply-settings.ts`) is the only way outside Settings to change the noise mode live. It saves
   `settings.v1.noiseMode` and applies it to the call's Mic.
 
-## Person menu and voice moderation (merged 2026-11-14 `93a95b8`; server not deployed yet, app not released)
+## Person menu and voice moderation (merged 2026-11-14 `93a95b8`; server deployed 2026-11-14, app not released)
 - Design `docs/superpowers/specs/2026-11-14-person-menu-design.md`; plan and results `docs/plans/2026-11-14-plan-person-menu.md`,
   `docs/plans/2026-11-14-plan-person-menu-results.md` (LiveKit probe, Task 12 checks, findings, release items). Migration `0009`.
 - Every moderation check goes through one function: `can_moderate(&User)` (backend) and `canModerate(u)` (app), both
@@ -385,6 +385,6 @@ group on Windows. Success = voice calls and screen share that work well.
 - A move is asked of the person's app (`voice_move`); the backend removes them from the old room after 10 s if they
   are not in the target.
 - The reconcile never restores permissions when the flags read fails: it skips the correction for that pass.
-- Until the definitive backend runs migration `0009`, agent checks with a binary built from `main` copy the test database
-  first and put it back at the end (migrated copy kept aside as `app.db.<date>-with-0009-*`): the running old binary does
-  not start on a database that has `0009`. Deploying `0009` needs the user's ok and a backup first.
+- Deployed 2026-11-14 (user ok): migration `0009`; backups `backend\data\main\app.db.2026-11-14-before-0009` and a
+  `--backup-now` copy taken with the old binary. Only the backend was restarted. Binaries older than `93a95b8` do not start
+  on a database with `0009` (rollback = restore the backup).
