@@ -8,6 +8,12 @@ export function toggleMute(a: Audio): Audio {
   return { ...a, micMuted: !a.micMuted };
 }
 
+/** A click on a missing mic means "turn my mic on"; while deafened it never undeafens (the mic stays muted). */
+export function retryAudio(a: Audio): Audio {
+  if (a.deafened) return a;
+  return { ...a, micMuted: false };
+}
+
 /** Deafen also mutes the mic; undeafen restores the mute state from before deafening. */
 export function toggleDeafen(a: Audio): Audio {
   if (a.deafened) return { micMuted: a.mutedBeforeDeafen, deafened: false, mutedBeforeDeafen: false };

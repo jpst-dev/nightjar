@@ -18,15 +18,26 @@ export function canModerate(u: User): boolean {
   return u.is_admin;
 }
 
-export type EffectiveAudio = { micMuted: boolean; deafened: boolean; micLocked: boolean; audioLocked: boolean };
+export type EffectiveAudio = {
+  micMuted: boolean;
+  deafened: boolean;
+  micLocked: boolean;
+  audioLocked: boolean;
+  /** No Mic in the call (listen-only) and the server does not lock it: a click retries. */
+  micMissing: boolean;
+};
 
-/** My own audio state with the server block laid over it. */
-export function effectiveAudio(a: Audio, b: ServerBlock): EffectiveAudio {
+/**
+ * My own audio state with the server block and a missing mic (`noMic`, listen-only) laid over it.
+ * The person's own choice (`a`) is never changed by either.
+ */
+export function effectiveAudio(a: Audio, b: ServerBlock, noMic = false): EffectiveAudio {
   return {
-    micMuted: a.micMuted || b.mic,
+    micMuted: a.micMuted || b.mic || noMic,
     deafened: a.deafened || b.receive,
     micLocked: b.mic,
     audioLocked: b.receive,
+    micMissing: noMic && !b.mic,
   };
 }
 
