@@ -114,6 +114,6 @@ Write-Output 'For the run:'
 Write-Output "  server:  node `"$(Join-Path $PSScriptRoot 'release\serve-dir.mjs')`" `"$serve`" $port [delayMs]"
 Write-Output "           (an empty serve folder = no manifest; copy a file from manifests\ to serve\latest.json to switch)"
 Write-Output "  install: & `"$(Join-Path $installers 'Nightjar-UpdTest_0.0.1_x64-setup.exe')`" /S"
-Write-Output "  app:     `"$env:LOCALAPPDATA\Nightjar UpdTest\patio.exe`", with NIGHTJAR_UPDATER_OFF unset, the three"
+Write-Output "  app:     `"$env:LOCALAPPDATA\Nightjar UpdTest\patio.exe`", with NIGHTJAR_UPDATER_OFF unset, the four"
 Write-Output '           NIGHTJAR_*_DRY_RUN=1 and WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>'
 Write-Output "  remove:  & `"$env:LOCALAPPDATA\Nightjar UpdTest\uninstall.exe`" /S; then delete $OutDir"

@@ -17,7 +17,8 @@ import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicT
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
 import { Banner } from "./Banner";
-import { micProblemMeterText } from "./shell-model";
+import { meterProblem, micProblemMeterText } from "./shell-model";
+import { MicSettingsButton } from "./MicSettingsButton";
 import { createCaptureGuard, type CaptureGuard } from "./capture-guard";
 import { limitCapture } from "./capture-limit";
 import { useEscapeLayer } from "./layers";
@@ -216,14 +217,20 @@ export function VoiceSettings({
 
   const manual = s.gateMode === "manual";
   // In a listen-only call (no Mic) the cause, not "waiting for the call" forever.
+  const problem = meterProblem({
+    inCall: !idle,
+    hasMic: mic !== null,
+    callProblem: view.micProblem,
+    preview: preview?.state === "failed" ? preview.problem : null,
+  });
   const meterNote = !idle
     ? mic
       ? null
-      : view.micProblem
-        ? micProblemMeterText(view.micProblem)
+      : problem
+        ? micProblemMeterText(problem)
         : copy.voiceSettings.meterWaiting
-    : preview?.state === "failed"
-      ? micProblemMeterText(preview.problem)
+    : problem
+      ? micProblemMeterText(problem)
       : preview?.state === "on"
         ? null
         : copy.voiceSettings.meterStarting;
@@ -295,6 +302,7 @@ export function VoiceSettings({
           ))}
         </div>
         <p className="hint">{meterNote ?? copy.voiceSettings.meterHint}</p>
+        {problem === "blocked" && <MicSettingsButton />}
         <div className={`gain-row${manual ? "" : " disabled"}`}>
           <label htmlFor={`${ids}-thr`} className="small">
             {copy.voiceSettings.manualThreshold}

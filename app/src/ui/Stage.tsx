@@ -5,7 +5,9 @@ import { Banner } from "./Banner";
 import { Home } from "./Home";
 import type { HomeView } from "./home-model";
 import { Icon } from "./icons";
+import { noticeOffersMicSettings } from "./listen-only";
 import { MenuButton } from "./Menu";
+import { MicSettingsButton } from "./MicSettingsButton";
 import { Perch } from "./Perch";
 import type { OpenPerson } from "./person-menu-model";
 import { ShareGrid } from "./ShareGrid";
@@ -136,7 +138,11 @@ export function Stage(p: StageProps) {
         )}
         {p.notice && (
           <div className="stage-banner">
-            <Banner tone="info" text={p.notice} />
+            <Banner
+              tone="info"
+              text={p.notice}
+              action={noticeOffersMicSettings(p.notice) ? <MicSettingsButton /> : undefined}
+            />
           </div>
         )}
         {p.updateNotice !== null && <div className="stage-banner">{p.updateNotice}</div>}

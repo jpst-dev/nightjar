@@ -531,6 +531,20 @@ export function listenOnlyNotice(p: MicProblem): string {
   return copy.stage.listenOnly[p];
 }
 
+/**
+ * The mic problem "Voz e áudio" shows under the meter: in a call, the call's problem while it has no Mic; out of a
+ * call, the failed preview's problem (else null).
+ */
+export function meterProblem(s: {
+  inCall: boolean;
+  hasMic: boolean;
+  callProblem: MicProblem | null;
+  preview: MicProblem | null;
+}): MicProblem | null {
+  if (s.inCall) return s.hasMic ? null : s.callProblem;
+  return s.preview;
+}
+
 /** The note under the meter when there is no Mic to measure. */
 export function micProblemMeterText(p: MicProblem): string {
   switch (p) {

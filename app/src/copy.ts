@@ -72,6 +72,8 @@ export const copy = {
     testBuild: (commit: string) => `TESTE · ${commit}`,
   },
   shell: {
+    // Blocked-mic notice and "Voz e áudio" (plan mic-settings-link; provisional)
+    openMicSettings: "Abrir configurações do Windows",
     // Call row under the channel list (plan call-row; provisional)
     callRow: {
       label: "Chamada",

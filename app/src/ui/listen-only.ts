@@ -37,6 +37,14 @@ export function noticeForLock(n: string | null, locked: boolean): string | null 
   return locked && n !== null ? (LOCKED_TEXT.get(n) ?? n) : n;
 }
 
+/** The notice texts that offer "Abrir configurações do Windows": the three "blocked" ones only. */
+const MIC_SETTINGS_TEXTS: readonly string[] = [lo.blocked, lo.still.blocked, lo.locked.blocked];
+
+/** Whether the stage notice `n` offers the Windows microphone settings button. */
+export function noticeOffersMicSettings(n: string | null): boolean {
+  return n !== null && MIC_SETTINGS_TEXTS.includes(n);
+}
+
 /** How long the two "Microfone conectado..." texts stay before they clear by themselves. */
 export const NOTICE_CLEAR_MS = 5000;
 
