@@ -7,9 +7,12 @@ import { Api } from "../lib/api";
 import { messageFor, type AppError } from "../lib/errors";
 import { normalizeServerUrl } from "../lib/server-url";
 import type { Session } from "../settings/settings";
+import { registerHints } from "./auth-rules";
 import { Banner } from "./Banner";
 import { Gate } from "./Gate";
 import { createSetupCheck, serverLabel } from "./login-model";
+
+const UNTOUCHED = { username: false, password: false, repeat: false };
 
 function isAppError(e: unknown): e is AppError {
   return typeof e === "object" && e !== null && "kind" in e;
@@ -27,10 +30,18 @@ export type LoginScreenProps = {
 export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl, top }: LoginScreenProps) {
   const [server, setServer] = useState(initialServerUrl ?? "");
   const [serverSaved, setServerSaved] = useState(Boolean(initialServerUrl));
-  const [mode, setMode] = useState<AuthMode>("login");
+  // A first start (no saved address) is most likely a new friend with an invite.
+  const [mode, setMode] = useState<AuthMode>(initialServerUrl ? "login" : "register");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [touched, setTouched] = useState(UNTOUCHED);
   const [invite, setInvite] = useState("");
+  /** Set by "Recebeu um convite? Criar conta": focus the first empty field once the tab rendered. */
+  const [focusNext, setFocusNext] = useState(false);
+  const serverInput = useRef<HTMLInputElement>(null);
+  const inviteInput = useRef<HTMLInputElement>(null);
+  const userInput = useRef<HTMLInputElement>(null);
   const [needsFirstUser, setNeedsFirstUser] = useState(false);
   const [error, setError] = useState<string | null>(notice);
   const [busy, setBusy] = useState(false);
@@ -41,6 +52,29 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
   const typed = useRef(server);
 
   const firstAccount = mode === "register" && needsFirstUser;
+  const registering = mode === "register";
+  const hints = registerHints({ username, password, repeat }, touched);
+
+  useEffect(() => {
+    if (!focusNext) return;
+    setFocusNext(false);
+    const srv = serverInput.current;
+    const inv = inviteInput.current;
+    if (srv && !srv.value.trim()) srv.focus();
+    else if (inv && !inv.value.trim()) inv.focus();
+    else userInput.current?.focus();
+  }, [focusNext]);
+
+  function switchMode(m: AuthMode) {
+    setMode(m);
+    setError(null);
+    setRepeat("");
+    setTouched(UNTOUCHED);
+  }
+
+  function blurred(field: keyof typeof UNTOUCHED) {
+    setTouched((t) => (t[field] ? t : { ...t, [field]: true }));
+  }
 
   function fail(e: unknown) {
     setError(isAppError(e) ? messageFor(e) : copy.errors.unknown("exception"));
@@ -90,11 +124,12 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
     ev.preventDefault();
     if (busy) return;
     setError(null);
+    setTouched({ username: true, password: true, repeat: true });
     setBusy(true);
     try {
       const urls = await checkServer();
       if (!urls) return;
-      const bad = validateAuthForm(mode, { username, password, repeat: password, invite, needsFirstUser });
+      const bad = validateAuthForm(mode, { username, password, repeat, invite, needsFirstUser });
       if (bad) {
         setError(bad);
         return;
@@ -132,10 +167,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
         type="button"
         role="tab"
         aria-selected={on}
-        onClick={() => {
-          setMode(m);
-          setError(null);
-        }}
+        onClick={() => switchMode(m)}
       >
         {label}
       </button>
@@ -164,6 +196,7 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
           <label className="field">
             <span>{copy.login.server}</span>
             <input
+              ref={serverInput}
               value={server}
               placeholder={copy.login.serverPlaceholder}
               onChange={(e) => {
@@ -178,38 +211,90 @@ export function LoginScreen({ initialServerUrl, notice, onLoggedIn, onServerUrl,
             />
           </label>
         )}
-        <label className="field">
-          <span>{copy.login.username}</span>
-          <input
-            value={username}
-            onChange={(e) => edited(setUsername)(e.target.value)}
-            autoComplete="username"
-            spellCheck={false}
-          />
-        </label>
-        <label className="field">
-          <span>{copy.login.password}</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => edited(setPassword)(e.target.value)}
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-          />
-        </label>
-        {mode === "register" && !needsFirstUser && (
+        {registering && !needsFirstUser && (
           <label className="field">
             <span>{copy.login.invite}</span>
             <input
+              ref={inviteInput}
               value={invite}
+              placeholder={copy.login.invitePlaceholder}
               onChange={(e) => edited(setInvite)(e.target.value)}
               autoComplete="off"
               spellCheck={false}
             />
           </label>
         )}
+        <label className="field">
+          <span>{copy.login.username}</span>
+          <input
+            ref={userInput}
+            value={username}
+            onChange={(e) => edited(setUsername)(e.target.value)}
+            onBlur={() => blurred("username")}
+            autoComplete="username"
+            spellCheck={false}
+            aria-describedby={registering ? "reg-user-hint" : undefined}
+            aria-invalid={registering && hints.username.bad ? true : undefined}
+          />
+          {registering && (
+            <p id="reg-user-hint" className={hints.username.bad ? "field-hint bad" : "field-hint"}>
+              {hints.username.text}
+            </p>
+          )}
+        </label>
+        <label className="field">
+          <span>{registering ? copy.login.passwordWithRule : copy.login.password}</span>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => edited(setPassword)(e.target.value)}
+            onBlur={() => blurred("password")}
+            autoComplete={registering ? "new-password" : "current-password"}
+            aria-describedby={registering && hints.password ? "reg-pass-hint" : undefined}
+            aria-invalid={registering && hints.password?.bad ? true : undefined}
+          />
+          {registering && hints.password && (
+            <p id="reg-pass-hint" className="field-hint bad">
+              {hints.password.text}
+            </p>
+          )}
+        </label>
+        {registering && (
+          <label className="field">
+            <span>{copy.login.repeatPassword}</span>
+            <input
+              type="password"
+              value={repeat}
+              onChange={(e) => edited(setRepeat)(e.target.value)}
+              onBlur={() => blurred("repeat")}
+              autoComplete="new-password"
+              aria-describedby={hints.repeat ? "reg-repeat-hint" : undefined}
+              aria-invalid={hints.repeat?.bad ? true : undefined}
+            />
+            {hints.repeat && (
+              <p id="reg-repeat-hint" className="field-hint bad">
+                {hints.repeat.text}
+              </p>
+            )}
+          </label>
+        )}
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? copy.login.working : mode === "login" ? copy.login.submitLogin : copy.login.submitRegister}
         </button>
+        {!registering && (
+          <p className="gate-switch">
+            {copy.login.haveInvite}{" "}
+            <button
+              type="button"
+              onClick={() => {
+                switchMode("register");
+                setFocusNext(true);
+              }}
+            >
+              {copy.login.haveInviteAction}
+            </button>
+          </p>
+        )}
       </form>
     </Gate>
   );

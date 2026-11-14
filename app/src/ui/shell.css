@@ -2643,7 +2643,8 @@ input[type="range"]::-webkit-slider-thumb {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gate-server button {
+.gate-server button,
+.gate-switch button {
   flex: none;
   font: inherit;
   color: inherit;
@@ -2654,8 +2655,25 @@ input[type="range"]::-webkit-slider-thumb {
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.gate-server button:hover {
+.gate-server button:hover,
+.gate-switch button:hover {
   color: var(--text);
+}
+/* "Criar conta": the account rules under their fields; a broken rule turns the line --danger. */
+.field-hint {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.field-hint.bad {
+  color: var(--danger);
+}
+/* "Entrar": "Recebeu um convite? Criar conta", under the submit button. */
+.gate-switch {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--muted);
+  justify-self: center;
 }
 .gate-text {
   margin: 0;

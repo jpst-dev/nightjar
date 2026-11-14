@@ -31,6 +31,7 @@ const APP_CONTRAST_CHECKS = [
   { fg: "text", bg: "chat-mention", over: ["chat-mention-row", "bg"], min: 4.5, what: "Menção de outra pessoa na mensagem marcada" },
   { fg: "muted", bg: "hover", min: 4.5, what: "Canal silenciado sob o ponteiro" },
   { fg: "muted", bg: "hover", min: 4.5, what: "Contagem de pessoas da sala sob o ponteiro" },
+  { fg: "danger", bg: "panel", min: 4.5, what: "Regra do cadastro não cumprida" },
 ];
 
 const tokensFrom = (path) =>
