@@ -11,7 +11,7 @@ use crate::api::{
 use crate::auth::session::{AdminUser, AuthUser};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
-use crate::media::{TokenRequest, room_name};
+use crate::media::{TokenRequest, room_name, voice_permission};
 use crate::now;
 use crate::state::AppState;
 use crate::uploads;
@@ -260,6 +260,7 @@ pub async fn voice_token(
             identity: user.id.to_string(),
             name: user.username,
             room: room.clone(),
+            permission: voice_permission(user.server_muted, user.server_deafened),
         })
         .map_err(ApiError::internal)?;
     Ok(Json(VoiceToken {

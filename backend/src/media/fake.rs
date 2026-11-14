@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::Notify;
 
-use super::{MediaServer, ParticipantInfo, TokenRequest, WebhookEvent};
+use super::{MediaServer, ParticipantInfo, TokenRequest, VoicePermission, WebhookEvent};
 
 /// Handle for a paused `list_participants` call (see
 /// [`FakeMediaServer::pause_list_participants`]).
@@ -28,10 +28,12 @@ struct Inner {
     fail_list: bool,
     fail_delete: bool,
     fail_remove: bool,
+    fail_permission: bool,
     pause: Option<ListPause>,
     deleted_rooms: Vec<String>,
     removed: Vec<(String, String)>,
     issued_tokens: Vec<TokenRequest>,
+    permission_updates: Vec<(String, String, VoicePermission)>,
 }
 
 /// In-memory media server for tests (the product uses `LiveKitMedia`).
@@ -73,6 +75,11 @@ impl FakeMediaServer {
         self.inner().fail_remove = fail;
     }
 
+    /// Makes `set_permission` return `Err` (nothing is recorded).
+    pub fn set_fail_permission(&self, fail: bool) {
+        self.inner().fail_permission = fail;
+    }
+
     /// The next `list_participants` call signals `started`, then waits for `release()`.
     pub fn pause_list_participants(&self) -> ListPause {
         let pause = ListPause {
@@ -90,6 +97,11 @@ impl FakeMediaServer {
     /// `(room, identity)` of every `remove_participant` call, in order.
     pub fn removed(&self) -> Vec<(String, String)> {
         self.inner().removed.clone()
+    }
+
+    /// `(room, identity, permission)` of every `set_permission` call, in order.
+    pub fn permission_updates(&self) -> Vec<(String, String, VoicePermission)> {
+        self.inner().permission_updates.clone()
     }
 
     pub fn issued_tokens(&self) -> Vec<TokenRequest> {
@@ -153,6 +165,29 @@ impl MediaServer for FakeMediaServer {
             anyhow::bail!("fake remove failure");
         }
         inner.removed.push((room.to_string(), identity.to_string()));
+        Ok(())
+    }
+
+    async fn set_permission(
+        &self,
+        room: &str,
+        identity: &str,
+        perm: VoicePermission,
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner();
+        if inner.fail_permission {
+            anyhow::bail!("fake permission failure");
+        }
+        inner
+            .permission_updates
+            .push((room.to_string(), identity.to_string(), perm));
+        if let Some(p) = inner
+            .rooms
+            .get_mut(room)
+            .and_then(|ps| ps.iter_mut().find(|p| p.identity == identity))
+        {
+            p.permission = perm;
+        }
         Ok(())
     }
 

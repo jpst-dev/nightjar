@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use backend::auth::rate_limit::Limiter;
 use backend::config::Config;
-use backend::media::ParticipantInfo;
 use backend::media::fake::FakeMediaServer;
+use backend::media::{ParticipantInfo, VoicePermission};
 use backend::preview::Previewer;
 use backend::preview::fetch::Limits;
 use backend::preview::guard::FetchPolicy;
@@ -223,9 +223,19 @@ pub fn joined(room: &str, user: i64, sid: &str) -> Value {
 }
 
 pub fn participant(user: i64, sid: &str, sharing: bool) -> ParticipantInfo {
+    participant_with(user, sid, sharing, VoicePermission::FULL)
+}
+
+pub fn participant_with(
+    user: i64,
+    sid: &str,
+    sharing: bool,
+    permission: VoicePermission,
+) -> ParticipantInfo {
     ParticipantInfo {
         identity: user.to_string(),
         sid: sid.to_string(),
         screen_sharing: sharing,
+        permission,
     }
 }
