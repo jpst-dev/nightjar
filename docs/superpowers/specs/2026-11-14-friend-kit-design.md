@@ -117,6 +117,16 @@ Passo a passo: https://github.com/jpst-dev/nightjar-releases#readme
   (`.gate { overflow: auto }`); the QA step measures whether the submit button is in view and the results say so. If
   it is not, the fallback (orquestrador, provisional) is to accept the scroll, not to cut the hints; the user decides
   later.
+  - Measured by QA (2026-11-14): at 960x600 a first start overflows by about 72 px (37 px with a saved server; "Entrar"
+    fits), and at 1280x800 a one-line banner already pushes the button below the fold. **Decided: accept the scroll**;
+    the `@media (max-height: 792px)` breakpoint stays, and its comment in `shell.css` now says so (orquestrador,
+    provisional, 2026-11-14). `.gate` keeps a stable scrollbar gutter, so the card does not jump sideways.
+- A broken username rule changes the hint's text, not only its colour (so the live region announces it and the signal
+  is never colour alone): a forbidden character reads
+  `Sem acento, espaço ou outro símbolo: só letras sem acento, números, ponto, hífen ou sublinhado.`, a bad length
+  `Precisa ter de 3 a 32 caracteres: letras sem acento, números, ponto, hífen ou sublinhado.` An empty repeat after a
+  submit gets its own hint `Repita a senha.` with `aria-invalid`, and the focus moves to it (orquestrador, provisional,
+  2026-11-14, after QA).
 
 ### N2 — a public pt-BR guide
 
