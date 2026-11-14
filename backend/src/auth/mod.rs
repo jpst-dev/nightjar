@@ -175,6 +175,37 @@ struct LoginRow {
     password_hash: String,
 }
 
+/// Inserts a login's session only if the account still holds `verified_hash` (the hash Argon2
+/// just checked, outside any lock) and is not disabled, read in the insert's own write transaction.
+/// A reset, password change or disable that commits between the verify and here deletes the
+/// sessions and changes the row, so it is either seen here or deletes this session after it.
+/// `None` when the account changed meanwhile (spec `2026-11-14-login-race-design.md`).
+async fn create_session_if_unchanged(
+    pool: &sqlx::SqlitePool,
+    user_id: i64,
+    verified_hash: &str,
+    ttl_days: i64,
+) -> Result<Option<String>, ApiError> {
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(ApiError::internal)?;
+    let current: Option<(String, bool)> =
+        sqlx::query_as("SELECT password_hash, disabled_at IS NOT NULL FROM users WHERE id = ?")
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+    // Dropping `tx` rolls back the (empty) transaction.
+    match current {
+        Some((hash, false)) if hash == verified_hash => {}
+        _ => return Ok(None),
+    }
+    let token = session::create(&mut tx, user_id, ttl_days).await?;
+    tx.commit().await.map_err(ApiError::internal)?;
+    Ok(Some(token))
+}
+
 pub async fn login(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -203,6 +234,7 @@ pub async fn login(
         state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
     };
+    let verified_hash = row.password_hash.clone();
     if !password::verify(req.password, row.password_hash).await? {
         state.limiter.record_failure(ip, Some(&req.username));
         return Err(invalid());
@@ -216,9 +248,14 @@ pub async fn login(
     if let Err(e) = session::prune_expired(&state.pool, now()).await {
         tracing::warn!("pruning expired sessions failed: {}", e.code);
     }
-    let mut conn = state.pool.acquire().await.map_err(ApiError::internal)?;
-    let token =
-        session::create(&mut conn, row.id, state.config.auth.session_ttl_days.into()).await?;
+    let token = create_session_if_unchanged(
+        &state.pool,
+        row.id,
+        &verified_hash,
+        state.config.auth.session_ttl_days.into(),
+    )
+    .await?
+    .ok_or_else(invalid)?;
     Ok(Json(AuthResponse {
         token,
         user: User {
@@ -486,5 +523,67 @@ mod tests {
         let (status, body) = h.register("bob", Some("  goodcode22 ")).await;
         assert_eq!(status, 201, "{body}");
         assert_eq!(hashes(), before + 1);
+    }
+
+    /// One user whose stored hash is `"hash-now"`; the login race tests call the session insert
+    /// directly with the hash a login would have verified.
+    async fn race_pool() -> (tempfile::TempDir, sqlx::SqlitePool, i64) {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::open(dir.path()).await.unwrap();
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, is_admin, created_at)
+             VALUES ('ana', 'hash-now', 0, 0) RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        (dir, pool, id)
+    }
+
+    async fn session_rows(pool: &sqlx::SqlitePool) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn session_insert_refuses_a_hash_changed_since_verify() {
+        let (_dir, pool, id) = race_pool().await;
+        // The login verified the old hash; a reset committed "hash-now" before the insert.
+        let token = super::create_session_if_unchanged(&pool, id, "hash-before", 30)
+            .await
+            .unwrap();
+        assert!(token.is_none(), "a stale hash got a session");
+        assert_eq!(session_rows(&pool).await, 0);
+    }
+
+    #[tokio::test]
+    async fn session_insert_refuses_a_user_disabled_since_verify() {
+        let (_dir, pool, id) = race_pool().await;
+        sqlx::query("UPDATE users SET disabled_at = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let token = super::create_session_if_unchanged(&pool, id, "hash-now", 30)
+            .await
+            .unwrap();
+        assert!(token.is_none(), "a disabled user got a session");
+        assert_eq!(session_rows(&pool).await, 0);
+    }
+
+    #[tokio::test]
+    async fn session_insert_accepts_the_verified_hash() {
+        let (_dir, pool, id) = race_pool().await;
+        let token = super::create_session_if_unchanged(&pool, id, "hash-now", 30)
+            .await
+            .unwrap()
+            .expect("session");
+        let user = super::session::lookup(&pool, &token)
+            .await
+            .unwrap()
+            .expect("live session");
+        assert_eq!(user.id, id);
     }
 }
