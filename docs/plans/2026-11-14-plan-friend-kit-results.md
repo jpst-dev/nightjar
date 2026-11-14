@@ -178,3 +178,73 @@ Notes:
   rules pass). Login with empty fields also sends nothing now (it used to `GET /api/setup` first).
 - For QA: also check that a screen reader (or the accessibility tree over CDP) announces the hint changes, and that the
   empty password/repeat hints add no visible gap at 960x600.
+
+## QA and visual check (2026-11-14)
+
+Run by a QA agent (the user away), on `0ca6460`. No product code changed. Headless only: the worktree's
+`app/scripts/ui-shots.ps1` (temporary Edge profiles, sounds dry-run, updater off), driven over CDP with DOM-level calls
+(native value setter + `input` event, `focus()`/`blur()`, element `.click()`); no OS input, no real account, no sound or
+toast. Screenshots stayed outside the repo (`%TEMP%\nightjar-qa-friend-kit\`).
+
+### Stack switch (backend only; LiveKit and `tailscale serve` untouched)
+
+- 18:03:24 pre-check: established links on 7880/8443/3100 were only the definitive backend's own link to LiveKit
+  (`backend` pid 2908 ↔ `livekit-server` pid 29040); no 100.x remote, no `patio.exe`. Port 1420 free; no
+  `patio-ui-shots\pids.json`.
+- 18:03:38 stopped the definitive backend (pid 2908, `--config backend\config.local.toml`).
+- 18:03:39 started the test backend, pid 36000 (`--config backend\config.e2e.local.toml`, the main checkout's debug
+  binary, hidden, logs `%TEMP%\nightjar-stack-logs\qa-friendkit-e2e-20261114-180339.*`): `listening on 127.0.0.1:3100`.
+- Headless runs: 1280x800 (vite pid 37832, Edge pid 1012), then 960x600 (vite pid 28752, Edge pid 16328); both stopped
+  with `ui-shots.ps1 -Stop`.
+- 18:11:00 stopped the test backend (pid 36000). 18:11:01 started the definitive backend, **pid 3416**
+  (`--config backend\config.local.toml`, logs `%TEMP%\nightjar-stack-logs\definitive-20261114-181101.*`): log line
+  `INFO backend: listening on 127.0.0.1:3100`; `GET /api/setup` answered `needs_first_user: False`. Ports 1420 and 9231
+  free afterwards.
+
+### Checks (verbatim)
+
+- `npm run check` (from `app/`): `Test Files  108 passed (108)` / `Tests  1630 passed (1630)` (exit 0)
+- `npm run build` (from `app/`): `✓ built in 274ms` (exit 0; only the pre-existing `(!) Some chunks are larger than 500 kB`)
+- `node design/tools/contrast.mjs --css app/src/theme/tokens.css` (worktree root): exit 0, `ok    5.01  (min 4.5)  danger on panel`
+
+### Steps ("For QA" 1–7 and the review-fix additions)
+
+| Step | Result | What was seen |
+|---|---|---|
+| 1 First start | pass | A fresh profile opens on "Criar conta" (`aria-selected`). Order: server (placeholder `meu-pc.tailnet.ts.net`) → invite (placeholder "Está na mensagem do convite") → Usuário + rule hint → "Senha (pelo menos 8 caracteres)" → "Repita a senha" → submit. |
+| 2 Live hints | pass | `joão`: hint `field-hint bad` (`rgb(240, 73, 92)`) and `aria-invalid="true"` at once, no blur. `ab`: silent while focused; bad after the blur. `admin` and `Admin` + blur: "Esse nome de usuário é reservado.". 7-char password: silent while focused; after the blur "A senha precisa ter de 8 a 128 caracteres." (8 chars clears it). Repeat: shorter and focused → silent; same length and different → "As senhas não são iguais." at once; shorter + blur → the same text; a match clears it. Empty repeat after a blur: no hint (only the submit asks for it). |
+| 2 a11y tree | pass | `Accessibility.getPartialAXTree`: Usuário `describedby="reg-user-hint"`, description = the rule text, `invalid="true"`; password and repeat get `describedby` and their hint as description only while a hint shows. The three hints are `paragraph`, `live="polite"`, `relevant="additions text"`, mounted (empty) on "Criar conta". See finding 2 for what is not announced. |
+| 3 No request on a bad submit | pass | A `fetch` wrapper installed right before each click plus `performance.getEntriesByType('resource')`: `joão`, `ab`, `Admin`, 7-char password, mismatch, empty repeat and empty fields all sent **nothing** (no `/api/setup`, no `/api/auth/register`). Banners: the `invalid_username` text, "Esse nome de usuário é reservado.", "A senha precisa ter de 8 a 128 caracteres.", "As senhas não são iguais.", "Repita a senha.", "Preencha usuário e senha.". Positive control: a valid form with a bad invite did send `/api/auth/register` (both detectors saw it; banner "Convite inválido, usado ou vencido."). |
+| 4 "Entrar" + switch | pass | After an `e2e-member` login and "Sair": "Entrar" with the saved-server line, no hints (`.field-hint` count 0), no repeat, no `aria-describedby`, `current-password`; "Recebeu um convite? Criar conta" centred under the button. Its button opens "Criar conta" and focuses: the invite (saved server, invite empty); Usuário (invite filled); Endereço do servidor (after "Trocar" with the field emptied). |
+| 5 960x600 submit in view | **fail (fallback applies)** | `getBoundingClientRect().bottom <= innerHeight`: first start (server field) 649 > 600, gate overflow 72 px; saved server 614 > 600, overflow 37 px; "Entrar" 502, fits. Worst seen: three-line banner + red username hint, overflow 150 px; all three hints red, 113 px. The spec's fallback (accept the scroll) applies; the user decides. Empty password/repeat hints add no gap (height 0, `margin-top: 0px`; a `.field-group` measures 54 px with a silent hint, 75 px with one line). See finding 1. |
+| 6 Invites card | pass | As `e2e-admin`: head → form (Usos 1, Validade 168) → full-width hint `"Copiar convite" copia uma mensagem pronta para mandar: endereço do servidor (http://127.0.0.1:3100), código, link para baixar e os passos.` → list newest first. A new invite (2 uses, 1 h) showed on top ("0 de 2 usos, vence em 1 hora"). Expired row: with the page clock moved +2 h (`Date.now` override in the page), the 30 s tick turned the row "vencido" within 7 s and its "Copiar convite" `disabled` (opacity 0.45, `not-allowed`); a click wrote nothing; "Revogar" stays enabled. At 960x600 the hint wraps to two lines, no horizontal overflow. The test invite `CWV3GSJG7X` was revoked afterwards; no other invite was touched. |
+| 7 "Copiar convite" | pass | "Copiado" shows, back to "Copiar convite" after about 1.5 s. Clipboard read back (`Browser.grantPermissions` `clipboardReadWrite` with no origin + `Emulation.setFocusEmulationEnabled`; with an origin only, `readText` was refused). After CRLF→LF it equals the spec block with the test values (server "Ninho de Teste", `http://127.0.0.1:3100`, `CWV3GSJG7X`, "O convite vale para 2 pessoas, até 14/11 às 19:08." for a 1 h invite made at 18:08 `America/Sao_Paulo`): 12 lines, no trailing newline. The app writes LF (741 chars, 11 `\n`); the CRLF comes from the Windows clipboard. |
+
+Note: headless Edge on Windows uses the real OS clipboard, so step 7 replaced the PC's clipboard with the test message
+(test address and a since-revoked test code). Harmless here, but a clipboard check on the user's PC overwrites their
+clipboard.
+
+### Design and UX findings
+
+1. **should-fix** (login card, "Criar conta", 960x600 and 1280x800): the primary button is below the fold on a first start
+   at the minimum size (72 px), and at the default 1280x800 a one-line banner already pushes it out of view (the roomy
+   layout applies above 792 px). The `@media (max-height: 792px)` comment in `shell.css` still says the button shows "in
+   every state" with a 789 px tallest case; that is no longer true. Either raise the breakpoint to the new tallest state
+   (and tighten the mast at 600 px), or accept the scroll per the spec's fallback and fix the comment. The user's call.
+2. **should-fix** (a11y, Usuário hint): for a forbidden character or a bad length the hint keeps its text and only turns
+   `--danger`, so the "problem" signal is colour alone (the project's Banner rule is "never color alone") and the polite
+   live region announces nothing (only `aria-invalid` flips). The reserved, password and repeat cases change text and are
+   fine. A text change in the bad state (for example a short lead-in before the rule) would cover both.
+3. **nit** (empty repeat on submit): the banner says "Repita a senha." but the repeat field gets no hint and no
+   `aria-invalid`, unlike every other rule after a submit; the focus stays where it was.
+4. **nit** (banner + hint duplicate): on a bad username submit, the three-line banner repeats the rule shown in red right
+   under the field; it is the largest single cause of the 150 px overflow at 960x600.
+5. **nit** (layout jump, 1280x800): when the username hint goes from two lines to the one-line reserved text, the gate's
+   scrollbar disappears and the centred card shifts about 5 px sideways and 3 px up. `scrollbar-gutter: stable` on
+   `.gate` would hold it.
+6. **nit** (invite rows): "Copiado" is narrower than "Copiar convite" (about 78 vs 115 px), so the button shrinks for
+   1.5 s; a `min-width` on that button would keep the row still.
+
+In line with the spec and the house rules: the accent is never text (gold only on the primary buttons and the focus
+ring), hint sizes come from `--t-xs`, no new borders, the "Recebeu um convite?" line reads like "Trocar" (muted,
+underlined), and the invites hint aligns with the field labels.
