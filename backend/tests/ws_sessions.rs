@@ -143,6 +143,32 @@ async fn reset_password_closes_all_sockets() {
 }
 
 #[tokio::test]
+async fn admin_reset_route_closes_all_sockets() {
+    let app = TestApp::spawn().await;
+    let (admin, _) = register_admin(&app).await;
+    let (bob_register, bob) = register_member(&app, &admin, "bob").await;
+    let bob_login = login_token(&app, "bob").await;
+    let mut ws_1 = connected(&app, &bob_register).await;
+    let mut ws_2 = connected(&app, &bob_login).await;
+
+    let res = app
+        .client
+        .post(app.url(&format!("/api/users/{bob}/reset-password")))
+        .bearer_auth(&admin)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    let (close_1, close_2) = tokio::join!(
+        ws_expect_close_within(&mut ws_1, CHECK_WAIT),
+        ws_expect_close_within(&mut ws_2, CHECK_WAIT),
+    );
+    assert_eq!(close_1, 4001);
+    assert_eq!(close_2, 4001);
+}
+
+#[tokio::test]
 async fn logout_closes_that_socket() {
     let app = TestApp::spawn().await;
     let (a, _) = register_admin(&app).await;

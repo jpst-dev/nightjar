@@ -106,7 +106,7 @@ impl std::fmt::Debug for ChangePasswordRequest {
 }
 
 /// `POST /api/users/{id}/reset-password` (admin): the new temporary password, shown once.
-#[derive(Serialize, Deserialize, TS, Clone)]
+#[derive(Serialize, TS)]
 pub struct ResetPasswordResponse {
     pub temporary_password: String,
 }
