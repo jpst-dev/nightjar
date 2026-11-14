@@ -325,9 +325,9 @@ group on Windows. Success = voice calls and screen share that work well.
   viewers (results, "Checks after merging `main`"). Viewer sounds play only in the app with the live share.
 - The app 0.2.2 is published (`v0.2.2`, 2026-11-13, by the user); the user tested it after the release: all ok.
 
-## 0.2.3 cleanup (merged 2026-11-13 `6d28ebb`; app only, not released yet)
+## 0.2.3 cleanup (merged 2026-11-13 `6d28ebb`; app only, released as 0.2.3 on 2026-11-14)
 - Plan and results: `docs/plans/2026-11-13-plan-0-2-3-cleanup.md`, `docs/plans/2026-11-13-plan-0-2-3-results.md`. No backend
-  change, no migration, no server deploy. The user releases it later together with more work (user, 2026-11-13).
+  change, no migration, no server deploy.
 - Below 1096 px with the people column open (`.shell.with-people`), the call split reserves the column's room
   (`margin-right: 220px`) and the share cards go under the perch in a wrapping row, perch and cards centred as one block.
   The 5–6 people case at 960x600 is not checked.
@@ -339,7 +339,7 @@ group on Windows. Success = voice calls and screen share that work well.
   not return the focus to "Trocar ícone". `ui-shots.ps1`'s size check can read Edge before its 47 px bar shows (results,
   "Harness issue seen"); not fixed yet.
 
-## Test builds ("Nightjar Teste"; merged 2026-11-13, not released yet)
+## Test builds ("Nightjar Teste"; merged 2026-11-13, released in 0.2.3)
 - Spec `docs/superpowers/specs/2026-11-13-test-build-design.md`; plan and results `docs/plans/2026-11-13-plan-test-build.md`,
   `docs/plans/2026-11-13-plan-test-build-results.md` (M1 ok, user); how-to in `backend/README.md`, "Test builds".
 - The user tries `main` before a release with `deploy\test-build.ps1` (anyone, an agent too: clean tree, no key, nothing
@@ -356,7 +356,7 @@ group on Windows. Success = voice calls and screen share that work well.
   the overlaid people column starts under the stage head (89 px); with a chat it keeps 177 px. Stage banners then leave
   the column's room (`min(560px, calc(100% - 220px))`).
 
-## Call row (merged 2026-11-14; app only, not released yet)
+## Call row (merged 2026-11-14; app only, released in 0.2.3)
 - Design `docs/superpowers/specs/2026-11-13-call-row-design.md` (option C2, user, 2026-11-13). Plan and results:
   `docs/plans/2026-11-13-plan-call-row.md`, `docs/plans/2026-11-13-plan-call-row-results.md` (M1 ok, user,
   2026-11-14, test build from `f2151a3`). App only.
@@ -370,7 +370,7 @@ group on Windows. Success = voice calls and screen share that work well.
 - `applyNoiseMode` (`voice/apply-settings.ts`) is the only way outside Settings to change the noise mode live. It saves
   `settings.v1.noiseMode` and applies it to the call's Mic.
 
-## Person menu and voice moderation (merged 2026-11-14 `93a95b8`; server deployed 2026-11-14, app not released)
+## Person menu and voice moderation (merged 2026-11-14 `93a95b8`; server deployed 2026-11-14, app released in 0.2.3)
 - Design `docs/superpowers/specs/2026-11-14-person-menu-design.md`; plan and results `docs/plans/2026-11-14-plan-person-menu.md`,
   `docs/plans/2026-11-14-plan-person-menu-results.md` (LiveKit probe, Task 12 checks, findings, release items). Migration `0009`.
 - Every moderation check goes through one function: `can_moderate(&User)` (backend) and `canModerate(u)` (app), both
