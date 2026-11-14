@@ -93,10 +93,10 @@ import {
   applyNotice,
   autoRetryActive,
   autoRetryDone,
-  clickRetryDone,
   clickRetryStart,
   createDeviceRetry,
   createRetrySound,
+  finishClickRetry,
   micClickAction,
 } from "./listen-only";
 import { dropNoiseFallback, onNoiseModeChange } from "./settings-model";
@@ -457,21 +457,18 @@ export function Shell(props: ShellProps) {
     clickRetryRef.current = run;
     void run.then((ok) => {
       if (clickRetryRef.current === run) clickRetryRef.current = null;
-      const done = clickRetryDone({
-        ok,
-        prev,
-        next,
-        current: audioRef.current,
-        problem: call.current.micProblem,
-        block: blockRef.current,
-      });
-      if (done.audio) {
-        audioRef.current = done.audio;
-        setAudio(done.audio);
-        pushAudio(done.audio);
-      }
-      retrySound(run, done.open);
-      setNotice((n) => applyNotice(n, done.notice));
+      finishClickRetry(
+        { ok, run, prev, next, current: audioRef.current, problem: call.current.micProblem, block: blockRef.current },
+        {
+          setAudio: (a) => {
+            audioRef.current = a;
+            setAudio(a);
+          },
+          pushAudio,
+          setNotice: (u) => setNotice((n) => applyNotice(n, u)),
+          sound: retrySound,
+        },
+      );
     });
   }, [call, toggleAudio, pushAudio, retrySound]);
   // Tray: "Sair" leaves this call before quitting; its mute is the dock's mic button.

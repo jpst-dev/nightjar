@@ -58,6 +58,28 @@ export function clickRetryDone(r: {
   return { audio: null, notice: open ? { kind: "clearListenOnly" } : { kind: "set", text: copy.stage.listenOnly.backMuted }, open };
 }
 
+/**
+ * Applies a finished click retry (`clickRetryDone`) through Shell's setters. A reverted state is also pushed to the
+ * Call: a switch or move may have adopted the Mic with the retry's mute.
+ */
+export function finishClickRetry(
+  r: Parameters<typeof clickRetryDone>[0] & { run: Promise<boolean> },
+  io: {
+    setAudio(a: Audio): void;
+    pushAudio(a: Audio): void;
+    setNotice(u: NoticeUpdate): void;
+    sound(run: Promise<boolean>, open: boolean): void;
+  },
+): void {
+  const done = clickRetryDone(r);
+  if (done.audio) {
+    io.setAudio(done.audio);
+    io.pushAudio(done.audio);
+  }
+  io.sound(r.run, done.open);
+  io.setNotice(done.notice);
+}
+
 /** The device-change retry runs in a connected call whose mic may come back by itself (never "blocked"). */
 export function autoRetryActive(status: CallStatus, problem: MicProblem | null): boolean {
   return status === "connected" && problem !== null && autoRetries(problem);

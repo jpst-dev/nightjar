@@ -162,6 +162,8 @@ export class Call {
   private micProblemValue: MicProblem | null = null;
   /** A mic retry while it runs (one at a time). */
   private micRetry: Promise<boolean> | null = null;
+  /** Counts writes of `micMuted`: a retry puts its mute back only if its own write is still the last one. */
+  private muteWrites = 0;
   /** Last logged share subscription per user id ("video=... audio=..."). */
   private readonly subLogged = new Map<number, string>();
   private readonly speakingMonitor: SpeakingMonitor;
@@ -379,7 +381,7 @@ export class Call {
    * Listen-only: starts the Mic again and publishes it with `muted`; resolves once the publish is
    * done (true) or the retry gave up (false). While server-muted nothing is published: the Mic waits,
    * as on a server-muted join (true). Only in a connected call that has a `micProblem`; otherwise
-   * false and nothing changes. Every false puts the Call's mute back (unless something set it since).
+   * false and nothing changes. Every false puts the Call's mute back (unless anything wrote it since).
    * A failed start records the new cause; a failed publish releases the Mic ("failed"). A Mic that
    * arrives after a leave, switch or drop is never published by the retry (leave and a drop stop it;
    * a switch's join adopts it as its own start, with the mute from before). One retry at a time.
@@ -390,8 +392,10 @@ export class Call {
     if (!room || this.status !== "connected" || this.micProblemValue === null) return Promise.resolve(false);
     const before = this.micMuted;
     this.micMuted = muted;
+    const mine = ++this.muteWrites;
+    // Never a mute a later write set (setMicMuted, a newer retry in the next call while this one was orphaned).
     const giveUp = (): false => {
-      if (this.micMuted === muted) this.micMuted = before;
+      if (this.muteWrites === mine) this.micMuted = before;
       return false;
     };
     const run = (async (): Promise<boolean> => {
@@ -446,6 +450,7 @@ export class Call {
 
   setMicMuted(b: boolean): void {
     this.micMuted = b;
+    this.muteWrites++;
     const track = this.micTrack;
     if (track) {
       const request = ++this.muteRequest;
@@ -456,6 +461,7 @@ export class Call {
           if (request !== this.muteRequest || this.micTrack !== track) return;
           // Never show a state others don't get (e.g. an open mic they cannot hear).
           this.micMuted = track.isMuted;
+          this.muteWrites++;
           for (const fn of [...this.muteFailedListeners]) fn(this.micMuted);
         })
         .finally(() => this.emit());

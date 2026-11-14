@@ -10,6 +10,7 @@ import {
   clickRetryStart,
   createDeviceRetry,
   createRetrySound,
+  finishClickRetry,
   micClickAction,
 } from "./listen-only";
 
@@ -141,5 +142,48 @@ describe("createRetrySound", () => {
     expect(play).toHaveBeenCalledTimes(1);
     sound(b, true);
     expect(play).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("finishClickRetry", () => {
+  function io() {
+    const log: string[] = [];
+    return {
+      log,
+      setAudio: vi.fn((a: Audio) => void log.push(`set ${a.micMuted}`)),
+      pushAudio: vi.fn((a: Audio) => void log.push(`push ${a.micMuted}`)),
+      setNotice: vi.fn(),
+      sound: vi.fn(),
+    };
+  }
+
+  it("a_failed_retry_pushes_the_reverted_audio_to_the_call", () => {
+    // A switch or move may have adopted the Mic with the retry's open mute: the revert must reach the Call.
+    const x = io();
+    const run = Promise.resolve(false);
+    const { next } = clickRetryStart(muted, none);
+    finishClickRetry({ ok: false, run, prev: muted, next, current: next, problem: "missing", block: none }, x);
+    expect(x.log).toEqual(["set true", "push true"]);
+    expect(x.pushAudio).toHaveBeenCalledWith(muted);
+    expect(x.setNotice).toHaveBeenCalledWith({ kind: "set", text: copy.stage.listenOnly.missing });
+    expect(x.sound).toHaveBeenCalledWith(run, false);
+  });
+
+  it("a_failed_retry_after_my_state_moved_on_pushes_nothing", () => {
+    const x = io();
+    const { next } = clickRetryStart(muted, none);
+    finishClickRetry({ ok: false, run: Promise.resolve(false), prev: muted, next, current: deaf, problem: "missing", block: none }, x);
+    expect(x.setAudio).not.toHaveBeenCalled();
+    expect(x.pushAudio).not.toHaveBeenCalled();
+  });
+
+  it("a_successful_retry_keeps_my_state_and_plays_for_an_open_mic", () => {
+    const x = io();
+    const run = Promise.resolve(true);
+    finishClickRetry({ ok: true, run, prev: muted, next: open, current: open, problem: null, block: none }, x);
+    expect(x.setAudio).not.toHaveBeenCalled();
+    expect(x.pushAudio).not.toHaveBeenCalled();
+    expect(x.sound).toHaveBeenCalledWith(run, true);
+    expect(x.setNotice).toHaveBeenCalledWith({ kind: "clearListenOnly" });
   });
 });

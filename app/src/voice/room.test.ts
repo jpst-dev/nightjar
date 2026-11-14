@@ -1737,6 +1737,42 @@ describe("listen-only", () => {
     expect(call.current.participants.get(1)?.micMuted).toBe(true);
   });
 
+  it("an_orphaned_retry_never_puts_back_a_mute_a_later_retry_set", async () => {
+    const late = deferredMic();
+    const startMic = vi
+      .fn<() => Promise<Mic>>()
+      .mockRejectedValueOnce(missing())
+      .mockReturnValueOnce(late.promise)
+      .mockRejectedValueOnce(missing())
+      .mockResolvedValue(fakeMic());
+    const { call } = setup(undefined, undefined, startMic);
+    await joined(call);
+    call.setMicMuted(true); // Shell pushes the effective mute while listen-only
+    const r1 = call.retryMic(false);
+    await tick();
+    const left = call.leave(); // R1 is orphaned with its start still pending
+    await tick();
+    const room = await joined(call);
+    call.setMicMuted(true);
+    expect(await call.retryMic(false)).toBe(true); // R2: my mic is open
+    late.resolve(fakeMic());
+    await left;
+    expect(await r1).toBe(false);
+    // A server mute and its lift republish the mic with the Call's mute: still open.
+    const setPerms = (sources: number[]) => {
+      const prev = room.localParticipant.permissions;
+      room.localParticipant.permissions = { canPublishSources: sources, canSubscribe: true };
+      room.emit("ParticipantPermissionsChanged", prev, room.localParticipant);
+    };
+    setPerms([SCREEN]);
+    await tick();
+    setPerms([MIC, SCREEN, SHARE_AUDIO]);
+    await tick();
+    expect(room.micPublishes).toHaveLength(2);
+    expect(room.micPublishes[1]!.enabled).toBe(true);
+    expect(room.pub.isMuted).toBe(false);
+  });
+
   it("a_retry_left_running_by_a_leave_does_not_block_the_next_call", async () => {
     const late = deferredMic();
     const startMic = vi
