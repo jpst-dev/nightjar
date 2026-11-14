@@ -373,6 +373,8 @@ group on Windows. Success = voice calls and screen share that work well.
 ## Person menu and voice moderation (merged 2026-11-14 `93a95b8`; server deployed 2026-11-14, app released in 0.2.3)
 - Design `docs/superpowers/specs/2026-11-14-person-menu-design.md`; plan and results `docs/plans/2026-11-14-plan-person-menu.md`,
   `docs/plans/2026-11-14-plan-person-menu-results.md` (LiveKit probe, Task 12 checks, findings, release items). Migration `0009`.
+- The M1 is still pending (user, 2026-11-14): 0.2.3 shipped without it. Its list is in the results, "Not checked here / for
+  the manual test (M1)"; until then the person menu counts as checked only headless.
 - Every moderation check goes through one function: `can_moderate(&User)` (backend) and `canModerate(u)` (app), both
   `is_admin` until roles exist.
 - The UI's locks and red marks come from the `User` flags (`server_muted`, `server_deafened`); media actions come only from the
