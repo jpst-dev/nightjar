@@ -73,6 +73,61 @@ pub async fn is_live(pool: &SqlitePool, token_hash: &[u8]) -> Result<bool, ApiEr
     .map_err(ApiError::internal)
 }
 
+/// A session is extended at most once per this many seconds.
+pub const RENEW_AFTER_SECS: i64 = 86_400;
+
+/// Slides the session's expiry to `now + ttl_days` when it is live, its user is not
+/// disabled and it has already used up at least `RENEW_AFTER_SECS` of its lifetime.
+/// True when the row was extended. The read-only check first keeps the common request
+/// off SQLite's write lock; the `UPDATE` repeats every condition, so a race is harmless.
+pub async fn renew(
+    pool: &SqlitePool,
+    token_hash: &[u8],
+    ttl_days: u32,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let new_expiry = now + i64::from(ttl_days) * 86_400;
+    let due: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions
+         WHERE token_hash = ? AND expires_at > ? AND expires_at < ? - ?)",
+    )
+    .bind(token_hash)
+    .bind(now)
+    .bind(new_expiry)
+    .bind(RENEW_AFTER_SECS)
+    .fetch_one(pool)
+    .await?;
+    if !due {
+        return Ok(false);
+    }
+    let result = sqlx::query(
+        "UPDATE sessions SET expires_at = ?
+         WHERE token_hash = ? AND expires_at > ? AND expires_at < ? - ?
+           AND user_id IN (SELECT id FROM users WHERE disabled_at IS NULL)",
+    )
+    .bind(new_expiry)
+    .bind(token_hash)
+    .bind(now)
+    .bind(new_expiry)
+    .bind(RENEW_AFTER_SECS)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Best-effort [`renew`]: a failure is logged and never reaches the caller.
+pub async fn renew_logged(pool: &SqlitePool, token_hash: &[u8], ttl_days: u32) {
+    if let Err(e) = renew(pool, token_hash, ttl_days, now()).await {
+        tracing::warn!("session renewal failed: {e}");
+    }
+}
+
+/// Renews in a background task, so authentication never waits on SQLite's write lock.
+pub fn renew_in_background(pool: &SqlitePool, token_hash: Vec<u8>, ttl_days: u32) {
+    let pool = pool.clone();
+    tokio::spawn(async move { renew_logged(&pool, &token_hash, ttl_days).await });
+}
+
 pub async fn delete(pool: &SqlitePool, raw_token: &str) -> Result<(), ApiError> {
     sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
         .bind(hash_token(raw_token))
@@ -125,10 +180,15 @@ impl FromRequestParts<AppState> for AuthUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(&parts.headers).ok_or_else(ApiError::unauthorized)?;
-        lookup(&state.pool, token)
+        let user = lookup(&state.pool, token)
             .await?
-            .map(AuthUser)
-            .ok_or_else(ApiError::unauthorized)
+            .ok_or_else(ApiError::unauthorized)?;
+        renew_in_background(
+            &state.pool,
+            hash_token(token),
+            state.config.auth.session_ttl_days,
+        );
+        Ok(AuthUser(user))
     }
 }
 
@@ -249,6 +309,70 @@ mod tests {
             .unwrap();
         assert_eq!(prune_expired(&pool, now()).await.unwrap(), 1);
         assert!(lookup(&pool, &valid).await.unwrap().is_some());
+    }
+
+    async fn expiry(pool: &SqlitePool, raw: &str) -> i64 {
+        sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = ?")
+            .bind(hash_token(raw))
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn renew_extends_a_session_with_less_than_ttl_minus_one_day_left() {
+        let (_d, pool, uid) = test_pool().await;
+        let n = now();
+        insert_session(&pool, uid, "t", n + 10 * 86400).await;
+        assert!(renew(&pool, &hash_token("t"), 30, n).await.unwrap());
+        assert_eq!(expiry(&pool, "t").await, n + 30 * 86400);
+    }
+
+    #[tokio::test]
+    async fn renew_is_throttled_to_once_a_day() {
+        let (_d, pool, uid) = test_pool().await;
+        let n = now();
+        let before = n + 30 * 86400 - 3600;
+        insert_session(&pool, uid, "t", before).await;
+        assert!(!renew(&pool, &hash_token("t"), 30, n).await.unwrap());
+        assert_eq!(expiry(&pool, "t").await, before);
+    }
+
+    #[tokio::test]
+    async fn renew_never_revives_an_expired_session() {
+        let (_d, pool, uid) = test_pool().await;
+        let n = now();
+        insert_session(&pool, uid, "t", n - 1).await;
+        assert!(!renew(&pool, &hash_token("t"), 30, n).await.unwrap());
+        assert_eq!(expiry(&pool, "t").await, n - 1);
+    }
+
+    #[tokio::test]
+    async fn renew_skips_a_disabled_user() {
+        let (_d, pool, uid) = test_pool().await;
+        let n = now();
+        insert_session(&pool, uid, "t", n + 86400).await;
+        sqlx::query("UPDATE users SET disabled_at = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!renew(&pool, &hash_token("t"), 30, n).await.unwrap());
+        assert_eq!(expiry(&pool, "t").await, n + 86400);
+    }
+
+    #[tokio::test]
+    async fn renew_unknown_token_is_false() {
+        let (_d, pool, _uid) = test_pool().await;
+        assert!(!renew(&pool, &hash_token("nope"), 30, now()).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn renew_never_lowers_a_longer_expiry() {
+        let (_d, pool, uid) = test_pool().await;
+        let n = now();
+        insert_session(&pool, uid, "t", n + 90 * 86400).await;
+        assert!(!renew(&pool, &hash_token("t"), 30, n).await.unwrap());
+        assert_eq!(expiry(&pool, "t").await, n + 90 * 86400);
     }
 
     #[tokio::test]

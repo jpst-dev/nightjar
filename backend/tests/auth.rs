@@ -187,6 +187,72 @@ async fn login_prunes_expired_sessions() {
     assert_eq!(app.get_authed("/api/me", token).await.status(), 200);
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+async fn set_expiry(app: &TestApp, token: &str, expires_at: i64) {
+    sqlx::query("UPDATE sessions SET expires_at = ? WHERE token_hash = ?")
+        .bind(expires_at)
+        .bind(backend::auth::session::hash_token(token))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+async fn expiry(app: &TestApp, token: &str) -> i64 {
+    sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = ?")
+        .bind(backend::auth::session::hash_token(token))
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+/// Renewal runs in a background task: poll briefly for the expiry to reach `at_least`.
+async fn expiry_reaches(app: &TestApp, token: &str, at_least: i64) -> bool {
+    for _ in 0..100 {
+        if expiry(app, token).await >= at_least {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn authenticated_request_renews_an_old_session() {
+    let app = TestApp::spawn().await;
+    let token = register_admin(&app).await;
+    set_expiry(&app, &token, unix_now() + 10 * 86400).await;
+    assert_eq!(app.get_authed("/api/me", &token).await.status(), 200);
+    assert!(expiry_reaches(&app, &token, unix_now() + 180 * 86400 - 60).await);
+}
+
+#[tokio::test]
+async fn fresh_session_is_not_rewritten() {
+    let app = TestApp::spawn().await;
+    let token = register_admin(&app).await;
+    let fresh = unix_now() + 180 * 86400 - 3600;
+    set_expiry(&app, &token, fresh).await;
+    assert_eq!(app.get_authed("/api/me", &token).await.status(), 200);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(expiry(&app, &token).await, fresh);
+}
+
+#[tokio::test]
+async fn expired_session_stays_rejected() {
+    let app = TestApp::spawn().await;
+    let token = register_admin(&app).await;
+    let past = unix_now() - 1;
+    set_expiry(&app, &token, past).await;
+    assert_eq!(app.get_authed("/api/me", &token).await.status(), 401);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(expiry(&app, &token).await, past);
+}
+
 #[tokio::test]
 async fn users_list_requires_auth() {
     let app = TestApp::spawn().await;
