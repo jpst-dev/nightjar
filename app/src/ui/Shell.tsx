@@ -34,7 +34,7 @@ import { createCallSoundPlayer, type CallSoundPlayer } from "../voice/call-sound
 import { viewerSound } from "../share/viewers";
 import { audioSound, CallSoundTracker, snapshotOf } from "../voice/call-sounds";
 import { applyMuteFailure, toggleDeafen, toggleMute, type Audio } from "../voice/call-state";
-import { withInputFallback } from "../voice/apply-settings";
+import { applyNoiseMode, withInputFallback } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { Call } from "../voice/room";
@@ -73,6 +73,7 @@ import {
   joinAction,
   joinErrorText,
   meLocation,
+  callRowStatus,
   pttDockKey,
   rememberChannel,
   shareCards,
@@ -789,6 +790,9 @@ export function Shell(props: ShellProps) {
     ) : null;
   // The X on a title row: another room's chat closes, my room's chat (in the panel) minimizes.
   const xLabel = esc === "minimize" ? copy.chat.minimize : copy.chat.close;
+  const myChatButton = (
+    <CallChatButton place="band" lit={false} dot={chatBadge.dot} count={chatBadge.count} onClick={onMyChat} />
+  );
   let stageChat: StageProps["chat"] = null;
   let panel: StageProps["panel"] = null;
   if (shownView !== null && shownRoom !== null && shownId !== null && heading?.kind === "text") {
@@ -811,16 +815,23 @@ export function Shell(props: ShellProps) {
         ),
         view: shownView,
       };
-    } else if (layout === "stage-under-band") {
+    } else if (layout === "stage-in-call") {
+      // Another chat in a call: its own head, with my room's chat button; my call's band stays out of it.
       stageChat = {
         label: heading.title,
-        band: callBand,
-        view: (
-          <>
-            <ChatTitle title={heading.title} variant="stage" icon="hash" xLabel={xLabel} onX={dismissChat} />
-            {shownView}
-          </>
+        band: (
+          <ChatTitle
+            variant="stage"
+            title={heading.title}
+            icon="hash"
+            kindLabel={copy.chat.textChannel}
+            peopleToggle={peopleButton}
+            callChat={myChatButton}
+            xLabel={copy.chat.close}
+            onX={dismissChat}
+          />
         ),
+        view: shownView,
       };
     } else if (layout === "panel") {
       panel = {
@@ -850,20 +861,24 @@ export function Shell(props: ShellProps) {
         ),
         view: shownView,
       };
-    } else if (layout === "stage-under-band") {
+    } else if (layout === "stage-in-call") {
       stageChat = {
         label: shownRoom.name,
-        band: callBand,
-        // My room's chat sits right under its band; another room's chat has its own title row.
-        view: mineShown ? (
-          shownView
-        ) : (
-          <>
-            <ChatTitle title={shownRoom.name} variant="stage" xLabel={xLabel} onX={dismissChat} />
-            {shownView}
-          </>
+        band: (
+          <ChatBand
+            name={shownRoom.name}
+            people={channels?.find((c) => c.id === shownId)?.people ?? []}
+            peopleToggle={peopleButton}
+            onJoin={() => join(shownId, true)}
+            onClose={dismissChat}
+            callChat={myChatButton}
+          />
         ),
+        view: shownView,
       };
+    } else if (layout === "stage-under-band") {
+      // Only my room's chat: it sits right under my call's band.
+      stageChat = { label: shownRoom.name, band: callBand, view: shownView };
     } else if (layout === "panel") {
       const title = mineShown ? copy.chat.roomChat : shownRoom.name;
       panel = {
@@ -894,7 +909,29 @@ export function Shell(props: ShellProps) {
       }`}
     >
       <Sidebar
-        call={null}
+        call={
+          inCall
+            ? {
+                status: callRowStatus(props.status, view.status),
+                announce: layout === "stage-in-call",
+                room: callChannelName(state, view, channelMemo.current) ?? "",
+                share,
+                noiseMode: settingsValue.noiseMode,
+                onBackToCall: () => {
+                  setPage("stage");
+                  stepChat({ kind: "back-to-call" });
+                },
+                onShareAction,
+                onNoiseMode: (m) => {
+                  applyNoiseMode(settings, call.mic, m).catch((e: unknown) => {
+                    console.warn("noise: apply failed", e);
+                    setError(copy.voiceSettings.inputFailed);
+                  });
+                },
+                onLeave: leave,
+              }
+            : null
+        }
         channels={channels ?? []}
         textChannels={textRows}
         server={{ name: state?.server.name ?? null, icon: photoUrl(session.serverUrl, state?.server.icon) }}
@@ -907,7 +944,7 @@ export function Shell(props: ShellProps) {
           chosen: state?.myStatus ?? "online",
         }}
         location={
-          !inCall && state !== null && state.myStatus !== null
+          state !== null && state.myStatus !== null
             ? { text: copy.status[myShown(state)], inCall: false }
             : meLocation(state, view, channelMemo.current)
         }
