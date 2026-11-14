@@ -21,13 +21,14 @@ Configurações › Voz e áudio (5 s from the processed signal, then playback);
    Values `"pending"` / `"done"`; anything else shows nothing. Storage errors never break the app (show nothing).
 4. **Texts** (`copy.home.micNudge`):
    - `Antes da primeira chamada, teste seu microfone: grave 5 segundos e ouça como os outros vão te ouvir.`
-   - primary button `Abrir Voz e áudio`: ends the nudge and opens Configurações, which opens on "Voz e áudio". It
+   - button `Abrir Voz e áudio` (a plain `btn`, not `btn-primary`: the home keeps one main action; orquestrador,
+     provisional, 2026-11-14, after review): ends the nudge and opens Configurações, which opens on "Voz e áudio". It
      starts no recording by itself.
    - button `Agora não`: ends the nudge.
 5. **Accessibility:** the existing `Banner` with `tone="info"` (`role="status"`, info icon plus text, never color alone).
-   No autofocus; both buttons are normal Tab stops. After "Agora não" the focus goes to the home's main button (join or
-   "Criar sala") when there is one, so it never falls to the page. After "Abrir Voz e áudio" the dialog takes the focus
-   as it does today.
+   No autofocus; both buttons are normal Tab stops. Either button first moves the focus to the home's main button (join
+   or "Criar sala") when there is one, so it never falls to the page; after "Abrir Voz e áudio" the dialog takes the
+   focus and returns it to that button when it closes (`micNudgeAction`, `micNudgeFocusTarget`).
 6. **Style:** class `.home-nudge` in `ui/shell.css` (spacing and width only); the banner keeps its own styles. No new
    colour, font size or motion.
 
