@@ -412,7 +412,7 @@ export const copy = {
       loading: "Carregando convites...",
       copy: "Copiar",
       copied: "Copiado",
-      copyFailed: "Não foi possível copiar. Selecione o código e copie à mão.",
+      copyFailed: "Não foi possível copiar o convite. Mande o código e o endereço do servidor à mão.",
       revoke: "Revogar",
       uses: "Usos",
       hours: "Validade (horas)",
@@ -424,6 +424,36 @@ export const copy = {
       expired: "vencido",
       invalidUses: "Usos: um número inteiro de 1 a 50.",
       invalidHours: "Validade: um número inteiro de 1 a 720 horas.",
+      copyInvite: "Copiar convite",
+      hint: (address: string) =>
+        `"Copiar convite" copia uma mensagem pronta para mandar: endereço do servidor (${address}), código, link para baixar e os passos.`,
+      /** The copied invite (spec "N1"): plain text, one step per line, no trailing newline. */
+      message: (p: {
+        serverName: string | null;
+        address: string;
+        code: string;
+        people: number;
+        until: string;
+        download: string;
+        guide: string;
+        tailscale: string;
+      }) =>
+        [
+          p.serverName === null
+            ? "Convite para o Nightjar (voz e tela do grupo)."
+            : `Convite para o servidor "${p.serverName}" no Nightjar (voz e tela do grupo).`,
+          "",
+          `1. Instale o Tailscale (${p.tailscale}) e crie uma conta grátis. Depois abra o link de compartilhamento do Tailscale que vou te mandar e aceite.`,
+          `2. Baixe o Nightjar: ${p.download}`,
+          `Se o Windows avisar que protegeu o computador, clique em "Mais informações" e depois em "Executar assim mesmo".`,
+          `3. Abra o Nightjar, clique em "Criar conta" e preencha:`,
+          `Endereço do servidor: ${p.address}`,
+          `Código de convite: ${p.code}`,
+          `4. Em Configurações → Voz e áudio, use "Testar microfone".`,
+          "",
+          `O convite vale para ${p.people} ${p.people === 1 ? "pessoa" : "pessoas"}, até ${p.until}.`,
+          `Passo a passo: ${p.guide}`,
+        ].join("\n"),
     },
     users: {
       title: "Usuários",
