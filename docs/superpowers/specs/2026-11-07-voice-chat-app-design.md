@@ -848,6 +848,12 @@ session with a listening page, `spikes/call-sounds/index.html` (throwaway, never
   with the window minimized and with a game in front; the switch, the volume and "Ouvir exemplo"; the sounds on
   the chosen output device.
 
+#### Saved mute and rejoin after a drop (2026-11-14)
+Mute and deafen are kept across app starts and logins: yes (user, 2026-11-14). After a call drop or a server restart the
+app goes back to the room by itself for about 2 minutes, never when the app opens, always with the saved mute (user,
+2026-11-14). Design: `docs/superpowers/specs/2026-11-14-rejoin-and-saved-mute-design.md` (orquestrador, provisional,
+2026-11-14).
+
 ### Voice presence (source of truth)
 - **LiveKit is the source of truth** for who is in each voice channel, not the
   client. The backend consumes LiveKit webhooks (`participant_joined`,
