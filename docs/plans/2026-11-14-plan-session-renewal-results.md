@@ -30,3 +30,14 @@ Plan: `docs/plans/2026-11-14-plan-session-renewal.md`. Spec: `docs/superpowers/s
 
 ## Deploy
 Backend restart only (no migration, no app release). Sessions renew as they are used; those already near expiry are extended on their next request.
+
+## Review fixes
+Commit: 0611ddd fix(auth): renew sessions in the background, log once, require ttl >= 2 days
+- Renewal never delays auth: new `session::renew_in_background` (`tokio::spawn`) is used by the REST extractor, the WS hello and the 20 s WS check (which now returns `live` at once).
+- `renew` returns `sqlx::Error`; `renew_logged` logs once at warn (no token or hash).
+- `validate()` rejects `auth.session_ttl_days < 2` (test `rejects_session_ttl_under_two_days`); comment in `config.example.toml`.
+- New unit tests in `ws/mod.rs`: `db_session_check_renews_a_live_old_session`, `db_session_check_does_not_renew_a_disabled_user`.
+- Integration tests filter by token hash and poll for the background write.
+- Deviation: tests for these fixes were written together with the code, no separate RED run.
+
+Checks: `cargo test`: 26 binaries `ok`, none failed (lib: `test result: ok. 226 passed; 0 failed`). `cargo clippy --all-targets -- -D warnings`: `Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.33s`. `cargo fmt --check`: exit 0. `git diff main --stat -- app/`: empty.
