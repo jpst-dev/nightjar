@@ -1,4 +1,9 @@
 {
   "productName": "Nightjar Teste",
-  "identifier": "dev.jpst.voiceapp.test"
+  "identifier": "dev.jpst.voiceapp.test",
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://127.0.0.1:9/nightjar-teste-has-no-updates"]
+    }
+  }
 }

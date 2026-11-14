@@ -32,7 +32,8 @@ try {
     if ($dirty.Count -gt 0) { throw ("The working tree is not clean:`n  " + ($dirty -join "`n  ")) }
     $commit = (git -C $root rev-parse --short=7 HEAD); Assert-Exit 'git rev-parse'
     $branch = (git -C $root rev-parse --abbrev-ref HEAD); Assert-Exit 'git rev-parse --abbrev-ref'
-    $version = (Get-Content (Join-Path $appDir 'package.json') -Raw | ConvertFrom-Json).version
+    # Tauri names the installer from tauri.conf.json's version (set-version.mjs keeps it equal to package.json's).
+    $version = (Get-Content (Join-Path $appDir 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
     Write-Output "commit: $commit ($branch), version: $version"
 
     # As release.ps1: a worktree shares the main checkout's cargo cache (Windows App Control blocks build scripts

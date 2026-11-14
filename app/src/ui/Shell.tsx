@@ -887,7 +887,10 @@ export function Shell(props: ShellProps) {
   return (
     <div
       className={`shell${peopleBeside ? " with-people" : ""}${
-        peopleUnderHead({ beside: peopleBeside, chatShown: shownId !== null }) ? " people-under-head" : ""
+        // The stage renders its head exactly when it has no chat band and no panel band.
+        peopleUnderHead({ beside: peopleBeside, chatShown: stageChat !== null || panel !== null })
+          ? " people-under-head"
+          : ""
       }`}
     >
       <Sidebar

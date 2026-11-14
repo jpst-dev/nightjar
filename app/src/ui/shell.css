@@ -3696,10 +3696,11 @@ button.chat-img {
     --head-row: 29px;
     top: calc(var(--titlebar-h) + var(--head-pad) + var(--head-row) + var(--clear));
   }
-  /* The column now reaches the banners' row (an error, the update notice, "Reiniciar"): they leave its room like the
-     call split below, so their action buttons at the right stay clear. Centred in that free part, at most 560 px
-     wide as anywhere, never wider than it (at 960 px it gets 434). */
-  .shell.with-people .stage-banner {
+  /* Under the head the column reaches the banners' row (an error, the update notice, "Reiniciar"): they leave its room
+     like the call split below, so their action buttons at the right stay clear. Centred in that free part, at most
+     560 px wide as anywhere, never wider than it (at 960 px it gets 434). With a chat the column starts at 177 px,
+     below the banners' row, and they keep their width. */
+  .shell.people-under-head .stage-banner {
     margin-right: 220px;
     width: min(560px, calc(100% - 220px));
   }

@@ -366,6 +366,11 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.test.conf.json")).expect("valid JSON");
         assert_eq!(conf["identifier"], TEST_IDENTIFIER);
         assert_eq!(conf["productName"], "Nightjar Teste");
+        // A second lock: even with the gate gone, the test build would ask a closed local port, never the real feed.
+        assert_eq!(
+            conf["plugins"]["updater"]["endpoints"],
+            serde_json::json!(["https://127.0.0.1:9/nightjar-teste-has-no-updates"])
+        );
         assert!(Updater::new(TEST_IDENTIFIER).test_build);
         assert!(!Updater::new("dev.jpst.voiceapp").test_build);
     }

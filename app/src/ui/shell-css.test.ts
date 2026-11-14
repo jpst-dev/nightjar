@@ -732,11 +732,20 @@ describe("the narrow people column under the stage head (user, 2026-11-13)", () 
     expect(underHeadClearance(shellCss, tokensCss)).toBeGreaterThanOrEqual(8);
   });
 
-  it("starts_higher_than_under_a_band_and_its_chat_title_row", () => {
+  it("starts_higher_than_under_a_band_and_its_chat_title_row_and_hugs_the_head", () => {
+    const strip = px(ownDecl(rules, ":root", "--titlebar-h"));
     const top = (sel: string) =>
-      (/^calc\((.*)\)$/.exec(ownDecl(narrow, sel, "top"))?.[1]?.split(" + ") ?? []).length;
-    // Fewer parts than the 177 px sum (strip, band, its gap, the title margin and row, the gap).
+      (/^calc\((.*)\)$/.exec(ownDecl(narrow, sel, "top"))?.[1]?.split(" + ") ?? []).reduce((sum, term) => {
+        const name = /^var\((--[\w-]+)\)$/.exec(term)![1]!;
+        if (name === "--titlebar-h") return sum + strip;
+        const own = narrow.some(
+          (r) => r.selectors.length === 1 && r.selectors[0] === sel && r.declarations.some((d) => d.prop === name),
+        );
+        return sum + px(ownDecl(narrow, own ? sel : ".shell > .people-col", name));
+      }, 0);
     expect(top(".shell.people-under-head > .people-col")).toBeLessThan(top(".shell > .people-col"));
+    // No big gap left over the head either: 8 px, give or take the title's rounding.
+    expect(underHeadClearance(shellCss, tokensCss)).toBeLessThanOrEqual(12);
   });
 
   it.each([
@@ -748,14 +757,23 @@ describe("the narrow people column under the stage head (user, 2026-11-13)", () 
     expect(underHeadClearance(grown, tokensCss)).toBeLessThan(0);
   });
 
-  it("below_1096px_the_stage_banners_leave_the_column_room_like_the_call_split", () => {
+  it("below_1096px_under_the_head_the_stage_banners_leave_the_column_room_with_a_gap", () => {
     // The column now reaches the banners' row: their action buttons (Reiniciar, the update) sit at the right.
-    const margin = ownDecl(narrow, ".shell.with-people .stage-banner", "margin-right");
-    expect(margin).toBe(ownDecl(narrow, ".shell.with-people .call-split", "margin-right"));
+    const sel = ".shell.people-under-head .stage-banner";
+    const margin = ownDecl(narrow, sel, "margin-right");
+    // As for the call split: the banner sits in the stage body, inside its side padding.
+    const covered =
+      px(ownDecl(rules, ".people-col", "width")) +
+      px(ownDecl(narrow, ".shell > .people-col", "right")) -
+      px(ownDecl(rules, ".shell", "padding")) -
+      padRight(ownDecl(rules, ".stage-body", "padding"));
+    expect(px(margin) - covered).toBeGreaterThanOrEqual(8);
     // A centred banner keeps at most 560 px: in the narrower free part it would spill out on both sides (the visual
     // check put its button under the column and its left edge over the sidebar), so its width follows the margin.
     expect(ownDecl(rules, ".stage-banner", "width")).toBe("min(560px, 100%)");
-    expect(ownDecl(narrow, ".shell.with-people .stage-banner", "width")).toBe(`min(560px, calc(100% - ${margin}))`);
+    expect(ownDecl(narrow, sel, "width")).toBe(`min(560px, calc(100% - ${margin}))`);
+    // With a chat the column keeps its 177 px top, above the banners' row: they keep their whole width.
+    expect(narrow.filter((r) => r.selectors.some((s) => s.endsWith(".stage-banner")))).toHaveLength(1);
   });
 });
 

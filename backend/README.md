@@ -343,10 +343,11 @@ powershell -ExecutionPolicy Bypass -File deploy\test-build.ps1
 
 - `app/src-tauri/tauri.test.conf.json` gives it the name "Nightjar Teste" and the identifier `dev.jpst.voiceapp.test`:
   its own install folder, Start menu entry, WebView2 profile (log in and set the preferences once), single instance
-  and toasts. Its updater is off (`updater: test build` in the log). The title strip shows `TESTE · <commit>`
+  and toasts. Its updater is off (`updater: test build` in the log), and its feed is a closed local port. The title strip shows `TESTE · <commit>`
   (`VITE_NIGHTJAR_TEST_BUILD`, set only by this script).
-- Anyone may run it, an agent too: clean tree, no key, nothing published, the version files untouched. It remaps the
-  profile path and scans with Defender as `release.ps1` does, and moves the installer to the git-ignored
+- Anyone may run it, an agent too: clean tree, no key, nothing published, the version files untouched. Like
+  `release.ps1` it remaps the profile path and scans with Defender (it does not search `patio.exe` for the profile
+  path: the build is never handed out), and moves the installer to the git-ignored
   `deploy\test-builds\Nightjar-Teste_<version>_<commit>_x64-setup.exe`.
 - Only the user installs it; it is never handed out (unsigned build). Uninstall it from Windows' Apps list.
 - It talks to the real server with the user's own account. Both apps can be open, but not in a call at the same time
