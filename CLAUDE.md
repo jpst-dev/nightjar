@@ -369,3 +369,19 @@ group on Windows. Success = voice calls and screen share that work well.
   The row is the only `role="status"` for the connection only in `stage-in-call` (elsewhere a head or the band has it).
 - `applyNoiseMode` (`voice/apply-settings.ts`) is the only way outside Settings to change the noise mode live. It saves
   `settings.v1.noiseMode` and applies it to the call's Mic.
+
+## Person menu and voice moderation (not merged yet)
+- Design `docs/superpowers/specs/2026-11-14-person-menu-design.md`; plan and results `docs/plans/2026-11-14-plan-person-menu.md`,
+  `docs/plans/2026-11-14-plan-person-menu-results.md` (LiveKit probe, Task 12 checks, findings, release items). Migration `0009`.
+- Every moderation check goes through one function: `can_moderate(&User)` (backend) and `canModerate(u)` (app), both
+  `is_admin` until roles exist.
+- The UI's locks and red marks come from the `User` flags (`server_muted`, `server_deafened`); media actions come only from the
+  local LiveKit permission (`ParticipantPermissionsChanged`). Mic blocked = muted or deafened, and it also drops share audio
+  (token and `update_participant`); a running share does not get its audio back.
+- After an undeafen the app never re-watches shares by itself (the person clicks "Assistir"); on deafen it unsubscribes
+  watched shares explicitly, because LiveKit resubscribes whatever is still `desired`.
+- A move is asked of the person's app (`voice_move`); the backend removes them from the old room after 10 s if they
+  are not in the target.
+- The reconcile never restores permissions when the flags read fails: it skips the correction for that pass.
+- Agent checks on the branch backend copy the test database first and put it back at the end (migrated copy kept aside as
+  `app.db.<date>-with-0009-*`), so the main checkout's binary still starts on it.

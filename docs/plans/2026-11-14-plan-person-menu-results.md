@@ -128,8 +128,341 @@ LiveKit 1.13.11 itself unpublishes a track whose source leaves `canPublishSource
      them (observation c).
    - "Assistir" is disabled with the tooltip "Áudio desativado no servidor".
    - After an undeafen the app does **not** re-watch shares on its own: the person clicks "Assistir" again. LiveKit's
-     automatic resubscribe covers only the subscriptions still `desired` (the mic tracks; observation d).
+     automatic resubscribe covers every subscription still `desired`, shares included (observation d: the mic,
+     `screen_share_audio` and `screen_share` came back). That is why the app unsubscribes watched shares explicitly
+     when it empties the watch list. (Wording corrected in Task 12.)
 6. A failed join because of a block produced no LiveKit participant events on the other client. Whether the backend's
    presence (webhooks) briefly showed A was not checked.
 7. **Untested:** observation (e) used the unmodified app. A listen-only join with `canSubscribe=false` (new app,
    deafened person) was not exercised; Task 12's headless check must cover it.
+
+## What was built (branch `feature/person-menu`, base `a4e789c`)
+
+| Task | What | Commits |
+|---|---|---|
+| 1 | Migration `0009` (`users.server_muted`, `users.server_deafened`), the `User` flags (ts-rs) | `ad4c4ec` |
+| 2 | `VoicePermission` in voice tokens (`can_publish_sources` without mic and share audio, `can_subscribe`); `set_permission` on the media server (`update_participant`) | `ce08977` |
+| 3 | `POST /api/users/{id}/voice-moderation`, `can_moderate`, `user_updated` to everyone | `a97ee4e` |
+| 4 | Permission re-applied on `participant_joined` and in the reconcile; the reconcile leaves permissions alone when the flags read fails | `c110a90`, `0c77df8` |
+| 5 | `voice-move` (asks the person's app, `voice_move` message, 10 s fallback removal) and `voice-disconnect` | `b043b9b` |
+| 6 | LiveKit probe on the test stack (above); docs only | `84a989a`, `1000ec6` |
+| 7 | App models: server block, local mute (`srv:<origin>:voice-mutes.v1`), status marks | `24f1a78` |
+| 8 | The call follows its LiveKit permission: listen-only join, mic republish with the own mute choice, share audio dropped, deafen empties the watch list | `8833d3b`, `e671c03` |
+| 9 | Locks (`aria-disabled` + tooltip) on the me-bar, dock and call band; red server marks; share dialog audio lock; "Assistir" lock | `a32a102`, `8e39788` |
+| 10 | `PersonMenu`, profile card, "Mencionar"; opener re-found by `[data-person]`; native context menu kept away | `79d0cbc`, `a0b13d6` |
+| 11 | Drag and drop onto another voice room; the app obeys `voice_move` | `881fcce` |
+| 12 | Checks and this record | this commit |
+
+## Checks (Task 12, 2026-11-14)
+
+### Step 1 — full checks (worktree at `881fcce`)
+- Backend, `cargo test` (agent target dir): 26 test binaries, every one `test result: ok`; **484 passed, 0 failed,
+  0 ignored** (largest binary: `test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`).
+- `cargo clippy --all-targets -- -D warnings`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s)`, no warning.
+- `cargo fmt --check`: no output, exit 0.
+- App, `npm run check` (`tsc --noEmit && vitest run`): `Test Files  105 passed (105)`, `Tests  1589 passed (1589)`.
+- `npm run build`: `✓ 152 modules transformed.`, `✓ built in 1.06s` (only the existing "chunks larger than 500 kB"
+  notice).
+- `node design/tools/contrast.mjs --css app/src/theme/tokens.css`: 47 `ok` rows, no failed row, exit 0.
+
+### Step 2 — headless checks on the test stack
+Setup, as the probe did:
+- Before switching: no `patio.exe`; the only established connection to 7880 was the backend's own, none on 3100 or
+  8443. So no call was in progress.
+- Only the definitive backend was stopped (04:44:05). With no backend running, the test database (`app.db`, `-wal`,
+  `-shm`) was copied to `app.db.2026-11-14-before-0009-t12*`. The branch backend (`881fcce`, agent target dir) was
+  started hidden on the main checkout's `backend\config.e2e.local.toml`, with logs in
+  `%TEMP%\nightjar-stack-logs\backend-t12-20261114-044406.*.log`.
+- Clients: `app/scripts/ui-shots.ps1 -Start -Clients 2`, first at 1280x800, then again at 960x600. A (CDP 9231) is
+  e2e-admin, the moderator. B (CDP 9232) is e2e-member. Both logged in by REST login + `session.v1`.
+- Only page-level CDP was used: element `click()`, `Runtime.evaluate`, and synthetic `MouseEvent` / `KeyboardEvent` /
+  `DragEvent` dispatched from page JS. No `Input.*`, no OS input, nothing that took the focus. No Edge profile showed a
+  signed-in account.
+- LiveKit state was read the probe's way: the page's `livekit-client` module plus `Runtime.queryObjects` on
+  `Room.prototype`.
+- The test database already had three voice rooms ("E2E voice", "TESTE", "E2E voice 2") and text channels, so nothing
+  was created.
+- Screenshots are in the session scratchpad (`shots-person-menu\`), named below; they are not in the repo.
+
+| Item | Result | Evidence |
+|---|---|---|
+| a. Menu: openers, contents, placement | PASS | See a. below. |
+| b. Server mute | PASS | See b. |
+| c. Server deafen | PASS | See c. |
+| d. Listen-only joins | PASS | See d. |
+| e. Share dialog while muted | PASS (Finding 2, visual) | See e. |
+| f. Move (menu, drag and drop) | PASS (drop cue weak, known) | See f. |
+| g. Disconnect | PASS | See g. |
+| h. Local mute and sliders | PASS | See h. |
+| i. Profile card, "Mencionar" | PASS | See i. |
+| j. Menu robustness | PASS (Finding 1) | See j. |
+| k. Backend log | PASS | See k. |
+
+**a.**
+- Opened by `click()` from the channel list, a perch tile and the people column, and by a synthetic ContextMenu
+  keydown on a focused row.
+- Admin on the member: name, "Perfil", "Volume da voz", "Silenciar para mim", "Mover para ›", both server boxes
+  (`danger`) and "Desconectar da chamada" (`danger`). "Mencionar" is absent: no chat on screen. "Mover para"
+  expanded lists "TESTE" and "E2E voice 2", the current room left out (`a1`–`a4`).
+- My own menu: as admin, name + "Perfil" + the two server boxes (`a5`); as member, name + "Perfil" only (`a6`).
+- Member on the admin: group 1 + volume + "Silenciar para mim", no moderation (`a7`).
+- Placement, `getBoundingClientRect` inside the viewport in every case:
+  - 1280x800 from all three lists;
+  - a right-click at y=790 (bottom), also with "Mover para" expanded: `[200,306,460,790]` (`a8`);
+  - 960x600 from all three lists, plus the key path;
+  - a right-click at (900,592) in the people column: `[692,348,952,592]` (`a10`);
+  - a bottom right-click with "Mover para" expanded: `[250,108,510,592]` (`a11`).
+- A menu taller than the room above and below its opener is clamped and covers the opener (`a2`, `a3`). That is
+  acceptable.
+- Escape returned the focus to the opener row (`people-row data-person="2"`).
+
+**b.**
+- Admin's box → `voice moderation: user 2 server_muted=true …`.
+- Member: `ParticipantPermissionsChanged` (new sources `[SCREEN_SHARE]`) and `LocalTrackUnpublished microphone`.
+- Admin: `TrackUnpublished microphone` for participant 2, and no mic publication is listed. The mic is gone.
+- Red `micOff` (`rgb(240,73,92)` = `--danger`) labelled "Silenciado no servidor", on both clients: channel list,
+  perch badge (tile text "Silenciado no servidor") and people column (`b1`, `b2`).
+- Member's me-bar and dock mic buttons: `aria-disabled="true"`, `title="Silenciado no servidor"`, no `disabled`
+  attribute. The call band's mic (chat on screen) is the same (`b3`). The locked look is the muted look plus the
+  tooltip, with no extra dimming (Task 9 known item).
+- A `click()` on the locked dock mic changed nothing (no LiveKit event).
+- Unchecked, member not self-muted: `LocalTrackPublished microphone` (new sid) `muted=false`. The admin got
+  `TrackSubscribed`, and inbound packets grew. Audible.
+- Unchecked, member self-muted before the block: `LocalTrackPublished`, then `TrackMuted` about 100 ms later. The track
+  is disabled before the publish (`room.ts` `republishMic`), so only silence went out (24 packets, 1.7 KB). The member
+  stays muted, with the grey "microfone desligado" mark.
+- The admin's box followed the server state each time (checked, then unchecked).
+
+**c.**
+- Setup: the admin shared a screen with audio, and the member watched it (`<video>` 1920x1080 playing; the admin's
+  eye showed "Assistindo: Membro …").
+- The admin checked "Desativar áudio no servidor":
+  - the member got `canSubscribe=false`, sources `[SCREEN_SHARE]`, and its mic was unpublished;
+  - the watched `screen_share` and `screen_share_audio` went to `unsubscribed`, and no `<video>` was left;
+  - the admin's viewers element disappeared: the count no longer includes the member;
+  - the member's audio buttons (me-bar, dock): `aria-disabled`, "Áudio desativado no servidor". Its mic buttons:
+    "Silenciado no servidor";
+  - "Assistir": `disabled`, `title="Áudio desativado no servidor"` (`c2`);
+  - the red headphones-off mark and the label "Áudio desativado no servidor" on both clients (`c2`, `c3`). A server
+    deafen shows one mark, which stands for the muted mic too (`statusMarks`).
+- The admin's menu: "Silenciar no servidor" `[x disabled]`, shown dimmed; "Desativar áudio no servidor" `[x]` (`c1`).
+- Unchecked:
+  - the member's mic was republished;
+  - the share stayed `unsubscribed`, with no `<video>` and no viewer: the member is **not** watching again by itself;
+  - "Assistir" was enabled. A `click()` made the video play again, and the admin's eye showed the member again.
+- At 960x600 the locked dock buttons are icon-only (`c4`).
+
+**d.**
+- Server-muted member: "Sair", then joins "E2E voice" again. Status "Conectado", no error banner, no warning in the
+  console. `canPublishSources=[3]`, no local mic publication, and the admin's mic `subscribed` with packets coming in
+  (`d1`).
+- Server-deafened only (`{"server_muted":false,"server_deafened":true}`): the join succeeds. "Conectado",
+  `canSubscribe=false`, the admin's mic `desired`, no error (`d2`).
+- Lifting the deafen republished the mic.
+
+**e.**
+- The server-muted member opened the share dialog. "Incluir áudio" was unchecked and `disabled`, with
+  `title="Silenciado no servidor"` on its label (`e1`).
+- The share started video-only: the admin saw the member with `screen_share` only. The admin's "Assistir" played it,
+  1920x1080 (`e2`).
+- After the unmute, "Trocar o que compartilho" with audio published `screen_share_audio` again.
+- Finding 2 is about how the disabled option looks.
+
+**f.**
+- Menu: "Mover para" → "E2E voice 2". The member's client was in "E2E voice 2" within about 2 s ("Conectado", head
+  "E2E voice 2"), and the admin's list showed it there. Its running share ended, as a manual switch does (`f1`, `f2`).
+- Drag and drop on the admin's client, with synthetic `DragEvent`s sharing one `DataTransfer`:
+  - `dragstart` on the member's row set `application/x-nightjar-person`;
+  - `dragover` on "E2E voice" (another room) gave its block `drop-target` (`f3`);
+  - "TESTE" got it too when hovered;
+  - the member's own room and the text channel `geral` never got it;
+  - `drop`, then `dragend`, moved the member back to "E2E voice" within 1 s, with no `drop-target` left.
+- Rows: on the member's client no row has `draggable`; on the admin's client the member's row is `draggable="true"`
+  and the admin's own row is not.
+- `dragover` reports `defaultPrevented` everywhere because of the app's window-level file-drop guard, so the class was
+  the measure.
+- The `drop-target` background is `--hover`, the same as the current room's background, so it is a weak cue (`f3`,
+  Task 11 known item).
+- No `voice move fallback` line.
+
+**g.**
+- "Desconectar da chamada": the member's client left the call and shows "Você foi removido da chamada." (`g1`).
+- 15 s later it was still out of the call (no room `here`), and the admin's list showed nobody else in the room.
+
+**h.**
+- "Silenciar para mim": the admin's `RemoteParticipant.getVolume(Microphone)` went from 1.5 to 0. The share audio
+  stayed at 0.4. The stored voice volume `{"2":150}` was kept, and `voice-mutes.v1=[2]` was stored.
+- The grey mark "Silenciado para mim" (`rgb(138,142,171)`) showed in the channel list and the perch, only on the
+  admin's client (`h2`).
+- Unchecking brought the volume back to 1.5.
+- The voice slider set to 150 and the share slider set to 40 were both still there when the menu was opened again.
+- With the member's share (with audio) watched, the menu's "Volume da transmissão" set to 40 moved the player's
+  "Som da tela" slider to 40 (`h1`).
+
+**i.**
+- "Perfil" opens a card with the large photo, "Membro Mariana Albuquerque", `@e2e-member` and "Disponível" with the
+  online dot. The focus is on its X (`i1`).
+- Escape and the X both close it, and the focus returns to the opener row.
+- "Mencionar" with the text chat `geral` on screen inserts `@e2e-member ` into its composer (caret 12) and focuses it
+  (`i2`). It is absent with no chat on screen (a.).
+
+**j.**
+- Admin's menu open on the member from the people column, while the member was in a call. The member's page was
+  navigated to `about:blank`, which closed its WebSocket and left the call.
+- The member moved to Offline, and the menu stayed open at the new row (`aria-expanded="true"` on the Offline row).
+  The moderation group went away, because the member is no longer in a room and has no flags (`j1`).
+- Escape returned the focus to `people-row is-offline data-person="2"`.
+- A synthetic `contextmenu` on the focused "Perfil" and on a focused checkbox inside the popover:
+  `defaultPrevented === true`.
+- A synthetic right-click (`contextmenu`, button 2) on e2e-third while a menu was open opened e2e-third's menu, and
+  only one popover was present (`j2`).
+- Out of a call: with no flags, the menu has no moderation group. With `server_muted` set, it shows only the two
+  server boxes (`j0`), as the visibility rule says. Unchecking the box closes that group (Finding 1).
+
+**k.**
+- The branch backend's log has one `voice moderation: user 2 server_muted=… server_deafened=… by 1` line per action
+  (20 lines), plus `voice move: user 2 to channel 3 by 1`, `voice move: user 2 to channel 1 by 1` and
+  `voice disconnect: user 2 by 1`.
+- No `set permission … failed`, no `voice move fallback`, no warning; the err log is empty.
+
+Teardown:
+- Both headless clients and vite were stopped (`-Stop`), and the branch backend was stopped (04:54:32).
+- No backup was taken on the test stack (`backup-state.json` unchanged).
+- The migrated test database was renamed aside to `app.db.2026-11-14-with-0009-t12*`. The pre-0009 copy was restored,
+  with hashes equal to the copy.
+- The definitive backend (`backend\target\debug\backend.exe --config backend\config.local.toml`) was started hidden
+  again, and `/api/setup` answered 200.
+- LiveKit and `tailscale serve` were not touched.
+
+## Findings
+1. **Focus falls to `<body>` when the box you used removes its own group** (minor, a11y).
+   - Case: an out-of-call person whose only server flag is unchecked from their menu. The moderation group disappears
+     while the menu stays open, and `document.activeElement` becomes `BODY`.
+   - Escape still closes the menu, but the Tab trap no longer holds the focus inside it.
+   - Seen with `server_muted` on e2e-member out of a call (j.).
+   - Spec: placement and keyboard details are the builder's. The focus should stay in the popover (for example on the
+     first control).
+2. **The share dialog's disabled "Incluir áudio" has no visible disabled look** (minor, visual).
+   - While server-muted the box is unchecked and `disabled`. The reason ("Silenciado no servidor") is only in its
+     `title`.
+   - The box and its label look the same as an enabled, unchecked option, and the orange whole-screen audio warning
+     ("Tela inteira manda todo o som do PC…") still shows (`e1`).
+   - Spec: "off and disabled with the tooltip": met in substance, but the reason is invisible without hovering.
+
+No other behaviour departed from the spec.
+
+Observation (not a finding): when a self-muted person's block is lifted, the republished mic shows as unmuted on the
+others for about 100 ms (`TrackPublished muted=false`, then `TrackMuted`). The track is disabled before the publish,
+so only silence goes out.
+
+## Decisions taken during execution
+Every `Ruling` line of the ledger, in order, with what it costs if it is wrong.
+1. T7 also updates the existing `statusMarks` callers (Sidebar, Perch/Stage tiles) to the new `{ name, server }` shape
+   so tsc stays green; the red styling stays in T9. Cost if wrong: a few lines moved between T7 and T9.
+2. Backend cargo uses the agent target dir instead of the main checkout's target (the running definitive
+   `backend.exe` locks it, os error 5). Cost if wrong: a cold rebuild if the dir is cleared.
+3. T4 (Important, plan-mandated): on a flags-read error the reconcile skips the permission correction (an `Option`
+   map) instead of restoring FULL to every blocked participant. Reason: the spec's anti-goal, "a server-muted person
+   able to talk by any route". Cost if wrong: one reconcile without correction.
+4. The commit trailer from Task 6 on is `Co-Authored-By: Claude Fable 5.2` (the session model changed). Cost if wrong:
+   trailer text only.
+5. T6/T12 stack switch:
+   - The precedent is the call-row/presence results: LiveKit untouched, only the backend swapped and started hidden,
+     after checking that nobody is in a call.
+   - The branch backend runs with the main checkout's `config.e2e.local.toml`.
+   - The test database is copied before and put back after; the migrated copy is kept aside.
+
+   Cost if wrong: one extra copy and rename.
+6. T6 concerns: the deafened black pane and viewer count are already covered by the spec. Share audio is not
+   restored after an unmute (spec). Presence during a failed blocked join is left to the final review. Cost if wrong:
+   that last point is checked later.
+7. T6 is docs-only and T7 touches only app files, so they ran in parallel; T8 waited for the T6 review. Cost if wrong:
+   none seen.
+8. T6 list, binding T8:
+   - The trigger for media actions is LiveKit's local `ParticipantPermissionsChanged`; the `User` flags are for the UI
+     only.
+   - The mic republish waits for that event and keeps the person's own mute choice.
+   - No re-watch after an undeafen.
+   - Share audio stays off until the next share.
+
+   Cost if wrong: one extra click for the person.
+9. T8:
+   - Blocked share audio → `ShareResult` `"live"` (video-only); `"audio-missing"` stays for a capture without audio.
+     Cost if wrong: a one-line result change.
+   - A failed `mute()` after a republish → the mic is unpublished again (silent, shown muted).
+10. T9: no "Áudio desativado no servidor" notice pane in the share's place. The spec as amended (the app stops
+    watching; "Assistir" is disabled) wins over the plan's Step 3. Cost if wrong: one small pane to add.
+11. T10/T11 tests:
+    - There is no jsdom or Testing Library, and a new dependency needs the user's ok. So the interaction tests are
+      written as pure functions, static markup, and direct calls of the handlers.
+    - Cost if wrong: weaker interaction coverage, compensated by T12's headless clicks.
+12. T10 was dispatched while the T9 re-review ran. The T9 fix was a proven test-only commit. Cost if wrong: a
+    sequenced follow-up.
+13. T12 records findings and fixes no product code; one fix wave follows with the final review. Cost if wrong: a
+    finding waits one step longer.
+14. T12 headless checks stay page-only CDP; the native WebView2 context menu and a real mouse drag go to the user's M1.
+    Cost if wrong: two behaviours confirmed later.
+
+## Known items (deferred minors from the reviews)
+- **T1:** the migration test reads a post-migration row; the login path is not asserted.
+- **T2:** `permission_from_sources` reads only the mic; it relies on the mic + share-audio invariant.
+- **T3:** a race between concurrent `apply_permission` calls, and a no-op that skips re-applying. Both heal at the
+  next join or reconcile.
+- **T4:**
+  - flags are read before `list_participants` awaits (a stale-map race that heals itself);
+  - a duplicated "log failed set_permission" pattern.
+- **T5:**
+  - `voice-disconnect` returns `409` (not `404`) for an unknown or disabled id;
+  - two moves in a row to different rooms: the first timer may remove the person while the second move is pending;
+  - untested: a disabled target on move, a non-admin `voice-move`, and a failed remove that still returns `204`;
+  - 0.2.2's harmlessness for `voice_move` rests on its reducer's default case.
+- **T6:** the probe's wording slip (item 5) is corrected above.
+- **T7:**
+  - the moderation test "a lifted deafen keeps the mic lock" reuses the first test's input;
+  - the `statusMarks` text drops "audio off" for a server mute + own deafen;
+  - no `statusMarks` test with both server flags;
+  - long fixture lines.
+- **T8:**
+  - my own speaking ring lit while server-muted (carried into T9);
+  - (a) an unmute while the republish's `mute()` is in flight, if that `mute()` rejects: shown unmuted, mic
+    unpublished until the next toggle;
+  - (b) a block and an unblock both during the share-audio publish leave `audio:true` with the publication dropped;
+  - (c) a stale `micTrack` after a late server-side unpublish with no further permission event;
+  - (d) `logCaptured` may log "+ audio" for a video-only share;
+  - (e) the publish-refused paths assume the permission update reaches the client before the rejection.
+- **T9:**
+  - `blockRef.current` is assigned during render;
+  - `.btn[aria-disabled="true"]` has no visual dimming (seen in b.: the lock reads as the muted look plus a tooltip);
+  - no click-through test of the Shell wiring (covered here);
+  - `ChatBand.test.tsx` `not.toContain("disabled")` is a loose check.
+- **T10:**
+  - an action error uses the Stage banner, which is invisible on the admin page;
+  - `Shell.tsx` is at about 1244 lines;
+  - "Mencionar" on my own menu inserts my own `@login`;
+  - perch tiles have no tooltip;
+  - the open menu follows a person who moves to another room in the channel list;
+  - `closePerson`'s focus restore can briefly focus the old opener;
+  - m1/m3/m5 have no unit tests (covered here, except the perch re-row).
+- **T11:**
+  - stale drag state if the dragged row unmounts mid-drag;
+  - the `dragstart` test does not assert `setData`;
+  - `onDragLeave`, a failed drop, and "drag start closes the menu" are untested;
+  - `.drop-target` uses `--hover`, a weak cue (seen in f.);
+  - a redundant inline `dropTarget` call (`Sidebar.tsx:394`);
+  - a real WebView2 drag of a `<button>` was not run.
+
+## Not checked here / for the manual test (M1)
+- The native WebView2 context menu on the real context-menu key and on Shift+F10 (only synthetic events here).
+- A real mouse drag of a person row in the Tauri app (WebView2, `"dragDropEnabled": false`).
+- A perch re-row with 5+ people while a perch menu is open.
+- The 0.2.2 app against the new server: a blocked person can't join (accepted), and `voice_move` is ignored.
+- The menu closing when the person is disabled (not exercised here).
+- Push-to-talk and the tray while server-muted.
+- A real voice reaching the other PC after an unmute (headless used the fake mic).
+
+## Release items
+- (a) A server-muted or server-deafened person on app 0.2.2 can't join a call (accepted in the spec). Lift the blocks,
+  or have everyone update, before using them.
+- (b) The backend deploy applies migration `0009`: take a `--backup-now` with the new binary (or the manual
+  `app.db.<date>-before-0009` copy) first.
+- (c) Server first, then the app release (`deploy/release.ps1`, by the user).
