@@ -51,7 +51,7 @@ export type StageProps = {
   /** My own capture track (self-preview thumbnail). */
   previewTrack: MediaStreamTrack | null;
   getShareVolume(userId: number): number;
-  /** Stored outside React: Shell re-renders after it, so the player slider and the person menu stay in step. */
+  /** Stored outside React; the player's slider keeps its own state (and follows `getShareVolume` on a redraw). */
   onShareVolume(userId: number, pct: number): void;
   onWatch(userId: number): void;
   onUnwatch(userId: number): void;

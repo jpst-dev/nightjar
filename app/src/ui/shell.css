@@ -1281,8 +1281,15 @@ button.perch-person:hover {
 .pm-item.danger:hover {
   background: var(--danger-hover);
 }
+/* A box the server state locks (server mute while deafened): dimmed text, no hover. */
 .pm-check:has(input:disabled) {
   cursor: not-allowed;
+}
+.pm-check.danger:has(input:disabled) {
+  color: var(--faint);
+}
+.pm-check.danger:has(input:disabled):hover {
+  background: none;
 }
 /* The profile card: the photo large, the name, @login and the status, centred; the X in the corner. */
 .profile-card {

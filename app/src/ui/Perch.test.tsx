@@ -56,6 +56,8 @@ describe("Perch", () => {
       expect(html).toContain('aria-expanded="false"');
     }
     expect(render(tile({}), { openPersonId: 2 })).toContain('class="perch-person open"');
+    // Where Shell finds the tile again when the perch re-rows it.
+    expect(render(tile({}))).toMatch(/<button[^>]*class="perch-person"[^>]*data-person="2"/);
   });
 
   it("a person I muted for myself shows the grey mark", () => {

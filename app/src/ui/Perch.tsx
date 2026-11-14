@@ -74,6 +74,7 @@ function Person({
     <button
       type="button"
       className={`perch-person${open ? " open" : ""}`}
+      data-person={tile.id}
       aria-expanded={open}
       aria-haspopup="dialog"
       {...personTrigger(tile.id, onOpenPerson)}

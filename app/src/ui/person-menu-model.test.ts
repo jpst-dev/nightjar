@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { User } from "@api/index";
 import {
+  openerSelector,
   opensPersonMenu,
   personMenu,
   personTrigger,
@@ -136,9 +137,12 @@ describe("personTrigger", () => {
     expect(calls).toEqual([[5, { el, point: { x: 40, y: 70 } }]]);
   });
 
-  it("a contextmenu from the keyboard opens it on the element", () => {
+  it("a contextmenu from the keyboard opens it on the element, wherever Chromium puts its coordinates", () => {
+    // Chromium gives a keyboard contextmenu button 0 and the focused element's position, never the pointer's.
     const { calls, t } = record();
-    t.onContextMenu({ currentTarget: el, clientX: 0, clientY: 0, button: 0, preventDefault: () => {} });
+    let prevented = 0;
+    t.onContextMenu({ currentTarget: el, clientX: 120, clientY: 300, button: 0, preventDefault: () => prevented++ });
+    expect(prevented).toBe(1);
     expect(calls).toEqual([[5, { el, point: null }]]);
   });
 
@@ -149,6 +153,14 @@ describe("personTrigger", () => {
     t.onKeyDown({ key: "x", shiftKey: false, currentTarget: el, preventDefault: () => prevented++ });
     expect(prevented).toBe(1);
     expect(calls).toEqual([[5, { el, point: null }]]);
+  });
+});
+
+describe("openerSelector", () => {
+  it("finds the person again in the list that opened the menu, and only there", () => {
+    expect(openerSelector("side", 4)).toBe('.side [data-person="4"]');
+    expect(openerSelector("perch", 4)).toBe('.perch [data-person="4"]');
+    expect(openerSelector("people", 4)).toBe('.people-col [data-person="4"]');
   });
 });
 

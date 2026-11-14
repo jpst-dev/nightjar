@@ -1,19 +1,26 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@api/index";
 import { personMenu, type PersonMenuModel } from "./person-menu-model";
 
 // The Escape layer, as the real stack handles it: the mocked hook registers into a stack the test presses keys on.
-const layers = vi.hoisted(() => ({ stack: null as null | import("./layers").LayerStack }));
+// A server render runs no effect cleanup, so each test starts from an empty stack instead of popping.
+const layers = vi.hoisted(() => ({
+  stack: null as null | import("./layers").LayerStack,
+  create: null as null | (() => import("./layers").LayerStack),
+}));
 vi.mock("./layers", async (importOriginal) => {
   const real = await importOriginal<typeof import("./layers")>();
-  layers.stack = real.createLayerStack();
+  layers.create = real.createLayerStack;
   return { ...real, useEscapeLayer: (onEscape: () => void) => void layers.stack!.push(onEscape) };
+});
+beforeEach(() => {
+  layers.stack = layers.create!();
 });
 
 const { PersonMenu, PersonMenuView } = await import("./PersonMenu");
 type Props = import("./PersonMenu").PersonMenuProps;
-const { ProfileCard } = await import("./ProfileCard");
+const { ProfileCard, ProfileCardView } = await import("./ProfileCard");
 
 const user = (id: number, over: Partial<User> = {}): User => ({
   id,
@@ -171,7 +178,17 @@ describe("PersonMenu", () => {
     expect(moved).toEqual([30]);
   });
 
+  it("the popover keeps the native context menu away (the context-menu key's contextmenu lands inside it)", () => {
+    const root = view() as El;
+    expect(root.type).toBe("div");
+    expect(root.props!.role).toBe("dialog");
+    let prevented = 0;
+    (root.props!.onContextMenu as (e: unknown) => void)({ preventDefault: () => prevented++ });
+    expect(prevented).toBe(1);
+  });
+
   it("Escape calls onClose", () => {
+    expect(layers.stack!.handleKey({ key: "Escape", preventDefault: () => {}, stopPropagation: () => {} })).toBe(false);
     let closed = 0;
     renderToStaticMarkup(<PersonMenu {...props({ onClose: () => closed++ })} />);
     const handled = layers.stack!.handleKey({ key: "Escape", preventDefault: () => {}, stopPropagation: () => {} });
@@ -193,6 +210,14 @@ describe("ProfileCard", () => {
     expect(html).toContain("@bob");
     expect(html).toContain("Disponível");
     expect(html).toMatch(/role="dialog" aria-labelledby="[^"]+"/);
+  });
+
+  it("keeps the native context menu away", () => {
+    const root = ProfileCardView({ person: bob, photo: null, shown: "online", onClose: () => {}, nameId: "n" }) as El;
+    expect(root.props!.role).toBe("dialog");
+    let prevented = 0;
+    (root.props!.onContextMenu as (e: unknown) => void)({ preventDefault: () => prevented++ });
+    expect(prevented).toBe(1);
   });
 
   it("has a close button and Escape closes it", () => {

@@ -453,6 +453,8 @@ describe("shell.css", () => {
     // My own "Silenciado para mim" mark and the moderation items: grey, and the danger red (never the gold).
     expect(decl(".icon-local", "color")).toBe("var(--faint)");
     expect(decl(".pm-check.danger", "color")).toBe("var(--danger)");
+    // A box the server state locks (server mute while deafened) looks dimmed, in the tokens.
+    expect(decl(".pm-check.danger:has(input:disabled)", "color")).toBe("var(--faint)");
   });
 
   it("the_close_button_reaches_the_corner", () => {

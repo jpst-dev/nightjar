@@ -14,15 +14,28 @@ function stripHeight(): number {
 }
 
 /**
+ * The root handlers of a person popover (the menu, the profile card).
+ * - Tab stays inside: the popover closes on Escape and on a click outside, so the focus never sits outside an open one
+ *   (like the app's dialogs, though it is not modal).
+ * - No native context menu: the context-menu key opens ours on keydown, and Chromium then sends its `contextmenu`
+ *   (on keyup) to the focused element, which is in here by then; WebView2's own menu would cover ours.
+ */
+export const popRootHandlers = {
+  onKeyDown: (e: { currentTarget: HTMLElement; key: string; shiftKey: boolean; preventDefault(): void }) =>
+    trapTab(e.currentTarget, e),
+  onContextMenu: (e: { preventDefault(): void }) => e.preventDefault(),
+};
+
+/**
  * A person popover's layer (the menu, the profile card): fixed in the window, so no scroll container clips it, placed
- * by `placePopover` before each paint and on a resize or scroll. Escape and a click outside close it (the opener's own
- * click is its toggle); the focus moves into it. `onClose` must be stable.
+ * by `placePopover` when it opens, when its size or anchor changes, and on a resize or scroll. Escape and a click
+ * outside close it (the opener's own click is its toggle); the focus moves into it. `onClose` must be stable.
  */
 export function usePersonPop(ref: RefObject<HTMLElement | null>, anchor: PersonAnchor, onClose: () => void): void {
   useEscapeLayer(onClose);
   const anchorRef = useRef(anchor);
   anchorRef.current = anchor;
-  // A person who leaves the list takes the element with them (Shell then closes the popover): it stays where it was.
+  // A person who leaves the list takes the element with them (Shell then re-anchors or closes the popover).
   const place = useCallback(() => {
     const el = ref.current;
     const a = anchorRef.current;
@@ -37,7 +50,16 @@ export function usePersonPop(ref: RefObject<HTMLElement | null>, anchor: PersonA
     el.style.setProperty("--pp-x", `${x}px`);
     el.style.setProperty("--pp-y", `${y}px`);
   }, [ref]);
-  useLayoutEffect(place);
+  // Not on every render: Shell redraws often (speaking rings); only the popover's own size or a new anchor moves it.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    place();
+    if (!el) return;
+    const observer = new ResizeObserver(() => place());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref, place]);
+  useLayoutEffect(place, [place, anchor.el, anchor.point]);
   useEffect(() => {
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
@@ -64,7 +86,7 @@ export type PersonMenuProps = {
   model: PersonMenuModel;
   person: User;
   anchor: PersonAnchor;
-  /** The voice and share-audio volumes (0–200 %) as stored; the sliders follow them. */
+  /** The voice and share-audio volumes (0–200 %) as stored when the menu opens; the sliders then keep their own. */
   volume: number;
   shareVolume: number;
   localMuted: boolean;
@@ -90,16 +112,27 @@ export function PersonMenu(p: PersonMenuProps) {
   usePersonPop(ref, p.anchor, p.onClose);
   const nameId = useId();
   const [moveOpen, setMoveOpen] = useState(false);
+  // The sliders write through (storage and the call) without a Shell redraw per step, as the old popover did.
+  const [voice, setVoice] = useState(p.volume);
+  const [share, setShare] = useState(p.shareVolume);
   return (
-    <div
-      ref={ref}
-      className="person-pop"
-      role="dialog"
-      aria-labelledby={nameId}
-      onKeyDown={(e) => trapTab(e.currentTarget, e)}
-    >
-      <PersonMenuView {...p} nameId={nameId} moveOpen={moveOpen} onToggleMove={() => setMoveOpen((o) => !o)} />
-    </div>
+    <PersonMenuView
+      {...p}
+      rootRef={ref}
+      nameId={nameId}
+      volume={voice}
+      shareVolume={share}
+      onVolume={(pct) => {
+        setVoice(pct);
+        p.onVolume(pct);
+      }}
+      onShareVolume={(pct) => {
+        setShare(pct);
+        p.onShareVolume(pct);
+      }}
+      moveOpen={moveOpen}
+      onToggleMove={() => setMoveOpen((o) => !o)}
+    />
   );
 }
 
@@ -127,15 +160,20 @@ function slider(id: string, label: string, pct: number, onChange: (pct: number) 
   );
 }
 
-/** The menu's content, without its layer (no hooks: the tests read its handlers). */
+/** The menu itself, without its layer's hooks (the tests read its handlers). */
 export function PersonMenuView(
-  p: PersonMenuProps & { nameId: string; moveOpen: boolean; onToggleMove(): void },
+  p: PersonMenuProps & {
+    nameId: string;
+    moveOpen: boolean;
+    onToggleMove(): void;
+    rootRef?: RefObject<HTMLDivElement | null>;
+  },
 ) {
   const t = copy.personMenu;
   const mod = p.model.moderation;
   const roomsId = `${p.nameId}-rooms`;
   return (
-    <>
+    <div ref={p.rootRef} className="person-pop" role="dialog" aria-labelledby={p.nameId} {...popRootHandlers}>
       <div className="pm-group">
         <h3 id={p.nameId} className="pm-name">
           {shownName(p.person)}
@@ -218,6 +256,6 @@ export function PersonMenuView(
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }

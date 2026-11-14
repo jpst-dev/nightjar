@@ -93,7 +93,7 @@ import { myShown, peopleColumn } from "./people-model";
 import { peopleToggle, peopleUnderHead, peopleView, watchOpenAfter } from "./people-place";
 import { PeoplePanel, PeopleToggle } from "./PeoplePanel";
 import { personActions } from "./person-actions";
-import { personMenu, type PersonAnchor } from "./person-menu-model";
+import { openerSelector, personMenu, type PersonAnchor, type PersonList } from "./person-menu-model";
 import { PersonMenu } from "./PersonMenu";
 import { ProfileCard } from "./ProfileCard";
 import type { MentionRequest } from "./ChatComposer";
@@ -485,7 +485,7 @@ export function Shell(props: ShellProps) {
   const closeStats = useCallback(() => setStatsFor(null), []);
   const [shareAudioMissing, setShareAudioMissing] = useState(false);
   const settingsValue = useSyncExternalStore(settings.subscribe, settings.get);
-  // Volumes and "Silenciar para mim" are stored outside React (per server): a change re-renders through this tick.
+  // "Silenciar para mim" is stored outside React (per server): a change re-renders the lists' marks through this tick.
   const [prefsTick, bumpPrefs] = useReducer((n: number) => n + 1, 0);
   const localMuted = useMemo(() => {
     void prefsTick;
@@ -501,12 +501,12 @@ export function Shell(props: ShellProps) {
   // `user_updated`, not the request.
   const [personOpen, setPersonOpen] = useState<{
     id: number;
-    from: "side" | "perch" | "people";
+    from: PersonList;
     anchor: PersonAnchor;
     view: "menu" | "profile";
   } | null>(null);
   const personOpenerRef = useRef<HTMLElement | null>(null);
-  const openPerson = (from: "side" | "perch" | "people") => (id: number, anchor: PersonAnchor) => {
+  const openPerson = (from: PersonList) => (id: number, anchor: PersonAnchor) => {
     personOpenerRef.current = anchor.el;
     // A second click on the opener closes it (a right-click moves it to the pointer).
     setPersonOpen((o) =>
@@ -524,10 +524,6 @@ export function Shell(props: ShellProps) {
       if (opener?.isConnected && (a === null || a === document.body)) opener.focus();
     }, 0);
   }, []);
-  // A person who leaves the list the menu came from (left the room, the call, went offline) takes it with them.
-  useEffect(() => {
-    if (personOpen !== null && !personOpen.anchor.el.isConnected) closePerson();
-  });
   const actions = useMemo(() => personActions(api), [api]);
   // "Mencionar": each new seq inserts `@login ` into the composer of the chat on screen.
   const [mention, setMention] = useState<MentionRequest | undefined>(undefined);
@@ -990,10 +986,28 @@ export function Shell(props: ShellProps) {
   // The person menu (or its profile card), for the person as the server has them now; a disabled or unknown person
   // closes it.
   const menuPerson = personOpen !== null ? state?.users.get(personOpen.id) : undefined;
-  if (personOpen !== null && (menuPerson === undefined || menuPerson.disabled)) setPersonOpen(null);
-  const openIn = (from: "side" | "perch" | "people") => (personOpen?.from === from ? personOpen.id : null);
+  const menuShown = personOpen !== null && menuPerson !== undefined && !menuPerson.disabled && state !== null;
+  // After each render: a disabled or unknown person closes the menu (the focus goes back to the opener). A list that
+  // re-created the person's button (the perch re-rows, the people column moves them between Online and Offline, or
+  // goes from beside to the split) re-anchors it; a person no longer in that list closes it.
+  useEffect(() => {
+    if (personOpen === null) return;
+    if (!menuShown) {
+      closePerson();
+      return;
+    }
+    if (personOpen.anchor.el.isConnected) return;
+    const again = document.querySelector<HTMLElement>(openerSelector(personOpen.from, personOpen.id));
+    if (again === null) {
+      closePerson();
+      return;
+    }
+    personOpenerRef.current = again;
+    setPersonOpen((o) => (o === null ? o : { ...o, anchor: { el: again, point: o.anchor.point } }));
+  });
+  const openIn = (from: PersonList) => (personOpen?.from === from ? personOpen.id : null);
   let personLayer = null;
-  if (personOpen !== null && menuPerson !== undefined && !menuPerson.disabled && state !== null) {
+  if (menuShown && personOpen !== null && menuPerson !== undefined && state !== null) {
     const id = menuPerson.id;
     const room = channelOf(state, id);
     const failed = (what: string) => (e: unknown) => {
@@ -1029,13 +1043,11 @@ export function Shell(props: ShellProps) {
           volume={getVolume(perServer, id)}
           shareVolume={getShareVolume(perServer, id)}
           localMuted={localMuted(id)}
-          onVolume={(pct) => {
-            call.setVolume(id, pct);
-            bumpPrefs();
-          }}
+          onVolume={(pct) => call.setVolume(id, pct)}
           onShareVolume={(pct) => {
             call.setShareVolume(id, pct);
-            bumpPrefs();
+            // The watched share's player shows the same volume: redraw only then.
+            if (cards.some((c) => c.id === id && c.watched)) bumpPrefs();
           }}
           onLocalMute={(on) => {
             call.setLocalMute(id, on);
@@ -1165,10 +1177,7 @@ export function Shell(props: ShellProps) {
           windowHidden={view.windowHidden}
           previewTrack={call.shareSession.previewTrack()}
           getShareVolume={(id) => getShareVolume(perServer, id)}
-          onShareVolume={(id, pct) => {
-            call.setShareVolume(id, pct);
-            bumpPrefs();
-          }}
+          onShareVolume={(id, pct) => call.setShareVolume(id, pct)}
           onFocusShare={(id) => call.focus(id)}
           shareTracks={view.shareTracks}
           onWatch={(id) => call.watch(id)}

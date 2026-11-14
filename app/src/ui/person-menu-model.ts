@@ -72,9 +72,9 @@ export function personTrigger(id: number, onOpen: OpenPerson) {
       preventDefault(): void;
     }) => {
       e.preventDefault();
-      // A contextmenu from the keyboard (button 0 at 0,0) opens on the element, like the keys below.
-      const pointer = e.button === 2 || e.clientX !== 0 || e.clientY !== 0;
-      onOpen(id, { el: e.currentTarget, point: pointer ? { x: e.clientX, y: e.clientY } : null });
+      // Only a right-click (button 2) opens at the pointer. Chromium gives a keyboard contextmenu button 0 and the
+      // focused element's position, so it opens on the element, like the keys below.
+      onOpen(id, { el: e.currentTarget, point: e.button === 2 ? { x: e.clientX, y: e.clientY } : null });
     },
     onKeyDown: (e: { key: string; shiftKey: boolean; currentTarget: HTMLElement; preventDefault(): void }) => {
       if (!opensPersonMenu(e)) return;
@@ -82,6 +82,18 @@ export function personTrigger(id: number, onOpen: OpenPerson) {
       onOpen(id, { el: e.currentTarget, point: null });
     },
   };
+}
+
+/** The lists a person menu opens from: the channel list, the perch, the people column. */
+export type PersonList = "side" | "perch" | "people";
+
+/**
+ * Where a person's button is in the list that opened their menu: the list may re-create it (the perch re-rows on a
+ * join, the people column moves a person between Online and Offline), and the menu follows the new one.
+ */
+export function openerSelector(from: PersonList, id: number): string {
+  const list = from === "side" ? ".side" : from === "perch" ? ".perch" : ".people-col";
+  return `${list} [data-person="${id}"]`;
 }
 
 export type Rect = { left: number; top: number; right: number; bottom: number };
