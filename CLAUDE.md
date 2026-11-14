@@ -98,9 +98,8 @@ group on Windows. Success = voice calls and screen share that work well.
 - Minimize/hide unsubscribes watched share video (not just pausing): WebView2 keeps
   `visibilityState = visible`. The detached share stays subscribed.
 - Encoder watchdog: stall = `media-source` frames rising while `framesEncoded` is
-  flat, with a subscriber; a still window is not a stall (media-source frames in
-  WebView2 not yet verified: check first in 3b; if missing, bring the decision to
-  the user).
+  flat, with a subscriber; a still window is not a stall (WebView2 does report
+  media-source frames: verified in 3b Task 1, Q1, `docs/plans/2026-11-09-plan-3b-results.md`).
 - 3a is merged (2026-11-09). Carry-overs for 3b and plan 4:
   `docs/plans/2026-11-08-plan-3a-results.md`, "Carry into 3b".
 - 3b (screen share) is merged (2026-11-09). Results, M1/M2 and items for 3c:
@@ -251,7 +250,7 @@ group on Windows. Success = voice calls and screen share that work well.
   `docs/plans/2026-11-13-plan-call-sounds-kind.md`, `docs/plans/2026-11-12-plan-call-sounds-results.md` (M1 ok, user).
   App only. Ten sounds, Web Audio, no asset; "Tipo de som": "Madeira" (default) or "Poleiro" (the same with a chirp).
   Every sound plays at once, never held back (user, 2026-11-12).
-- Not done yet: a sound when someone starts or stops watching my share (needs the backend and a deploy; its own step).
+- The sound when someone starts or stops watching my share was added later, in 0.2.2 (see "0.2.2").
 - Agent checks never play a call sound: `NIGHTJAR_SOUNDS_DRY_RUN=1` (Tauri) and `VITE_NIGHTJAR_SOUNDS_DRY_RUN=1`
   (dev builds only) make the app log `call sound (dry run): {sound}`; `share-clients.ps1` and `ui-shots.ps1` set both.
   A real sound on the user's PC needs the user's ok.
@@ -289,8 +288,8 @@ group on Windows. Success = voice calls and screen share that work well.
   never touch it.
 - End-to-end checks: `app/scripts/update-check.ps1` with `tauri.updtest.conf.json` (identifier
   `dev.jpst.voiceapp.updtest`, own profile and endpoint).
-- The probe prerelease `probe-0.0.2` stays published until the friend's test, then it is deleted. The friend-PC probe
-  gate must pass before the first public release (0.2.0).
+- The friend-PC probe gate was skipped (user, 2026-11-13; 5a results, Task 10). The probe prerelease `probe-0.0.2` is
+  still published; deleting it is the user's call.
 - The last tried version is the global `update.v1` (not per server), saved only right before an install.
 - Dev fake: `VITE_NIGHTJAR_UPDATE_FAKE=<version>` fakes an available update in dev builds outside Tauri only (its
   install only logs).
