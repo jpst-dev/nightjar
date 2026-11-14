@@ -323,3 +323,18 @@ group on Windows. Success = voice calls and screen share that work well.
   broken file (`ServerIcon`). Below 1000 px with the people column open, the dock tightens its padding and the microphone and
   audio buttons are icons only (their text stays for screen readers; user, 2026-11-13); seen at 960x600 with 0, 1 and 2
   viewers (results, "Checks after merging `main`"). Viewer sounds play only in the app with the live share.
+- The app 0.2.2 is published (`v0.2.2`, 2026-11-13, by the user); the user tested it after the release: all ok.
+
+## 0.2.3 cleanup (merged 2026-11-13 `6d28ebb`; app only, not released yet)
+- Plan and results: `docs/plans/2026-11-13-plan-0-2-3-cleanup.md`, `docs/plans/2026-11-13-plan-0-2-3-results.md`. No backend
+  change, no migration, no server deploy. The user releases it later together with more work (user, 2026-11-13).
+- Below 1096 px with the people column open (`.shell.with-people`), the call split reserves the column's room
+  (`margin-right: 220px`) and the share cards go under the perch in a wrapping row, perch and cards centred as one block.
+  The 5–6 people case at 960x600 is not checked.
+- Admin user rows (`.r.user`) wrap their actions to a second line instead of cutting the name. The "Servidor" card stays in
+  place under the crop editor. The crop editor's keys ignore Ctrl/Meta/Alt (`cropKey` in `profile/crop.ts`).
+- A profile photo or server icon over the server's limit shows `copy.profile.errors.uploadTooLarge` (provisional text);
+  `server_updated` replaces the name field only when it still holds the previous server name (`nextTypedName`).
+- Left as they were (pre-existing): the crop editor's title says "Trocar foto" for the server icon too; closing it does
+  not return the focus to "Trocar ícone". `ui-shots.ps1`'s size check can read Edge before its 47 px bar shows (results,
+  "Harness issue seen"); not fixed yet.
