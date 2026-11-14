@@ -520,3 +520,121 @@ Rulings of the final review, with what each costs if it is wrong:
   republish the mic.
 - (f) Rollback: the old backend binary does not start on a database that has migration `0009`. The backup before the
   deploy is mandatory, and a rollback means restoring it.
+
+## Re-check after the final fix wave (2026-11-14)
+
+Commit checked: `fa01f45` (the worktree head; backend built from it in the agent target dir).
+
+Setup, as in Task 12:
+- Before switching: no `patio.exe`; the only established connection to 7880 was the backend's own, none on 3100 or 8443.
+  So no call was in progress.
+- 05:32:17: only the definitive backend was stopped. The test database (`app.db`, `-wal`, `-shm`) was copied to
+  `app.db.2026-11-14-before-0009-recheck*`. The branch backend ran hidden on the main checkout's
+  `backend\config.e2e.local.toml` (logs `%TEMP%\nightjar-stack-logs\backend-recheck-20261114-053217.*.log`).
+- Clients: `ui-shots.ps1 -Start -Clients 2` at 1280x800. A (CDP 9231) = e2e-admin, B (CDP 9232) = e2e-member, both
+  logged in by REST login + `session.v1`.
+- Only page-level CDP (`Runtime.*`, element `click()`/`focus()`, synthetic `KeyboardEvent`s from page JS). No `Input.*`,
+  no OS input, no window. No Edge profile showed a signed-in account.
+- Screenshots are in the session scratchpad, `shots-person-menu\recheck\`, named below.
+- Resolved tokens on both clients: `--muted` = `rgb(173, 176, 198)`, `--danger` = `rgb(240, 73, 92)`, `--faint` =
+  `rgb(138, 142, 171)`.
+
+| Item | Result |
+|---|---|
+| R1. Grey own marks, red server marks | PASS |
+| R2. Menu focus | PASS |
+| R3. Share dialog while server-muted | PASS |
+| R4. Move A→B→A, no fallback | PASS |
+| R5. Audio still attaches | PASS (Finding 1, pre-existing) |
+
+**R1.**
+- Member self-muted: on the admin's client the mark is `<span class="icon-off">` in the channel list, `color` =
+  `--muted`, label "microfone desligado". The perch badge is `<span class="perch-badge">`, `--muted`, with no title
+  (`r1a`).
+- Member self-deafened: on the member's own client, grey `icon-off` marks "microfone desligado" and "áudio desligado"
+  in the channel list, and a grey perch badge (`r1b`).
+- Server mute: the mark is `icon-off server` / `perch-badge server`, `color` = `--danger`, label/`title` "Silenciado no
+  servidor". This holds in the channel list, the perch and the people column, on both clients.
+- Server deafen: the same three places on both clients, red, "Áudio desativado no servidor" (`r1d`).
+- Side by side on the admin's client (admin self-muted, member server-muted): the admin's own marks are grey and the
+  member's are red in the channel list and the perch. The people column shows the member's red mark (`r1c`).
+- The people column shows only server marks: it never had an own mark (`PeoplePanel` passes `micMuted: false`). That
+  is unchanged.
+- An own deafen is seen as grey on the person's own client only. The admin's client showed only the grey mic mark for
+  the member. This is unchanged from before the wave.
+- "Silenciado para mim" (`perch-badge local`) stays `--faint`.
+- Buttons: the fix wave's `shell.css` diff touches only the marks, the perch badge and `.check-row`. A plain
+  self-mute still shows the dock's red-tinted "Microfone"/"Áudio" pills and the me-bar icons as before (`r1b`).
+  Server-muted: me-bar and dock mic `aria-disabled="true"`, `title="Silenciado no servidor"`.
+
+**R2.**
+- Member out of a call and server-muted; the admin opened its menu from the people column. Items: "Perfil", volume,
+  "[ ] Silenciar para mim", "[x] Silenciar no servidor", "[ ] Desativar áudio no servidor". There was no "Mover para"
+  and no "Desconectar".
+- The box got `focus()`, then `click()`:
+  - the menu stayed, and both server boxes were still shown (unchecked) on the same node;
+  - `document.activeElement` was the box itself, inside `.person-pop`;
+  - `GET /api/users`: `server_muted:false` (`r2a`).
+- A second `click()` checked it again. The focus stayed inside, and `GET /api/users` gave `server_muted:true`.
+- Tab trap: from the last control, Tab went to "Perfil" and Shift+Tab back to the box (both inside).
+- Escape closed the menu, and the focus returned to `people-row data-person="2"`.
+- Flags cleared and the menu reopened, member out of a call: "Perfil", volume, "Silenciar para mim" only, with no
+  moderation section (`r2b`).
+- Member in a call, menu open with the focus on "Desconectar da chamada", then the member left the call:
+  - "Mover para" and "Desconectar" vanished, and the two server boxes stayed (sticky);
+  - the focus moved to a `pm-item` inside the popover, not `<body>` (`r2c`);
+  - Escape returned the focus to the opener row.
+
+**R3.**
+- Member server-muted, share dialog opened:
+  - "Incluir áudio" is `disabled`, unchecked, `aria-describedby="share-audio-blocked"`;
+  - the `<p id="share-audio-blocked" class="hint">` reads "Silenciado no servidor: a transmissão vai sem som." and is
+    visible;
+  - the row (`label.check-row`) has `color` = `--faint` and `cursor: not-allowed`, with no `title`;
+  - the whole-screen warning is absent (`r3a`).
+- After the unmute, a newly opened dialog shows the box enabled, with no `aria-describedby`, no hint, `color` = `--text`
+  and `cursor: pointer`. The `hint warn-text` "Tela inteira manda todo o som do PC…" is shown (`r3b`).
+
+**R4.** Two runs from the admin's menu ("Mover para" → "E2E voice 2", then → "E2E voice"):
+- Run 1: the member was in B ("Conectado") after 0.9 s, and was moved back 1.0 s after the first move. At 14 s it was
+  in "E2E voice", connected, with no "Você foi removido da chamada.".
+- Run 2: the member's LiveKit room `voice-3` was `connected` after 1.1 s. It stayed there 2 s, then was moved back; its
+  `voice-1` room was `connected` again. At 15 s: in "E2E voice", connected, no removal text.
+- Backend log: four `voice move:` lines (`user 2 to channel 3 by 1`, `… channel 1 by 1`, twice), no `voice move
+  fallback:` line, and an empty err log.
+
+**R5.**
+- Member unblocked and unmuted. On the admin's page, the member's `microphone` publication is `subscribed=true`, and its
+  track has one attached `<audio>`, which is in the document and not paused.
+- The app plays through `webAudioMix`: the element is `muted`/`volume 0` by design, the `AudioContext` is `running`,
+  and `getVolume(Microphone)` = 1.
+- The admin shared with "Incluir áudio", and the member clicked "Assistir":
+  - `screen_share`: subscribed, `<video>` 1920x1080 playing;
+  - `screen_share_audio`: subscribed, one attached `<audio>` not paused (the headless fake screen has an audio track);
+  - the admin's mic is still attached (`r5`).
+
+### Findings (re-check)
+1. **Each unsubscribe of a remote audio track leaves an empty `<audio>` in the hidden audio host** (minor; not from
+   this wave).
+   - At the end, the admin's page had 6 `<audio>` elements with no `srcObject`, paused, plus the live one. The member's
+     page had 5.
+   - One server-mute cycle of the member added exactly one more empty element on the admin's page, on the
+     mute (empty 6 → 7), then 7 → 8 in total after the unmute republish.
+   - A self-mute added none.
+   - `TrackUnsubscribed` runs `for (const el of track.detach()) el.remove()`. The leftover elements have their
+     `srcObject` cleared, which suggests LiveKit already detached them before the event, so `detach()` returns nothing
+     to remove.
+   - The handler predates this branch (`d655e55`). Moderation adds one more trigger (every server mute/deafen).
+     Leaving a call is likely another.
+   - Expected: no element is left per unsubscribe. The cost is small (empty elements, with no stream) but grows over a
+     long session.
+
+No other problem was seen.
+
+Teardown:
+- Clients and vite stopped (`-Stop`), and the branch backend stopped at 05:40:04.
+- The migrated test database was renamed aside to `app.db.2026-11-14-with-0009-recheck*`. The pre-0009 copy was
+  restored, with hashes equal to the copy. `backup-state.json` is unchanged.
+- The definitive backend (`backend\target\debug\backend.exe --config backend\config.local.toml`) was started hidden
+  again, and `/api/setup` answered 200.
+- LiveKit and `tailscale serve` were not touched. The token scratch files were deleted.
