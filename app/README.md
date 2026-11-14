@@ -59,7 +59,7 @@ process exists, and while the harness pid file exists `ptt-input.ps1` sends to a
 started it.
 
 - `pwsh scripts/share-clients.ps1 -Start [-App tauri|exe] [-Capture "<title>"] [-TargetQuery "?still=1"] [-FakeUi]
-  [-MicFileA <wav>] [-MicFileB <wav>] [-TargetSize <WxH>]`
+  [-MicFileA <wav>] [-MicFileB <wav>] [-TargetSize <WxH>] [-KeepMicNudge]`
   opens the target window "Patio share target" (`scripts/share-target.html`; `?still=1` draws once,
   `?tone=440` plays a sine; CDP on 9224), client A = Tauri/WebView2 (`npm run tauri dev`, or `-App exe` for the
   built exe; CDP on 9222) and client B = Edge on `http://localhost:1420` (CDP on 9223, auto-selects the source).
@@ -75,6 +75,10 @@ started it.
   WebView2's own permission popup for the dev origin (`http://localhost:1420` has no stored grant), which CDP
   cannot answer. It does not touch `getDisplayMedia` (the real picker still opens). Client A uses its own
   WebView2 profile (`%TEMP%\patio-share-harness\webview2-profile`), never the app's real one.
+- `share-clients.ps1` and `ui-shots.ps1` mark the one-time "Testar microfone" nudge done in every client
+  (`micNudge.v1 = "done"` over CDP; a page already showing it is reloaded), so shots do not carry it. A failed seed is
+  retried, then only warns. `-KeepMicNudge` leaves the key alone for a check of the nudge: `ui-shots.ps1` profiles are
+  always new; for `share-clients.ps1` delete `edge-profile` and `webview2-profile` in `%TEMP%\patio-share-harness` first.
 - `share-clients.ps1` and `ui-shots.ps1` set `NIGHTJAR_SOUNDS_DRY_RUN=1` and `VITE_NIGHTJAR_SOUNDS_DRY_RUN=1` for what they start, so a check never plays a real call sound.
 - `pwsh scripts/measure-call-load.ps1 [-Seconds 60]` prints min/median/max CPU (% of the whole CPU) and private RAM of the running
   app (`patio`) and its WebView2 tree during a call/share (M2). `scripts/measure-idle-ram.ps1` is the idle check.

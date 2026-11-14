@@ -60,14 +60,21 @@ function Set-MicNudgeDone([int]$port) {
   $cdp = Join-Path $PSScriptRoot 'cdp.mjs'
   $js = '(() => { localStorage.setItem(`micNudge.v1`, `done`); if (!document.querySelector(`.home-nudge`)) return `seeded`; ' +
     'setTimeout(() => location.reload(), 0); return `reloading`; })()'
-  $raw = & node $cdp $port eval $js
-  if ($LASTEXITCODE -ne 0) { throw "could not mark the mic nudge done on CDP port $port" }
-  if ((($raw | Select-Object -Last 1) | ConvertFrom-Json) -eq 'reloading') {
-    $back = 'document.readyState === `complete` && localStorage.getItem(`micNudge.v1`) === `done` && ' +
-      '!document.querySelector(`.home-nudge`)'
-    & node $cdp $port wait $back 15000 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "the page on CDP port $port did not come back without the mic nudge" }
+  $back = 'document.readyState === `complete` && localStorage.getItem(`micNudge.v1`) === `done` && ' +
+    '!document.querySelector(`.home-nudge`)'
+  # Cosmetic: a few tries, then only a warning. It never stops the harness.
+  for ($try = 1; $try -le 3; $try++) {
+    try {
+      $raw = & node $cdp $port eval $js 2>$null
+      if ($LASTEXITCODE -eq 0) {
+        if ((($raw | Select-Object -Last 1) | ConvertFrom-Json) -ne 'reloading') { return }
+        & node $cdp $port wait $back 15000 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return }
+      }
+    } catch { }
+    Start-Sleep -Seconds 1
   }
+  Write-Warning "could not mark the mic nudge done on CDP port $port after 3 tries: it may show in the shots"
 }
 
 if ($Stop) { Stop-Recorded; if (-not $Start) { return } }

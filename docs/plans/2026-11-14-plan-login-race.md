@@ -53,7 +53,7 @@ Status: **Approved (orquestrador, provisional, 2026-11-14).** Two small fixes on
 - New switch `-KeepMicNudge` in both: the scripts leave the key alone. The nudge then shows only on a profile that never
   logged in: always in `ui-shots.ps1` (new profiles), and in `share-clients.ps1` only after its saved profiles
   (`edge-profile`, `webview2-profile` in the scratch dir) are deleted.
-- A failed seed stops the start like the scripts' other start checks (`ui-shots.ps1` stops what it started).
+- A failed seed is retried (3 tries), then only warns: it is cosmetic and never stops the harness (review fix).
 
 ### Task 2.1
 
