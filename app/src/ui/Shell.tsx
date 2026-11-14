@@ -75,6 +75,9 @@ import {
   dockShare,
   dropBanners,
   joinAction,
+  joinStart,
+  rejoinCancel,
+  type RejoinCancelBy,
   moveAction,
   joinErrorText,
   listenOnlyNotice,
@@ -272,6 +275,19 @@ export function Shell(props: ShellProps) {
   }, [call, rejoin]);
   useEffect(() => rejoin.setOnline(props.status === "online"), [rejoin, props.status]);
   useEffect(() => () => rejoin.cancel(), [rejoin]);
+  // "Cancelar" also hides that drop's text (a cancel shows nothing); the next join shows drops again.
+  const [dropHidden, setDropHidden] = useState(false);
+  // Every person's action that ends a rejoin comes here (`rejoinCancel` decides). "Cancelar" during an attempt also
+  // leaves the call, silently (like the tray's quit), so the attempt's join never lands me in the room.
+  const endRejoin = useCallback(
+    (by: RejoinCancelBy) => {
+      const a = rejoinCancel(by, rejoin.view);
+      if (a.cancel) rejoin.cancel();
+      if (a.hideDrop) setDropHidden(true);
+      if (a.leaveCall) void call.leave();
+    },
+    [call, rejoin],
+  );
   // Call sounds: one player per login and a tracker of my call. An effect, so StrictMode's second mount gets its
   // own (a disposed player stays silent). In refs for the mute/deafen path, the leave button and the preview.
   // A leave that is not a drop plays nothing unless `leaveByUser` asked for it, so the tray's quit, logout and
@@ -497,12 +513,12 @@ export function Shell(props: ShellProps) {
     () =>
       setTrayHandlers({
         leave: () => {
-          rejoin.cancel();
+          endRejoin("tray");
           return call.leave();
         },
         toggleMute: micClick,
       }),
-    [call, micClick, rejoin],
+    [call, micClick, endRejoin],
   );
   const [error, setError] = useState<string | null>(null);
   // Push-to-talk (Tauri only): an effect, so StrictMode's second mount gets its own controller.
@@ -627,19 +643,18 @@ export function Shell(props: ShellProps) {
   };
   const inCall = view.status !== "idle" && view.channelId !== null;
   // While in a call the rejoin notes "alive": a drop long after the last note is a PC that slept (no rejoin).
+  // Out of a call it rests, so the next call's first note is not taken for a sleep.
   useEffect(() => {
     if (!inCall) return;
     rejoin.alive();
     const id = setInterval(() => rejoin.alive(), ALIVE_TICK_MS);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      rejoin.rest();
+    };
   }, [inCall, rejoin]);
-  // The stage's drop and rejoin banners. "Cancelar" also hides that drop's text (a cancel shows nothing); the next
-  // join shows drops again.
-  const [dropHidden, setDropHidden] = useState(false);
-  const cancelRejoin = () => {
-    rejoin.cancel();
-    setDropHidden(true);
-  };
+  // The stage's drop and rejoin banners.
+  const cancelRejoin = () => endRejoin("banner");
   const rejoinRoom = rejoinView.phase === "off" ? null : (state?.channels.get(rejoinView.channelId)?.name ?? null);
   const banners = dropBanners(rejoinView, dropHidden ? null : view.lastDrop, rejoinRoom);
   const block = serverBlock(me);
@@ -882,13 +897,18 @@ export function Shell(props: ShellProps) {
   const runJoin = (channelId: number, o: { fromChat?: boolean; auto?: boolean } = {}) => {
     const fromChat = o.fromChat ?? false;
     const by = fromChat ? inputKindRef.current : null;
-    setPage("stage");
+    // An attempt keeps the page and the stage's messages (`joinStart`); its outcome goes to that attempt only.
+    const start = joinStart(o.auto ?? false);
+    const attempt = rejoin.attempt;
+    if (start.showStage) setPage("stage");
     if (joinAction(view, channelId) === "ignore") {
-      if (o.auto) rejoin.attemptEnded("superseded");
+      if (o.auto) rejoin.attemptEnded("superseded", attempt);
       return;
     }
-    setError(null);
-    setNotice(null);
+    if (start.clearMessages) {
+      setError(null);
+      setNotice(null);
+    }
     setDropHidden(false);
     const joined = call.join(channelId).then(() => {
       // Only a join that succeeded moves the chat (a superseded join resolves too): any other chat closes and
@@ -906,16 +926,18 @@ export function Shell(props: ShellProps) {
       return;
     }
     joined
-      .then(() => rejoin.attemptEnded(joinOutcome(call.current, channelId)))
+      .then(() => rejoin.attemptEnded(joinOutcome(call.current, channelId), attempt))
       .catch((e: unknown) => {
         const outcome = joinErrorOutcome(e);
-        rejoin.attemptEnded(outcome);
-        if (outcome === "refused" && !isUnauthorized(e)) setError(joinErrorText(e));
+        // A late error after a cancel or a newer attempt shows nothing.
+        if (rejoin.attemptEnded(outcome, attempt) && outcome === "refused" && !isUnauthorized(e)) {
+          setError(joinErrorText(e));
+        }
       });
   };
-  /** A person's join (sidebar, home, chat band, `voice_move`): it ends any rejoin first. */
-  const join = (channelId: number, fromChat = false) => {
-    rejoin.cancel();
+  /** A person's join (sidebar, home, chat band; `by: "move"` for `voice_move`): it ends any rejoin first. */
+  const join = (channelId: number, fromChat = false, by: "room" | "move" = "room") => {
+    endRejoin(by);
     runJoin(channelId, { fromChat });
   };
 
@@ -945,7 +967,7 @@ export function Shell(props: ShellProps) {
     () =>
       onServerMessage((m) => {
         if (m.type !== "voice_move") return;
-        if (moveAction(call.current, m.channel_id, serverStore.get()?.channels) === "join") joinRef.current(m.channel_id);
+        if (moveAction(call.current, m.channel_id, serverStore.get()?.channels) === "join") joinRef.current(m.channel_id, false, "move");
       }),
     [onServerMessage, call, serverStore],
   );
@@ -993,7 +1015,7 @@ export function Shell(props: ShellProps) {
   // The call band's leave button: "Eu saí" (asked before leaving, so the idle that follows plays nothing). The tray's
   // "Sair", logout and unmount leave without it.
   const leave = () => {
-    rejoin.cancel();
+    endRejoin("leave");
     setError(null);
     setNotice(null);
     const sounds = soundTrackerRef.current?.leaveByUser() ?? [];
@@ -1448,7 +1470,7 @@ export function Shell(props: ShellProps) {
           onPreviewSound={() => soundPlayerRef.current?.preview()}
           onLogout={() => {
             setSettingsOpen(false);
-            rejoin.cancel();
+            endRejoin("logout");
             void call.leave();
             props.onLogout();
           }}
