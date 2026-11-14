@@ -56,8 +56,11 @@ No Rust changed: no cargo step.
 
 ## Known items
 
-- Each attempt runs the shared join path, so (as the plan says) it calls `setPage("stage")` and clears the stage error
-  and notice: a person on the admin page during the wait is brought to the stage at the attempt.
+- (Fixed in the review fixes below: an attempt no longer calls `setPage("stage")` nor clears the stage error and notice.)
+- An admin's "Desconectar da chamada" that lands while LiveKit's own reconnect runs surfaces as `reconnect-failed`
+  (LiveKit never delivers `PARTICIPANT_REMOVED` to a client that is reconnecting), so the app rejoins. Accepted for now.
+- A successful rejoin applies `joinedPlace` like any join: it may close a chat the person was reading during the wait
+  (my room's chat opens or stays minimized by the last choice).
 - The Shell wiring (Task 4) has no unit test; it is covered by the QA below.
 - While an attempt is connecting, the stage shows the in-call layout ("Entrando na chamada...") with the rejoin banner;
   a failed attempt goes back to the out-of-call screen with the banner (as the spec says).
@@ -97,3 +100,53 @@ backend**; a LiveKit drop only through CDP (the `/rtc` socket proxy of plan Step
   until unmuted); a graceful LiveKit stop (`SERVER_SHUTDOWN` text); a real PC sleep during a call (no rejoin on wake).
 - Mute (or deafen), quit Nightjar from the tray, open it again: the me-bar shows the same state, and the first join
   never lets the others hear you.
+
+## Review fixes (2026-11-14)
+
+From the coordinator's review. Commits `22e83d0` (policy) and `9cec1d2` (Shell and model).
+
+1. **BLOCKER, "Cancelar" during an attempt did not stop the join.** The person could land in the call (with an open mic
+   if saved unmuted) after cancelling. Now `rejoinCancel(by, view)` (`ui/shell-model.ts`, pure) decides what each action
+   does. Shell's `endRejoin(by)` applies it: "Cancelar" in `joining` also runs `call.leave()` silently (like the tray's
+   quit; no sound). The attempt's `Call.join` then resolves as superseded and is ignored.
+2. **Sleep guard.** On wake the overdue interval runs `alive()` before LiveKit reports the drop, so the drop-time gap
+   check alone would never fire. Now `alive()` itself marks a gap over `SLEEP_GAP_MS` (`sleptAt`). A drop within
+   `SLEPT_REFUSE_MS = 120000` of that mark does not rejoin. The old drop-time check stays. `rest()` (called when the
+   in-call alive effect ends) clears both marks, so the first note of a later call is not taken for a sleep.
+   Deviation: the mark expires after 2 minutes or on `rest()`. It does not clear on "the next `connected`": the
+   policy does not see `connected`, and a call that stays up 2 minutes clears it anyway.
+3. **An attempt keeps the page and the stage's messages.** `joinStart(auto)` → `{ showStage, clearMessages }`; an
+   attempt neither calls `setPage("stage")` nor clears `error`/`notice`. A successful rejoin does not change the page
+   (the success branch never did).
+4. **Which actions cancel**, in the tested `rejoinCancel`:
+   - "banner", "room" (sidebar, home, chat band), "move" (`voice_move`, now `join(id, false, "move")`), "leave",
+     "logout", "tray": every one of them ends a running rejoin;
+   - only "banner" leaves the call (and only in `joining`) and hides the drop text.
+- Nits:
+  - `RejoinPolicy.attempt` numbers each attempt, and `attemptEnded(o, attempt)` returns false for a result that is not the
+    current attempt's (late result after a cancel or a newer attempt). Shell shows a refused attempt's error only when
+    the policy accepted it.
+  - `cancel()` forgets the flapping chain (`joined`).
+- Listen-only's texts (`listen-only.ts`, its `copy.ts` entries) were not touched.
+
+RED lines (verbatim):
+- `FAIL  src/ui/shell-model.test.ts > rejoin actions > cancelling_from_the_banner_during_an_attempt_leaves_the_call` /
+  `TypeError: rejoinCancel is not a function`
+- `FAIL  src/ui/shell-model.test.ts > rejoin actions > an_attempt_keeps_the_page_and_the_stage_messages` /
+  `TypeError: joinStart is not a function`
+- `FAIL  src/voice/rejoin.test.ts > RejoinPolicy review fixes > a_wake_after_a_sleep_gap_refuses_the_next_drop` /
+  `AssertionError: expected { Object (phase, channelId, ...) } to deeply equal { phase: 'off' }`
+- `FAIL  src/voice/rejoin.test.ts > RejoinPolicy review fixes > the_sleep_mark_expires_and_a_new_call_starts_clean` /
+  `TypeError: b.p.rest is not a function`
+- `FAIL  src/voice/rejoin.test.ts > RejoinPolicy review fixes > a_late_result_of_an_older_attempt_is_ignored` /
+  `AssertionError: expected undefined to be false // Object.is equality`
+- `FAIL  src/voice/rejoin.test.ts > RejoinPolicy review fixes > cancel_forgets_the_flapping_chain`
+
+Checks after the fixes (from `app/`, verbatim):
+- `npm run check` exit 0: ` Test Files  112 passed (112)` / `      Tests  1712 passed (1712)`
+- `npm run build` exit 0: `✓ built in 275ms`
+
+For QA, in addition to the list above:
+- In Step 4, click "Cancelar" also **while an attempt is connecting** (stage head "Entrando na chamada..."). A must end
+  out of the call, with no banner and no call sound, and B must never see A join.
+- Open the admin page during the wait: an attempt must not switch back to the stage.
