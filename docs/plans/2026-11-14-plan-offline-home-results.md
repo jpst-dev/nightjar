@@ -130,3 +130,19 @@ EXIT build 0
 - QA step 5 (cold start) now reads: backend stopped, reload with a saved session: the stage stays empty while the head
   says "Conectando ao servidor..."; once a try fails (head "Sem conexão com o servidor. Tentando de novo...") and 2 s
   have passed, the message shows, without a list, and stays through the retries.
+
+## QA visual (2026-11-14)
+
+Headless (`ui-shots.ps1 -Start -Size 960x600`), test stack, branch `qa/combined` (`85c8cee`), e2e-admin on the home stage
+out of a call; "unreachable" = the test backend process stopped (LiveKit untouched). Screenshots in `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\ac476760-236b-4bab-b7aa-f986f4a80510\scratchpad` (`oh-*.png`).
+
+- Grace: 0.8 s after the stop the stage shows only the head ("Sem conexão com o servidor. Tentando de novo..."): pass.
+- After ~4 s: "Sem conexão agora", the Tailscale hint, "Na última conexão:" and the three rooms with "ninguém" and no
+  "Entrar"; caption and list clear of the people column at 960x600: pass (`oh-1-960-away.png`).
+- Tab: the only focusable element in the stage area is the "Pessoas" button in the head; nothing in the away stage: pass.
+- Backend back: normal home with "Entrar" after ~14 s (a backoff step): pass.
+- Cold start (backend down, page reloaded): empty stage at 1 s, then the message with no list: pass (`oh-2-cold-1s.png`,
+  `oh-3-cold-4s.png`). Recovered in ~13 s once the backend started.
+- Nit (probably pre-existing, not from this branch): on the cold start the me-bar shows "#1" with a "#" avatar and the
+  server title "Nightjar" until `/me` loads.
+- Not checked: 1280x800 away view; the list with people in a room (no second client in a call); "fast start shows no flash".

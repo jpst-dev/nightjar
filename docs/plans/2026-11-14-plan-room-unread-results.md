@@ -46,3 +46,25 @@ Task 6 (review) for the orchestrator.
 
 All of Task 5 is open: the headless shots on the test stack (out of a call, in a call, mention, mute, delete, 960x600)
 and the `aria-label` read over CDP. Nothing was run against a server or Edge here. The real Tauri window is not checked.
+
+## QA visual (2026-11-14)
+
+Headless (`ui-shots.ps1`), test stack, branch `qa/combined` (`85c8cee`); observer e2e-admin, messages posted by
+e2e-member over the API. State read over CDP (`.chan` class, `.chan-chat` class, `aria-label`, `.dot`). Screenshots in
+`C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\ac476760-236b-4bab-b7aa-f986f4a80510\scratchpad` (`ru-*.png`).
+
+- Out of a call: unread room → `chan unread` + `has-dot`, "Abrir chat de E2E voice, mensagens não lidas"; opening the
+  chat clears it ("Abrir chat de E2E voice"): pass (`ru-2-out-of-call-dot.png`).
+- Delete of the only unread message: dot and bold gone: pass.
+- Mention: `has-count`, pill "1", "Abrir chat de E2E voice, 1 menção", no dot: pass.
+- Muted room (`POST /api/channels/2/mute`): `chan` without `unread`, `has-dot muted`, dot `--faint` (#8a8eab);
+  aria-label keeps "mensagens não lidas": pass (`ru-3-muted-mention.png`, `ru-4-muted-hover.png`).
+- Faint dot contrast: 5.12:1 on `--raised`, 4.43:1 on the hovered row (`--hover`): visible, pass.
+- In a call, chat minimized: mention pill on the row and the band; after a message while minimized, `chan here unread` +
+  dot: pass (`ru-5-in-call.png`, `ru-7-in-call-minimized-dot.png`). Chat open: no dot, the row reads "Abrir chat de E2E
+  voice" (`ru-6-in-call-open.png`).
+- Blink: in-page sampler every 20 ms for 4–5 s while a message arrives and the chat is closed (out of call) or minimized
+  (in call) within ~1 s: no dot ever appeared (one state for the whole run): pass.
+- 960x600, out of and in a call: count "1", chat icon and dot fit the row; the dot on the current room's `--raised` row is
+  clear: pass (`ru-8-960-out-of-call.png`, `ru-9-960-in-call.png`).
+- No problems found.

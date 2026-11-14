@@ -128,3 +128,26 @@ Error: Element type is invalid: expected a string (for built-in components) or a
 - Backend: new binary and restart; no migration, no config change (`--backup-now` optional, nothing to migrate).
 - App: next release (`deploy/release.ps1`, by the user). An older app has no button; this app on an older server shows the
   update text.
+
+## QA visual (2026-11-14)
+
+Headless (`ui-shots.ps1 -Start -Clients 2`, 1280x800 and 960x600), test stack, branch `qa/combined` (`85c8cee`), backend
+`backend\target\agent\debug\backend.exe`. Screenshots in `C:\Users\JOOTEI~1\AppData\Local\Temp\claude\c52ebde6d5acac8f\ac476760-236b-4bab-b7aa-f986f4a80510\scratchpad` (`ar-*.png`).
+
+- Admin row has no "Redefinir senha" (its "Desativar" is disabled); the three member rows have it: pass (`ar-1-rows.png`).
+- Rows wrap at 960x600 (admin and `@e2e-member` rows on two lines, nothing cut): pass (`ar-6-960-rows.png`).
+- Confirm text "Redefinir a senha de Membro Mariana Albuquerque? A pessoa sai de todas as sessões e só entra de novo com a
+  senha temporária.", "Redefinir senha" + "Cancelar"; "Cancelar" returns the row: pass (`ar-2-confirm.png`).
+- Result row: 16 characters, once-only note, "Copiar" / "Fechar"; focus on "Copiar" after a real (CDP mouse) click: pass
+  (`ar-3-result.png`).
+- "Copiar" with `navigator.clipboard.writeText` stubbed over CDP (the real clipboard never touched): one write of the
+  16-character password, label "Copiado", back to "Copiar" after ~1.5 s: pass.
+- "Fechar": result row gone, the member row back to normal, password no longer in the DOM: pass.
+- Member's second client: back on the login screen with "Sua sessão terminou. Entre de novo." within the 25 s wait; old
+  password `401`; the temporary password logs in: pass.
+- Nit: focus goes to `<body>` when the confirm opens and after "Fechar" (after "Cancelar" it landed on "Remover nome" of
+  the same row). Same as the existing confirm rows (no focus handling there); keyboard users lose their place.
+- Not checked: step 5 (old backend without the route, Banner text).
+- Restore: the member was reset twice (the first "Fechar" check clicked the page's own "Fechar" by mistake); each time the
+  temporary password went through `POST /api/me/password` back to the e2e password. `backend/scripts/e2e.ps1` gives both
+  tokens at the end.
