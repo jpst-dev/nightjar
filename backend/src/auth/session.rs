@@ -85,7 +85,7 @@ pub async fn renew(
     token_hash: &[u8],
     ttl_days: u32,
     now: i64,
-) -> Result<bool, ApiError> {
+) -> Result<bool, sqlx::Error> {
     let new_expiry = now + i64::from(ttl_days) * 86_400;
     let due: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sessions
@@ -96,8 +96,7 @@ pub async fn renew(
     .bind(new_expiry)
     .bind(RENEW_AFTER_SECS)
     .fetch_one(pool)
-    .await
-    .map_err(ApiError::internal)?;
+    .await?;
     if !due {
         return Ok(false);
     }
@@ -112,16 +111,21 @@ pub async fn renew(
     .bind(new_expiry)
     .bind(RENEW_AFTER_SECS)
     .execute(pool)
-    .await
-    .map_err(ApiError::internal)?;
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 
 /// Best-effort [`renew`]: a failure is logged and never reaches the caller.
 pub async fn renew_logged(pool: &SqlitePool, token_hash: &[u8], ttl_days: u32) {
     if let Err(e) = renew(pool, token_hash, ttl_days, now()).await {
-        tracing::warn!("session renewal failed ({})", e.code);
+        tracing::warn!("session renewal failed: {e}");
     }
+}
+
+/// Renews in a background task, so authentication never waits on SQLite's write lock.
+pub fn renew_in_background(pool: &SqlitePool, token_hash: Vec<u8>, ttl_days: u32) {
+    let pool = pool.clone();
+    tokio::spawn(async move { renew_logged(&pool, &token_hash, ttl_days).await });
 }
 
 pub async fn delete(pool: &SqlitePool, raw_token: &str) -> Result<(), ApiError> {
@@ -179,12 +183,11 @@ impl FromRequestParts<AppState> for AuthUser {
         let user = lookup(&state.pool, token)
             .await?
             .ok_or_else(ApiError::unauthorized)?;
-        renew_logged(
+        renew_in_background(
             &state.pool,
-            &hash_token(token),
+            hash_token(token),
             state.config.auth.session_ttl_days,
-        )
-        .await;
+        );
         Ok(AuthUser(user))
     }
 }

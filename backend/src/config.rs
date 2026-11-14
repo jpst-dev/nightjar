@@ -148,6 +148,9 @@ impl Config {
         if server.ws_send_timeout_ms == 0 {
             return Err("server.ws_send_timeout_ms must be > 0".into());
         }
+        if self.auth.session_ttl_days < 2 {
+            return Err("auth.session_ttl_days must be >= 2".into());
+        }
         if self.livekit.api_secret.is_empty() {
             return Err("livekit.api_secret is required".into());
         }
@@ -224,6 +227,18 @@ mod tests {
     #[test]
     fn example_config_defaults_to_av1() {
         assert_eq!(example().screen_share.codec, "av1");
+    }
+
+    #[test]
+    fn rejects_session_ttl_under_two_days() {
+        for days in [0, 1] {
+            let mut c = example();
+            c.auth.session_ttl_days = days;
+            assert!(c.validate().is_err(), "{days}");
+        }
+        let mut c = example();
+        c.auth.session_ttl_days = 2;
+        assert_eq!(c.validate(), Ok(()));
     }
 
     #[test]

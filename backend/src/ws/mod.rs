@@ -336,12 +336,11 @@ async fn handshake<S: WsSink>(
 
     let user = match session::lookup(&state.pool, &token).await {
         Ok(Some(user)) => {
-            session::renew_logged(
+            session::renew_in_background(
                 &state.pool,
-                &session::hash_token(&token),
+                session::hash_token(&token),
                 state.config.auth.session_ttl_days,
-            )
-            .await;
+            );
             user
         }
         Ok(None) => {
@@ -437,12 +436,8 @@ impl SessionCheck for DbSessionCheck {
         .await
         .map_err(|_| ApiError::internal("session check timed out"))??;
         if live {
-            // Best effort: a slow or failed write never closes the connection.
-            let _ = tokio::time::timeout(
-                SESSION_CHECK_TIMEOUT,
-                session::renew_logged(&self.pool, &self.token_hash, self.ttl_days),
-            )
-            .await;
+            // Best effort and off the loop: events and pings never wait on this write.
+            session::renew_in_background(&self.pool, self.token_hash.clone(), self.ttl_days);
         }
         Ok(live)
     }
@@ -524,6 +519,80 @@ mod tests {
     use super::hub::Hub;
     use super::*;
     use crate::api::ServerMessage;
+
+    async fn check_pool() -> (tempfile::TempDir, SqlitePool) {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::open(dir.path()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('a', 'x', 0, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        (dir, pool)
+    }
+
+    async fn expiry_of(pool: &SqlitePool, hash: &[u8]) -> i64 {
+        sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = ?")
+            .bind(hash)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn add_session(pool: &SqlitePool, hash: &[u8], expires_at: i64) {
+        sqlx::query(
+            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, 1, 0, ?)",
+        )
+        .bind(hash)
+        .bind(expires_at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn db_session_check_renews_a_live_old_session() {
+        let (_d, pool) = check_pool().await;
+        let hash = session::hash_token("tok");
+        let old = crate::now() + 10 * 86400;
+        add_session(&pool, &hash, old).await;
+        let mut check = DbSessionCheck {
+            pool: pool.clone(),
+            token_hash: hash.clone(),
+            ttl_days: 30,
+        };
+        assert!(check.is_live().await.unwrap());
+        let mut moved = false;
+        for _ in 0..100 {
+            if expiry_of(&pool, &hash).await > old {
+                moved = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(moved, "expiry never moved");
+    }
+
+    #[tokio::test]
+    async fn db_session_check_does_not_renew_a_disabled_user() {
+        let (_d, pool) = check_pool().await;
+        let hash = session::hash_token("tok");
+        let old = crate::now() + 10 * 86400;
+        add_session(&pool, &hash, old).await;
+        sqlx::query("UPDATE users SET disabled_at = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut check = DbSessionCheck {
+            pool: pool.clone(),
+            token_hash: hash.clone(),
+            ttl_days: 30,
+        };
+        assert!(!check.is_live().await.unwrap());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(expiry_of(&pool, &hash).await, old);
+    }
 
     #[derive(Clone, Copy)]
     enum Mode {
