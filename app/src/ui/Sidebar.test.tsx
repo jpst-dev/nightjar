@@ -427,7 +427,7 @@ describe("Sidebar server marks and locked buttons", () => {
     const h = html({ audio: { micMuted: true, deafened: false, mutedBeforeDeafen: false, micLocked: true } });
     const tag = /<button[^>]*title="Silenciado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
     expect(tag).toContain('aria-disabled="true"');
-    expect(tag).not.toMatch(/sdisabled=/);
+    expect(tag).not.toMatch(/\sdisabled(=|\s|>)/);
   });
 
   it("a locked audio button says the server turned the audio off", () => {

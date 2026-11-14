@@ -12,7 +12,7 @@ export type ShareDialogProps = {
   codec: ShareCodec;
   onCodec(c: ShareCodec): void;
   onStart(o: SharePrefs): void;
-  /** The server blocks receiving (server deafen): the audio checkbox is off and locked, a start sends no audio. */
+  /** The server blocks my mic (server mute or deafen), and with it share audio: the checkbox is off and locked, a start sends no audio. */
   audioBlocked: boolean;
   /** Must be stable (it is the dialog's Escape layer). */
   onClose(): void;
@@ -135,7 +135,6 @@ export function ShareDialog({ share, prefs, codec, onCodec, onStart, onClose, au
               type="checkbox"
               checked={includeAudio}
               disabled={audioBlocked}
-              title={audioBlocked ? copy.moderation.serverMuted : undefined}
               onChange={(e) => setIncludeAudio(e.target.checked)} />
             <span>{copy.share.includeAudio}</span>
           </label>

@@ -720,6 +720,7 @@ describe("share viewers in the dock", () => {
     expect(stage(null, over(["Ana"], idle))).not.toContain('class="viewers"');
   });
 });
+
 describe("Stage locks", () => {
   const teaser = {
     id: 2, name: "ana", photo: null, watched: false, focused: false, isMe: false, sharing: true, audio: false,
@@ -733,7 +734,7 @@ describe("Stage locks", () => {
     const aud = /<button[^>]*title="Áudio desativado no servidor"[^>]*>/.exec(h)?.[0] ?? "";
     for (const tag of [mic, aud]) {
       expect(tag).toContain('aria-disabled="true"');
-      expect(tag).not.toMatch(/sdisabled=/);
+      expect(tag).not.toMatch(/\sdisabled(=|\s|>)/);
     }
   });
 
