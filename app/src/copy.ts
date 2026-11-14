@@ -119,6 +119,12 @@ export const copy = {
     askAdmin: "Peça a quem administra o servidor para criar uma sala.",
     join: "Entrar",
     empty: "ninguém",
+    // No connection for more than a moment (audit D2; provisional)
+    away: {
+      title: "Sem conexão agora",
+      hint: "Confira se o Tailscale está ligado e conectado. O Nightjar volta sozinho quando o servidor responder.",
+      lastList: "Na última conexão:",
+    },
   },
   stage: {
     call: {

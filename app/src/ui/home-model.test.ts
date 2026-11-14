@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { countWord, homeChannels, homeView, namesLine, type HomeView } from "./home-model";
+import { describe, expect, it, vi } from "vitest";
+import type { TimerLike } from "../lib/ws";
+import { countWord, createAwayGrace, homeChannels, homeView, namesLine, withoutMe, type HomeRoom, type HomeView } from "./home-model";
 import type { SidebarChannel } from "./shell-model";
 
 const room = (id: number, name: string, people: string[] = []): SidebarChannel => ({
@@ -111,14 +112,204 @@ describe("homeChannels", () => {
     expect(homeChannels("online", channels)).toBe(channels);
   });
 
-  it("connecting hides them, even with a last-known list", () => {
-    expect(homeChannels("connecting", channels)).toBeNull();
-    expect(homeChannels("connecting", [])).toBeNull();
+  it("online with no state yet stays null", () => {
+    expect(homeChannels("online", null)).toBeNull();
   });
 
-  it("offline hides them, even with a last-known list", () => {
-    expect(homeChannels("offline", channels)).toBeNull();
-    expect(homeChannels("offline", [])).toBeNull();
+  it("connecting is away, with the last-known list as is", () => {
+    expect(homeChannels("connecting", channels)).toEqual({ kind: "away", status: "connecting", last: channels });
+    expect(homeChannels("connecting", null)).toEqual({ kind: "away", status: "connecting", last: null });
+  });
+
+  it("offline is away, with the last-known list as is", () => {
+    expect(homeChannels("offline", channels)).toEqual({ kind: "away", status: "offline", last: channels });
+    expect(homeChannels("offline", [])).toEqual({ kind: "away", status: "offline", last: [] });
+  });
+});
+
+describe("homeView while away", () => {
+  it("keeps every room in list order, with who was there", () => {
+    const view = homeView(
+      { kind: "away", status: "offline", last: [room(1, "Geral"), room(2, "Jogatina", ["ana", "bia"])] },
+      true,
+    );
+    expect(view).toEqual({
+      kind: "away",
+      status: "offline",
+      rooms: [
+        { id: 1, name: "Geral", people: [] },
+        {
+          id: 2,
+          name: "Jogatina",
+          people: [
+            { id: 200, name: "ana", photo: null },
+            { id: 201, name: "bia", photo: null },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("no state yet is null rooms; a known empty list stays empty", () => {
+    expect(homeView({ kind: "away", status: "connecting", last: null }, false)).toEqual({
+      kind: "away",
+      status: "connecting",
+      rooms: null,
+    });
+    expect(homeView({ kind: "away", status: "offline", last: [] }, true)).toEqual({
+      kind: "away",
+      status: "offline",
+      rooms: [],
+    });
+  });
+});
+
+describe("withoutMe", () => {
+  const rooms: HomeRoom[] = [
+    { id: 1, name: "Geral", people: [{ id: 5, name: "eu", photo: null }, { id: 6, name: "ana", photo: null }] },
+    { id: 2, name: "Jogatina", people: [] },
+  ];
+
+  it("drops me from every room (a stale self after leaving while offline)", () => {
+    expect(withoutMe(rooms, 5)).toEqual([
+      { id: 1, name: "Geral", people: [{ id: 6, name: "ana", photo: null }] },
+      { id: 2, name: "Jogatina", people: [] },
+    ]);
+  });
+
+  it("no id or no list passes through", () => {
+    expect(withoutMe(rooms, null)).toBe(rooms);
+    expect(withoutMe(null, 5)).toBeNull();
+  });
+});
+
+function fakeTimers() {
+  let nextId = 1;
+  const pending = new Map<number, { fn: () => void; ms: number }>();
+  const timers: TimerLike = {
+    setTimeout: (fn, ms) => {
+      const id = nextId++;
+      pending.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      pending.delete(id as number);
+    },
+  };
+  return {
+    timers,
+    pending,
+    delays: () => [...pending.values()].map((p) => p.ms),
+    fire() {
+      const [id, t] = [...pending.entries()][0]!;
+      pending.delete(id);
+      t.fn();
+    },
+  };
+}
+
+describe("createAwayGrace", () => {
+  function setup() {
+    const t = fakeTimers();
+    const onChange = vi.fn();
+    return { t, onChange, grace: createAwayGrace(onChange, t.timers) };
+  }
+
+  it("a drop with a known list shows the away state after 2 s", () => {
+    const { t, onChange, grace } = setup();
+    grace.update("offline", true);
+    expect(grace.shown()).toBe(false);
+    expect(t.delays()).toEqual([2000]);
+    t.fire();
+    expect(grace.shown()).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("connecting with a known list also shows it after 2 s", () => {
+    const { t, grace } = setup();
+    grace.update("connecting", true);
+    t.fire();
+    expect(grace.shown()).toBe(true);
+  });
+
+  it("connecting and offline flips do not restart the grace", () => {
+    const { t, grace } = setup();
+    grace.update("offline", true);
+    grace.update("connecting", true);
+    grace.update("offline", true);
+    grace.update("connecting", true);
+    expect(t.pending.size).toBe(1);
+    t.fire();
+    expect(grace.shown()).toBe(true);
+    grace.update("offline", true);
+    expect(t.pending.size).toBe(0);
+    expect(grace.shown()).toBe(true);
+  });
+
+  it("a reconnect before the grace ends shows nothing and resets it", () => {
+    const { t, onChange, grace } = setup();
+    grace.update("offline", true);
+    grace.update("online", true);
+    expect(t.pending.size).toBe(0);
+    grace.update("offline", true);
+    expect(t.delays()).toEqual([2000]);
+    expect(grace.shown()).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("a reconnect hides it", () => {
+    const { t, onChange, grace } = setup();
+    grace.update("offline", true);
+    t.fire();
+    grace.update("online", true);
+    expect(grace.shown()).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it("a cold start still connecting keeps the empty stage", () => {
+    const { t, onChange, grace } = setup();
+    grace.update("connecting", false);
+    t.fire();
+    expect(grace.shown()).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("a cold start shows it once a try failed, and keeps it through the next tries", () => {
+    const { t, onChange, grace } = setup();
+    grace.update("connecting", false);
+    grace.update("offline", false);
+    expect(grace.shown()).toBe(false);
+    t.fire();
+    expect(grace.shown()).toBe(true);
+    grace.update("connecting", false);
+    expect(grace.shown()).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failure after the grace shows it at once", () => {
+    const { t, onChange, grace } = setup();
+    grace.update("connecting", false);
+    t.fire();
+    grace.update("offline", false);
+    expect(grace.shown()).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("a reconnect forgets the failure", () => {
+    const { t, grace } = setup();
+    grace.update("offline", false);
+    t.fire();
+    grace.update("online", true);
+    grace.update("connecting", false);
+    t.fire();
+    expect(grace.shown()).toBe(false);
+  });
+
+  it("dispose drops the timer", () => {
+    const { t, grace } = setup();
+    grace.update("offline", true);
+    grace.dispose();
+    expect(t.pending.size).toBe(0);
   });
 });
 
