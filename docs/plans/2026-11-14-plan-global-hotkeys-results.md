@@ -156,6 +156,74 @@ cargo fmt --check
 The first clippy run failed on three `redundant_closure` lints in `ptt.rs` (`|binding| is_down(binding)`); fixed in
 `03936dc`, with `cargo fmt`, before the lines above.
 
+## Review fixes
+
+From the final review. Nothing in it was blocking.
+
+1. **Should-fix (`9ee03bb`): a hotkey key that ends a "Definir tecla" capture no longer fires on its auto-repeat.** During
+   a capture the worker now passes every key event to `Toggles::on_input` and drops the action, so the key-down that ends
+   the capture marks the key held. New test `a_capture_ended_by_a_hotkey_key_does_not_fire_on_its_auto_repeat`.
+   RED, `cargo test --lib auto_repeat`:
+
+   ```
+   test ptt::tests::a_capture_ended_by_a_hotkey_key_does_not_fire_on_its_auto_repeat ... FAILED
+   thread 'ptt::tests::a_capture_ended_by_a_hotkey_key_does_not_fire_on_its_auto_repeat' (21420) panicked at src\ptt.rs:2951:9:
+   assertion failed: rig.fired().is_empty()
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 157 filtered out; finished in 0.00s
+   ```
+
+   GREEN: `test result: ok. 158 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
+2. **Behaviour tests in place of the source greps (`4cb649e`).**
+   - Acceptance criterion 5: `assignKey(settings, slot, binding)` in `settings.ts` (`{ settings }` or `{ inUse }`) is now
+     what both captures in `VoiceSettings.tsx` call. `assign_key_saves_a_free_key_and_refuses_one_in_use` tests it. The
+     grep test `both_captures_refuse_a_key_in_use` is gone.
+   - Acceptance criterion 3: `voice/hotkeys.test.ts` › "a hotkey does what its button does". It runs `dispatchHotkey`
+     against a fake shell built on the real `micClickAction` and `guardToggle`, and compares each press with the same
+     button click. Cases: free, server mute, server deafen, listen-only retry. These tests passed on the first run: they
+     pin behaviour that already held, so they have no RED.
+   - Kept: the guard that `Shell` wires `micClick` and `toggleAudio("deafen")` (`hotkeys-wiring.test.ts`).
+3. **`save` drops conflicts (`4cb649e`).** `createSettingsStore().save` stores `withoutConflicts(s)`, which returns `s`
+   itself when nothing conflicts, so the snapshot identity holds. Test `save_drops_a_conflict_too`.
+4. **Hint (`4cb649e`, provisional).** "Atalhos" ends with "Não dá para combinar com Ctrl, Alt ou Shift: vale uma tecla
+   só." The spec is updated.
+
+RED for items 3 and 4, `npx vitest run src/settings/settings.test.ts src/voice/hotkeys.test.ts src/ui/hotkeys-section.test.tsx`:
+
+```
+ FAIL  src/settings/settings.test.ts > settings > assign_key_saves_a_free_key_and_refuses_one_in_use
+TypeError: assignKey is not a function
+ FAIL  src/settings/settings.test.ts > settings store conflicts > save_drops_a_conflict_too
+AssertionError: expected { serverUrl: null, …(20) } to match object { …(3) }
+ FAIL  src/ui/hotkeys-section.test.tsx > Atalhos > texts_are_the_spec_s
+AssertionError: expected 'Funcionam durante uma chamada, mesmo …' to be 'Funcionam durante uma chamada, mesmo …' // Object.is equality
+      Tests  3 failed | 49 passed (52)
+```
+
+GREEN: `Tests  52 passed (52)`.
+
+Checks after the fixes:
+
+```
+npm run check
+ Test Files  120 passed (120)
+      Tests  1819 passed (1819)
+npm run build
+✓ built in 16.79s
+(!) Some chunks are larger than 500 kB after minification. Consider:
+cargo test
+test result: ok. 158 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+cargo clippy --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.88s
+cargo fmt --check
+(no output, exit 0)
+```
+
+Live test addition (after step 3): with mute = `F13` in a call, open "Definir tecla" on the deafen row and inject
+`-Hold F13 -Ms 1500 -RepeatMs 33` with A in front. Expected: the conflict banner shows, and no `mute` sound is in
+`window.__s`.
+
 ## Not checked here
 
 - Nothing ran in a window: the "Atalhos" layout (label + `kbd` + two buttons in one `.toggle-row`) is checked only by the
