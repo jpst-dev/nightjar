@@ -66,17 +66,25 @@ It never shows again.
 
 ### D4. When it shows (the decision table)
 
-It is decided in `tray_notice::decide`, after `window.hide()` in the X's `Hide` arm. The checks run in this order:
+`tray::on_window_event` handles the close first: it hides the window, or starts the quit. Then it passes
+`tray_notice::Close { action, hidden, quitting }` on. A close **counts** only when all three hold:
 
-| Close action | Dry run (`NIGHTJAR_NOTIFY_DRY_RUN=1`) | Installed build | Already decided in this process | Marker | Result |
-|---|---|---|---|---|---|
-| `Exit` (closeToTray off, or no tray icon) | any | any | any | any | nothing |
-| `Hide` | yes | any | any | not read | log `notify (dry run): tray notice`, no file touched |
-| `Hide` | no | no (`tauri dev`, a harness's `target\release`) | no | not read | log `tray notice: not installed` once |
-| `Hide` | no | yes | yes | not read | nothing |
-| `Hide` | no | yes | no | exists (or unreadable) | nothing |
-| `Hide` | no | yes | no | absent | write the marker, then show the toast |
+- `action` is `Hide`;
+- `hidden` is true: `window.hide()` succeeded;
+- `quitting` is false: no quit was pending before this close. A pending quit is the tray's "Sair", or an earlier X
+  with closeToTray off.
 
+`tray_notice::decide` then runs these checks, in this order (review fix, 2026-11-14). The first one that matches
+wins:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | The close does not count (`Exit`; the hide failed; a quit is pending) | nothing; the process's "decided" is not spent |
+| 2 | Dry run (`NIGHTJAR_NOTIFY_DRY_RUN=1`) | log `notify (dry run): tray notice`, no file touched (every counted close) |
+| 3 | An earlier counted close in this process | nothing (the marker is not read) |
+| 4 | Not an installed build (`tauri dev`, a harness's `target\release`) | log `tray notice: not installed` (once per process) |
+| 5 | Marker exists, or cannot be read | nothing |
+| 6 | Marker absent | write the marker; if that fails, log `tray notice: marker not written: …` and stop. Otherwise queue the toast and log `tray notice: toast queued` (or `toast failed: …`) |
 Notes on the table:
 
 - **Installed** is the updater's test: the NSIS uninstaller sits next to the exe (`updater::is_installed`), and
@@ -86,8 +94,12 @@ Notes on the table:
   - The installed test build does show it, which makes it the live test.
 - **Dry run** is the mention toasts' variable. It logs on every hide, so an agent's check can see the wiring. It
   reads and writes no file.
-- **Once per process:** after the first `Hide` the process stops reading the marker. A missing data dir counts as
-  decided too.
+- **Once per process:** after the first counted close, the process stops reading the marker. A missing data dir
+  reads as unreadable, so it never shows.
+- **Focus Assist / Do Not Disturb (accepted):**
+  - Windows may hold the toast back or put it straight into the Action Center.
+  - The marker is spent anyway, because the app cannot see that.
+  - The notice stays in the Action Center, and the tray icon and its menu still say the rest.
 - **Autostart:** a hidden autostart (`--autostart`) builds the window with `visible(false)` and never goes through
   `CloseRequested`, so it never shows the notice. Only a close does. Other hides do not either: the updater's exit,
   for example.

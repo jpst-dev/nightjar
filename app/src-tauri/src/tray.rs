@@ -102,11 +102,17 @@ impl Tray {
 
     /// Whether the tray shows a call (`tray_set_state`): what the first close's notice says.
     fn in_call(&self) -> bool {
-        self.ui
-            .as_ref()
-            .and_then(|ui| ui.state.lock().ok().map(|state| *state))
-            .is_some_and(|state| state != TrayState::Idle)
+        shows_call(
+            self.ui
+                .as_ref()
+                .and_then(|ui| ui.state.lock().ok().map(|state| *state)),
+        )
     }
+}
+
+/// A call or a muted call; no tray icon (or a poisoned lock) is not known to be in one.
+fn shows_call(state: Option<TrayState>) -> bool {
+    state.is_some_and(|state| state != TrayState::Idle)
 }
 
 fn log(msg: std::fmt::Arguments<'_>) {
@@ -332,18 +338,32 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let tray = app.try_state::<Tray>();
     let to_tray = tray.as_ref().is_some_and(|t| t.closes_to_tray());
     let in_call = tray.as_ref().is_some_and(|t| t.in_call());
+    // Read before this close can start a quit of its own: an X while one is pending is not "still open".
+    let quitting = tray
+        .as_ref()
+        .is_some_and(|t| t.quitting.load(Ordering::SeqCst));
     let action = close_action(to_tray);
-    match action {
+    let hidden = match action {
         CloseAction::Hide => {
-            if let Err(e) = window.hide() {
-                log(format_args!("main window hide failed: {e}"));
-            }
+            let hidden = window
+                .hide()
+                .inspect_err(|e| log(format_args!("main window hide failed: {e}")))
+                .is_ok();
             notify_visibility(app);
+            hidden
         }
-        CloseAction::Exit => request_quit(app),
-    }
-    // The first hide ever says the app is still in the tray (audit N10); never for an exit.
-    crate::tray_notice::after_close(app, action, in_call);
+        CloseAction::Exit => {
+            request_quit(app);
+            false
+        }
+    };
+    // The first close ever that leaves the app in the tray says so (audit N10).
+    let close = crate::tray_notice::Close {
+        action,
+        hidden,
+        quitting,
+    };
+    crate::tray_notice::after_close(app, close, in_call);
 }
 
 /// The call state the tray shows: the icon, the tooltip and the mute entry's text and whether it
@@ -391,6 +411,15 @@ mod tests {
     #[test]
     fn close_to_tray_hides() {
         assert_eq!(close_action(true), CloseAction::Hide);
+    }
+
+    #[test]
+    fn in_call_is_call_or_muted() {
+        assert!(!shows_call(Some(TrayState::Idle)));
+        assert!(shows_call(Some(TrayState::Call)));
+        assert!(shows_call(Some(TrayState::Muted)));
+        // No tray icon, or a poisoned state lock: not known to be in a call.
+        assert!(!shows_call(None));
     }
 
     #[test]

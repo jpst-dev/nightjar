@@ -141,3 +141,84 @@ needs the user's ok, and only the user clicks it.
    the hidden start. The toast comes on the first X after "Abrir".
 7. **Alt+F4 and the taskbar's "Fechar janela"** behave like the X: a toast only the first time.
 8. **The real app** after the release: each person sees the toast once, on their first close after the update.
+
+## Review fixes (final review, 2026-11-14)
+
+The review found nothing blocking. Every item below was applied, test-first.
+
+1. **A pending quit (should-fix).** An X while a quit is pending no longer spends the marker or says "continua
+   aberto" just before the exit. `tray::on_window_event` reads `Tray::quitting` before the match.
+2. **A failed hide (should-fix).** The notice runs only when `window.hide()` succeeded. The close is passed on as
+   `tray_notice::Close { action, hidden, quitting }`, and `Close::counts` is true only for `Hide`, `hidden` and
+   not `quitting`. A close that does not count also leaves the process's "decided" unspent.
+3. **Tests (should-fix).** The `Show` step's effects (marker read and write, toast, logs) sit behind the `Effects`
+   trait, and `on_close` holds the order. New tests:
+   - `a_close_counts_only_when_the_window_really_hid_and_no_quit_is_pending`;
+   - `the_first_counted_close_writes_the_marker_then_queues_the_toast` (read, then write, then show);
+   - `a_marker_that_cannot_be_written_shows_no_toast`;
+   - `a_failed_toast_is_logged_and_not_retried`;
+   - `once_per_process_the_second_close_reads_nothing`, which also logs "not installed" once;
+   - `a_failed_hide_or_a_pending_quit_spends_nothing`: nothing read, written or shown, even in a dry run, and the
+     next real hide still shows the notice;
+   - `the_dry_run_logs_every_counted_close_and_touches_no_file`;
+   - `tray::tests::in_call_is_call_or_muted`, on the new pure `shows_call` that `Tray::in_call` uses
+     (Idle / Call / Muted / none).
+
+   The close-path guard now compares `tray.rs` without whitespace. It pins five things:
+   - the pending quit is read before the match;
+   - `let hidden = window.hide()` is in the `Hide` arm;
+   - `request_quit(app); false` is in the `Exit` arm;
+   - the `Close` is built after the match;
+   - there is one call to `after_close`.
+4. **Nits.**
+   - The log says `tray notice: toast queued`, not "shown": the plugin shows the toast on a task of its own.
+   - Spec D4 is now a table in `decide`'s order, with the "counts" rule.
+   - The spec names Focus Assist / Do Not Disturb: Windows may hold the toast back while the marker is still
+     spent (accepted).
+   - The `read_seen` doc comment now says what each result means.
+
+RED (`cargo test tray`, the tests before the code):
+
+```
+1x error: could not compile `patio` (lib test) due to 26 previous errors
+1x error[E0405]: cannot find trait `Effects` in this scope
+7x error[E0422]: cannot find struct, variant or union type `Close` in this scope
+13x error[E0425]: cannot find function `on_close` in this scope
+4x error[E0425]: cannot find function `shows_call` in this scope
+1x error[E0425]: cannot find type `Close` in this scope
+```
+
+After the code, the close-path guard first failed on `cargo fmt`'s line breaks:
+
+```
+test tray_notice::tests::the_close_path_asks_after_the_hide_and_lib_manages_the_state_first ... FAILED
+```
+
+The guard now compares the source without whitespace, and it passes.
+
+Checks (verbatim). `app/src-tauri`, same `CARGO_TARGET_DIR`:
+
+```
+cargo test
+test result: ok. 169 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+cargo clippy --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.58s
+
+cargo fmt --check
+fmt exit 0
+```
+
+`app/`:
+
+```
+npm run check
+ Test Files  119 passed (119)
+      Tests  1807 passed (1807)
+exit 0
+```
+
+For the live test, also:
+
+9. **Quit, then close.** Open the window, choose the tray's "Sair" and press the X before the app is gone. There is
+   no toast. If the app is still running after that (the page hung), the marker is not written either.

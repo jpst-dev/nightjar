@@ -42,16 +42,33 @@ enum Step {
     Show,
 }
 
-/// The spec's table (D4). `hide` is the X's `CloseAction::Hide`; `decided` is set after the first hide of this
-/// process; `seen` is read only when the table needs the marker.
+/// One close of the main window, as `tray::on_window_event` handled it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Close {
+    pub action: CloseAction,
+    /// `window.hide()` succeeded (always `false` for `Exit`).
+    pub hidden: bool,
+    /// A quit was already pending (tray "Sair", or an earlier X with closeToTray off) before this close.
+    pub quitting: bool,
+}
+
+impl Close {
+    /// Only a close that really left the app running in the tray: it hid, and no quit is on its way.
+    fn counts(self) -> bool {
+        self.action == CloseAction::Hide && self.hidden && !self.quitting
+    }
+}
+
+/// The spec's table (D4), in this order. `counts` is `Close::counts`; `decided` is whether an earlier counted close
+/// of this process came first; `seen` is read only when the table needs the marker.
 fn decide(
-    action: CloseAction,
+    counts: bool,
     dry_run: bool,
     installed: bool,
     decided: bool,
     seen: impl FnOnce() -> Seen,
 ) -> Step {
-    if action != CloseAction::Hide {
+    if !counts {
         Step::Nothing
     } else if dry_run {
         Step::DryRun
@@ -66,6 +83,8 @@ fn decide(
     }
 }
 
+/// The marker at `path`: a file (any content) is `Shown`; nothing there is `Absent`; anything else (a directory,
+/// an error other than not found) is `Unreadable`.
 fn read_seen(path: &Path) -> Seen {
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => Seen::Shown,
@@ -133,65 +152,303 @@ impl TrayNotice {
     }
 }
 
-/// The X was handled (`tray::on_window_event`, after the hide): the notice, at most once ever.
-pub fn after_close(app: &AppHandle, action: CloseAction, in_call: bool) {
-    let Some(state) = app.try_state::<TrayNotice>() else {
-        return;
-    };
-    let dry_run = notify::dry_run(std::env::var(notify::DRY_RUN_ENV).ok().as_deref());
-    let decided = action == CloseAction::Hide && state.decided.swap(true, Ordering::SeqCst);
-    let marker = state.marker.as_deref();
-    let step = decide(action, dry_run, state.installed, decided, || {
-        marker.map_or(Seen::Unreadable, read_seen)
-    });
-    match step {
+/// What the close path does outside the decision: behind a trait so the tests see the order.
+trait Effects {
+    fn read_seen(&self) -> Seen;
+    fn write_marker(&self) -> io::Result<()>;
+    /// Queues the toast (the plugin shows it on a task of its own).
+    fn show_toast(&self) -> Result<(), String>;
+    fn log(&self, line: &str);
+    fn log_dry_run(&self);
+}
+
+/// The table, then its effects: the marker first, and no toast when it cannot be written, so it never repeats.
+/// `decided` is spent only by a close that counts.
+fn on_close(decided: &AtomicBool, installed: bool, close: Close, dry_run: bool, fx: &impl Effects) {
+    let counts = close.counts();
+    let earlier = counts && decided.swap(true, Ordering::SeqCst);
+    match decide(counts, dry_run, installed, earlier, || fx.read_seen()) {
         Step::Nothing => {}
-        Step::DryRun => {
-            let _ = writeln!(std::io::stderr(), "notify (dry run): tray notice");
-        }
-        Step::NotInstalled => log(format_args!("not installed")),
+        Step::DryRun => fx.log_dry_run(),
+        Step::NotInstalled => fx.log("not installed"),
         Step::Show => {
-            let Some(marker) = marker else {
-                return;
-            };
-            // The marker first: a notice that cannot be recorded is not shown, so it never repeats.
-            if let Err(e) = write_shown(marker) {
-                log(format_args!("marker not written: {e}"));
+            if let Err(e) = fx.write_marker() {
+                fx.log(&format!("marker not written: {e}"));
                 return;
             }
-            // Silent (no sound name), and no extra: a click only dismisses it.
-            let shown = app
-                .notification()
-                .builder()
-                .title(notify::toast_field(
-                    &title(&app.package_info().name),
-                    notify::TITLE_MAX_CHARS,
-                ))
-                .body(notify::toast_field(body(in_call), notify::BODY_MAX_CHARS))
-                .show();
-            match shown {
-                Ok(()) => log(format_args!("shown")),
-                Err(e) => log(format_args!("toast failed: {e}")),
+            match fx.show_toast() {
+                Ok(()) => fx.log("toast queued"),
+                Err(e) => fx.log(&format!("toast failed: {e}")),
             }
         }
     }
 }
 
+/// The real effects: the marker file and the plugin's toast.
+struct Live<'a> {
+    app: &'a AppHandle,
+    /// `None` without a data dir: unreadable, and never written.
+    marker: Option<&'a Path>,
+    in_call: bool,
+}
+
+impl Effects for Live<'_> {
+    fn read_seen(&self) -> Seen {
+        self.marker.map_or(Seen::Unreadable, read_seen)
+    }
+
+    fn write_marker(&self) -> io::Result<()> {
+        match self.marker {
+            Some(path) => write_shown(path),
+            None => Err(io::Error::other("no data dir")),
+        }
+    }
+
+    /// Silent (no sound name), and no extra: a click only dismisses it.
+    fn show_toast(&self) -> Result<(), String> {
+        self.app
+            .notification()
+            .builder()
+            .title(notify::toast_field(
+                &title(&self.app.package_info().name),
+                notify::TITLE_MAX_CHARS,
+            ))
+            .body(notify::toast_field(
+                body(self.in_call),
+                notify::BODY_MAX_CHARS,
+            ))
+            .show()
+            .map_err(|e| e.to_string())
+    }
+
+    fn log(&self, line: &str) {
+        log(format_args!("{line}"));
+    }
+
+    fn log_dry_run(&self) {
+        let _ = writeln!(std::io::stderr(), "notify (dry run): tray notice");
+    }
+}
+
+/// The X was handled (`tray::on_window_event`, after the hide): the notice, at most once ever.
+pub fn after_close(app: &AppHandle, close: Close, in_call: bool) {
+    let Some(state) = app.try_state::<TrayNotice>() else {
+        return;
+    };
+    let dry_run = notify::dry_run(std::env::var(notify::DRY_RUN_ENV).ok().as_deref());
+    let live = Live {
+        app,
+        marker: state.marker.as_deref(),
+        in_call,
+    };
+    on_close(&state.decided, state.installed, close, dry_run, &live);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tray::close_action;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    /// `decide` with a marker that counts its reads.
+    /// `decide` with a marker that counts its reads. `hide` is a close that counts (`Close::counts`).
     fn run(hide: bool, dry: bool, installed: bool, decided: bool, seen: Seen) -> (Step, u32) {
         let reads = Cell::new(0);
-        let step = decide(close_action(hide), dry, installed, decided, || {
+        let step = decide(hide, dry, installed, decided, || {
             reads.set(reads.get() + 1);
             seen
         });
         (step, reads.get())
+    }
+
+    const HIDDEN: Close = Close {
+        action: CloseAction::Hide,
+        hidden: true,
+        quitting: false,
+    };
+
+    #[test]
+    fn a_close_counts_only_when_the_window_really_hid_and_no_quit_is_pending() {
+        assert!(HIDDEN.counts());
+        // The hide failed: the window is still on screen, the notice would be false.
+        assert!(
+            !Close {
+                hidden: false,
+                ..HIDDEN
+            }
+            .counts()
+        );
+        // A quit is pending (tray "Sair", or an X with closeToTray off): the app is about to exit.
+        assert!(
+            !Close {
+                quitting: true,
+                ..HIDDEN
+            }
+            .counts()
+        );
+        for hidden in [false, true] {
+            for quitting in [false, true] {
+                let exit = Close {
+                    action: CloseAction::Exit,
+                    hidden,
+                    quitting,
+                };
+                assert!(!exit.counts());
+            }
+        }
+    }
+
+    /// Records what the close path does, in order.
+    struct Fake {
+        seen: Seen,
+        write_fails: bool,
+        show_fails: bool,
+        events: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn new(seen: Seen) -> Fake {
+            Fake {
+                seen,
+                write_fails: false,
+                show_fails: false,
+                events: RefCell::default(),
+            }
+        }
+
+        fn events(&self) -> Vec<String> {
+            self.events.borrow().clone()
+        }
+
+        fn push(&self, event: impl Into<String>) {
+            self.events.borrow_mut().push(event.into());
+        }
+    }
+
+    impl Effects for Fake {
+        fn read_seen(&self) -> Seen {
+            self.push("read");
+            self.seen
+        }
+
+        fn write_marker(&self) -> io::Result<()> {
+            self.push("write");
+            if self.write_fails {
+                Err(io::Error::other("disk full"))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn show_toast(&self) -> Result<(), String> {
+            self.push("show");
+            if self.show_fails {
+                Err("no toast".into())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn log(&self, line: &str) {
+            self.push(format!("log {line}"));
+        }
+
+        fn log_dry_run(&self) {
+            self.push("dry run");
+        }
+    }
+
+    #[test]
+    fn the_first_counted_close_writes_the_marker_then_queues_the_toast() {
+        let fake = Fake::new(Seen::Absent);
+        let decided = AtomicBool::new(false);
+        on_close(&decided, true, HIDDEN, false, &fake);
+        assert_eq!(fake.events(), ["read", "write", "show", "log toast queued"]);
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_written_shows_no_toast() {
+        let fake = Fake {
+            write_fails: true,
+            ..Fake::new(Seen::Absent)
+        };
+        on_close(&AtomicBool::new(false), true, HIDDEN, false, &fake);
+        assert_eq!(
+            fake.events(),
+            ["read", "write", "log marker not written: disk full"]
+        );
+    }
+
+    #[test]
+    fn a_failed_toast_is_logged_and_not_retried() {
+        let fake = Fake {
+            show_fails: true,
+            ..Fake::new(Seen::Absent)
+        };
+        let decided = AtomicBool::new(false);
+        on_close(&decided, true, HIDDEN, false, &fake);
+        on_close(&decided, true, HIDDEN, false, &fake);
+        assert_eq!(
+            fake.events(),
+            ["read", "write", "show", "log toast failed: no toast"]
+        );
+    }
+
+    #[test]
+    fn once_per_process_the_second_close_reads_nothing() {
+        // The fake's marker stays absent: only the process's `decided` stops the second toast.
+        let fake = Fake::new(Seen::Absent);
+        let decided = AtomicBool::new(false);
+        on_close(&decided, true, HIDDEN, false, &fake);
+        on_close(&decided, true, HIDDEN, false, &fake);
+        assert_eq!(fake.events(), ["read", "write", "show", "log toast queued"]);
+        // Not installed: logged once.
+        let dev = Fake::new(Seen::Absent);
+        let decided = AtomicBool::new(false);
+        on_close(&decided, false, HIDDEN, false, &dev);
+        on_close(&decided, false, HIDDEN, false, &dev);
+        assert_eq!(dev.events(), ["log not installed"]);
+    }
+
+    #[test]
+    fn a_failed_hide_or_a_pending_quit_spends_nothing() {
+        for close in [
+            Close {
+                hidden: false,
+                ..HIDDEN
+            },
+            Close {
+                quitting: true,
+                ..HIDDEN
+            },
+            Close {
+                action: CloseAction::Exit,
+                hidden: false,
+                quitting: false,
+            },
+        ] {
+            let fake = Fake::new(Seen::Absent);
+            let decided = AtomicBool::new(false);
+            on_close(&decided, true, close, false, &fake);
+            // Also in a dry run: a check sees no notice where the person would see none.
+            on_close(&decided, true, close, true, &fake);
+            assert!(fake.events().is_empty(), "{close:?}: {:?}", fake.events());
+            // Not spent: the next close that really hides still shows it.
+            on_close(&decided, true, HIDDEN, false, &fake);
+            assert_eq!(
+                fake.events(),
+                ["read", "write", "show", "log toast queued"],
+                "{close:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_dry_run_logs_every_counted_close_and_touches_no_file() {
+        let fake = Fake::new(Seen::Absent);
+        let decided = AtomicBool::new(false);
+        on_close(&decided, true, HIDDEN, true, &fake);
+        on_close(&decided, false, HIDDEN, true, &fake);
+        assert_eq!(fake.events(), ["dry run", "dry run"]);
     }
 
     #[test]
@@ -300,20 +557,26 @@ mod tests {
 
     #[test]
     fn the_close_path_asks_after_the_hide_and_lib_manages_the_state_first() {
-        let tray = include_str!("tray.rs").replace("\r\n", "\n");
-        let call = "tray_notice::after_close(app, action, in_call);";
+        // Compared without whitespace, so `cargo fmt`'s line breaks do not matter.
+        let tray: String = include_str!("tray.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let find = |s: &str| tray.find(s).unwrap_or_else(|| panic!("tray.rs has {s}"));
         assert_eq!(
-            tray.matches("tray_notice::").count(),
+            tray.matches("tray_notice::after_close(").count(),
             1,
             "one call into the notice"
         );
-        let at = tray.find(call).expect("the close path calls after_close");
-        let hide = tray.find("CloseAction::Hide => {").expect("the Hide arm");
-        let hidden = tray[hide..].find("window.hide()").expect("the hide") + hide;
-        let exit = tray
-            .find("CloseAction::Exit => request_quit(app),")
-            .expect("the Exit arm");
-        assert!(hidden < at && exit < at, "after_close runs after the match");
+        let at = find("crate::tray_notice::after_close(app,close,in_call);");
+        // The pending quit is read before this close can start one.
+        let quitting =
+            find("letquitting=tray.as_ref().is_some_and(|t|t.quitting.load(Ordering::SeqCst));");
+        let hide = find("CloseAction::Hide=>{lethidden=window.hide()");
+        let exit = find("CloseAction::Exit=>{request_quit(app);false}");
+        let close = find("letclose=crate::tray_notice::Close{action,hidden,quitting,};");
+        assert!(quitting < hide, "the pending quit is read before the match");
+        assert!(hide < exit && exit < close && close < at);
         let lib = include_str!("lib.rs");
         let managed = lib
             .find("app.manage(tray_notice::TrayNotice::new(app.handle()));")
