@@ -256,3 +256,58 @@ a fallback while it is open). The dialog's "reconectado" banner does not clear (
 Screenshots (scratch, not in the repo): `01-preview-gone-1280`, `02-preview-back-1280`, `03-call-gone-1280`,
 `04-call-back-1280`, `05-dialog-in-call-fallback-1280`, `06-call-gone-960`, `07-call-back-960`, `08-dialog-gone-960`,
 `09-dialog-back-960`.
+
+## QA fixes
+
+From the QA on `feature/mic-return` (merged with `main` at `f9b3abb`, QA section `4f9156e`): everything passed except one
+should-fix. Decisions (orquestrador, provisional, 2026-11-14).
+
+| Commit | Fix |
+|---|---|
+| `9f75c44` | The late `setInput` after a noise change reads the latest settings |
+| (next) | This section |
+
+- **Should-fix: a pick lost to a late `setInput` from a noise-mode change.**
+  - Steps: with `hs-3` gone, the person clicks "Desligada" while the `hs-3` open is pending, then picks `bi-1`, and
+    the pending open fails.
+  - What happened: `bi-1` was saved, but the capture stayed on the default and the Mic's `wanted` stayed `hs-3`
+    ("reconectado" on its re-plug).
+  - Cause: `applyToMic` awaited `setNoiseMode`, then called `mic.setInput(next)` with the settings from the click,
+    which the pick had made stale.
+  - Fix: `applyToMic(mic, prev, next, latest)` and `applyAllToMic(mic, s, latest)` give `setInput` `latest()`, the
+    store's settings at the time it runs. Every caller passes the store's getter: `applyNoiseMode`, `startMicCaughtUp`,
+    and Voz e áudio's `push`. The late step never re-applies a stale device. The default (`() => next`) keeps the
+    old behaviour for callers without a store.
+- **Nit, left as a known item:** Voz e áudio opened during a fallback still shows no "…até ele voltar" banner. It is not
+  a one-line reuse: the dialog cannot tell that the Mic runs on the default without a new Mic getter.
+
+### RED lines (verbatim)
+
+`npx vitest run src/voice/apply-settings.test.ts`: `src/voice/apply-settings.test.ts (34 tests | 3 failed)`
+- `AssertionError: expected [ 'input:bi-1:true:false:true', …(1) ] to deeply equal [ 'input:bi-1:true:false:true', …(1) ]`
+  (received second entry `"input:hs-3:true:false:true"`; the order above)
+- `AssertionError: expected [ 'input:hs-3:true:false:true' ] to deeply equal [ 'input:bi-1:true:false:true' ]` (`applyNoiseMode`)
+- `AssertionError: expected [ 'input:hs-3:true:true:true' ] to deeply equal [ 'input:bi-1:true:true:true' ]` (`applyAllToMic`)
+- GREEN: `Tests  34 passed (34)`
+
+### Checks (from `app/`, after `9f75c44`)
+
+`npm run check`:
+
+```
+ Test Files  123 passed (123)
+      Tests  1883 passed (1883)
+```
+
+`npm run build`:
+
+```
+✓ 166 modules transformed.
+✓ built in 233ms
+```
+
+### For QA (re-check)
+
+- Repeat the steps above. `bi-1` ends attached (`debugInfo().captureSettings.deviceId`), and re-plugging `hs-3` opens
+  nothing and shows no "reconectado".
+- The same with the noise click from the call row (`applyNoiseMode`) instead of Voz e áudio.
