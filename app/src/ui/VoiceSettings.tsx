@@ -3,7 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
 import { watchWindowHidden } from "../lib/window-visibility";
 import {
-  bindingOwner,
+  assignKey,
   setCallSoundsVolume,
   setMicGain,
   setPttRelease,
@@ -526,13 +526,13 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
         (binding) => {
           if (mine !== captureSeq.current) return;
           // A key a hotkey already uses is refused: nothing saved, and without a key it stays off.
-          const owner = bindingOwner(settings.get(), binding, "ptt");
-          if (owner) {
-            setError(copy.voiceSettings.keyInUse(owner));
+          const assigned = assignKey(settings.get(), "ptt", binding);
+          if ("inUse" in assigned) {
+            setError(copy.voiceSettings.keyInUse(assigned.inUse));
             noKeyTurnsOff();
             return;
           }
-          settings.save({ ...settings.get(), pttEnabled: true, pttBinding: binding });
+          settings.save(assigned.settings);
         },
         (code: unknown) => {
           if (mine !== captureSeq.current) return;
@@ -659,7 +659,7 @@ function HotkeysSection({ ptt, hotkeys, settings }: { ptt: Ptt; hotkeys: Hotkeys
     hotkeys.resync();
   }, [hotkeys]);
 
-  const capture = (slot: HotkeySlot, field: "hotkeyMute" | "hotkeyDeafen") => {
+  const capture = (slot: HotkeySlot) => {
     const mine = ++captureSeq.current;
     waitingRef.current = true;
     setWaiting(slot);
@@ -670,12 +670,12 @@ function HotkeysSection({ ptt, hotkeys, settings }: { ptt: Ptt; hotkeys: Hotkeys
       .then(
         (binding) => {
           if (mine !== captureSeq.current) return;
-          const owner = bindingOwner(settings.get(), binding, slot);
-          if (owner) {
-            setError(copy.voiceSettings.keyInUse(owner));
+          const assigned = assignKey(settings.get(), slot, binding);
+          if ("inUse" in assigned) {
+            setError(copy.voiceSettings.keyInUse(assigned.inUse));
             return;
           }
-          settings.save({ ...settings.get(), [field]: binding });
+          settings.save(assigned.settings);
         },
         (code: unknown) => {
           if (mine !== captureSeq.current) return;
@@ -745,7 +745,7 @@ function HotkeysSection({ ptt, hotkeys, settings }: { ptt: Ptt; hotkeys: Hotkeys
                 className="btn"
                 aria-busy={mine}
                 aria-describedby={labelId}
-                onClick={() => capture(slot, field)}
+                onClick={() => capture(slot)}
               >
                 {copy.voiceSettings.pttSetKey}
               </button>

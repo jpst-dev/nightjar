@@ -66,14 +66,16 @@ All (orquestrador, provisional, 2026-11-14).
   push-to-talk is off too (its key is kept). A capture that returns a key already in use saves nothing and says
   "Essa tecla já é usada pelo apertar para falar. Escolha outra." (or "pelo atalho do microfone" / "pelo atalho do
   áudio"); the push-to-talk capture refuses a hotkey's key the same way. A `settings.v1` that holds a conflict anyway
-  (edited by hand) is read with the later binding dropped, in the order push-to-talk, mute, deafen.
+  (edited by hand) is read with the later binding dropped, in the order push-to-talk, mute, deafen; every save of the
+  settings store drops one the same way, so none can be written back.
   Rust also guards it: `hotkeys_set` with the same key for both answers `"conflict"`, and a toggle on the push-to-talk
   key never fires (push-to-talk wins).
 
 ### Settings UI (Voz e áudio, Tauri only)
 New group **"Atalhos"**, right after "Apertar para falar":
 - hint: "Funcionam durante uma chamada, mesmo com um jogo ou outro programa na frente. A tecla também chega a esse
-  programa: escolha uma que ele não use, como F13 a F24, o teclado numérico ou um botão lateral do mouse."
+  programa: escolha uma que ele não use, como F13 a F24, o teclado numérico ou um botão lateral do mouse. Não dá para
+  combinar com Ctrl, Alt ou Shift: vale uma tecla só." (the last sentence added after the review, provisional)
 - row "Silenciar ou ligar o microfone", row "Desligar ou ligar o áudio". Each row: the key in a `kbd` ("Nenhuma tecla"
   when none, "Aperte a tecla ou botão…" while waiting, with "Esc cancela" under the label), "Definir tecla", and
   "Remover" when a key is set.

@@ -18,7 +18,6 @@ import type { Hotkeys, HotkeysView } from "../voice/hotkeys";
 import type { Ptt } from "../voice/ptt";
 import type { Call, CallView } from "../voice/room";
 import { VoiceSettings } from "./VoiceSettings";
-import voiceSettingsSource from "./VoiceSettings.tsx?raw";
 
 const vs = copy.voiceSettings;
 const noop = () => {};
@@ -98,17 +97,10 @@ describe("Atalhos", () => {
     expect(render().includes(vs.hotkeysFailed)).toBe(false);
   });
 
-  it("both_captures_refuse_a_key_in_use", () => {
-    // "Apertar para falar" refuses a hotkey's key; a hotkey row refuses push-to-talk's and the other row's.
-    expect(voiceSettingsSource).toContain('const owner = bindingOwner(settings.get(), binding, "ptt");');
-    expect(voiceSettingsSource).toContain("const owner = bindingOwner(settings.get(), binding, slot);");
-    expect(voiceSettingsSource.match(/setError\(copy\.voiceSettings\.keyInUse\(owner\)\);/g)).toHaveLength(2);
-  });
-
   it("texts_are_the_spec_s", () => {
     expect(vs.groups.hotkeys).toBe("Atalhos");
     expect(vs.hotkeysHint).toBe(
-      "Funcionam durante uma chamada, mesmo com um jogo ou outro programa na frente. A tecla também chega a esse programa: escolha uma que ele não use, como F13 a F24, o teclado numérico ou um botão lateral do mouse.",
+      "Funcionam durante uma chamada, mesmo com um jogo ou outro programa na frente. A tecla também chega a esse programa: escolha uma que ele não use, como F13 a F24, o teclado numérico ou um botão lateral do mouse. Não dá para combinar com Ctrl, Alt ou Shift: vale uma tecla só.",
     );
     expect(vs.hotkeyMute).toBe("Silenciar ou ligar o microfone");
     expect(vs.hotkeyDeafen).toBe("Desligar ou ligar o áudio");

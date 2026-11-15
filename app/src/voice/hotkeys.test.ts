@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+
+// The voice modules define AudioWorkletNode subclasses at load; node has none.
+vi.hoisted(() => {
+  (globalThis as Record<string, unknown>).AudioWorkletNode ??= class {};
+});
+
 import { createSettingsStore, defaultSettings, type PttBinding, type Settings } from "../settings/settings";
+import { micClickAction } from "../ui/listen-only";
+import type { Audio } from "./call-state";
 import { createHotkeys, dispatchHotkey, type HotkeyAction, type HotkeysDeps } from "./hotkeys";
+import type { MicProblem } from "./mic-problem";
+import { guardToggle, type ServerBlock } from "./moderation";
 
 const F13: PttBinding = { kind: "key", vk: 0x7c };
 const X2: PttBinding = { kind: "mouse", button: "x2" };
@@ -149,6 +159,70 @@ describe("createHotkeys", () => {
     r.hotkeys.dispose();
     expect(r.sent.at(-1)).toEqual([null, null]);
     expect(r.listening()).toBe(false);
+  });
+});
+
+/**
+ * The shell's two buttons with fakes around the real decisions: the mic button is `micClick` (`micClickAction`, then
+ * the locked toggle or a mic retry), the audio button `toggleAudio("deafen")` (`guardToggle`); a changed state plays
+ * its sound.
+ */
+function fakeShell(block: ServerBlock, problem: MicProblem | null = null) {
+  let audio: Audio = { micMuted: false, deafened: false, mutedBeforeDeafen: false };
+  const log: string[] = [];
+  const toggleAudio = (kind: "mute" | "deafen") => {
+    const next = guardToggle(audio, block, kind);
+    if (next !== audio) log.push(`sound ${kind}`);
+    audio = next;
+  };
+  const micClick = () => {
+    const action = micClickAction({ locked: block.mic, problem, status: "connected" });
+    if (action === "toggle") toggleAudio("mute");
+    if (action === "retry") log.push("retry mic");
+  };
+  return { buttons: { mute: micClick, deafen: () => toggleAudio("deafen") }, audio: () => audio, log };
+}
+
+const FREE: ServerBlock = { mic: false, receive: false };
+const SERVER_MUTED: ServerBlock = { mic: true, receive: false };
+const SERVER_DEAFENED: ServerBlock = { mic: true, receive: true };
+
+/** The same presses through the hotkey dispatch and through the buttons give the same state and sounds. */
+function pressBoth(block: ServerBlock, problem: MicProblem | null, presses: HotkeyAction[]) {
+  const byKey = fakeShell(block, problem);
+  const byClick = fakeShell(block, problem);
+  for (const a of presses) {
+    dispatchHotkey(a, byKey.buttons);
+    (a === "mute" ? byClick.buttons.mute : byClick.buttons.deafen)();
+  }
+  expect(byKey.audio()).toEqual(byClick.audio());
+  expect(byKey.log).toEqual(byClick.log);
+  return byKey;
+}
+
+describe("a hotkey does what its button does", () => {
+  it("toggles_with_the_sound_when_nothing_locks", () => {
+    const r = pressBoth(FREE, null, ["mute", "deafen", "deafen"]);
+    expect(r.log).toEqual(["sound mute", "sound deafen", "sound deafen"]);
+    // Undeafen restores the mute from before.
+    expect(r.audio()).toMatchObject({ micMuted: true, deafened: false });
+  });
+
+  it("server_mute_locks_the_mute_key_but_not_deafen", () => {
+    const r = pressBoth(SERVER_MUTED, null, ["mute", "deafen"]);
+    expect(r.log).toEqual(["sound deafen"]);
+    expect(r.audio()).toMatchObject({ micMuted: true, deafened: true });
+  });
+
+  it("server_deafen_locks_both_keys", () => {
+    const r = pressBoth(SERVER_DEAFENED, null, ["mute", "deafen"]);
+    expect(r.log).toEqual([]);
+    expect(r.audio()).toEqual({ micMuted: false, deafened: false, mutedBeforeDeafen: false });
+  });
+
+  it("listen_only_the_mute_key_retries_the_mic", () => {
+    const r = pressBoth(FREE, "missing", ["mute"]);
+    expect(r.log).toEqual(["retry mic"]);
   });
 });
 

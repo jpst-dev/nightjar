@@ -133,11 +133,27 @@ export function bindingOwner(s: Settings, binding: PttBinding, slot: KeySlot): K
   return null;
 }
 
-/** A hotkey on a key an earlier slot (push-to-talk, then mute) already uses is dropped. */
+/** What a capture's key does to the settings: saved in its slot, or refused because another slot has it. */
+export type KeyAssignment = { settings: Settings } | { inUse: KeySlot };
+
+/**
+ * A key chosen in "Definir tecla" for `slot`. A key push-to-talk or a hotkey already uses is refused and nothing is
+ * saved; push-to-talk's own capture also turns push-to-talk on.
+ */
+export function assignKey(s: Settings, slot: KeySlot, binding: PttBinding): KeyAssignment {
+  const inUse = bindingOwner(s, binding, slot);
+  if (inUse) return { inUse };
+  if (slot === "ptt") return { settings: { ...s, pttEnabled: true, pttBinding: binding } };
+  if (sameBinding(slotBinding(s, slot), binding)) return { settings: s };
+  return { settings: slot === "mute" ? { ...s, hotkeyMute: binding } : { ...s, hotkeyDeafen: binding } };
+}
+
+/** A hotkey on a key an earlier slot (push-to-talk, then mute) already uses is dropped; `s` itself when none is. */
 function withoutConflicts(s: Settings): Settings {
   const hotkeyMute = s.hotkeyMute && sameBinding(s.hotkeyMute, s.pttBinding) ? null : s.hotkeyMute;
   const taken = [s.pttBinding, hotkeyMute];
   const hotkeyDeafen = s.hotkeyDeafen && taken.some((b) => sameBinding(b, s.hotkeyDeafen)) ? null : s.hotkeyDeafen;
+  if (hotkeyMute === s.hotkeyMute && hotkeyDeafen === s.hotkeyDeafen) return s;
   return { ...s, hotkeyMute, hotkeyDeafen };
 }
 
@@ -203,8 +219,9 @@ export function createSettingsStore(storage: StorageLike): SettingsStore {
   return {
     get: () => value,
     save(s) {
-      value = s;
-      saveSettings(storage, s);
+      // A key is never kept in two slots, whatever path the save came from.
+      value = withoutConflicts(s);
+      saveSettings(storage, value);
       for (const fn of [...listeners]) fn();
     },
     subscribe(fn) {

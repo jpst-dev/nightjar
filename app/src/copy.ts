@@ -332,7 +332,7 @@ export const copy = {
     pttRetry: "Tentar de novo",
     // Mute and deafen hotkeys (audit D3; provisional, orquestrador)
     hotkeysHint:
-      "Funcionam durante uma chamada, mesmo com um jogo ou outro programa na frente. A tecla também chega a esse programa: escolha uma que ele não use, como F13 a F24, o teclado numérico ou um botão lateral do mouse.",
+      "Funcionam durante uma chamada, mesmo com um jogo ou outro programa na frente. A tecla também chega a esse programa: escolha uma que ele não use, como F13 a F24, o teclado numérico ou um botão lateral do mouse. Não dá para combinar com Ctrl, Alt ou Shift: vale uma tecla só.",
     hotkeyMute: "Silenciar ou ligar o microfone",
     hotkeyDeafen: "Desligar ou ligar o áudio",
     hotkeyNoKey: "Nenhuma tecla",
