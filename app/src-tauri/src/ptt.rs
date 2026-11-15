@@ -11,6 +11,10 @@
 //! failure is the `ptt_hook_lost` event), and the hook thread itself, which runs above normal
 //! priority.
 //! Hooks exist only while a binding is set or a capture is pending.
+//!
+//! The same worker serves the mute and deafen hotkeys (`hotkeys.rs`): their keys are two more
+//! bindings on the same hooks (one hook per device for all three), each fresh key-down of one is
+//! the `hotkey` event, and when the re-install gives up they go too (`hotkeys_lost`).
 
 use std::cell::Cell;
 use std::io;
@@ -26,6 +30,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::async_runtime::{Sender as ReplySender, channel as reply_channel};
+
+use crate::hotkeys::{HotkeyAction, HotkeyBindings, Toggles};
 #[cfg(debug_assertions)]
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -73,7 +79,7 @@ const MISSED_KEY_UP_GRACE: Duration = Duration::from_millis(50);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle reads in a row that must find the key down, with no press from the hook, before the
 /// hook counts as gone. One read could be a key-down still on its way.
-const IDLE_DOWN_POLLS: u32 = 2;
+pub(crate) const IDLE_DOWN_POLLS: u32 = 2;
 
 /// What push-to-talk is bound to. Same JSON as the page's `PttBinding`:
 /// `{"kind":"key","vk":86}` or `{"kind":"mouse","button":"x1"|"x2"|"middle"}`.
@@ -113,6 +119,8 @@ pub enum PttError {
     Busy,
     /// The app is exiting (or the worker is gone).
     Closed,
+    /// `hotkeys_set` got the same key for mute and deafen.
+    Conflict,
 }
 
 impl PttError {
@@ -123,6 +131,7 @@ impl PttError {
             Self::HookFailed => "hook_failed",
             Self::Busy => "busy",
             Self::Closed => "closed",
+            Self::Conflict => "conflict",
         }
     }
 }
@@ -131,9 +140,9 @@ impl PttError {
 
 /// A key or button going down or up; `input` names it the way a binding does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct InputEvent {
-    input: Binding,
-    down: bool,
+pub(crate) struct InputEvent {
+    pub(crate) input: Binding,
+    pub(crate) down: bool,
 }
 
 /// Whether the bound key is pressed. Both methods return the new state only when it changes.
@@ -255,14 +264,25 @@ enum HookKind {
     Mouse,
 }
 
-/// The hooks a mode needs: only the device of the binding, so a key binding never puts our code
-/// in the mouse path (and the reverse); both only while a capture waits for the next key.
-fn hooks_for(capturing: bool, binding: Option<Binding>) -> &'static [HookKind] {
-    match (capturing, binding) {
-        (true, _) => &[HookKind::Keyboard, HookKind::Mouse],
-        (false, Some(Binding::Key { .. })) => &[HookKind::Keyboard],
-        (false, Some(Binding::Mouse { .. })) => &[HookKind::Mouse],
-        (false, None) => &[],
+/// The hooks a mode needs: only the devices of the bindings (push-to-talk's and the hotkeys'), so
+/// key bindings never put our code in the mouse path (and the reverse); both only while a capture
+/// waits for the next key.
+fn hooks_for(capturing: bool, bindings: impl IntoIterator<Item = Binding>) -> &'static [HookKind] {
+    if capturing {
+        return &[HookKind::Keyboard, HookKind::Mouse];
+    }
+    let (mut keyboard, mut mouse) = (false, false);
+    for binding in bindings {
+        match binding {
+            Binding::Key { .. } => keyboard = true,
+            Binding::Mouse { .. } => mouse = true,
+        }
+    }
+    match (keyboard, mouse) {
+        (true, true) => &[HookKind::Keyboard, HookKind::Mouse],
+        (true, false) => &[HookKind::Keyboard],
+        (false, true) => &[HookKind::Mouse],
+        (false, false) => &[],
     }
 }
 
@@ -301,6 +321,7 @@ type Reply<T> = ReplySender<Result<T, PttError>>;
 enum Msg {
     Raw(RawEvent),
     SetBinding(Option<Binding>, Reply<()>),
+    SetHotkeys(HotkeyBindings, Reply<()>),
     Capture(Reply<Binding>),
 }
 
@@ -793,6 +814,13 @@ impl Reinstall {
     }
 }
 
+/// Which bindings an install was for: if it fails, only those are dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Ptt,
+    Hotkeys,
+}
+
 struct Worker<H: Hooks> {
     hooks: H,
     /// Sends the `ptt` event.
@@ -826,6 +854,14 @@ struct Worker<H: Hooks> {
     /// ended through the pressed poll, so the fresh hook missed the key-up as well. That is a
     /// key the hook skips on purpose (injected input), not a dropped hook.
     idle_off: bool,
+    /// The mute and deafen hotkeys; `None` while the page sent no key for either.
+    toggles: Option<Toggles>,
+    /// When to next read the real state of the held hotkey keys; set only while one is held.
+    toggle_poll_due: Option<Instant>,
+    /// Sends the `hotkey` event.
+    hotkey: Box<dyn Fn(HotkeyAction)>,
+    /// Tells the page that the hotkeys' hook could not be brought back: they are gone now.
+    hotkeys_lost: Box<dyn Fn()>,
 }
 
 impl<H: Hooks> Worker<H> {
@@ -852,7 +888,18 @@ impl<H: Hooks> Worker<H> {
             idle_downs: 0,
             idle_suspect: false,
             idle_off: false,
+            toggles: None,
+            toggle_poll_due: None,
+            hotkey: Box::new(|_| {}),
+            hotkeys_lost: Box::new(|| {}),
         }
+    }
+
+    /// Where the `hotkey` and `hotkeys_lost` events go (nowhere by default).
+    fn with_hotkeys(mut self, hotkey: Box<dyn Fn(HotkeyAction)>, lost: Box<dyn Fn()>) -> Self {
+        self.hotkey = hotkey;
+        self.hotkeys_lost = lost;
+        self
     }
 
     /// The worker thread's loop. It never blocks inside the channel: it drains with `try_recv`
@@ -898,33 +945,51 @@ impl<H: Hooks> Worker<H> {
             Msg::SetBinding(binding, reply) => {
                 let _ = reply.try_send(self.set_binding(binding, now));
             }
-            Msg::Capture(reply) => self.start_capture(reply),
+            Msg::SetHotkeys(keys, reply) => {
+                let _ = reply.try_send(self.set_hotkeys(keys, now));
+            }
+            Msg::Capture(reply) => self.start_capture(reply, now),
         }
     }
 
     fn on_input(&mut self, ev: InputEvent, now: Instant) {
+        let ptt = self.binding();
         if self.capture.is_some() {
+            // A hotkey does nothing during a capture, but its key state still counts: a key-down
+            // (the one that ends the capture, too) marks it held, so its auto-repeat after the
+            // capture fires nothing, and a key-up makes the next press a press.
+            if let Some(toggles) = self.toggles.as_mut() {
+                let _ = toggles.on_input(ev, ptt);
+            }
             // A key pressed for another program (typing in a chat, a game) is not a choice;
             // the capture keeps waiting for one made in Nightjar.
             if let Some(choice) = capture_choice(ev)
                 && (self.in_front)()
             {
-                self.end_capture(choice);
+                self.end_capture(choice, now);
             }
             return;
         }
-        // An event of the binding came through the hook, so the hook is alive: a re-install
+        // An event of a bound key came through the hook, so the hook is alive: a re-install
         // scheduled for a key-up the poll thought missed is not needed (it was only late).
-        if self.binding() == Some(ev.input) {
-            if self.reinstall.is_some_and(|r| r.missed_key_up) {
-                self.reinstall = None;
-            }
+        if self.is_bound(ev.input) && self.reinstall.is_some_and(|r| r.missed_key_up) {
+            self.reinstall = None;
+        }
+        if ptt == Some(ev.input) {
             // The hook sees this key, so a press the idle reads opened was a real drop.
             self.idle_suspect = false;
         }
         let changed = self.state.as_mut().and_then(|state| state.on_input(ev));
         if let Some(pressed) = changed {
             self.changed(pressed, now);
+        }
+        let action = self
+            .toggles
+            .as_mut()
+            .and_then(|toggles| toggles.on_input(ev, ptt));
+        self.schedule_toggle_poll(now);
+        if let Some(action) = action {
+            (self.hotkey)(action);
         }
     }
 
@@ -933,6 +998,7 @@ impl<H: Hooks> Worker<H> {
     fn tick(&mut self, now: Instant) {
         self.notice_ended_hooks(now);
         self.poll(now);
+        self.poll_toggles(now);
         self.idle_poll(now);
         if self.reinstall.is_some_and(|r| now >= r.due) {
             self.try_reinstall(now);
@@ -975,13 +1041,68 @@ impl<H: Hooks> Worker<H> {
         }
     }
 
-    /// Whether the idle read runs: bound, not pressed, no capture, no re-install pending, and
-    /// not turned off for this binding (`idle_off`).
+    /// While a hotkey key is held, reads its real state on schedule, like the poll of a pressed
+    /// push-to-talk key: a key-up the hook never delivered must not turn the next press into an
+    /// auto-repeat. A key found up this way is released, and the hook goes in again after the
+    /// same grace (unless the idle reads marked that key, see `Toggles::poll_held`).
+    fn poll_toggles(&mut self, now: Instant) {
+        let (Some(due), Some(toggles)) = (self.toggle_poll_due, self.toggles.as_mut()) else {
+            self.toggle_poll_due = None;
+            return;
+        };
+        if now < due {
+            return;
+        }
+        let is_down = &self.is_down;
+        let missed = toggles.poll_held(is_down);
+        self.toggle_poll_due = toggles.any_held().then(|| now + POLL_INTERVAL);
+        if missed && self.reinstall.is_none() {
+            self.reinstall = Some(Reinstall {
+                failures: 0,
+                due: now + MISSED_KEY_UP_GRACE,
+                missed_key_up: true,
+            });
+        }
+    }
+
+    /// Starts the poll of held hotkey keys when one is held and it is not running yet.
+    fn schedule_toggle_poll(&mut self, now: Instant) {
+        let held = self.toggles.as_ref().is_some_and(Toggles::any_held);
+        if !held {
+            self.toggle_poll_due = None;
+        } else if self.toggle_poll_due.is_none() {
+            self.toggle_poll_due = Some(now + POLL_INTERVAL);
+        }
+    }
+
+    /// Whether the idle read runs: no capture, no re-install pending, and a key to watch (see
+    /// `ptt_idle` and `Toggles::idle_watch`).
     fn idle_watch(&self) -> bool {
-        !self.idle_off
-            && self.capture.is_none()
+        self.capture.is_none()
             && self.reinstall.is_none()
-            && self.state.as_ref().is_some_and(|state| !state.pressed)
+            && (self.ptt_idle() || self.toggles_idle())
+    }
+
+    /// Push-to-talk's key is watched while bound, not pressed and not turned off for this
+    /// binding (`idle_off`).
+    fn ptt_idle(&self) -> bool {
+        !self.idle_off && self.state.as_ref().is_some_and(|state| !state.pressed)
+    }
+
+    fn toggles_idle(&self) -> bool {
+        let ptt = self.binding();
+        self.toggles
+            .as_ref()
+            .is_some_and(|toggles| toggles.idle_watch(ptt))
+    }
+
+    /// The idle reads stop: their counts start over.
+    fn stop_idle(&mut self) {
+        self.idle_due = None;
+        self.idle_downs = 0;
+        if let Some(toggles) = self.toggles.as_mut() {
+            toggles.reset_idle();
+        }
     }
 
     /// Windows removes a low-level hook that answered late without telling anyone, and with the
@@ -989,19 +1110,34 @@ impl<H: Hooks> Worker<H> {
     /// read now and then: down on `IDLE_DOWN_POLLS` reads in a row, with no press from the hook,
     /// means the hook is gone. It goes in again (the bounded re-install), and the press is
     /// treated as real; the pressed poll ends it if the new hook misses the key-up too.
+    ///
+    /// The hotkey keys are read the same way (`Toggles::idle_read`), but a key found down never
+    /// fires an action: the hook goes in again and the key counts as held until it is up.
     fn idle_poll(&mut self, now: Instant) {
         if !self.idle_watch() {
-            self.idle_due = None;
-            self.idle_downs = 0;
+            self.stop_idle();
             return;
         }
-        let (Some(due), Some(binding)) = (self.idle_due, self.binding()) else {
+        let Some(due) = self.idle_due else {
             return;
         };
         if now < due {
             return;
         }
         self.idle_due = Some(now + IDLE_POLL_INTERVAL);
+        let ptt = self.binding();
+        let is_down = &self.is_down;
+        let toggles_gone = self
+            .toggles
+            .as_mut()
+            .is_some_and(|toggles| toggles.idle_read(is_down, ptt));
+        if toggles_gone {
+            self.reinstall = Some(Reinstall::now(now));
+            self.schedule_toggle_poll(now);
+        }
+        let Some(binding) = ptt.filter(|_| self.ptt_idle()) else {
+            return;
+        };
         if !(self.is_down)(binding) {
             self.idle_downs = 0;
             return;
@@ -1020,8 +1156,7 @@ impl<H: Hooks> Worker<H> {
     /// Starts the idle reads when they apply and are not running yet; stops them otherwise.
     fn schedule_idle_poll(&mut self, now: Instant) {
         if !self.idle_watch() {
-            self.idle_due = None;
-            self.idle_downs = 0;
+            self.stop_idle();
         } else if self.idle_due.is_none() {
             self.idle_due = Some(now + IDLE_POLL_INTERVAL);
         }
@@ -1029,10 +1164,15 @@ impl<H: Hooks> Worker<H> {
 
     /// When `run` must wake up without a message: the next poll, idle read or re-install.
     fn next_due(&self) -> Option<Instant> {
-        [self.poll_due, self.idle_due, self.reinstall.map(|r| r.due)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.poll_due,
+            self.toggle_poll_due,
+            self.idle_due,
+            self.reinstall.map(|r| r.due),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn changed(&mut self, pressed: bool, now: Instant) {
@@ -1059,15 +1199,37 @@ impl<H: Hooks> Worker<H> {
         self.state.as_ref().map(|state| state.binding)
     }
 
-    /// Installs exactly the hooks the current mode needs. If the binding's hook cannot be
-    /// installed the binding is dropped, so "bound" always means "hooked". It replaces any
-    /// re-install still waiting.
-    fn apply_hooks(&mut self) -> Result<(), PttError> {
+    /// Every bound key: push-to-talk's and the hotkeys'.
+    fn bound(&self) -> impl Iterator<Item = Binding> + '_ {
+        self.binding()
+            .into_iter()
+            .chain(self.toggles.iter().flat_map(Toggles::bindings))
+    }
+
+    fn is_bound(&self, input: Binding) -> bool {
+        self.bound().any(|binding| binding == input)
+    }
+
+    /// Installs exactly the hooks the current mode needs. If they cannot be installed, the
+    /// bindings of `part` (the request being answered) are dropped, so "bound" always means
+    /// "hooked"; whatever else is still bound gets the bounded re-install, which reports it lost
+    /// if that fails too. It replaces any re-install still waiting.
+    fn apply_hooks(&mut self, part: Part, now: Instant) -> Result<(), PttError> {
         self.reinstall = None;
         let capturing = self.capture.is_some();
-        let result = self.hooks.set(hooks_for(capturing, self.binding()));
+        let result = self.hooks.set(hooks_for(capturing, self.bound()));
         if result.is_err() && !capturing {
-            self.state = None;
+            match part {
+                Part::Ptt => self.state = None,
+                Part::Hotkeys => self.toggles = None,
+            }
+            if self.bound().next().is_some() {
+                self.reinstall = Some(Reinstall {
+                    failures: 1,
+                    due: now + REINSTALL_RETRY,
+                    missed_key_up: false,
+                });
+            }
         }
         result
     }
@@ -1101,7 +1263,7 @@ impl<H: Hooks> Worker<H> {
             return;
         };
         let capturing = self.capture.is_some();
-        if self.hooks.set(hooks_for(capturing, self.binding())).is_ok() {
+        if self.hooks.set(hooks_for(capturing, self.bound())).is_ok() {
             return;
         }
         let failures = pending.failures + 1;
@@ -1117,7 +1279,8 @@ impl<H: Hooks> Worker<H> {
     }
 
     /// Nothing is hooked any more and nothing will be tried again: a waiting capture fails, the
-    /// binding is dropped and the page is told (it shows a notice and keeps the mic closed).
+    /// binding and the hotkeys are dropped and the page is told (it shows a notice and keeps the
+    /// mic closed).
     fn give_up(&mut self) {
         if let Some(reply) = self.capture.take() {
             let _ = reply.try_send(Err(PttError::HookFailed));
@@ -1125,6 +1288,10 @@ impl<H: Hooks> Worker<H> {
         self.release();
         if self.state.take().is_some() {
             (self.lost)();
+        }
+        self.toggle_poll_due = None;
+        if self.toggles.take().is_some() {
+            (self.hotkeys_lost)();
         }
     }
 
@@ -1148,25 +1315,56 @@ impl<H: Hooks> Worker<H> {
         // The ending just noticed (if any) is what this install answers: no streak left.
         self.last_ended = None;
         self.ended_streak = 0;
-        self.apply_hooks()
+        self.apply_hooks(Part::Ptt, now)
+    }
+
+    /// Replaces both hotkeys; the same keys again change nothing. Like `set_binding` it cancels
+    /// a waiting capture. The same key for both is refused before anything changes.
+    fn set_hotkeys(&mut self, keys: HotkeyBindings, now: Instant) -> Result<(), PttError> {
+        let toggles = Toggles::new(keys)?;
+        // As in `set_binding`: an ending noticed here is answered by this call's own install.
+        self.last_ended = None;
+        self.ended_streak = 0;
+        self.notice_ended_hooks(now);
+        let was_capturing = self.cancel_capture();
+        let current = self.toggles.as_ref().map(Toggles::keys).unwrap_or_default();
+        if !was_capturing && self.reinstall.is_none() && current == keys {
+            // Keys from the page turn the idle reads back on (`Toggles::idle_on`).
+            if let Some(toggles) = self.toggles.as_mut() {
+                toggles.idle_on();
+            }
+            return Ok(());
+        }
+        self.toggles = toggles.map(|mut toggles| {
+            let is_down = &self.is_down;
+            toggles.start_held(is_down);
+            toggles
+        });
+        self.toggle_poll_due = None;
+        self.schedule_toggle_poll(now);
+        self.last_ended = None;
+        self.ended_streak = 0;
+        self.apply_hooks(Part::Hotkeys, now)
     }
 
     /// Both hooks are installed only from here until the capture ends.
-    fn start_capture(&mut self, reply: Reply<Binding>) {
+    fn start_capture(&mut self, reply: Reply<Binding>, now: Instant) {
         self.cancel_capture();
         self.release();
         self.capture = Some(reply);
-        if let Err(failed) = self.apply_hooks() {
-            self.end_capture(Err(failed));
+        if let Err(failed) = self.apply_hooks(Part::Ptt, now) {
+            self.end_capture(Err(failed), now);
         }
     }
 
-    /// Answers the capture and goes back to the binding's own hook (or none).
-    fn end_capture(&mut self, choice: Result<Binding, PttError>) {
+    /// Answers the capture and goes back to the bindings' own hooks (or none). If they cannot go
+    /// back in, push-to-talk's binding is dropped (the page sends it again after the failed
+    /// capture) and the hotkeys get the bounded re-install.
+    fn end_capture(&mut self, choice: Result<Binding, PttError>, now: Instant) {
         let Some(reply) = self.capture.take() else {
             return;
         };
-        let restored = self.apply_hooks();
+        let restored = self.apply_hooks(Part::Ptt, now);
         let _ = reply.try_send(restored.and(choice));
     }
 
@@ -1183,6 +1381,8 @@ impl<H: Hooks> Worker<H> {
         self.cancel_capture();
         self.release();
         self.state = None;
+        self.toggles = None;
+        self.toggle_poll_due = None;
         self.reinstall = None;
         self.idle_due = None;
         self.idle_off = false;
@@ -1202,12 +1402,15 @@ pub struct Ptt {
 }
 
 impl Ptt {
-    /// Starts the worker. No hook is installed until a binding is set or a capture starts.
-    /// `emit` sends the `ptt` event to the page; `lost` tells it that a hook Windows dropped
-    /// could not be installed again, and the binding is gone.
+    /// Starts the worker. No hook is installed until a binding or a hotkey is set or a capture
+    /// starts. `emit` sends the `ptt` event to the page; `lost` tells it that a hook Windows
+    /// dropped could not be installed again, and the binding is gone. `hotkey` sends the `hotkey`
+    /// event, and `hotkeys_lost` says the same as `lost` for the hotkeys.
     pub fn start(
         emit: impl Fn(bool) + Send + 'static,
         lost: impl Fn() + Send + 'static,
+        hotkey: impl Fn(HotkeyAction) + Send + 'static,
+        hotkeys_lost: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
         let (queue, inbox) = mpsc::sync_channel(QUEUE_CAPACITY);
         let closing = Arc::new(AtomicBool::new(false));
@@ -1230,6 +1433,7 @@ impl Ptt {
                     Box::new(lost),
                     Box::new(own_window_in_front),
                 )
+                .with_hotkeys(Box::new(hotkey), Box::new(hotkeys_lost))
                 .run(&inbox, &worker_closing);
             })?;
         Ok(Self {
@@ -1292,6 +1496,19 @@ pub async fn ptt_set_binding(
     ask(&ptt, |reply| Msg::SetBinding(binding, reply)).await
 }
 
+/// Sets the mute and deafen hotkeys (each a key or mouse button, or `null`); `null` for both
+/// removes them and their hooks. The same keys again change nothing; the same key for both is
+/// `"conflict"`. Also cancels a waiting `ptt_capture_next`. The page sends them only during a call.
+#[tauri::command]
+pub async fn hotkeys_set(
+    ptt: State<'_, Ptt>,
+    mute: Option<Binding>,
+    deafen: Option<Binding>,
+) -> Result<(), &'static str> {
+    let keys = HotkeyBindings { mute, deafen };
+    ask(&ptt, |reply| Msg::SetHotkeys(keys, reply)).await
+}
+
 /// Resolves with the next key-down or side/middle mouse button-down made with a Nightjar window
 /// in front (presses for other programs are ignored and it keeps waiting), without binding it.
 /// Escape, a newer capture or `ptt_set_binding` end it with the error `"cancelled"`.
@@ -1303,6 +1520,7 @@ pub async fn ptt_capture_next(ptt: State<'_, Ptt>) -> Result<Binding, &'static s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hotkeys::{HotkeyAction, HotkeyBindings};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1322,6 +1540,7 @@ mod tests {
     const V: u8 = 0x56;
     const B: u8 = 0x42;
     const F13: u8 = 0x7C;
+    const F14: u8 = 0x7D;
     const ESCAPE: u8 = 0x1B;
     const LEFT_CTRL: u8 = 0xA2;
     const RIGHT_CTRL: u8 = 0xA3;
@@ -1767,6 +1986,12 @@ mod tests {
         /// Whether one of our windows is in front; true unless a test says otherwise.
         in_front: Rc<Cell<bool>>,
         front_reads: Rc<Cell<u32>>,
+        /// The `hotkey` events, in order.
+        fired: Rc<RefCell<Vec<HotkeyAction>>>,
+        /// How many times the page was told the hotkeys' hook is lost for good.
+        hotkeys_lost: Rc<Cell<u32>>,
+        /// When set, the keys that read down (`is_down`); otherwise every key reads as `held`.
+        down_keys: Rc<RefCell<Option<Vec<Binding>>>>,
         t0: Instant,
     }
 
@@ -1781,6 +2006,9 @@ mod tests {
             let lost = Rc::new(Cell::new(0));
             let in_front = Rc::new(Cell::new(true));
             let front_reads = Rc::new(Cell::new(0));
+            let fired = Rc::new(RefCell::new(Vec::new()));
+            let hotkeys_lost = Rc::new(Cell::new(0));
+            let down_keys: Rc<RefCell<Option<Vec<Binding>>>> = Rc::new(RefCell::new(None));
             let worker = Worker::new(
                 FakeHooks {
                     log: Rc::clone(&hooks),
@@ -1793,9 +2021,13 @@ mod tests {
                 }),
                 Box::new({
                     let (held, polls) = (Rc::clone(&held), Rc::clone(&polls));
-                    move |_binding| {
+                    let down_keys = Rc::clone(&down_keys);
+                    move |binding| {
                         polls.set(polls.get() + 1);
-                        held.get()
+                        match &*down_keys.borrow() {
+                            Some(keys) => keys.contains(&binding),
+                            None => held.get(),
+                        }
                     }
                 }),
                 Box::new({
@@ -1809,6 +2041,16 @@ mod tests {
                         in_front.get()
                     }
                 }),
+            )
+            .with_hotkeys(
+                Box::new({
+                    let fired = Rc::clone(&fired);
+                    move |action| fired.borrow_mut().push(action)
+                }),
+                Box::new({
+                    let hotkeys_lost = Rc::clone(&hotkeys_lost);
+                    move || hotkeys_lost.set(hotkeys_lost.get() + 1)
+                }),
             );
             Self {
                 worker,
@@ -1821,6 +2063,9 @@ mod tests {
                 lost,
                 in_front,
                 front_reads,
+                fired,
+                hotkeys_lost,
+                down_keys,
                 t0: Instant::now(),
             }
         }
@@ -1853,6 +2098,26 @@ mod tests {
 
         fn emitted(&self) -> Vec<bool> {
             self.emitted.borrow().clone()
+        }
+
+        fn set_hotkeys(
+            &mut self,
+            mute: Option<Binding>,
+            deafen: Option<Binding>,
+        ) -> Result<(), PttError> {
+            let (reply, mut answer) = tauri::async_runtime::channel(1);
+            let keys = HotkeyBindings { mute, deafen };
+            self.worker.handle(Msg::SetHotkeys(keys, reply), self.t0);
+            answer.try_recv().expect("set_hotkeys always answers")
+        }
+
+        /// From now on exactly these keys read down.
+        fn keys_down(&self, keys: &[Binding]) {
+            *self.down_keys.borrow_mut() = Some(keys.to_vec());
+        }
+
+        fn fired(&self) -> Vec<HotkeyAction> {
+            self.fired.borrow().clone()
         }
 
         fn hooks(&self) -> Vec<&'static [HookKind]> {
@@ -2583,6 +2848,332 @@ mod tests {
         assert_eq!(rig.hooks(), [BOTH, NONE]);
     }
 
+    // --- mute and deafen hotkeys -----------------------------------------------------------
+
+    use HotkeyAction::{Deafen, Mute};
+
+    fn x2() -> Binding {
+        mouse(MouseButton::X2)
+    }
+
+    #[test]
+    fn hooks_for_is_the_union_of_the_bindings() {
+        use HookKind::{Keyboard, Mouse};
+        assert_eq!(hooks_for(false, [key(V), key(F13)]), [Keyboard]);
+        assert_eq!(hooks_for(false, [key(V), x2()]), [Keyboard, Mouse]);
+        assert_eq!(hooks_for(false, [x2(), mouse(MouseButton::X1)]), [Mouse]);
+        assert_eq!(hooks_for(true, [x2()]), [Keyboard, Mouse]);
+        assert_eq!(hooks_for(false, []), []);
+    }
+
+    #[test]
+    fn hotkeys_install_their_hooks_and_none_removes_them() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        assert_eq!(rig.set_hotkeys(Some(key(F13)), None), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        assert_eq!(rig.set_hotkeys(Some(key(F13)), Some(x2())), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH]);
+        assert_eq!(rig.set_hotkeys(None, None), Ok(()));
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH, NONE]);
+        // With push-to-talk: one hook per device for all three keys.
+        rig.set(Some(key(V))).unwrap();
+        rig.set_hotkeys(None, Some(x2())).unwrap();
+        rig.set(None).unwrap();
+        rig.set_hotkeys(None, None).unwrap();
+        assert_eq!(
+            rig.hooks(),
+            [KEYBOARD, BOTH, NONE, KEYBOARD, BOTH, MOUSE, NONE]
+        );
+        assert!(rig.emitted().is_empty() && rig.fired().is_empty());
+    }
+
+    #[test]
+    fn a_hotkey_press_reaches_the_page_once() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set(Some(key(V))).unwrap();
+        rig.set_hotkeys(Some(key(F13)), Some(x2())).unwrap();
+        for _ in 0..3 {
+            rig.input(raw_key(WM_KEYDOWN, F13));
+        }
+        rig.input(raw_key(WM_KEYUP, F13));
+        rig.input(raw_mouse(WM_XBUTTONDOWN, 2));
+        rig.input(raw_mouse(WM_XBUTTONUP, 2));
+        // With Alt held the key comes as WM_SYSKEYDOWN: still a press.
+        rig.input(raw_key(WM_SYSKEYDOWN, F13));
+        rig.input(raw_key(WM_SYSKEYUP, F13));
+        // Push-to-talk's key is push-to-talk only.
+        rig.input(raw_key(WM_KEYDOWN, V));
+        rig.input(raw_key(WM_KEYUP, V));
+        assert_eq!(rig.fired(), [Mute, Deafen, Mute]);
+        assert_eq!(rig.emitted(), [true, false]);
+    }
+
+    #[test]
+    fn the_ptt_key_wins_over_a_hotkey_on_the_same_key() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set(Some(key(F13))).unwrap();
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        rig.input(raw_key(WM_KEYUP, F13));
+        assert_eq!(rig.emitted(), [true, false]);
+        assert!(rig.fired().is_empty());
+    }
+
+    #[test]
+    fn a_hotkey_already_down_when_set_waits_for_its_release() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[key(F13)]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        // The auto-repeat of the key just chosen in "Definir tecla".
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert!(rig.fired().is_empty());
+        rig.input(raw_key(WM_KEYUP, F13));
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.fired(), [Mute]);
+    }
+
+    #[test]
+    fn a_capture_ended_by_a_hotkey_key_does_not_fire_on_its_auto_repeat() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        // "Definir tecla" on the deafen row, and the mute key is pressed and held.
+        let mut answer = rig.capture();
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(answer.try_recv().unwrap(), Ok(key(F13)));
+        // Its auto-repeat after the capture is not a press.
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert!(rig.fired().is_empty());
+        rig.input(raw_key(WM_KEYUP, F13));
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.fired(), [Mute]);
+    }
+
+    #[test]
+    fn hotkeys_do_nothing_during_a_capture() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.fired(), [Mute]);
+        let mut answer = rig.capture();
+        // Pressed for another program: the capture keeps waiting, and nothing toggles.
+        rig.in_front.set(false);
+        rig.input(raw_key(WM_KEYUP, F13));
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        rig.input(raw_key(WM_KEYUP, F13));
+        assert_eq!(rig.fired(), [Mute]);
+        assert!(answer.try_recv().is_err());
+        rig.in_front.set(true);
+        rig.input(raw_key(WM_KEYDOWN, F14));
+        assert_eq!(answer.try_recv().unwrap(), Ok(key(F14)));
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH, KEYBOARD]);
+        // The key-up seen during the capture still counted: the next press is a press.
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.fired(), [Mute, Mute]);
+    }
+
+    #[test]
+    fn same_hotkeys_again_leave_the_hooks_alone() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), Some(key(F14))).unwrap();
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        rig.set_hotkeys(Some(key(F13)), Some(key(F14))).unwrap();
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        // Still held: its auto-repeat does nothing.
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.fired(), [Mute]);
+    }
+
+    #[test]
+    fn set_hotkeys_cancels_a_pending_capture() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        let mut answer = rig.capture();
+        assert_eq!(rig.set_hotkeys(Some(key(F13)), None), Ok(()));
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
+        assert_eq!(rig.hooks(), [BOTH, KEYBOARD]);
+    }
+
+    #[test]
+    fn a_hotkey_conflict_is_refused_and_changes_nothing() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        let mut answer = rig.capture();
+        assert_eq!(
+            rig.set_hotkeys(Some(key(F14)), Some(key(F14))),
+            Err(PttError::Conflict)
+        );
+        // Not even the capture: the request was refused before it did anything.
+        assert!(answer.try_recv().is_err());
+        assert_eq!(rig.hooks(), [KEYBOARD, BOTH]);
+        // The next request ends the capture as usual.
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        assert_eq!(answer.try_recv().unwrap(), Err(PttError::Cancelled));
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.fired(), [Mute]);
+    }
+
+    #[test]
+    fn a_held_hotkey_whose_key_up_was_missed_is_released_and_reinstalls() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.keys_down(&[key(F13)]);
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.worker.next_due(), Some(rig.at(100)));
+        rig.worker.tick(rig.at(100));
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        // Up, and no key-up came: after the grace a fresh hook goes in.
+        rig.keys_down(&[]);
+        rig.worker.tick(rig.at(200));
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        rig.worker.tick(rig.at(200 + grace_ms()));
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        // And the next press is a press, not an auto-repeat.
+        rig.input_at(raw_key(WM_KEYDOWN, F13), 300);
+        assert_eq!(rig.fired(), [Mute, Mute]);
+        assert_eq!(rig.hotkeys_lost.get(), 0);
+    }
+
+    #[test]
+    fn a_hotkey_key_up_just_after_the_poll_reinstalls_nothing() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.keys_down(&[key(F13)]);
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        rig.keys_down(&[]);
+        rig.worker.tick(rig.at(100));
+        rig.input_at(raw_key(WM_KEYUP, F13), 100 + grace_ms() - 1);
+        rig.worker.tick(rig.at(1_000));
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+    }
+
+    #[test]
+    fn a_dead_hook_is_noticed_from_a_hotkey_key_without_firing() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.worker.tick(rig.at(0));
+        assert_eq!(rig.worker.next_due(), Some(rig.at(idle_ms())));
+        // Windows dropped the hook without a word: the key is down and no press came.
+        rig.keys_down(&[key(F13)]);
+        rig.worker.tick(rig.at(idle_ms()));
+        assert_eq!(rig.hooks(), [KEYBOARD]);
+        rig.worker.tick(rig.at(2 * idle_ms()));
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        // A key-state read never fires an action.
+        assert!(rig.fired().is_empty());
+        // The fresh hook sees the key-up: a real drop, so the idle reads stay on.
+        rig.input_at(raw_key(WM_KEYUP, F13), 2 * idle_ms() + 10);
+        rig.input_at(raw_key(WM_KEYDOWN, F13), 2 * idle_ms() + 20);
+        assert_eq!(rig.fired(), [Mute]);
+        rig.input_at(raw_key(WM_KEYUP, F13), 2 * idle_ms() + 30);
+        rig.worker.tick(rig.at(2 * idle_ms() + 40));
+        assert!(rig.worker.idle_due.is_some());
+    }
+
+    #[test]
+    fn a_hotkey_key_the_fresh_hook_also_misses_turns_the_idle_reads_off() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.worker.tick(rig.at(0));
+        // Injected input holds the key: the hook skips it, so the idle reads see it down.
+        rig.keys_down(&[key(F13)]);
+        rig.worker.tick(rig.at(idle_ms()));
+        rig.worker.tick(rig.at(2 * idle_ms()));
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        // The fresh hook misses the key-up too: no second swap, and no more idle reads.
+        rig.keys_down(&[]);
+        rig.worker.tick(rig.at(2 * idle_ms() + 100));
+        rig.worker.tick(rig.at(10_000));
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        rig.keys_down(&[key(F13)]);
+        for n in 1..10 {
+            rig.worker.tick(rig.at(10_000 + n * idle_ms()));
+        }
+        assert_eq!(rig.hooks(), [KEYBOARD, KEYBOARD]);
+        assert!(rig.fired().is_empty());
+        // The page sending the keys again turns them back on.
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.worker.tick(rig.at(20_000));
+        assert!(rig.worker.idle_due.is_some());
+    }
+
+    #[test]
+    fn a_failed_hotkeys_install_keeps_ptt() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set(Some(key(V))).unwrap();
+        rig.hook_failures.set(1);
+        assert_eq!(rig.set_hotkeys(None, Some(x2())), Err(PttError::HookFailed));
+        // The hotkeys are dropped; push-to-talk's hook goes in again on the re-install's schedule.
+        assert_eq!(rig.worker.next_due(), Some(rig.at(retry_ms())));
+        rig.worker.tick(rig.at(retry_ms()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, KEYBOARD]);
+        rig.input_at(raw_key(WM_KEYDOWN, V), retry_ms() + 1);
+        rig.input_at(raw_mouse(WM_XBUTTONDOWN, 2), retry_ms() + 2);
+        assert_eq!(rig.emitted(), [true]);
+        assert!(rig.fired().is_empty());
+        assert_eq!((rig.lost.get(), rig.hotkeys_lost.get()), (0, 0));
+    }
+
+    #[test]
+    fn a_failed_ptt_install_keeps_the_hotkeys() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.hook_failures.set(1);
+        assert_eq!(rig.set(Some(x2())), Err(PttError::HookFailed));
+        rig.worker.tick(rig.at(retry_ms()));
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE, KEYBOARD]);
+        rig.input_at(raw_key(WM_KEYDOWN, F13), retry_ms() + 1);
+        assert_eq!(rig.fired(), [Mute]);
+        assert_eq!((rig.lost.get(), rig.hotkeys_lost.get()), (0, 0));
+    }
+
+    #[test]
+    fn give_up_drops_the_hotkeys_and_tells_the_page() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.hook_failures.set(REINSTALL_ATTEMPTS);
+        rig.hook_thread_ended.set(true);
+        for n in 0..u64::from(REINSTALL_ATTEMPTS) {
+            rig.worker.tick(rig.at(retry_ms() * n));
+        }
+        // Push-to-talk was not bound: only the hotkeys are reported.
+        assert_eq!((rig.lost.get(), rig.hotkeys_lost.get()), (0, 1));
+        assert_eq!(rig.worker.next_due(), None);
+        rig.input_at(raw_key(WM_KEYDOWN, F13), 60_000);
+        assert!(rig.fired().is_empty());
+        // The same keys again install them.
+        assert_eq!(rig.set_hotkeys(Some(key(F13)), None), Ok(()));
+        assert_eq!(rig.hooks().last(), Some(&KEYBOARD));
+    }
+
+    #[test]
+    fn close_forgets_the_hotkeys() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[key(F13)]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        rig.worker.close();
+        assert_eq!(rig.hooks(), [KEYBOARD, NONE]);
+        assert_eq!(rig.worker.next_due(), None);
+        rig.input(raw_key(WM_KEYUP, F13));
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert!(rig.fired().is_empty());
+    }
+
     // --- worker thread and app handle (no hook installed) ------------------------------------
 
     /// Like `FakeHooks`, but it can cross threads, for `Worker::run` on a thread of its own.
@@ -2663,8 +3254,8 @@ mod tests {
         assert_eq!(*emitted.lock().unwrap(), [true, false]);
     }
 
-    /// The real entry the app uses, with nothing that installs a hook: no binding and no
-    /// capture reach the worker (the capture is only asked after the shutdown).
+    /// The real entry the app uses, with nothing that installs a hook: no binding, no hotkey
+    /// and no capture reach the worker (the capture is only asked after the shutdown).
     #[test]
     fn ptt_answers_until_shutdown_and_closed_after_it() {
         let emitted = Arc::new(AtomicU32::new(0));
@@ -2676,16 +3267,32 @@ mod tests {
                 }
             },
             || {},
+            |_action| {},
+            || {},
         )
         .expect("the worker starts");
         let unbind = |ptt: &Ptt| {
             tauri::async_runtime::block_on(ask(ptt, |reply| Msg::SetBinding(None, reply)))
         };
-        // What `ptt_set_binding(null)` does.
+        let no_hotkeys = |ptt: &Ptt| {
+            let keys = HotkeyBindings::default();
+            tauri::async_runtime::block_on(ask(ptt, |reply| Msg::SetHotkeys(keys, reply)))
+        };
+        let conflict = |ptt: &Ptt| {
+            let keys = HotkeyBindings {
+                mute: Some(key(F13)),
+                deafen: Some(key(F13)),
+            };
+            tauri::async_runtime::block_on(ask(ptt, |reply| Msg::SetHotkeys(keys, reply)))
+        };
+        // What `ptt_set_binding(null)` and `hotkeys_set(null, null)` do.
         assert_eq!(unbind(&ptt), Ok(()));
+        assert_eq!(no_hotkeys(&ptt), Ok(()));
+        assert_eq!(conflict(&ptt), Err("conflict"));
 
         ptt.shutdown();
         assert_eq!(unbind(&ptt), Err("closed"));
+        assert_eq!(no_hotkeys(&ptt), Err("closed"));
         assert_eq!(
             tauri::async_runtime::block_on(ask(&ptt, Msg::Capture)),
             Err("closed")

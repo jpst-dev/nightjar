@@ -275,6 +275,8 @@ export const copy = {
     groups: {
       devices: "Dispositivos",
       ptt: "Apertar para falar",
+      // Mute and deafen hotkeys (audit D3; provisional, orquestrador)
+      hotkeys: "Atalhos",
       sensitivity: "Sensibilidade do microfone",
       processing: "Tratamento do som",
       sounds: "Sons da chamada",
@@ -328,6 +330,16 @@ export const copy = {
     pttCaptureFailed: "Não foi possível ler a tecla. Tente de novo.",
     pttFailed: "O apertar para falar parou de funcionar e o microfone está fechado. Tente de novo.",
     pttRetry: "Tentar de novo",
+    // Mute and deafen hotkeys (audit D3; provisional, orquestrador)
+    hotkeysHint:
+      "Funcionam durante uma chamada, mesmo com um jogo ou outro programa na frente. A tecla também chega a esse programa: escolha uma que ele não use, como F13 a F24, o teclado numérico ou um botão lateral do mouse. Não dá para combinar com Ctrl, Alt ou Shift: vale uma tecla só.",
+    hotkeyMute: "Silenciar ou ligar o microfone",
+    hotkeyDeafen: "Desligar ou ligar o áudio",
+    hotkeyNoKey: "Nenhuma tecla",
+    hotkeyRemove: "Remover",
+    hotkeysFailed: "Os atalhos pararam de funcionar. Tente de novo.",
+    keyInUse: (owner: "ptt" | "mute" | "deafen") =>
+      `Essa tecla já é usada ${{ ptt: "pelo apertar para falar", mute: "pelo atalho do microfone", deafen: "pelo atalho do áudio" }[owner]}. Escolha outra.`,
     closeToTray: "Fechar a janela deixa o Nightjar na bandeja",
     autostart: "Iniciar com o Windows",
     autostartHint: "Abre escondido na bandeja quando você entra no Windows.",
