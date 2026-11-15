@@ -60,25 +60,6 @@ export async function swapInput<C>(deps: SwapDeps<C>, prev: CaptureSettings, nex
   deps.attach(fresh, next);
 }
 
-/**
- * Swaps to the chosen input; when it is not connected (`isMissing`), to the system default with the same EC/NS/AGC,
- * in a second swap. The choice itself is the caller's and stays as it was. Another error, or a missing default, rejects.
- */
-export async function swapToChosen(
-  swap: (next: CaptureSettings) => Promise<void>,
-  want: CaptureSettings,
-  isMissing: (err: unknown) => boolean,
-): Promise<"chosen" | "fallback"> {
-  try {
-    await swap(want);
-    return "chosen";
-  } catch (err) {
-    if (want.inputDeviceId === null || !isMissing(err)) throw err;
-  }
-  await swap({ ...want, inputDeviceId: null });
-  return "fallback";
-}
-
 function sameCapture(a: CaptureSettings, b: CaptureSettings): boolean {
   return (
     a.inputDeviceId === b.inputDeviceId &&
@@ -138,6 +119,12 @@ export type InputSwapper = ((next: CaptureSettings) => Promise<void>) & {
    * the swap (no same-settings shortcut). Resolves false when it was dropped.
    */
   weak(next: CaptureSettings, applies: () => boolean): Promise<boolean>;
+  /**
+   * Like a call, for the chosen input: when its open fails as not connected (`isMissing`), the system default with
+   * the same EC/NS/AGC, in the same turn of the queue (a swap queued meanwhile still wins: "skipped"). Resolves
+   * "chosen" or "fallback"; another error, or a missing default, rejects. The choice itself is the caller's.
+   */
+  toChosen(next: CaptureSettings, isMissing: (err: unknown) => boolean): Promise<"chosen" | "fallback" | "skipped">;
 };
 
 /**
@@ -178,7 +165,33 @@ export function createInputSwapper<C>(deps: SwapperDeps<C>): InputSwapper {
     );
     return run;
   };
-  return Object.assign(swap, { stop: () => release(), weak });
+  const toChosen = (next: CaptureSettings, isMissing: (err: unknown) => boolean): Promise<"chosen" | "fallback" | "skipped"> => {
+    const mine = ++seq;
+    const superseded = () => deps.stopped() || mine !== seq;
+    const run = Promise.race([tail, released]).then(async (): Promise<"chosen" | "fallback" | "skipped"> => {
+      if (superseded()) return "skipped";
+      if (deps.current() !== null && sameCapture(deps.settings(), next)) return "chosen";
+      try {
+        await swapInput({ ...deps, superseded }, deps.settings(), next);
+        return superseded() ? "skipped" : "chosen";
+      } catch (err) {
+        if (next.inputDeviceId === null || !isMissing(err)) throw err;
+        if (superseded()) return "skipped"; // the newer swap decides
+      }
+      // Already on that default (same options): nothing to reopen.
+      const fallback: CaptureSettings = { ...next, inputDeviceId: null };
+      if (deps.current() === null || !sameCapture(deps.settings(), fallback)) {
+        await swapInput({ ...deps, superseded }, deps.settings(), fallback);
+      }
+      return superseded() ? "skipped" : "fallback";
+    });
+    tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  return Object.assign(swap, { stop: () => release(), weak, toChosen });
 }
 
 /** The part of a MediaStreamTrack the ended watcher needs. */
@@ -214,22 +227,29 @@ export type EndedRecoveryDeps<C> = {
   onError(err: unknown): void;
 };
 
+export type EndedRecovery<C> = ((dead: C) => Promise<void>) & {
+  /** Time left before a return to `deviceId` is allowed: its capture ended less than `RECOVERY_MIN_INTERVAL_MS` ago. */
+  holdMs(deviceId: string): number;
+};
+
 /**
  * What to do when `dead` (the attached capture) ends by itself: reopen on the system default
  * (same EC/NS/AGC) through the swapper's queue, then report. It yields to the user: if a
  * swap is queued meanwhile, or `dead` is no longer attached when its turn comes, nothing
- * happens (the user's choice stands). Rate limited per device so a device that keeps dying
- * cannot loop. The Mic's published track is untouched.
+ * happens (the user's choice stands). The default that keeps dying is rate limited so it
+ * cannot loop; a chosen device that dies again always falls back to the default (the return
+ * waits `holdMs` before going back to it, so it cannot loop either). The Mic's published
+ * track is untouched.
  */
-export function createEndedRecovery<C>(deps: EndedRecoveryDeps<C>): (dead: C) => Promise<void> {
+export function createEndedRecovery<C>(deps: EndedRecoveryDeps<C>): EndedRecovery<C> {
   const lastAt = new Map<string, number>();
-  return async (dead) => {
+  const recover = async (dead: C): Promise<void> => {
     if (deps.stopped()) return;
     const from = deps.settings();
     const key = from.inputDeviceId ?? "";
     const at = deps.now();
     const prev = lastAt.get(key);
-    if (prev !== undefined && at - prev < RECOVERY_MIN_INTERVAL_MS) {
+    if (from.inputDeviceId === null && prev !== undefined && at - prev < RECOVERY_MIN_INTERVAL_MS) {
       deps.onError(new Error("input recovery rate limited"));
       return;
     }
@@ -244,4 +264,9 @@ export function createEndedRecovery<C>(deps: EndedRecoveryDeps<C>): (dead: C) =>
     }
     if (applied && !deps.stopped()) deps.onFallback(next);
   };
+  const holdMs = (deviceId: string): number => {
+    const ended = lastAt.get(deviceId);
+    return ended === undefined ? 0 : Math.max(0, RECOVERY_MIN_INTERVAL_MS - (deps.now() - ended));
+  };
+  return Object.assign(recover, { holdMs });
 }

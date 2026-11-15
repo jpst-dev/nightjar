@@ -7,11 +7,10 @@ import {
   createInputSwapper,
   OPEN_TIMEOUT_MS,
   openWithTimeout,
-  swapToChosen,
   watchEnded,
   type CaptureSettings,
 } from "./input-swap";
-import { createInputReturn, type Chosen } from "./mic-return";
+import { adoptReturned, chosenOf, createInputReturn, returnApplies, swapOutcome, type Learned } from "./mic-return";
 import { createFallbackSignal, createNoiseControl } from "./noise-chain";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
@@ -113,7 +112,7 @@ export async function startMic(s: Settings): Promise<Mic> {
     let wanted = baseOf(s);
     let chosenLabel = s.inputDeviceLabel;
     // The chosen capture's own track label, for a choice saved without one.
-    let learned: { id: string; label: string } | null = null;
+    let learned: Learned | null = null;
     let denoiser: AudioNode | null = null;
     let denoised = false; // gain -> denoiser -> gate (true) or gain -> gate
     const fallback = createFallbackSignal();
@@ -132,7 +131,7 @@ export async function startMic(s: Settings): Promise<Mic> {
           gain.disconnect(on ? gate : denoiser);
           denoised = on;
         },
-        captureNs: () => swapChosen(),
+        captureNs: () => swapChosen(wanted.inputDeviceId),
         onFallback: () => fallback.fire(),
         discard() {
           denoiser?.disconnect();
@@ -230,46 +229,55 @@ export async function startMic(s: Settings): Promise<Mic> {
       settings: () => capSettings,
       swapper: swap,
       now: () => Date.now(),
-      // The choice stays in `wanted`: the return below goes back to it when it is listed again.
+      // The choice stays in `wanted`: the return below goes back to it when it is listed again
+      // (not before `recover.holdMs` lets it: a device that keeps dying cannot loop).
       onFallback: (next) => {
+        back.missing(true);
         for (const fn of lostListeners) fn(next);
-        back.event();
       },
       onError: () => {
         for (const fn of lostListeners) fn(null);
       },
     });
 
-    // Every swap asks for the choice; a choice that is not connected runs on the default instead.
-    const swapChosen = async (): Promise<void> => {
+    // Every swap asks for the choice; a choice that is not connected runs on the default instead (one
+    // turn of the queue, so a pick made meanwhile wins). `choiceBefore`: the choice before this swap's setInput.
+    const swapChosen = async (choiceBefore: string | null): Promise<void> => {
       const was = capSettings.inputDeviceId;
-      if ((await swapToChosen(swap, request(), isMissingDevice)) !== "fallback" || stopped) return;
-      back.event(); // it may be listed under a new id already (a re-plug before this start)
-      if (was !== null && current !== null && capSettings.inputDeviceId === null) {
+      const result = await swap.toChosen(request(), isMissingDevice);
+      if (stopped) return;
+      if (result === "fallback") back.missing(was !== null);
+      const outcome = swapOutcome({
+        result,
+        was,
+        choiceBefore,
+        choiceAfter: wanted.inputDeviceId,
+        attached: capSettings.inputDeviceId,
+        hasCapture: current !== null,
+      });
+      if (outcome === "lost") {
         for (const fn of lostListeners) fn({ ...capSettings });
+      } else if (outcome === "returned" && wanted.inputDeviceId !== null) {
+        const id = wanted.inputDeviceId;
+        for (const fn of returnedListeners) fn({ from: id, to: id });
       }
-    };
-    const chosen = (): Chosen | null => {
-      const id = wanted.inputDeviceId;
-      if (id === null) return null;
-      return { deviceId: id, label: chosenLabel || (learned?.id === id ? learned.label : null) };
     };
     const returnedListeners = new Set<(r: { from: string; to: string }) => void>();
     const back = createInputReturn({
-      chosen,
+      chosen: () => chosenOf(wanted.inputDeviceId, chosenLabel, learned),
       attachedId: () => capSettings.inputDeviceId,
       enumerate: () => navigator.mediaDevices.enumerateDevices(),
       // A weak swap: a pick of the person's queued meanwhile, or a new choice, drops it.
       returnTo: async (id) => {
         const from = wanted;
-        const applied = await swap.weak(
-          { ...request(), inputDeviceId: id },
-          () => wanted === from && capSettings.inputDeviceId !== from.inputDeviceId,
+        const applied = await swap.weak({ ...request(), inputDeviceId: id }, () =>
+          returnApplies(from, wanted, capSettings.inputDeviceId),
         );
-        if (applied && wanted === from && id !== from.inputDeviceId) {
+        const adopted = applied ? adoptReturned(from, wanted, id, learned) : null;
+        if (adopted) {
           // Back under a new id: the same device, so the choice (and its learned label) moves to it.
-          if (learned?.id === from.inputDeviceId) learned = { id, label: learned.label };
-          wanted = { ...from, inputDeviceId: id };
+          wanted = adopted.wanted;
+          learned = adopted.learned;
         }
         return applied;
       },
@@ -278,6 +286,7 @@ export async function startMic(s: Settings): Promise<Mic> {
       },
       onError: (err) => console.warn("mic: going back to the chosen input failed", err),
       stopped: () => stopped,
+      holdMs: (id) => recover.holdMs(id),
     });
     const onDeviceChange = () => back.event();
     navigator.mediaDevices.addEventListener?.("devicechange", onDeviceChange);
@@ -292,7 +301,7 @@ export async function startMic(s: Settings): Promise<Mic> {
         wanted = mine;
         chosenLabel = next.inputDeviceLabel;
         try {
-          await swapChosen();
+          await swapChosen(before.inputDeviceId);
         } catch (err) {
           if (wanted === mine) {
             // the swapper went back to the old capture
