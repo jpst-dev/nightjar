@@ -216,3 +216,43 @@ The build also prints vite's "Some chunks are larger than 500 kB" warning (not f
   built-in mic meanwhile. The built-in mic ends attached and the default is not opened.
 - **Notice:** while "…até ele voltar" shows, pick another mic in Voz e áudio; the stage notice clears.
 - QA step 4 above (re-plug as `hs-2`) needs the unplug to happen mid-session, so that the snapshot is taken.
+
+## QA visual (2026-11-14)
+
+Headless, test stack only (`ui-shots.ps1 -Start -Clients 2`, 1280x800 then 960x600; accounts from `e2e.ps1`; sounds dry
+run). Devices faked over CDP: `enumerateDevices` returns a controlled list, `getUserMedia` with an `exact` id not listed
+rejects `OverconstrainedError`, otherwise the fake device (its track's label and `getSettings().deviceId` set to the
+asked device). Unplug = remove from the list, `ended` on the attached track, `devicechange`; re-plug = list it again,
+three `devicechange` within 280 ms. The published track was read from the `RTCPeerConnection` senders.
+
+| Check | Result |
+|---|---|
+| Pick `hs-1`: `settings.v1` gets id and label | Pass |
+| Loss in a call: default attached, stage notice "…até ele voltar" (top of the stage, under the head), `settings.v1` still `hs-1`, select "Dispositivo desconectado", sender track id unchanged | Pass |
+| Return by the same id: one `getUserMedia` `exact: "hs-1"` 1002 ms after the last event, "reconectado" notice, cleared within 5 s, sender unchanged | Pass |
+| Return by a new id (`hs-2`, "Microfone (2- HyperX…)"): `hs-2` opened, saved id `hs-2`, label unchanged | Pass |
+| Same model: `hs-9` (same normalized label) listed when the choice went missing is never opened (also after a later `devicechange`); `hs-3` plugged afterwards is adopted | Pass |
+| Flapping: death 1, re-plug at +0.3 s → return at exactly +5.0 s; death 2 at +0.2 s after the return → default (no listen-only), return 5.0 s after death 2 with no new event | Pass |
+| Pick during the fallback (plain, and while the return's open is in flight) wins; no "reconectado"; a later re-plug does not switch back | Pass |
+| Pick during the fallback while a noise-mode swap is still opening the missing choice | **Fail** (below) |
+| Mute across a return: button, sender `enabled: false` and the friend's "microfone desligado" unchanged | Pass |
+| "…até ele voltar" clears on a pick of another mic | Pass |
+| Outside a call, Voz e áudio preview: fallback banner, "Dispositivo desconectado", return with banner | Pass |
+| "Padrão do sistema": unplug / re-plug opens nothing | Pass |
+| Layout 1280x800 and 960x600 (stage notice, dialog banner, two lines at 960) | Pass |
+
+**Fail (should-fix): a pick can lose to a stale `setInput` from a noise-mode change.** Repro: choice `hs-3` unplugged
+(on the default); in Voz e áudio click "Desligada" while the open of `hs-3` is still pending; pick `bi-1`; the open then
+fails. `getUserMedia` order: `hs-3` (rejected), `bi-1` (ok), `hs-3` (rejected), `default` (ok). End state: saved choice
+`bi-1`, select `bi-1`, capture on the default, and the Mic's `wanted` is `hs-3`: plugging `hs-3` later switched the call to
+it with "O microfone escolhido foi reconectado…", a mic the person had moved away from. Cause: `applyToMic` (noise click)
+awaits `setNoiseMode`, then calls `mic.setInput(next)` with the settings taken at the click (`captureChanged` is true for
+the NS change), after the newer pick. The order is older than this branch, but D6 makes it stick (`wanted` is the
+choice). Needs a pick within one open after a noise change: rare. Any later swap from the dialog repairs it.
+
+**Nits:** Voz e áudio opened after a fallback shows "Dispositivo desconectado" with no banner (the banner shows only for
+a fallback while it is open). The dialog's "reconectado" banner does not clear (as designed).
+
+Screenshots (scratch, not in the repo): `01-preview-gone-1280`, `02-preview-back-1280`, `03-call-gone-1280`,
+`04-call-back-1280`, `05-dialog-in-call-fallback-1280`, `06-call-gone-960`, `07-call-back-960`, `08-dialog-gone-960`,
+`09-dialog-back-960`.
