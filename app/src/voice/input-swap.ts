@@ -60,6 +60,25 @@ export async function swapInput<C>(deps: SwapDeps<C>, prev: CaptureSettings, nex
   deps.attach(fresh, next);
 }
 
+/**
+ * Swaps to the chosen input; when it is not connected (`isMissing`), to the system default with the same EC/NS/AGC,
+ * in a second swap. The choice itself is the caller's and stays as it was. Another error, or a missing default, rejects.
+ */
+export async function swapToChosen(
+  swap: (next: CaptureSettings) => Promise<void>,
+  want: CaptureSettings,
+  isMissing: (err: unknown) => boolean,
+): Promise<"chosen" | "fallback"> {
+  try {
+    await swap(want);
+    return "chosen";
+  } catch (err) {
+    if (want.inputDeviceId === null || !isMissing(err)) throw err;
+  }
+  await swap({ ...want, inputDeviceId: null });
+  return "fallback";
+}
+
 function sameCapture(a: CaptureSettings, b: CaptureSettings): boolean {
   return (
     a.inputDeviceId === b.inputDeviceId &&

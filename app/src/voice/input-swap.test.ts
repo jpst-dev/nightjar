@@ -5,6 +5,7 @@ import {
   OPEN_TIMEOUT_MS,
   openWithTimeout,
   swapInput,
+  swapToChosen,
   watchEnded,
   type CaptureSettings,
 } from "./input-swap";
@@ -497,5 +498,117 @@ describe("createEndedRecovery", () => {
     t.advance(1);
     await t.recover(d2); // 5 s after the first one
     expect(t.opens("default")).toBe(2);
+  });
+});
+
+const missing = () => new DOMException("no such device", "OverconstrainedError");
+const isMissing = (e: unknown) => e instanceof DOMException && e.name === "OverconstrainedError";
+
+describe("swapToChosen", () => {
+  it("chosen_present_swaps_once", async () => {
+    const swap = vi.fn(async (_s: CaptureSettings) => {});
+    await expect(swapToChosen(swap, base, isMissing)).resolves.toBe("chosen");
+    expect(swap.mock.calls).toEqual([[base]]);
+  });
+
+  it("missing_choice_falls_back_to_the_default_with_the_same_capture_options", async () => {
+    const want = { ...base, echoCancellation: false };
+    const swap = vi.fn(async (s: CaptureSettings) => {
+      if (s.inputDeviceId !== null) throw missing();
+    });
+    await expect(swapToChosen(swap, want, isMissing)).resolves.toBe("fallback");
+    expect(swap.mock.calls).toEqual([[want], [{ ...want, inputDeviceId: null }]]);
+  });
+
+  it("another_error_or_a_null_choice_rethrows_without_a_fallback", async () => {
+    const busy = new DOMException("busy", "NotReadableError");
+    const failing = vi.fn(async () => {
+      throw busy;
+    });
+    await expect(swapToChosen(failing, base, isMissing)).rejects.toBe(busy);
+    expect(failing).toHaveBeenCalledTimes(1);
+    const gone = missing();
+    const nullChoice = vi.fn(async () => {
+      throw gone;
+    });
+    await expect(swapToChosen(nullChoice, { ...base, inputDeviceId: null }, isMissing)).rejects.toBe(gone);
+    expect(nullChoice).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_failed_fallback_rethrows_its_own_error", async () => {
+    const noDefault = new DOMException("none", "NotFoundError");
+    const swap = vi.fn(async (s: CaptureSettings) => {
+      throw s.inputDeviceId === null ? noDefault : missing();
+    });
+    await expect(swapToChosen(swap, base, isMissing)).rejects.toBe(noDefault);
+  });
+});
+
+/** The capture runs on the default (the choice "dev-a" went away); opens log the device they ask for. */
+function onDefault(failing: string[] = []) {
+  const log: string[] = [];
+  let attached: Fake | null = { name: "default" };
+  let settings: CaptureSettings = { ...base, inputDeviceId: null };
+  const deps = {
+    current: () => attached,
+    settings: () => settings,
+    stopped: () => false,
+    open: async (s: CaptureSettings): Promise<Fake> => {
+      const name = s.inputDeviceId ?? "default";
+      log.push(`open:${name}`);
+      await Promise.resolve();
+      if (failing.includes(name)) throw new DOMException("busy", "NotReadableError");
+      return { name };
+    },
+    close: (c: Fake) => {
+      log.push(`close:${c.name}`);
+      if (c === attached) attached = null;
+    },
+    attach: (c: Fake, s: CaptureSettings) => {
+      log.push(`attach:${c.name}`);
+      attached = c;
+      settings = s;
+    },
+  };
+  return { log, deps, attached: () => attached, settings: () => settings };
+}
+
+describe("return to the chosen input (weak swap)", () => {
+  const offChoice = (t: ReturnType<typeof onDefault>) => () => t.settings().inputDeviceId !== "dev-a";
+
+  it("opens_the_headset_then_attaches_it_then_closes_the_default", async () => {
+    const t = onDefault();
+    const swap = createInputSwapper(t.deps);
+    await expect(swap.weak(base, offChoice(t))).resolves.toBe(true);
+    expect(t.log).toEqual(["open:dev-a", "attach:dev-a", "close:default"]);
+    expect(t.settings()).toEqual(base);
+  });
+
+  it("a_user_swap_queued_meanwhile_drops_it", async () => {
+    const t = onDefault();
+    const swap = createInputSwapper(t.deps);
+    const back = swap.weak(base, offChoice(t));
+    const user = swap({ ...base, inputDeviceId: "dev-b" });
+    await expect(back).resolves.toBe(false);
+    await user;
+    expect(t.log).toEqual(["open:dev-b", "attach:dev-b", "close:default"]);
+  });
+
+  it("already_back_when_its_turn_comes_does_nothing", async () => {
+    const t = onDefault();
+    const swap = createInputSwapper(t.deps);
+    const user = swap(base); // the person picked the headset again
+    const back = swap.weak(base, offChoice(t));
+    await user;
+    await expect(back).resolves.toBe(false);
+    expect(t.log.filter((l) => l.startsWith("open"))).toEqual(["open:dev-a"]);
+  });
+
+  it("a_failed_open_leaves_the_default_attached", async () => {
+    const t = onDefault(["dev-a"]);
+    const swap = createInputSwapper(t.deps);
+    await expect(swap.weak(base, offChoice(t))).rejects.toMatchObject({ name: "NotReadableError" });
+    expect(t.log).toEqual(["open:dev-a"]);
+    expect(t.attached()).toEqual({ name: "default" });
   });
 });
