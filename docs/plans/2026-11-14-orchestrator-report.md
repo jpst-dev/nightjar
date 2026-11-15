@@ -161,3 +161,32 @@ item's spec (`docs/superpowers/specs/2026-11-14-*-design.md`); the main ones:
   - `POST /api/users/{id}/reset-password` (admin only; never an admin or a disabled user; the password is shown once);
   - `micNudge.v1` (global) decides the first-login nudge from `session.v1` / `settings.v1` at app start;
   - room rows use `textChannelDot`; the tray keeps three states (user, 2026-11-14).
+
+## Second run (2026-11-14, from 20h; the user authorized: backend deploy, the autostart feature, push, clean-up, Tauri windows and key injection)
+
+| Item | Merge commit | Notes |
+|---|---|---|
+| Login race fix (login + change-password re-check inside `BEGIN IMMEDIATE`) + harness mic-nudge seed | `35a9aae` | backend |
+| 3 Autostart with Windows (hidden in the tray, `Win32_System_Registry`) | `afbd688` | live test needs the installed app: the user's |
+| N10 First close-to-tray toast (once, silent) | `7b326e6` | live toast test is the user's |
+| 6 Global mute/deafen hotkeys | `35fb764` | live-tested in Tauri with `ptt-input.ps1`: all steps pass |
+| D6 Go back to the chosen mic | `4d53158` | headless QA with faked devices; real unplug is the user's |
+
+- **Backend deploy:** done after the login fix. `--backup-now` with the old binary (`app-20261114T231444Z.db`), then only the backend was restarted with the new binary (session renewal, admin reset, login race). The old exe was kept as `backend\target\debug\backend.exe.before-20261114`. LiveKit was never restarted. `/health` and `/api/setup` returned 200, and the reset route answers 401 without auth.
+- **Push:** `main` was pushed to `origin`. The merged branches and worktrees were removed; `feature/presence` and the detached worktrees are not mine and were left alone.
+- **Checks on `main` at `4d53158`:**
+  - `npm run check`: 123 files, 1883 tests;
+  - build ok;
+  - Tauri `cargo test`: 199 passed at `35fb764`, clippy and fmt clean;
+  - backend at `35a9aae`: lib 236 passed, clippy and fmt clean.
+- **Known items:**
+  - the "Atalhos" conflict banner stays after a later PTT capture;
+  - Voz e áudio opened during a mic fallback shows no "até ele voltar" banner;
+  - the `StartupApproved` value stays after an uninstall (harmless);
+  - Focus Assist spends the tray-notice marker.
+- **To test in the installed app (after the release):**
+  - autostart: log off and on; the app is in the tray, no window, no focus taken; Configurações › Voz e áudio › "Iniciar com o Windows";
+  - the first X shows the toast once;
+  - hotkeys in a game (Configurações › Atalhos);
+  - unplug the headset mid-call and plug it back: it returns by itself;
+  - reset a friend's password.

@@ -390,7 +390,7 @@ group on Windows. Success = voice calls and screen share that work well.
   `--backup-now` copy taken with the old binary. Only the backend was restarted. Binaries older than `93a95b8` do not start
   on a database with `0009` (rollback = restore the backup).
 
-## New-friend kit (branch `feature/friend-kit`, not merged yet; app only)
+## New-friend kit (merged 2026-11-14 `ef1dd05`; app only)
 - Design `docs/superpowers/specs/2026-11-14-friend-kit-design.md` (provisional decisions wait for the user's review); plan
   and results `docs/plans/2026-11-14-plan-friend-kit.md`, `docs/plans/2026-11-14-plan-friend-kit-results.md`.
 - "Copiar convite" copies a pt-BR message (`ui/invite-message.ts`): the address comes from the current origin and goes only
@@ -398,3 +398,34 @@ group on Windows. Success = voice calls and screen share that work well.
   name, no real names); the user publishes it.
 - The account rules in `ui/auth-rules.ts` mirror `validate_username` / `validate_password` in `backend/src/auth/mod.rs`:
   change both together. The backend stays the authority; "Entrar" never judges a username.
+
+## Audit run (2026-11-14; merged into `main`, not released)
+- Audit `docs/plans/2026-11-14-ux-audit.md`; run report `docs/plans/2026-11-14-orchestrator-report.md`. Each item has its
+  spec (`docs/superpowers/specs/2026-11-14-*-design.md`) and results; decisions not marked "user" are
+  (orquestrador, provisional, 2026-11-14) and wait for the user's review.
+- Backend deployed 2026-11-14 (user ok; no migration; `--backup-now` first): session renewal, admin password reset, login
+  race fix. The app release stays with the user.
+- Listen-only: a Mic start failure never fails a join (`voice/mic-problem.ts`, `ui/listen-only.ts`).
+- `audio.v1` (global) holds the person's own mute/deafen. A rejoin happens only after a drop or a server restart, within
+  120 s, never on app start, always with the saved mute (user, 2026-11-14) (`voice/rejoin.ts`).
+- Sessions renew on use (one write a day); config refuses `session_ttl_days < 2`.
+- `POST /api/users/{id}/reset-password`: admin only, never an admin or a disabled user; the temporary password is shown
+  once. Login and change-password re-check the stored hash (and the session) inside their `BEGIN IMMEDIATE` write.
+- Room rows use `textChannelDot` (the unread dot in the room's chat button); the tray keeps three states (user, 2026-11-14).
+- `micNudge.v1` (global) decides the first-login "Testar microfone" nudge from `session.v1` / `settings.v1` at app start;
+  `ui-shots.ps1` and `share-clients.ps1` seed it `done` (`-KeepMicNudge` keeps it).
+- `open_mic_settings` opens only `ms-settings:privacy-microphone`; agent checks set `NIGHTJAR_MIC_SETTINGS_DRY_RUN=1`.
+- Autostart (user, 2026-11-14: on by default, hidden in the tray, never taking the focus; `Win32_System_Registry`
+  approved): `HKCU\...\Run\Nightjar` = `"<exe>" --autostart`, written only by the installed real identifier; the registry
+  (with `StartupApproved\Run`) is the truth; marker `%LOCALAPPDATA%\dev.jpst.voiceapp\autostart.v1`. A hidden start is
+  `visible(false).focused(false)`. Its live test needs the installed app, so it is the user's.
+- Global mute/deafen hotkeys (`settings.v1.hotkeyMute` / `hotkeyDeafen`) are served by the PTT hook worker: only during a
+  call, one key each, no modifiers, never shared with the PTT key; they call the buttons' own paths. Live-tested
+  2026-11-14 with `ptt-input.ps1` (user ok).
+- The first close-to-tray shows one silent toast (marker `tray-notice.v1` beside `autostart.v1`; installed builds only;
+  `NIGHTJAR_NOTIFY_DRY_RUN=1` logs `notify (dry run): tray notice`).
+- Mic return (D6): the saved choice (`settings.v1.inputDeviceId` + `inputDeviceLabel`) is never overwritten by a fallback;
+  the chosen mic comes back by id, or by one same-named device not listed when it went missing (`voice/mic-return.ts`),
+  never sooner than 5 s after its capture ended, through `createInputSwapper.toChosen` (a person's pick wins). Late
+  setting steps read the store's current settings (`latest()`), never a click-time copy.
+- `stop-local.ps1` also stops LiveKit: agent checks that only switch databases stop and start the backend process itself.
