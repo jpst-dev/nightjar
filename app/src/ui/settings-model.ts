@@ -98,7 +98,7 @@ export function pickedInput<S extends Pick<Settings, "inputDeviceId" | "inputDev
   return { ...current, inputDeviceId: id, inputDeviceLabel: label };
 }
 
-export type PasswordForm ={ current: string; next: string; confirm: string };
+export type PasswordForm = { current: string; next: string; confirm: string };
 
 export function passwordFormError(f: PasswordForm): string | null {
   if (!f.current || !f.next || !f.confirm) return copy.account.missingFields;

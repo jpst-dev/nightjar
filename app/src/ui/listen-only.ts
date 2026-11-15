@@ -53,7 +53,12 @@ export function noticeClearMs(n: string | null): number | null {
   return n === lo.back || n === lo.backMuted || n === copy.voiceSettings.deviceBack ? NOTICE_CLEAR_MS : null;
 }
 
-/** The notice after `u`: "clearListenOnly" clears only a listen-only text (another notice stays). */
+/** A new mic choice (a pick): the "…até ele voltar" fallback notice no longer applies; any other notice stays. */
+export function dropDeviceGone(n: string | null): string | null {
+  return n === copy.voiceSettings.deviceGone ? null : n;
+}
+
+/** The notice after `u`:"clearListenOnly" clears only a listen-only text (another notice stays). */
 export function applyNotice(current: string | null, u: NoticeUpdate): string | null {
   if (u.kind === "set") return u.text;
   if (u.kind === "clearListenOnly") return current !== null && LISTEN_ONLY_TEXTS.includes(current) ? null : current;

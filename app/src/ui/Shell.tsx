@@ -103,6 +103,7 @@ import {
   clickRetryStart,
   createDeviceRetry,
   createRetrySound,
+  dropDeviceGone,
   finishClickRetry,
   micClickAction,
   noticeClearMs,
@@ -593,6 +594,9 @@ export function Shell(props: ShellProps) {
   const closeStats = useCallback(() => setStatsFor(null), []);
   const [shareAudioMissing, setShareAudioMissing] = useState(false);
   const settingsValue = useSyncExternalStore(settings.subscribe, settings.get);
+  // A new mic choice (a pick in Voz e áudio): the "…até ele voltar" notice was about the old one.
+  const inputChoice = settingsValue.inputDeviceId;
+  useEffect(() => setNotice(dropDeviceGone), [inputChoice]);
   // "Silenciar para mim" is stored outside React (per server): a change re-renders the lists' marks through this tick.
   const [prefsTick, bumpPrefs] = useReducer((n: number) => n + 1, 0);
   const localMuted = useMemo(() => {
