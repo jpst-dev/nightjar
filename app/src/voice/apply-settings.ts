@@ -78,7 +78,9 @@ export function isMissingDevice(e: unknown): boolean {
 
 /**
  * Runs `run` with the settings; if the saved input device is gone, reports settings with
- * the system default (`onFallback`, before retrying, so the caller saves it) and retries.
+ * the system default (`onFallback`, before retrying, so the caller can say so) and retries.
+ * The caller never saves them: the choice stays (D6), and the Mic started from them learns
+ * it from the catch-up (`setInput` with the saved settings) and goes back to it.
  */
 export async function withInputFallback<T>(
   s: Settings,
@@ -121,15 +123,6 @@ export async function startMicCaughtUp<M extends MicControls>(
     console.warn("mic: catch-up after start failed", e);
   }
   return mic;
-}
-
-/**
- * A missing-device fallback found after whoever asked went away (settings dialog closed
- * while its preview Mic was starting): the current settings without the missing device,
- * or null when another device was picked meanwhile.
- */
-export function lateFallback(current: Settings, missingDeviceId: string): Settings | null {
-  return current.inputDeviceId === missingDeviceId ? { ...current, inputDeviceId: null } : null;
 }
 
 /**

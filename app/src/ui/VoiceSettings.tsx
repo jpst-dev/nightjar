@@ -10,8 +10,9 @@ import {
   type Settings,
   type SettingsStore,
 } from "../settings/settings";
-import { applyAllToMic, applyToMic, createMicTarget, lateFallback, withInputFallback } from "../voice/apply-settings";
+import { applyAllToMic, applyToMic, createMicTarget, withInputFallback } from "../voice/apply-settings";
 import { startMic, type Mic } from "../voice/mic";
+import { returnedSettings } from "../voice/mic-return";
 import { micProblem, type MicProblem } from "../voice/mic-problem";
 import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
 import type { Ptt } from "../voice/ptt";
@@ -33,6 +34,7 @@ import {
   NOISE,
   NOISE_MODES,
   onNoiseModeChange,
+  pickedInput,
   type DeviceInfo,
 } from "./settings-model";
 
@@ -57,7 +59,7 @@ export function VoiceSettings({
   /** "Ouvir exemplo": the call's sound player plays "Alguém entrou" at the saved volume. */
   onPreviewSound(): void;
 }) {
-  // Saves from elsewhere (the join fallback in Shell) show up here too.
+  // Saves from elsewhere (Shell: the chosen mic back under a new id) show up here too.
   const s = useSyncExternalStore(settings.subscribe, settings.get);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -96,41 +98,42 @@ export function VoiceSettings({
 
   // Closing the dialog, or the Mic under the test changing (joining, leaving or switching a call).
   useEffect(() => () => micTest.stop(), [micTest, mic, view.channelId]);
-  useEffect(() => mic?.onInputLost(() => micTest.stop()), [micTest, mic]);
-
-  const onFallback = useCallback(
-    (fb: Settings) => {
-      settings.save(fb);
-      setNotice(copy.voiceSettings.deviceGone);
-    },
-    [settings],
+  // The chosen mic gone (the Mic runs on the default; the choice stays saved) or back on it: either way the
+  // test's Mic changed under it.
+  useEffect(
+    () =>
+      mic?.onInputLost((lost) => {
+        micTest.stop();
+        if (lost) setNotice(copy.voiceSettings.deviceGone);
+      }),
+    [micTest, mic],
+  );
+  useEffect(
+    () =>
+      mic?.onInputReturned(({ from, to }) => {
+        micTest.stop();
+        // Shell saves it for the call's Mic too; the second save finds nothing to do.
+        const next = returnedSettings(settings.get(), from, to);
+        if (next) settings.save(next);
+        setNotice(copy.voiceSettings.deviceBack);
+      }),
+    [micTest, mic, settings],
   );
 
+  const onFallback = useCallback(() => setNotice(copy.voiceSettings.deviceGone), []);
+
   /**
-   * Applies `next` to `m`: only the diff from `prev`, or everything when `prev` is null.
-   * A newer save replaces this one, and then the fallback retry and the error are its own.
+   * Applies `next` to `m`: only the diff from `prev`, or everything when `prev` is null. A chosen mic that is not
+   * connected is the Mic's to handle (it runs on the default and says so through `onInputLost`); the error is the
+   * latest save's only.
    */
   const push = useCallback(
     (m: Mic, prev: Settings | null, next: Settings) => {
-      let latest = next;
-      let first = true;
-      withInputFallback(
-        next,
-        (cur) => {
-          if (!first && settings.get() !== cur) return Promise.resolve();
-          first = false;
-          return prev ? applyToMic(m, prev, cur) : applyAllToMic(m, cur);
-        },
-        (fb) => {
-          if (settings.get() !== next) return;
-          latest = fb;
-          onFallback(fb);
-        },
-      ).catch(() => {
-        if (settings.get() === latest) setError(copy.voiceSettings.inputFailed);
+      (prev ? applyToMic(m, prev, next) : applyAllToMic(m, next)).catch(() => {
+        if (settings.get() === next) setError(copy.voiceSettings.inputFailed);
       });
     },
-    [settings, onFallback],
+    [settings],
   );
 
   useEffect(() => {
@@ -166,21 +169,17 @@ export function VoiceSettings({
     let running: Mic | null = null;
     setPreview({ state: "starting" });
     const startedWith = settings.get();
-    withInputFallback(startedWith, startMic, (fb) => {
-      if (alive) return onFallback(fb);
-      // Closed while starting: still save it, or the next join shows the notice again.
-      const missing = startedWith.inputDeviceId;
-      const late = missing === null ? null : lateFallback(settings.get(), missing);
-      if (late) settings.save(late);
+    // The chosen mic missing: the preview runs on the default and the choice stays saved (closed while starting:
+    // nothing to save, the next start says it again).
+    withInputFallback(startedWith, startMic, () => {
+      if (alive) onFallback();
     })
       .then((m) => {
         if (!alive) return m.stop();
         running = m;
-        // The preview's device went away: same notice and fallback as in a call.
+        // The preview's device went away with no default left (the fallback's notice is the effect above's).
         m.onInputLost((lost) => {
-          if (!alive) return;
-          if (lost) onFallback({ ...settings.get(), inputDeviceId: null });
-          else setPreview({ state: "failed", problem: "failed" });
+          if (alive && !lost) setPreview({ state: "failed", problem: "failed" });
         });
         // One listener per preview Mic: "Forte" that could not load RNNoise.
         m.onNoiseFallback(() => {
@@ -248,7 +247,7 @@ export function VoiceSettings({
               value={s.inputDeviceId ?? ""}
               onChange={(e) => {
                 setNotice(null);
-                commit({ ...settings.get(), inputDeviceId: e.target.value || null });
+                commit(pickedInput(settings.get(), devices, e.target.value));
               }}
             >
               {deviceOptions(devices, "audioinput", s.inputDeviceId).map((o) => (

@@ -10,9 +10,10 @@ import {
   onNoiseModeChange,
   passwordErrorText,
   passwordFormError,
+  pickedInput,
   type DeviceInfo,
 } from "./settings-model";
-import { createSettingsStore, type StorageLike } from "../settings/settings";
+import { createSettingsStore, defaultSettings, type StorageLike } from "../settings/settings";
 import { createFallbackSignal } from "../voice/noise-chain";
 
 const dev = (kind: MediaDeviceKind, deviceId: string, label = ""): DeviceInfo => ({ kind, deviceId, label });
@@ -197,5 +198,23 @@ describe("noiseMenuItems", () => {
       ["strong", "Forte", true],
     ]);
     expect(items[2]!.hint).toBe(copy.voiceSettings.noiseStrongHint);
+  });
+});
+
+describe("pickedInput", () => {
+  const list = [dev("audioinput", "hs-1", "Microfone (HyperX)"), dev("audioinput", "bi-1", ""), dev("audiooutput", "sp-1", "Alto-falantes")];
+  const saved = { ...defaultSettings, inputDeviceId: "gone", inputDeviceLabel: "Microfone (Gone)" };
+
+  it("a_pick_saves_the_id_with_its_label", () => {
+    expect(pickedInput(saved, list, "hs-1")).toEqual({ ...saved, inputDeviceId: "hs-1", inputDeviceLabel: "Microfone (HyperX)" });
+  });
+
+  it("padrao_do_sistema_or_an_unnamed_device_has_no_label", () => {
+    expect(pickedInput(saved, list, "")).toEqual({ ...saved, inputDeviceId: null, inputDeviceLabel: null });
+    expect(pickedInput(saved, list, "bi-1")).toEqual({ ...saved, inputDeviceId: "bi-1", inputDeviceLabel: null });
+  });
+
+  it("re_picking_the_disconnected_choice_keeps_its_label", () => {
+    expect(pickedInput(saved, list, "gone")).toEqual(saved);
   });
 });

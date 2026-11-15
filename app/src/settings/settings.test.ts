@@ -396,7 +396,7 @@ describe("settings store", () => {
     const store = createSettingsStore(st);
     let dialog = store.get();
     store.subscribe(() => (dialog = store.get()));
-    store.save({ ...store.get(), inputDeviceId: null }); // join fallback (Shell)
+    store.save({ ...store.get(), inputDeviceId: null }); // a save from elsewhere (Shell)
     store.save({ ...dialog, micGainPct: 130 }); // next edit in the dialog
     expect(loadSettings(st)).toMatchObject({ inputDeviceId: null, micGainPct: 130 });
   });
