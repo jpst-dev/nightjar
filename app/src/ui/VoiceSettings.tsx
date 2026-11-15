@@ -136,7 +136,7 @@ export function VoiceSettings({
    */
   const push = useCallback(
     (m: Mic, prev: Settings | null, next: Settings) => {
-      (prev ? applyToMic(m, prev, next) : applyAllToMic(m, next)).catch(() => {
+      (prev ? applyToMic(m, prev, next, settings.get) : applyAllToMic(m, next, settings.get)).catch(() => {
         if (settings.get() === next) setError(copy.voiceSettings.inputFailed);
       });
     },
