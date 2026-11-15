@@ -25,9 +25,8 @@ change. The developer did not run the app, the servers or Edge: the QA and live 
 - **Same device**: the same `deviceId`; else the one `audioinput` with the same normalized label (trimmed, Windows'
   `N- ` instance prefix dropped; `default`/`communications`/empty ids never; two matches = none). The label is the saved
   `inputDeviceLabel` (new, saved with a pick), else the chosen capture's own track label learned by the Mic.
-- **Debounce**: one check 1000 ms after the last `devicechange` (same as the listen-only retry), and one 1000 ms after a
-  swap fell back (finds a headset already plugged under a new id at a join). A check does not enumerate unless the capture
-  is off the choice. A failed open is a `console.warn`; the next `devicechange` tries again.
+- **Debounce**: one check 1000 ms after the last `devicechange` (same as the listen-only retry). (The check after a
+  fallback was dropped in the review fixes, below.) A check does not enumerate unless the capture is off the choice. A failed open is a `console.warn`; the next `devicechange` tries again.
 - **Swap**: `swapper.weak` (a pick queued meanwhile or a new choice drops it); a different device opens first, attaches,
   then closes the default; the Mic's published track is never touched.
 - **"Padrão do sistema"**: nothing to return to (following a Windows default change is not D6).
@@ -130,3 +129,90 @@ Needs a real USB headset picked in Voz e áudio, in a call with a friend (or a s
 - A choice saved before this version has no label until it is picked again (it matches by id across app starts; within
   a session the Mic learns the label from the capture).
 - A second attempt for a re-plugged device that lists before it can open.
+
+## Review fixes
+
+From the final review of `feature/mic-return` (nothing blocking). All decisions (orquestrador, provisional, 2026-11-14);
+the design has them in place.
+
+| Commit | Fix |
+|---|---|
+| `27df66e` | 1–4: flapping headset, queued fallback, same-model mic, logic out of `mic.ts` |
+| `8f0ad06` | 5: a new pick clears the fallback notice; `PasswordForm` formatting |
+| (next) | Design and this section |
+
+1. **A flapping headset ended in listen-only.** The headset died, came back, then died again within 5 s. The per-device
+   rate limit sent the second death to `onError`, so the call dropped the mic. Now:
+   - the return never goes back to a device whose capture ended less than `RECOVERY_MIN_INTERVAL_MS` ago. The check
+     waits out the rest (`EndedRecovery.holdMs`) and checks again;
+   - the rate limit applies to the default only. A chosen device that dies again always falls back to the default.
+2. **The fallback could supersede a pick.** `swapToChosen` made two queued swaps; a pick queued between them was
+   dropped. It is replaced by `createInputSwapper.toChosen`, which tries the choice and then the default in one turn of
+   the queue. A pick made meanwhile wins (`"skipped"`), and it does not reopen a default that is already attached.
+3. **The label match could adopt a second mic of the same model.** `createInputReturn.missing(fresh)` notes the inputs
+   listed when the choice went missing. The label match never adopts those ids, and with no snapshot only the id
+   matches. Consequence (design): a headset already plugged under a new id at app start is not adopted; it returns on
+   its next plug.
+4. **Logic out of `mic.ts`**, into `voice/mic-return.ts`, all tested:
+   - `swapOutcome` (the lost / returned notify condition);
+   - `returnApplies` and `adoptReturned` (the weak return's predicate and the new-id adoption);
+   - `chosenOf` (saved label, else the label learned for that id).
+5. **Nits:**
+   - `communications` is left out of the label match only (the id match still finds it);
+   - a swap that lands back on the same choice reports a return (stage: "reconectado"), and a pick of another device
+     clears "…até ele voltar" (`dropDeviceGone`, Shell);
+   - `PasswordForm = {` formatting;
+   - **known item, left:** Voz e áudio's banner keeps the fallback text while the fallback lasts.
+
+### RED lines (verbatim)
+
+- `npx vitest run src/voice/mic-return.test.ts`: `src/voice/mic-return.test.ts (33 tests | 16 failed)`
+  - `AssertionError: expected 'hs-2' to be null`
+  - `AssertionError: expected 'hs-9' to be null`
+  - `AssertionError: expected null to be 'communications' // Object.is equality`
+  - `TypeError: chosenOf is not a function`
+  - `TypeError: swapOutcome is not a function`
+  - `TypeError: returnApplies is not a function`
+  - `TypeError: adoptReturned is not a function`
+  - `TypeError: t.r.missing is not a function`
+  - `AssertionError: expected "vi.fn()" to not be called at all, but actually been called 1 times` (the hold)
+  - GREEN: `Tests  33 passed (33)`
+- `npx vitest run src/voice/input-swap.test.ts`: `Tests  7 failed | 35 passed (42)`
+  - `AssertionError: expected 1 to be 2 // Object.is equality` (the second death went to `onError`)
+  - `TypeError: t.recover.holdMs is not a function`
+  - `TypeError: swap.toChosen is not a function`
+  - `TypeError: createInputSwapper(...).toChosen is not a function`
+  - GREEN: `Tests  42 passed (42)`
+- `npx vitest run src/ui/listen-only.test.ts`: `Tests  1 failed | 21 passed (22)`
+  - `TypeError: dropDeviceGone is not a function`
+  - GREEN: `Tests  22 passed (22)`
+
+### Checks (from `app/`, after `8f0ad06`)
+
+`npm run check`:
+
+```
+ Test Files  118 passed (118)
+      Tests  1840 passed (1840)
+```
+
+`npm run build`:
+
+```
+✓ 163 modules transformed.
+✓ built in 234ms
+```
+
+The build also prints vite's "Some chunks are larger than 500 kB" warning (not from this branch).
+
+### For QA (additions)
+
+- **Flapping:** unplug `hs-1`, re-plug it, and within 5 s of the first unplug fire `ended` on its track again. The call
+  stays on the default and is never listen-only. The return to `hs-1` comes only 5 s after the last death, with no new
+  `devicechange` needed.
+- **Same model:** list `hs-1` and `hs-9` with the same label, pick `hs-1`, then unplug it. `hs-9` is never opened.
+  Re-plug as `hs-2` with that label: `hs-2` is opened.
+- **Pick during a fallback:** with `getUserMedia` for `hs-1` held and then rejected `OverconstrainedError`, pick the
+  built-in mic meanwhile. The built-in mic ends attached and the default is not opened.
+- **Notice:** while "…até ele voltar" shows, pick another mic in Voz e áudio; the stage notice clears.
+- QA step 4 above (re-plug as `hs-2`) needs the unplug to happen mid-session, so that the snapshot is taken.

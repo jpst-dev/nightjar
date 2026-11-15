@@ -58,13 +58,22 @@ All (orquestrador, provisional, 2026-11-14).
 - A match under a new id: the Mic adopts the new id, and the owner saves it as the choice (only if the settings still
   hold the old id: `returnedSettings`). The label stays.
 
+- **Review fix (orquestrador, provisional, 2026-11-14):** the label match only adopts ids that were **not listed when
+  the choice went missing** (a snapshot taken by `createInputReturn.missing`), so a second mic of the same model that
+  stayed plugged is never adopted. With no snapshot yet, only the id matches. Consequence: a headset that is already
+  plugged under a new id when the app starts is not adopted (it cannot be told from a second identical mic); it returns
+  on its next plug. `communications` is left out of the label match only: a chosen `communications` entry matches by id.
+
 ### When it checks (`createInputReturn`)
 - **1000 ms after the last `devicechange`** (Windows fires several per plug; same delay as the listen-only retry,
   `AUTO_RETRY_MS`). One check per burst.
-- Also 1000 ms after a swap found the choice missing (the join's catch-up lands here): a headset already plugged under a
-  new id is found without waiting for a plug event.
+- (The first version also checked 1000 ms after a fallback; the review fix above made it useless, so it is gone.)
 - A check does nothing (and does not enumerate) unless the choice is not null and the attached capture is not on it.
 - A failed attempt (the open fails) is quiet: a `console.warn`, the default stays, and the next `devicechange` tries again.
+- **Review fix (orquestrador, provisional, 2026-11-14), a flapping headset:** never return to a device whose capture ended
+  less than `RECOVERY_MIN_INTERVAL_MS` (5 s) ago; the check waits out the rest (`EndedRecovery.holdMs`) and checks again.
+  The recovery's rate limit now applies to the default only: a chosen device that dies again always falls back to the
+  default, never listen-only.
 
 ### How it switches back
 - `swapper.weak(choice settings, applies)`: queued behind running swaps, dropped if the person's own swap is queued
@@ -72,6 +81,10 @@ All (orquestrador, provisional, 2026-11-14).
   default (`swapInput`'s existing order): no gap, and a failed open leaves the default running. Same EC/NS/AGC as the
   running capture (the noise plan's capture NS).
 - The Mic's published track (`dest`) is never touched, as in every swap.
+- **Review fix (orquestrador, provisional, 2026-11-14):** "choice, else default" is one turn of the swap queue
+  (`createInputSwapper.toChosen`), so a pick made while the choice fails as missing wins; the fallback is skipped.
+- A swap of the person's (a `setInput` or a noise change) that lands back on the same choice counts as a return
+  (`swapOutcome` "returned": the return notice replaces "…até ele voltar"); a pick of another device clears that notice.
 
 ### "Padrão do sistema"
 - A null choice has nothing to return to: no check runs. When Windows changes its default device mid-call, the capture
@@ -104,6 +117,7 @@ All (orquestrador, provisional, 2026-11-14).
 ## Not in this item (recorded)
 - Following the Windows default device when "Padrão do sistema" is picked.
 - Saving the label for choices made before this version without a new pick (they match by id only across app starts).
+- Voz e áudio's banner keeps the fallback text while the fallback lasts (known item, review 2026-11-14).
 - A second attempt when a re-plugged device lists but cannot open yet (watch for it in the live test).
 
 ## Tests
