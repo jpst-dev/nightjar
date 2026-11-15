@@ -271,3 +271,39 @@ runs (`CLAUDE.md`, 2026-11-10). Before starting, list the processes and tell the
     `deploy\start-local.ps1` (definitive stack running again). Never touch `tailscale serve`.
 
 The M1 with the group (real keys inside a real game, with the user) stays with the user.
+
+## Live test (2026-11-14)
+
+Run by a QA agent on `215d124`, with the user's ok relayed by the orchestrator (focus-taking windows and
+`ptt-input.ps1 -UserConfirmedNoGame`). No game or anti-cheat was open; each injection re-checked the process list and
+`ptt-input.ps1`'s own four checks. Only F13, F14, F15 and mouse `x2` were injected, with Nightjar (A) or Notepad in front.
+
+Setup: the definitive backend was stopped and the test backend started (same exe, `--config backend\config.e2e.local.toml`);
+LiveKit was not touched, so `deploy\stop-local.ps1` / `start-local.ps1` were not used. `share-clients.ps1 -Start` (tauri dev,
+debug, `CARGO_TARGET_DIR` = main checkout's target) with `NIGHTJAR_PTT_ALLOW_INJECTED=1`. A = `e2e-member` (Tauri), B =
+`e2e-admin` (Edge), both in "E2E voice". Sounds read from `window.__s` (`call sound (dry run): …`).
+
+| Step | Result | Evidence |
+|---|---|---|
+| 2 Choose keys | pass | Mute row `F13` + "Remover", deafen row `F14`; `settings.v1` `hotkeyMute {vk:124}`, `hotkeyDeafen {vk:125}`; no sound during capture |
+| 3 Conflicts | pass | Deafen capture + `F13` held 1500 ms / repeat 33 ms: banner "Essa tecla já é usada pelo atalho do microfone. Escolha outra.", row keeps `F14`, `__s` has no `mute`. PTT on + `F14`: "…atalho do áudio…", `pttEnabled` false; then `F15` → PTT on `F15` |
+| 3 Layout | pass | "Atalhos" at 1280x800 and at 960x600 (min): label, `kbd`, "Definir tecla", "Remover" on one line, no wrap |
+| 4 From Notepad | pass | `F13` held 1.5 s → `["call sound (dry run): mute"]` once, button "Ligar microfone", B shows "microfone desligado"; again → `unmute`, mark gone |
+| 5 Deafen | pass* | `F14` → `deafen`, "Ligar microfone" + "Ligar áudio"; `F13` while deafened → `undeafen`, both back on (the buttons give the same); mute, `F14`, `F14` → mute kept ("Ligar microfone") |
+| 6 Server locks | pass | Server mute: `F13` → no sound, mic stays "Silenciado no servidor". Server deafen: `F13`, `F14` → no sound, no change. Lifted: back to free |
+| 7 Only in a call | pass | Leave logs `ptt: hooks removed (events=432 …)` and `(events=0 …)`; `F13`/`F14` after → only the leave's `selfLeave`, nothing else |
+| 8 Injected ignored | pass | Restarted without the variable: `F13` 100 ms, `F13` held 1.5 s, `F14` 100 ms → no sound, no change; one hook swap (`ptt: hooks removed (events=9 …)`) |
+| 9 Mouse button | pass | Mute → `x2` ("Botão lateral 2", `{kind:"mouse",button:"x2"}`); `x2` from Notepad → `mute`, again → `unmute`; B mark follows |
+| 10 End | pass | `-Stop`: A quit by itself (650–900 ms); F13/F14/F15/X2 not down after; test backend stopped, definitive back, `/health` 200 |
+
+A single hotkey press does not reinstall the hooks (no new `ptt:` log line across two presses).
+
+Findings (none blocking):
+
+- *Step 5's "B shows both marks" does not match the app: others never see a self-deafen mark (`statusMarks` gets
+  `deafened` only for the local person; the "Desligar áudio" button gives the same picture on B). A plan wording issue,
+  not a hotkey bug.
+- Low, cosmetic: the "Atalhos" conflict banner stays after a later successful push-to-talk capture in the same dialog; it
+  goes on the next "Atalhos" capture or when the dialog closes.
+
+The harness WebView2 profile's hotkeys and push-to-talk were reset to off at the end.
