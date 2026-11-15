@@ -99,6 +99,14 @@ impl Tray {
     fn closes_to_tray(&self) -> bool {
         self.ui.is_some() && self.close_to_tray.load(Ordering::Relaxed)
     }
+
+    /// Whether the tray shows a call (`tray_set_state`): what the first close's notice says.
+    fn in_call(&self) -> bool {
+        self.ui
+            .as_ref()
+            .and_then(|ui| ui.state.lock().ok().map(|state| *state))
+            .is_some_and(|state| state != TrayState::Idle)
+    }
 }
 
 fn log(msg: std::fmt::Arguments<'_>) {
@@ -321,8 +329,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
     api.prevent_close();
     let app = window.app_handle();
-    let to_tray = app.try_state::<Tray>().is_some_and(|t| t.closes_to_tray());
-    match close_action(to_tray) {
+    let tray = app.try_state::<Tray>();
+    let to_tray = tray.as_ref().is_some_and(|t| t.closes_to_tray());
+    let in_call = tray.as_ref().is_some_and(|t| t.in_call());
+    let action = close_action(to_tray);
+    match action {
         CloseAction::Hide => {
             if let Err(e) = window.hide() {
                 log(format_args!("main window hide failed: {e}"));
@@ -331,6 +342,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         }
         CloseAction::Exit => request_quit(app),
     }
+    // The first hide ever says the app is still in the tray (audit N10); never for an exit.
+    crate::tray_notice::after_close(app, action, in_call);
 }
 
 /// The call state the tray shows: the icon, the tooltip and the mute entry's text and whether it

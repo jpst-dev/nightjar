@@ -10,11 +10,11 @@ use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 use crate::tray;
 
 /// Longest toast title and body, in characters (the page already cuts the body at 140).
-const TITLE_MAX_CHARS: usize = 200;
-const BODY_MAX_CHARS: usize = 300;
+pub(crate) const TITLE_MAX_CHARS: usize = 200;
+pub(crate) const BODY_MAX_CHARS: usize = 300;
 /// Harness only: with the value `1`, `notify_mention` logs the channel id and shows nothing, so an
 /// automated check never raises a real toast (like `NIGHTJAR_OPEN_URL_DRY_RUN`).
-const DRY_RUN_ENV: &str = "NIGHTJAR_NOTIFY_DRY_RUN";
+pub(crate) const DRY_RUN_ENV: &str = "NIGHTJAR_NOTIFY_DRY_RUN";
 /// The toast's extra payload key that holds the chat to open on a click.
 const CHANNEL_KEY: &str = "channel_id";
 /// What the plugin reports for a click on the toast itself.
@@ -33,7 +33,7 @@ pub fn truncate_chars(s: &str, max: usize) -> String {
 
 /// A toast title or body: control characters dropped (XML 1.0 refuses most of them, and the plugin
 /// drops the failed toast silently on its thread), then cut at `max` characters.
-fn toast_field(s: &str, max: usize) -> String {
+pub(crate) fn toast_field(s: &str, max: usize) -> String {
     truncate_chars(
         &s.chars().filter(|c| !c.is_control()).collect::<String>(),
         max,
@@ -41,7 +41,7 @@ fn toast_field(s: &str, max: usize) -> String {
 }
 
 /// The harness's dry run is on only for the exact value `1`.
-fn dry_run(env_value: Option<&str>) -> bool {
+pub(crate) fn dry_run(env_value: Option<&str>) -> bool {
     env_value == Some("1")
 }
 

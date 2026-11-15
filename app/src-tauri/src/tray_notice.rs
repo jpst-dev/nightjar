@@ -6,7 +6,16 @@
 //! writes it (`tauri dev` and a harness's `target\release` share the real data dir); the dry run only logs.
 
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::{AppHandle, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::notify;
+use crate::tray::CloseAction;
+use crate::updater::is_installed;
 
 /// In the app's local data dir: exists once the notice was shown (content `shown`).
 const MARKER_FILE: &str = "tray-notice.v1";
@@ -36,13 +45,13 @@ enum Step {
 /// The spec's table (D4). `hide` is the X's `CloseAction::Hide`; `decided` is set after the first hide of this
 /// process; `seen` is read only when the table needs the marker.
 fn decide(
-    hide: bool,
+    action: CloseAction,
     dry_run: bool,
     installed: bool,
     decided: bool,
     seen: impl FnOnce() -> Seen,
 ) -> Step {
-    if !hide {
+    if action != CloseAction::Hide {
         Step::Nothing
     } else if dry_run {
         Step::DryRun
@@ -89,16 +98,96 @@ fn body(in_call: bool) -> &'static str {
     }
 }
 
+fn log(msg: std::fmt::Arguments<'_>) {
+    // Not `eprintln!`: a closed stderr (release build, no console) must not panic.
+    let _ = writeln!(std::io::stderr(), "tray notice: {msg}");
+}
+
+/// Managed state (`lib.rs`, before the tray).
+pub struct TrayNotice {
+    /// Set by the first close of this process: the marker is read at most once.
+    decided: AtomicBool,
+    /// Not `tauri dev`, and the NSIS uninstaller sits next to the exe (the updater's test).
+    installed: bool,
+    /// `None` without a data dir: the notice then never shows.
+    marker: Option<PathBuf>,
+}
+
+impl TrayNotice {
+    pub fn new(app: &AppHandle) -> TrayNotice {
+        let installed = !tauri::is_dev()
+            && std::env::current_exe()
+                .ok()
+                .as_deref()
+                .and_then(Path::parent)
+                .is_some_and(is_installed);
+        TrayNotice {
+            decided: AtomicBool::new(false),
+            installed,
+            marker: app
+                .path()
+                .app_local_data_dir()
+                .ok()
+                .map(|dir| dir.join(MARKER_FILE)),
+        }
+    }
+}
+
+/// The X was handled (`tray::on_window_event`, after the hide): the notice, at most once ever.
+pub fn after_close(app: &AppHandle, action: CloseAction, in_call: bool) {
+    let Some(state) = app.try_state::<TrayNotice>() else {
+        return;
+    };
+    let dry_run = notify::dry_run(std::env::var(notify::DRY_RUN_ENV).ok().as_deref());
+    let decided = action == CloseAction::Hide && state.decided.swap(true, Ordering::SeqCst);
+    let marker = state.marker.as_deref();
+    let step = decide(action, dry_run, state.installed, decided, || {
+        marker.map_or(Seen::Unreadable, read_seen)
+    });
+    match step {
+        Step::Nothing => {}
+        Step::DryRun => {
+            let _ = writeln!(std::io::stderr(), "notify (dry run): tray notice");
+        }
+        Step::NotInstalled => log(format_args!("not installed")),
+        Step::Show => {
+            let Some(marker) = marker else {
+                return;
+            };
+            // The marker first: a notice that cannot be recorded is not shown, so it never repeats.
+            if let Err(e) = write_shown(marker) {
+                log(format_args!("marker not written: {e}"));
+                return;
+            }
+            // Silent (no sound name), and no extra: a click only dismisses it.
+            let shown = app
+                .notification()
+                .builder()
+                .title(notify::toast_field(
+                    &title(&app.package_info().name),
+                    notify::TITLE_MAX_CHARS,
+                ))
+                .body(notify::toast_field(body(in_call), notify::BODY_MAX_CHARS))
+                .show();
+            match shown {
+                Ok(()) => log(format_args!("shown")),
+                Err(e) => log(format_args!("toast failed: {e}")),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tray::close_action;
     use std::cell::Cell;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     /// `decide` with a marker that counts its reads.
     fn run(hide: bool, dry: bool, installed: bool, decided: bool, seen: Seen) -> (Step, u32) {
         let reads = Cell::new(0);
-        let step = decide(hide, dry, installed, decided, || {
+        let step = decide(close_action(hide), dry, installed, decided, || {
             reads.set(reads.get() + 1);
             seen
         });
@@ -132,7 +221,10 @@ mod tests {
         // Installed: once per process, then only when the marker is absent.
         assert_eq!(run(true, false, true, true, Absent), (Step::Nothing, 0));
         assert_eq!(run(true, false, true, false, Shown), (Step::Nothing, 1));
-        assert_eq!(run(true, false, true, false, Unreadable), (Step::Nothing, 1));
+        assert_eq!(
+            run(true, false, true, false, Unreadable),
+            (Step::Nothing, 1)
+        );
         assert_eq!(run(true, false, true, false, Absent), (Step::Show, 1));
     }
 
@@ -164,6 +256,70 @@ mod tests {
         assert_eq!(read_seen(&path), Seen::Unreadable);
         assert!(write_shown(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What the notice's code may never do: a click target (`extra`, so `notify::on_click` would act on it), a
+    /// sound, and any focus or input call. Built with `concat!` so this test's own source does not match.
+    const FORBIDDEN: [&str; 7] = [
+        concat!(".ex", "tra("),
+        concat!(".so", "und("),
+        concat!("show_", "main"),
+        concat!("set_", "focus"),
+        concat!("Send", "Input"),
+        concat!("request_user_", "attention"),
+        concat!("SetForeground", "Window"),
+    ];
+
+    #[test]
+    fn the_notice_has_no_click_target_no_sound_and_no_focus_call() {
+        let src = include_str!("tray_notice.rs");
+        let code = &src[..src.find(concat!("#[cfg(", "test)]")).expect("test module")];
+        for call in FORBIDDEN {
+            assert!(!code.contains(call), "tray_notice.rs contains {call}");
+        }
+        assert!(code.contains(".builder()"));
+        assert!(code.contains("notify::toast_field("));
+    }
+
+    #[test]
+    fn a_click_on_the_notice_is_ignored_by_the_mention_handler() {
+        use tauri::ipc::InvokeResponseBody;
+        // The plugin reports a click with the shown notification's data; ours has no `channel_id`.
+        for json in [
+            r#"{"actionId":"tap","inputValue":null,
+                "notification":{"id":0,"title":"O Nightjar continua aberto na bandeja","body":"b","extra":{}}}"#,
+            r#"{"actionId":"tap","inputValue":null,"notification":{"id":0,"title":"t"}}"#,
+        ] {
+            let action: tauri_plugin_notification::ActionPerformed =
+                InvokeResponseBody::Json(json.to_owned())
+                    .deserialize()
+                    .expect("an ActionPerformed");
+            assert_eq!(crate::notify::channel_of(&action), None);
+        }
+    }
+
+    #[test]
+    fn the_close_path_asks_after_the_hide_and_lib_manages_the_state_first() {
+        let tray = include_str!("tray.rs").replace("\r\n", "\n");
+        let call = "tray_notice::after_close(app, action, in_call);";
+        assert_eq!(
+            tray.matches("tray_notice::").count(),
+            1,
+            "one call into the notice"
+        );
+        let at = tray.find(call).expect("the close path calls after_close");
+        let hide = tray.find("CloseAction::Hide => {").expect("the Hide arm");
+        let hidden = tray[hide..].find("window.hide()").expect("the hide") + hide;
+        let exit = tray
+            .find("CloseAction::Exit => request_quit(app),")
+            .expect("the Exit arm");
+        assert!(hidden < at && exit < at, "after_close runs after the match");
+        let lib = include_str!("lib.rs");
+        let managed = lib
+            .find("app.manage(tray_notice::TrayNotice::new(app.handle()));")
+            .expect("lib manages TrayNotice");
+        let tray_setup = lib.find("app.manage(tray::setup(app.handle()));").unwrap();
+        assert!(managed < tray_setup);
     }
 
     #[test]

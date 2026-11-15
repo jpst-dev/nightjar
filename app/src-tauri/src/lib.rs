@@ -96,6 +96,8 @@ pub fn run() {
         .setup(|app| {
             // Only a polling thread: "Ausente" after 10 min without input (the page decides).
             app.manage(input_idle::IdleState::start()?);
+            // Before the tray, like the tray before the window: the X's first-close notice (audit N10).
+            app.manage(tray_notice::TrayNotice::new(app.handle()));
             // Before the window: the X and the tray commands need it from the first moment.
             app.manage(tray::setup(app.handle()));
             // Before any toast: a toast shown before the handler exists never reports its click.
