@@ -955,11 +955,10 @@ impl<H: Hooks> Worker<H> {
     fn on_input(&mut self, ev: InputEvent, now: Instant) {
         let ptt = self.binding();
         if self.capture.is_some() {
-            // A hotkey does nothing during a capture, but its key-up still counts: the next
-            // press after the capture is a press, not an auto-repeat.
-            if !ev.down
-                && let Some(toggles) = self.toggles.as_mut()
-            {
+            // A hotkey does nothing during a capture, but its key state still counts: a key-down
+            // (the one that ends the capture, too) marks it held, so its auto-repeat after the
+            // capture fires nothing, and a key-up makes the next press a press.
+            if let Some(toggles) = self.toggles.as_mut() {
                 let _ = toggles.on_input(ev, ptt);
             }
             // A key pressed for another program (typing in a chat, a game) is not a choice;
@@ -2929,6 +2928,24 @@ mod tests {
         rig.keys_down(&[key(F13)]);
         rig.set_hotkeys(Some(key(F13)), None).unwrap();
         // The auto-repeat of the key just chosen in "Definir tecla".
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert!(rig.fired().is_empty());
+        rig.input(raw_key(WM_KEYUP, F13));
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(rig.fired(), [Mute]);
+    }
+
+    #[test]
+    fn a_capture_ended_by_a_hotkey_key_does_not_fire_on_its_auto_repeat() {
+        let mut rig = Rig::new();
+        rig.keys_down(&[]);
+        rig.set_hotkeys(Some(key(F13)), None).unwrap();
+        // "Definir tecla" on the deafen row, and the mute key is pressed and held.
+        let mut answer = rig.capture();
+        rig.input(raw_key(WM_KEYDOWN, F13));
+        assert_eq!(answer.try_recv().unwrap(), Ok(key(F13)));
+        // Its auto-repeat after the capture is not a press.
+        rig.input(raw_key(WM_KEYDOWN, F13));
         rig.input(raw_key(WM_KEYDOWN, F13));
         assert!(rig.fired().is_empty());
         rig.input(raw_key(WM_KEYUP, F13));
