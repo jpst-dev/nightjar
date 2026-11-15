@@ -148,6 +148,7 @@ function fakeMic(): Mic {
     gateOpen: false,
     onGate: () => () => {},
     onInputLost: () => () => {},
+    onInputReturned: () => () => {},
     stop: () => {},
     debugInfo: () => ({
       captureSettings: null,

@@ -1,15 +1,17 @@
 import type { NoiseMode, Settings } from "../settings/settings";
 import type { GateMode } from "./gate";
-import { gateModeOf, rampGain } from "./apply-settings";
+import { gateModeOf, isMissingDevice, rampGain } from "./apply-settings";
 import { createDenoiser } from "./denoise";
 import {
   createEndedRecovery,
   createInputSwapper,
   OPEN_TIMEOUT_MS,
   openWithTimeout,
+  swapToChosen,
   watchEnded,
   type CaptureSettings,
 } from "./input-swap";
+import { createInputReturn, type Chosen } from "./mic-return";
 import { createFallbackSignal, createNoiseControl } from "./noise-chain";
 import workletUrl from "./gate-worklet.ts?worker&url";
 
@@ -48,10 +50,17 @@ export type Mic = {
   /** Called on each gate open/close, as it happens (the meter only carries it every 50 ms). */
   onGate(fn: (open: boolean) => void): () => void;
   /**
-   * The capture device went away mid-call: `fallback` is the capture now in use (system
-   * default), or null if reopening failed and there is no capture left.
+   * The capture device went away mid-call, or a swap (`setInput`, the noise mode) found the chosen
+   * input not connected and moved off it: `fallback` is the capture now in use (system default), or
+   * null if reopening failed and there is no capture left. The choice itself is kept (D6).
    */
   onInputLost(fn: (fallback: CaptureSettings | null) => void): () => void;
+  /**
+   * Back on the chosen input after it came back (a `devicechange`, 1 s debounced, through the
+   * serialized swap; the published track is the same). `to` differs from `from` when it came back
+   * under a new id (matched by its label): the owner saves `to` as the choice.
+   */
+  onInputReturned(fn: (r: { from: string; to: string }) => void): () => void;
   stop(): void;
   /** Dev diagnostics: the capture track's actual settings, the AudioContext state, the noise chain. */
   debugInfo(): {
@@ -100,7 +109,11 @@ export async function startMic(s: Settings): Promise<Mic> {
 
     // Noise suppression. `wanted` is the last capture asked for, minus its suppression,
     // which always comes from the noise plan (so "strong" without RNNoise captures with it).
+    // Its device is the person's choice, kept while the capture runs on the default (D6).
     let wanted = baseOf(s);
+    let chosenLabel = s.inputDeviceLabel;
+    // The chosen capture's own track label, for a choice saved without one.
+    let learned: { id: string; label: string } | null = null;
     let denoiser: AudioNode | null = null;
     let denoised = false; // gain -> denoiser -> gate (true) or gain -> gate
     const fallback = createFallbackSignal();
@@ -119,7 +132,7 @@ export async function startMic(s: Settings): Promise<Mic> {
           gain.disconnect(on ? gate : denoiser);
           denoised = on;
         },
-        captureNs: () => swap(request()),
+        captureNs: () => swapChosen(),
         onFallback: () => fallback.fire(),
         discard() {
           denoiser?.disconnect();
@@ -174,6 +187,8 @@ export async function startMic(s: Settings): Promise<Mic> {
     };
     const first: Capture = { stream, source, unwatch: watch(stream) };
     current = first;
+    const firstLabel = stream.getAudioTracks()[0]?.label ?? "";
+    if (capSettings.inputDeviceId !== null && firstLabel !== "") learned = { id: capSettings.inputDeviceId, label: firstLabel };
 
     const open = async (cs: CaptureSettings): Promise<Capture> => {
       const st = await openWithTimeout(capture(cs), OPEN_TIMEOUT_MS, stopStream);
@@ -194,6 +209,10 @@ export async function startMic(s: Settings): Promise<Mic> {
       c.source.connect(gain);
       current = c;
       capSettings = { ...cs };
+      const label = c.stream.getAudioTracks()[0]?.label ?? "";
+      if (cs.inputDeviceId !== null && cs.inputDeviceId === wanted.inputDeviceId && label !== "") {
+        learned = { id: cs.inputDeviceId, label };
+      }
     };
     const swap = createInputSwapper<Capture>({
       current: () => current,
@@ -211,26 +230,75 @@ export async function startMic(s: Settings): Promise<Mic> {
       settings: () => capSettings,
       swapper: swap,
       now: () => Date.now(),
+      // The choice stays in `wanted`: the return below goes back to it when it is listed again.
       onFallback: (next) => {
-        wanted = { ...wanted, inputDeviceId: next.inputDeviceId };
         for (const fn of lostListeners) fn(next);
+        back.event();
       },
       onError: () => {
         for (const fn of lostListeners) fn(null);
       },
     });
 
+    // Every swap asks for the choice; a choice that is not connected runs on the default instead.
+    const swapChosen = async (): Promise<void> => {
+      const was = capSettings.inputDeviceId;
+      if ((await swapToChosen(swap, request(), isMissingDevice)) !== "fallback" || stopped) return;
+      back.event(); // it may be listed under a new id already (a re-plug before this start)
+      if (was !== null && current !== null && capSettings.inputDeviceId === null) {
+        for (const fn of lostListeners) fn({ ...capSettings });
+      }
+    };
+    const chosen = (): Chosen | null => {
+      const id = wanted.inputDeviceId;
+      if (id === null) return null;
+      return { deviceId: id, label: chosenLabel || (learned?.id === id ? learned.label : null) };
+    };
+    const returnedListeners = new Set<(r: { from: string; to: string }) => void>();
+    const back = createInputReturn({
+      chosen,
+      attachedId: () => capSettings.inputDeviceId,
+      enumerate: () => navigator.mediaDevices.enumerateDevices(),
+      // A weak swap: a pick of the person's queued meanwhile, or a new choice, drops it.
+      returnTo: async (id) => {
+        const from = wanted;
+        const applied = await swap.weak(
+          { ...request(), inputDeviceId: id },
+          () => wanted === from && capSettings.inputDeviceId !== from.inputDeviceId,
+        );
+        if (applied && wanted === from && id !== from.inputDeviceId) {
+          // Back under a new id: the same device, so the choice (and its learned label) moves to it.
+          if (learned?.id === from.inputDeviceId) learned = { id, label: learned.label };
+          wanted = { ...from, inputDeviceId: id };
+        }
+        return applied;
+      },
+      onReturned: (r) => {
+        for (const fn of returnedListeners) fn(r);
+      },
+      onError: (err) => console.warn("mic: going back to the chosen input failed", err),
+      stopped: () => stopped,
+    });
+    const onDeviceChange = () => back.event();
+    navigator.mediaDevices.addEventListener?.("devicechange", onDeviceChange);
+
     const mic: Mic = {
       track: dest.stream.getAudioTracks()[0],
       monitor: monitorDest.stream,
       async setInput(next) {
         const before = wanted;
+        const beforeLabel = chosenLabel;
         const mine = baseOf(next);
         wanted = mine;
+        chosenLabel = next.inputDeviceLabel;
         try {
-          await swap(request());
+          await swapChosen();
         } catch (err) {
-          if (wanted === mine) wanted = before; // the swapper went back to the old capture
+          if (wanted === mine) {
+            // the swapper went back to the old capture
+            wanted = before;
+            chosenLabel = beforeLabel;
+          }
           throw err;
         }
       },
@@ -269,13 +337,22 @@ export async function startMic(s: Settings): Promise<Mic> {
           lostListeners.delete(fn);
         };
       },
+      onInputReturned(fn) {
+        returnedListeners.add(fn);
+        return () => {
+          returnedListeners.delete(fn);
+        };
+      },
       stop() {
         if (stopped) return;
         stopped = true;
         swap.stop();
+        navigator.mediaDevices.removeEventListener?.("devicechange", onDeviceChange);
+        back.dispose();
         listeners.clear();
         gateListeners.clear();
         lostListeners.clear();
+        returnedListeners.clear();
         fallback.clear();
         gate.port.onmessage = null;
         if (current) close(current);
