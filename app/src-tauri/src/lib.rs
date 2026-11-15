@@ -7,6 +7,7 @@ mod ptt;
 mod ptt_keys;
 mod tray;
 mod tray_icon;
+mod tray_notice;
 mod updater;
 mod window_border;
 
