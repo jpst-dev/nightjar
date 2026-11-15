@@ -223,6 +223,7 @@ describe("QA fixes", () => {
     expect(noticeClearMs(copy.stage.listenOnly.back)).toBe(NOTICE_CLEAR_MS);
     expect(noticeClearMs(copy.stage.listenOnly.backMuted)).toBe(NOTICE_CLEAR_MS);
     expect(noticeClearMs(copy.stage.listenOnly.missing)).toBeNull();
+    expect(noticeClearMs(copy.voiceSettings.deviceBack)).toBe(NOTICE_CLEAR_MS);
     expect(noticeClearMs(copy.voiceSettings.deviceGone)).toBeNull();
     expect(noticeClearMs(null)).toBeNull();
   });
