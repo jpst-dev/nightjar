@@ -33,12 +33,19 @@ function gateChanged(a: Settings, b: Settings): boolean {
  * noise mode through `setNoiseMode` (RNNoise in or out of the chain), device/EC/NS/AGC
  * through `setInput` (a new capture). The noise mode goes first, so RNNoise is already in
  * when the capture loses its own suppression. The output device is not the Mic's.
+ * `setInput` gets `latest()` (the store's settings when it runs), never `next`: a pick saved
+ * while the noise mode was loading must not be undone by this older change's late step.
  */
-export async function applyToMic(mic: MicControls, prev: Settings, next: Settings): Promise<void> {
+export async function applyToMic(
+  mic: MicControls,
+  prev: Settings,
+  next: Settings,
+  latest: () => Settings = () => next,
+): Promise<void> {
   if (prev.micGainPct !== next.micGainPct) mic.setGain(next.micGainPct);
   if (gateChanged(prev, next)) mic.setGateMode(gateModeOf(next));
   if (prev.noiseMode !== next.noiseMode) await mic.setNoiseMode(next.noiseMode);
-  if (captureChanged(prev, next)) await mic.setInput(next);
+  if (captureChanged(prev, next)) await mic.setInput(latest());
 }
 
 /**
@@ -55,7 +62,7 @@ export async function applyNoiseMode(
   if (prev.noiseMode === mode) return;
   const next = { ...prev, noiseMode: mode };
   store.save(next);
-  if (mic) await applyToMic(mic, prev, next);
+  if (mic) await applyToMic(mic, prev, next, store.get);
 }
 
 /** Time constant of a mic gain change: short, but long enough not to click. */
@@ -78,7 +85,9 @@ export function isMissingDevice(e: unknown): boolean {
 
 /**
  * Runs `run` with the settings; if the saved input device is gone, reports settings with
- * the system default (`onFallback`, before retrying, so the caller saves it) and retries.
+ * the system default (`onFallback`, before retrying, so the caller can say so) and retries.
+ * The caller never saves them: the choice stays (D6), and the Mic started from them learns
+ * it from the catch-up (`setInput` with the saved settings) and goes back to it.
  */
 export async function withInputFallback<T>(
   s: Settings,
@@ -116,7 +125,7 @@ export async function startMicCaughtUp<M extends MicControls>(
     onFallback,
   );
   try {
-    await applyToMic(mic, startedWith, store.get());
+    await applyToMic(mic, startedWith, store.get(), store.get);
   } catch (e) {
     console.warn("mic: catch-up after start failed", e);
   }
@@ -124,24 +133,16 @@ export async function startMicCaughtUp<M extends MicControls>(
 }
 
 /**
- * A missing-device fallback found after whoever asked went away (settings dialog closed
- * while its preview Mic was starting): the current settings without the missing device,
- * or null when another device was picked meanwhile.
- */
-export function lateFallback(current: Settings, missingDeviceId: string): Settings | null {
-  return current.inputDeviceId === missingDeviceId ? { ...current, inputDeviceId: null } : null;
-}
-
-/**
  * Everything at once, for a Mic the settings were not applied to yet (e.g. the call's Mic
  * started from older settings while the dialog was open). `setInput` with the capture
- * settings the Mic already has is a no-op (see createInputSwapper).
+ * settings the Mic already has is a no-op (see createInputSwapper). Like `applyToMic`, the
+ * `setInput` after the noise step gets `latest()`, never the possibly stale `s`.
  */
-export async function applyAllToMic(mic: MicControls, s: Settings): Promise<void> {
+export async function applyAllToMic(mic: MicControls, s: Settings, latest: () => Settings = () => s): Promise<void> {
   mic.setGain(s.micGainPct);
   mic.setGateMode(gateModeOf(s));
   await mic.setNoiseMode(s.noiseMode);
-  await mic.setInput(s);
+  await mic.setInput(latest());
 }
 
 /** Tracks the Mic settings are applied to. `set` is true when it changed to a new Mic. */

@@ -37,6 +37,7 @@ describe("settings", () => {
     expect(defaultSettings).toEqual({
       serverUrl: null,
       inputDeviceId: null,
+      inputDeviceLabel: null,
       outputDeviceId: null,
       gateMode: "auto",
       manualThresholdDb: -50,
@@ -260,6 +261,7 @@ describe("settings", () => {
     expect(loaded).toEqual({
       serverUrl: "https://home.example.ts.net",
       inputDeviceId: "mic-123",
+      inputDeviceLabel: null,
       outputDeviceId: "spk-456",
       gateMode: "manual",
       manualThresholdDb: -42,
@@ -366,6 +368,14 @@ describe("settings", () => {
     });
   });
 
+  it("the chosen mic's label is kept; anything but a string or null reads null", () => {
+    const s = fakeStorage();
+    s.setItem("settings.v1", JSON.stringify({ inputDeviceId: "hs-1", inputDeviceLabel: "Microfone (HyperX)" }));
+    expect(loadSettings(s)).toMatchObject({ inputDeviceId: "hs-1", inputDeviceLabel: "Microfone (HyperX)" });
+    s.setItem("settings.v1", JSON.stringify({ inputDeviceId: "hs-1", inputDeviceLabel: 7 }));
+    expect(loadSettings(s).inputDeviceLabel).toBeNull();
+  });
+
   it("clamps_out_of_range", () => {
     const s = fakeStorage();
     s.setItem("settings.v1", JSON.stringify({ manualThresholdDb: -200, micGainPct: 999 }));
@@ -468,7 +478,7 @@ describe("settings store", () => {
     const store = createSettingsStore(st);
     let dialog = store.get();
     store.subscribe(() => (dialog = store.get()));
-    store.save({ ...store.get(), inputDeviceId: null }); // join fallback (Shell)
+    store.save({ ...store.get(), inputDeviceId: null }); // a save from elsewhere (Shell)
     store.save({ ...dialog, micGainPct: 130 }); // next edit in the dialog
     expect(loadSettings(st)).toMatchObject({ inputDeviceId: null, micGainPct: 130 });
   });

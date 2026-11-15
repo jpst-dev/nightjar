@@ -17,6 +17,8 @@ export type KeySlot = "ptt" | "mute" | "deafen";
 export type Settings = {
   serverUrl: string | null;
   inputDeviceId: string | null;
+  /** The chosen input's label, saved with the pick: finds it again after a re-plug under a new id. */
+  inputDeviceLabel: string | null;
   outputDeviceId: string | null;
   gateMode: "auto" | "manual";
   manualThresholdDb: number;
@@ -53,6 +55,7 @@ export type Session = { serverUrl: string; token: string; userId: number };
 export const defaultSettings: Settings = {
   serverUrl: null,
   inputDeviceId: null,
+  inputDeviceLabel: null,
   outputDeviceId: null,
   gateMode: "auto",
   manualThresholdDb: -50,
@@ -174,6 +177,7 @@ export function loadSettings(storage: StorageLike): Settings {
   return withoutConflicts({
     serverUrl: str(r.serverUrl, d.serverUrl),
     inputDeviceId: str(r.inputDeviceId, d.inputDeviceId),
+    inputDeviceLabel: str(r.inputDeviceLabel, d.inputDeviceLabel),
     outputDeviceId: str(r.outputDeviceId, d.outputDeviceId),
     gateMode: r.gateMode === "auto" || r.gateMode === "manual" ? r.gateMode : d.gateMode,
     manualThresholdDb: num(r.manualThresholdDb, d.manualThresholdDb, -80, -10),

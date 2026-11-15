@@ -1,7 +1,7 @@
 // View models for the settings dialog (pure).
 import { copy } from "../copy";
 import { messageFor, type AppError } from "../lib/errors";
-import type { NoiseMode, SettingsStore } from "../settings/settings";
+import type { NoiseMode, Settings, SettingsStore } from "../settings/settings";
 import type { MenuItem } from "./Menu";
 
 export type DeviceInfo = Pick<MediaDeviceInfo, "kind" | "deviceId" | "label">;
@@ -80,6 +80,22 @@ export function deviceOptions(devices: DeviceInfo[], kind: MediaDeviceKind, save
     options.push({ value: saved, label: copy.voiceSettings.disconnected });
   }
   return options;
+}
+
+/**
+ * The mic select's pick (`value` "" = "Padrão do sistema"): the id with its listed label, the label used to find the
+ * device again after a re-plug under a new id. Re-picking the disconnected choice keeps its saved label.
+ */
+export function pickedInput<S extends Pick<Settings, "inputDeviceId" | "inputDeviceLabel">>(
+  current: S,
+  devices: DeviceInfo[],
+  value: string,
+): S {
+  const id = value || null;
+  if (id === null) return { ...current, inputDeviceId: null, inputDeviceLabel: null };
+  const listed = devices.find((d) => d.kind === "audioinput" && d.deviceId === id)?.label || null;
+  const label = listed ?? (id === current.inputDeviceId ? current.inputDeviceLabel : null);
+  return { ...current, inputDeviceId: id, inputDeviceLabel: label };
 }
 
 export type PasswordForm = { current: string; next: string; confirm: string };

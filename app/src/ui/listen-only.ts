@@ -45,15 +45,20 @@ export function noticeOffersMicSettings(n: string | null): boolean {
   return n !== null && MIC_SETTINGS_TEXTS.includes(n);
 }
 
-/** How long the two "Microfone conectado..." texts stay before they clear by themselves. */
+/** How long the success texts ("Microfone conectado...", the chosen mic back) stay before they clear by themselves. */
 export const NOTICE_CLEAR_MS = 5000;
 
-/** `NOTICE_CLEAR_MS` for a notice that clears by itself (the two success texts), else null (it stays). */
+/** `NOTICE_CLEAR_MS` for a notice that clears by itself (the success texts), else null (it stays). */
 export function noticeClearMs(n: string | null): number | null {
-  return n === lo.back || n === lo.backMuted ? NOTICE_CLEAR_MS : null;
+  return n === lo.back || n === lo.backMuted || n === copy.voiceSettings.deviceBack ? NOTICE_CLEAR_MS : null;
 }
 
-/** The notice after `u`: "clearListenOnly" clears only a listen-only text (another notice stays). */
+/** A new mic choice (a pick): the "…até ele voltar" fallback notice no longer applies; any other notice stays. */
+export function dropDeviceGone(n: string | null): string | null {
+  return n === copy.voiceSettings.deviceGone ? null : n;
+}
+
+/** The notice after `u`:"clearListenOnly" clears only a listen-only text (another notice stays). */
 export function applyNotice(current: string | null, u: NoticeUpdate): string | null {
   if (u.kind === "set") return u.text;
   if (u.kind === "clearListenOnly") return current !== null && LISTEN_ONLY_TEXTS.includes(current) ? null : current;

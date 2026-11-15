@@ -4,6 +4,7 @@ import type { Audio } from "../voice/call-state";
 import { AUTO_RETRY_MS } from "../voice/mic-problem";
 import {
   applyNotice,
+  dropDeviceGone,
   autoRetryActive,
   autoRetryDone,
   clickRetryDone,
@@ -223,6 +224,7 @@ describe("QA fixes", () => {
     expect(noticeClearMs(copy.stage.listenOnly.back)).toBe(NOTICE_CLEAR_MS);
     expect(noticeClearMs(copy.stage.listenOnly.backMuted)).toBe(NOTICE_CLEAR_MS);
     expect(noticeClearMs(copy.stage.listenOnly.missing)).toBeNull();
+    expect(noticeClearMs(copy.voiceSettings.deviceBack)).toBe(NOTICE_CLEAR_MS);
     expect(noticeClearMs(copy.voiceSettings.deviceGone)).toBeNull();
     expect(noticeClearMs(null)).toBeNull();
   });
@@ -272,5 +274,14 @@ describe("noticeOffersMicSettings", () => {
       null,
     ])
       expect(noticeOffersMicSettings(n)).toBe(false);
+  });
+});
+
+describe("dropDeviceGone", () => {
+  it("a_new_mic_choice_clears_only_the_fallback_notice", () => {
+    expect(dropDeviceGone(copy.voiceSettings.deviceGone)).toBeNull();
+    expect(dropDeviceGone(copy.voiceSettings.deviceBack)).toBe(copy.voiceSettings.deviceBack);
+    expect(dropDeviceGone(copy.stage.listenOnly.lost)).toBe(copy.stage.listenOnly.lost);
+    expect(dropDeviceGone(null)).toBeNull();
   });
 });

@@ -38,6 +38,7 @@ import { applyMuteFailure, type Audio } from "../voice/call-state";
 import { canModerate, effectiveAudio, guardToggle, serverBlock, type ServerBlock } from "../voice/moderation";
 import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
+import { returnedSettings } from "../voice/mic-return";
 import { createHotkeys, dispatchHotkey, type Hotkeys } from "../voice/hotkeys";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { ALIVE_TICK_MS, dropOf, joinErrorOutcome, joinOutcome, RejoinPolicy } from "../voice/rejoin";
@@ -103,6 +104,7 @@ import {
   clickRetryStart,
   createDeviceRetry,
   createRetrySound,
+  dropDeviceGone,
   finishClickRetry,
   micClickAction,
   noticeClearMs,
@@ -238,22 +240,26 @@ export function Shell(props: ShellProps) {
     const perServer = serverStorage(storage, session.serverUrl);
     // Settings are read at join time, so a change before the next join applies; one made while the Mic
     // starts is applied to it once it resolves. A saved
-    // mic that is gone falls back to the system default (saved, so an open settings dialog
-    // sees it too) with a notice.
+    // mic that is gone falls back to the system default with a notice; the choice stays saved
+    // (D6) and the Mic goes back to it when it is plugged in again.
     const start = () =>
-      startMicCaughtUp(settings, startMic, (fb) => {
-        settings.save(fb);
+      startMicCaughtUp(settings, startMic, () => {
         setNotice(copy.voiceSettings.deviceGone);
       }).then((m) => {
         // The device going away mid-call: same fallback and notice as at start.
         m.onInputLost((lost) => {
           if (lost) {
-            settings.save({ ...settings.get(), inputDeviceId: null });
             setNotice(copy.voiceSettings.deviceGone);
           } else {
             // The Call goes listen-only (unpublishes and stops the Mic); the stage says so.
             setNotice(copy.stage.listenOnly.lost);
           }
+        });
+        // Back on the chosen mic: a new id after a re-plug becomes the saved choice.
+        m.onInputReturned(({ from, to }) => {
+          const next = returnedSettings(settings.get(), from, to);
+          if (next) settings.save(next);
+          setNotice(copy.voiceSettings.deviceBack);
         });
         // The stage's listener, one per call Mic (subscribed once it started, not from an effect);
         // the settings dialog adds its own while it is open.
@@ -609,6 +615,9 @@ export function Shell(props: ShellProps) {
   const closeStats = useCallback(() => setStatsFor(null), []);
   const [shareAudioMissing, setShareAudioMissing] = useState(false);
   const settingsValue = useSyncExternalStore(settings.subscribe, settings.get);
+  // A new mic choice (a pick in Voz e áudio): the "…até ele voltar" notice was about the old one.
+  const inputChoice = settingsValue.inputDeviceId;
+  useEffect(() => setNotice(dropDeviceGone), [inputChoice]);
   // "Silenciar para mim" is stored outside React (per server): a change re-renders the lists' marks through this tick.
   const [prefsTick, bumpPrefs] = useReducer((n: number) => n + 1, 0);
   const localMuted = useMemo(() => {

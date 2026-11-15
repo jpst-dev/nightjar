@@ -7,7 +7,6 @@ import {
   createMicTarget,
   gateModeOf,
   isMissingDevice,
-  lateFallback,
   rampGain,
   startMicCaughtUp,
   withInputFallback,
@@ -263,18 +262,6 @@ describe("rampGain", () => {
   });
 });
 
-describe("lateFallback", () => {
-  it("drops the missing device from the current settings when they still name it", () => {
-    const current = { ...base, inputDeviceId: "gone", micGainPct: 140 };
-    expect(lateFallback(current, "gone")).toEqual({ ...current, inputDeviceId: null });
-  });
-
-  it("leaves a device picked meanwhile alone", () => {
-    expect(lateFallback({ ...base, inputDeviceId: "other" }, "gone")).toBeNull();
-    expect(lateFallback({ ...base, inputDeviceId: null }, "gone")).toBeNull();
-  });
-});
-
 describe("applyNoiseMode", () => {
   const storeOf = (s: Settings) => {
     let cur = s;
@@ -363,5 +350,48 @@ describe("startMicCaughtUp", () => {
       }, vi.fn()),
     ).resolves.toBe(mic);
     warn.mockRestore();
+  });
+});
+
+describe("a pick saved while a noise change is still loading (QA, mic return)", () => {
+  function slowNoise() {
+    const mic = fakeMic();
+    let release!: () => void;
+    mic.setNoiseMode = vi.fn(() => new Promise<void>((r) => (release = r)));
+    return { mic, release: () => release(), inputs: () => mic.calls.filter((c) => c.startsWith("input:")) };
+  }
+
+  it("applyToMic_late_setInput_reads_the_latest_settings_never_the_stale_device", async () => {
+    const t = slowNoise();
+    const prev: Settings = { ...base, inputDeviceId: "hs-3" };
+    let stored: Settings = { ...prev, noiseMode: "off" }; // 1. "Desligada" while hs-3's open is pending
+    const noise = applyToMic(t.mic, prev, stored, () => stored);
+    const atPick = stored;
+    stored = { ...stored, inputDeviceId: "bi-1" }; // 2. pick bi-1: its own apply
+    await applyToMic(t.mic, atPick, stored, () => stored);
+    t.release(); // 3. the noise step ends late
+    await noise;
+    expect(t.inputs()).toEqual(["input:bi-1:true:false:true", "input:bi-1:true:false:true"]);
+  });
+
+  it("applyNoiseMode_reads_the_store_when_its_setInput_runs", async () => {
+    const t = slowNoise();
+    let stored: Settings = { ...base, inputDeviceId: "hs-3" };
+    const store = { get: () => stored, save: (s: Settings) => (stored = s) };
+    const noise = applyNoiseMode(store, t.mic, "off");
+    store.save({ ...stored, inputDeviceId: "bi-1" });
+    t.release();
+    await noise;
+    expect(t.inputs()).toEqual(["input:bi-1:true:false:true"]);
+  });
+
+  it("applyAllToMic_reads_the_latest_settings_for_its_setInput", async () => {
+    const t = slowNoise();
+    let stored: Settings = { ...base, inputDeviceId: "hs-3" };
+    const all = applyAllToMic(t.mic, stored, () => stored);
+    stored = { ...stored, inputDeviceId: "bi-1" };
+    t.release();
+    await all;
+    expect(t.inputs()).toEqual(["input:bi-1:true:true:true"]);
   });
 });
