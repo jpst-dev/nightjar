@@ -9,7 +9,7 @@ import { uploadImage } from "../chat/upload";
 import { Api } from "../lib/api";
 import { createIdleReporter, pollInputIdle } from "../lib/input-idle";
 import { notifyMention, onNotificationOpen } from "../lib/notify";
-import { nativePttDeps } from "../lib/ptt-native";
+import { nativeHotkeyDeps, nativePttDeps } from "../lib/ptt-native";
 import { soundsDryRun } from "../lib/sounds-dry-run";
 import { setCloseToTray, setTrayHandlers, setTrayState } from "../lib/tray";
 import { watchWindowFocus, watchWindowHidden } from "../lib/window-visibility";
@@ -39,6 +39,7 @@ import { canModerate, effectiveAudio, guardToggle, serverBlock, type ServerBlock
 import { applyNoiseMode, startMicCaughtUp } from "../voice/apply-settings";
 import { startMic } from "../voice/mic";
 import { returnedSettings } from "../voice/mic-return";
+import { createHotkeys, dispatchHotkey, type Hotkeys } from "../voice/hotkeys";
 import { createPtt, type Ptt, type PttView } from "../voice/ptt";
 import { ALIVE_TICK_MS, dropOf, joinErrorOutcome, joinOutcome, RejoinPolicy } from "../voice/rejoin";
 import { Call } from "../voice/room";
@@ -553,6 +554,26 @@ export function Shell(props: ShellProps) {
   // The native hooks exist only during a call (connecting included); leaving removes them.
   const pttInCall = view.status !== "idle";
   useEffect(() => ptt?.setInCall(pttInCall), [ptt, pttInCall]);
+  // Mute and deafen hotkeys (Tauri only; audit D3): the mute key is the mic button's `micClick`, the deafen key the
+  // audio button's `toggleAudio("deafen")`, read from a ref so a press always runs the latest ones. Same hooks and the
+  // same "only in a call" as push-to-talk.
+  const hotkeyButtonsRef = useRef({ mute: micClick, deafen: () => toggleAudio("deafen") });
+  hotkeyButtonsRef.current = { mute: micClick, deafen: () => toggleAudio("deafen") };
+  const [hotkeys, setHotkeys] = useState<Hotkeys | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    const h = createHotkeys({
+      ...nativeHotkeyDeps(),
+      settings,
+      act: (action) => dispatchHotkey(action, hotkeyButtonsRef.current),
+    });
+    setHotkeys(h);
+    return () => {
+      h.dispose();
+      setHotkeys(null);
+    };
+  }, [settings]);
+  useEffect(() => hotkeys?.setInCall(pttInCall), [hotkeys, pttInCall]);
   const pttView = useSyncExternalStore(ptt?.subscribe ?? noPttSubscribe, ptt?.view ?? noPttView);
   useEffect(
     () =>
@@ -1485,6 +1506,7 @@ export function Shell(props: ShellProps) {
           api={api}
           settings={settings}
           ptt={ptt}
+          hotkeys={hotkeys}
           share={state?.share ?? null}
           update={props.update}
           onClose={closeSettings}

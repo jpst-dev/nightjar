@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { copy } from "../copy";
+import { autostartNative } from "../lib/autostart";
 import { watchWindowHidden } from "../lib/window-visibility";
 import {
+  assignKey,
   setCallSoundsVolume,
   setMicGain,
   setPttRelease,
@@ -15,8 +17,10 @@ import { startMic, type Mic } from "../voice/mic";
 import { returnedSettings } from "../voice/mic-return";
 import { micProblem, type MicProblem } from "../voice/mic-problem";
 import { createMicTest, MIC_TEST_MS, routeToOutput, type MicTestPhase, type MicTestStep } from "../voice/mic-test";
+import type { Hotkeys } from "../voice/hotkeys";
 import type { Ptt } from "../voice/ptt";
 import type { Call } from "../voice/room";
+import { createAutostart, type AutostartView } from "./autostart-model";
 import { Banner } from "./Banner";
 import { meterProblem, micProblemMeterText } from "./shell-model";
 import { MicSettingsButton } from "./MicSettingsButton";
@@ -50,12 +54,15 @@ export function VoiceSettings({
   call,
   settings,
   ptt,
+  hotkeys = null,
   onPreviewSound,
 }: {
   call: Call;
   settings: SettingsStore;
   /** Push-to-talk; null outside Tauri, where the section is hidden. */
   ptt: Ptt | null;
+  /** The mute and deafen hotkeys ("Atalhos"); null (or left out) outside Tauri, where the section is hidden. */
+  hotkeys?: Hotkeys | null;
   /** "Ouvir exemplo": the call's sound player plays "Alguém entrou" at the saved volume. */
   onPreviewSound(): void;
 }) {
@@ -271,6 +278,7 @@ export function VoiceSettings({
       </section>
 
       {ptt && <PttSection ptt={ptt} settings={settings} />}
+      {ptt && hotkeys && <HotkeysSection ptt={ptt} hotkeys={hotkeys} settings={settings} />}
 
       <section>
         <div className="toggle-row">
@@ -470,6 +478,7 @@ export function VoiceSettings({
             on={s.closeToTray}
             onChange={(on) => settings.save({ ...settings.get(), closeToTray: on })}
           />
+          <AutostartSetting />
         </section>
       )}
     </>
@@ -518,7 +527,14 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
       .then(
         (binding) => {
           if (mine !== captureSeq.current) return;
-          settings.save({ ...settings.get(), pttEnabled: true, pttBinding: binding });
+          // A key a hotkey already uses is refused: nothing saved, and without a key it stays off.
+          const assigned = assignKey(settings.get(), "ptt", binding);
+          if ("inUse" in assigned) {
+            setError(copy.voiceSettings.keyInUse(assigned.inUse));
+            noKeyTurnsOff();
+            return;
+          }
+          settings.save(assigned.settings);
         },
         (code: unknown) => {
           if (mine !== captureSeq.current) return;
@@ -609,6 +625,147 @@ function PttSection({ ptt, settings }: { ptt: Ptt; settings: SettingsStore }) {
         </>
       )}
       {guard && <CaptureKeyGuard waiting={waiting} onDone={() => setGuard(false)} />}
+    </section>
+  );
+}
+
+type HotkeySlot = "mute" | "deafen";
+
+const HOTKEY_ROWS: readonly { slot: HotkeySlot; field: "hotkeyMute" | "hotkeyDeafen"; label: string }[] = [
+  { slot: "mute", field: "hotkeyMute", label: copy.voiceSettings.hotkeyMute },
+  { slot: "deafen", field: "hotkeyDeafen", label: copy.voiceSettings.hotkeyDeafen },
+];
+
+/**
+ * "Atalhos": the mute and deafen hotkeys. A row's key is chosen with push-to-talk's capture (`Definir tecla`, only
+ * with Nightjar in front, Esc cancels); a key push-to-talk or the other row uses is refused with a message and nothing
+ * saved. One capture at a time: a newer one (here or in "Apertar para falar") cancels the older one natively.
+ */
+function HotkeysSection({ ptt, hotkeys, settings }: { ptt: Ptt; hotkeys: Hotkeys; settings: SettingsStore }) {
+  const s = useSyncExternalStore(settings.subscribe, settings.get);
+  const view = useSyncExternalStore(hotkeys.subscribe, hotkeys.view);
+  const ids = useId();
+  const [waiting, setWaiting] = useState<HotkeySlot | null>(null);
+  const [guard, setGuard] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The capture whose answer counts; bumped when it is abandoned.
+  const captureSeq = useRef(0);
+  const waitingRef = useRef(false);
+
+  /** Abandons a waiting capture: its answer is ignored, and sending the keys again ends the native wait. */
+  const abandon = useCallback(() => {
+    if (!waitingRef.current) return;
+    captureSeq.current++;
+    waitingRef.current = false;
+    setWaiting(null);
+    hotkeys.resync();
+  }, [hotkeys]);
+
+  const capture = (slot: HotkeySlot) => {
+    const mine = ++captureSeq.current;
+    waitingRef.current = true;
+    setWaiting(slot);
+    setGuard(true);
+    setError(null);
+    ptt
+      .capture()
+      .then(
+        (binding) => {
+          if (mine !== captureSeq.current) return;
+          const assigned = assignKey(settings.get(), slot, binding);
+          if ("inUse" in assigned) {
+            setError(copy.voiceSettings.keyInUse(assigned.inUse));
+            return;
+          }
+          settings.save(assigned.settings);
+        },
+        (code: unknown) => {
+          if (mine !== captureSeq.current) return;
+          if (code !== "cancelled") {
+            console.warn("hotkeys: capture failed", code);
+            setError(copy.voiceSettings.pttCaptureFailed);
+            // A failed capture may have taken the hooks with it.
+            ptt.resync();
+            hotkeys.resync();
+          }
+        },
+      )
+      .finally(() => {
+        if (mine !== captureSeq.current) return;
+        waitingRef.current = false;
+        setWaiting(null);
+      });
+  };
+
+  // Closing the dialog while waiting ends the capture.
+  useEffect(() => abandon, [abandon]);
+  // Hiding the window (X to the tray keeps this mounted) or 30 s without a key end it too.
+  useEffect(() => {
+    if (waiting === null) return;
+    return limitCapture(watchWindowHidden, abandon);
+  }, [waiting, abandon]);
+
+  const names: Record<HotkeySlot, string | null> = { mute: view.muteName, deafen: view.deafenName };
+
+  return (
+    <section>
+      <h3>{copy.voiceSettings.groups.hotkeys}</h3>
+      {view.failed && (
+        <Banner
+          tone="info"
+          text={copy.voiceSettings.hotkeysFailed}
+          action={
+            <button type="button" className="btn" onClick={() => hotkeys.resync()}>
+              {copy.voiceSettings.pttRetry}
+            </button>
+          }
+        />
+      )}
+      {error && <Banner text={error} />}
+      <p className="hint">{copy.voiceSettings.hotkeysHint}</p>
+      {HOTKEY_ROWS.map(({ slot, field, label }) => {
+        const labelId = `${ids}-${slot}`;
+        const binding = s[field];
+        const mine = waiting === slot;
+        const keyText = mine
+          ? copy.voiceSettings.pttWaiting
+          : binding === null
+            ? copy.voiceSettings.hotkeyNoKey
+            : (names[slot] ?? "…");
+        return (
+          <div className="toggle-row" key={slot}>
+            <div>
+              <div id={labelId}>{label}</div>
+              {mine && <div className="hint">{copy.voiceSettings.pttEscCancels}</div>}
+            </div>
+            <div className="ptt-key">
+              <kbd className={mine ? "waiting" : undefined} aria-labelledby={labelId} aria-live="polite">
+                {keyText}
+              </kbd>
+              <button
+                type="button"
+                className="btn"
+                aria-busy={mine}
+                aria-describedby={labelId}
+                onClick={() => capture(slot)}
+              >
+                {copy.voiceSettings.pttSetKey}
+              </button>
+              {binding !== null && !mine && (
+                <button
+                  type="button"
+                  className="btn"
+                  aria-describedby={labelId}
+                  onClick={() => settings.save({ ...settings.get(), [field]: null })}
+                >
+                  {copy.voiceSettings.hotkeyRemove}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {guard && <CaptureKeyGuard waiting={waiting !== null} onDone={() => setGuard(false)} />}
     </section>
   );
 }
@@ -744,11 +901,61 @@ const SOUND_KIND: Record<CallSoundKind, { label: string; hint: string }> = {
   poleiro: { label: copy.voiceSettings.callSoundsPoleiro, hint: copy.voiceSettings.callSoundsPoleiroHint },
 };
 
-/** `label` is the visible text, or `by`: the id of a title elsewhere that names the switch. */
-function Toggle(p: { label: string | { by: string }; hint: string | null; on: boolean; onChange(on: boolean): void }) {
+/**
+ * "Iniciar com o Windows": the registry is the truth (read each time this opens, never in settings.v1), so a value
+ * removed or disabled in Windows shows as off here.
+ */
+function AutostartSetting() {
+  const store = useMemo(() => createAutostart(autostartNative()), []);
+  const view = useSyncExternalStore(store.subscribe, store.view);
+  useEffect(() => {
+    void store.load();
+  }, [store]);
+  return <AutostartRow view={view} onToggle={() => void store.toggle()} />;
+}
+
+const AUTOSTART_FAILED = {
+  read: copy.voiceSettings.autostartReadFailed,
+  change: copy.voiceSettings.autostartFailed,
+} as const;
+
+/**
+ * The row for one state of the store: disabled until the registry answers and while a change is in flight; dimmed
+ * too outside an installed Nightjar, where the hint (linked to the switch) says why.
+ */
+export function AutostartRow({ view, onToggle }: { view: AutostartView; onToggle(): void }) {
+  const unavailable = view.kind === "unavailable";
+  const ready = view.kind === "ready" ? view : null;
+  return (
+    <>
+      <Toggle
+        label={copy.voiceSettings.autostart}
+        hint={unavailable ? copy.voiceSettings.autostartUnavailable : copy.voiceSettings.autostartHint}
+        on={ready?.on ?? false}
+        disabled={!ready || ready.busy}
+        dimmed={unavailable}
+        onChange={() => onToggle()}
+      />
+      {ready?.failed && <Banner text={AUTOSTART_FAILED[ready.failed]} />}
+    </>
+  );
+}
+
+/**
+ * `label` is the visible text, or `by`: the id of a title elsewhere that names the switch. `disabled` turns the
+ * switch off; `dimmed` also dims the row (an option that is not available here).
+ */
+function Toggle(p: {
+  label: string | { by: string };
+  hint: string | null;
+  on: boolean;
+  disabled?: boolean;
+  dimmed?: boolean;
+  onChange(on: boolean): void;
+}) {
   const id = useId();
   return (
-    <div className="toggle-row">
+    <div className={`toggle-row${p.dimmed ? " disabled" : ""}`}>
       <div>
         {typeof p.label === "string" && <div id={`${id}-l`}>{p.label}</div>}
         {p.hint && (
@@ -764,6 +971,7 @@ function Toggle(p: { label: string | { by: string }; hint: string | null; on: bo
         aria-checked={p.on}
         aria-labelledby={typeof p.label === "string" ? `${id}-l` : p.label.by}
         aria-describedby={p.hint ? `${id}-h` : undefined}
+        disabled={p.disabled}
         onClick={() => p.onChange(!p.on)}
       />
     </div>

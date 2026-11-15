@@ -20,7 +20,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::ptt;
+use crate::{autostart, ptt};
 
 /// Harness only: with the value `1`, the updater does nothing and logs `updater: off`.
 const OFF_ENV: &str = "NIGHTJAR_UPDATER_OFF";
@@ -72,7 +72,7 @@ fn enabled(is_dev: bool, installed: bool, off_env: Option<&str>, test_build: boo
 }
 
 /// "Installed" is tested, not assumed: the NSIS uninstaller sits next to the exe.
-fn is_installed(exe_dir: &Path) -> bool {
+pub(crate) fn is_installed(exe_dir: &Path) -> bool {
     exe_dir.join(UNINSTALLER).is_file()
 }
 
@@ -195,6 +195,9 @@ fn before_exit(app: &AppHandle) {
     if let Some(ptt) = app.try_state::<ptt::Ptt>() {
         ptt.shutdown();
     }
+    // The relaunch keeps this process's arguments: an `--autostart` instance whose window is open comes back
+    // shown. Before the cleanup, which hides the window.
+    autostart::remember_shown(app);
     // The plugin's default hook: removes the tray icon and hides the window.
     app.cleanup_before_exit();
 }
@@ -397,6 +400,11 @@ mod tests {
         let body = &hook[..hook.find("\n}\n").expect("end of before_exit")];
         assert!(body.contains(".shutdown()"));
         assert!(body.contains("cleanup_before_exit()"));
+        // The window's visibility is read before the cleanup hides it.
+        let remember = body
+            .find("autostart::remember_shown(app)")
+            .expect("before_exit remembers a shown window");
+        assert!(remember < body.find("cleanup_before_exit()").unwrap());
     }
 
     #[test]
@@ -408,12 +416,14 @@ mod tests {
             ("tray.rs", include_str!("tray.rs")),
             ("tray_icon.rs", include_str!("tray_icon.rs")),
             ("ptt.rs", include_str!("ptt.rs")),
+            ("hotkeys.rs", include_str!("hotkeys.rs")),
             ("ptt_keys.rs", include_str!("ptt_keys.rs")),
             ("notify.rs", include_str!("notify.rs")),
             ("open_url.rs", include_str!("open_url.rs")),
             ("call_sounds.rs", include_str!("call_sounds.rs")),
             ("window_border.rs", include_str!("window_border.rs")),
             ("updater.rs", include_str!("updater.rs")),
+            ("autostart.rs", include_str!("autostart.rs")),
         ] {
             let code: String = src
                 .lines()

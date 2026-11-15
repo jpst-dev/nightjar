@@ -1,4 +1,6 @@
+mod autostart;
 mod call_sounds;
+mod hotkeys;
 mod input_idle;
 mod notify;
 mod open_url;
@@ -6,9 +8,11 @@ mod ptt;
 mod ptt_keys;
 mod tray;
 mod tray_icon;
+mod tray_notice;
 mod updater;
 mod window_border;
 
+use autostart::Launch;
 use tauri::webview::NewWindowResponse;
 use tauri::{DeviceEventFilter, Emitter, Manager, RunEvent, Url, WebviewWindowBuilder};
 
@@ -52,9 +56,12 @@ fn log_origin(url: &Url) -> String {
 pub fn run() {
     tauri::Builder::default()
         // First plugin, as the plugin requires: a second launch hands off to this instance and
-        // exits before anything else starts; here the running window comes to the front.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_main(app);
+        // exits before anything else starts; here the running window comes to the front, unless the
+        // second launch is Windows running the autostart value while Nightjar already runs.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if autostart::second_launch_shows(&args) {
+                tray::show_main(app);
+            }
         }))
         // Mention toasts, from Rust only (`notify.rs`): the page gets none of the plugin's
         // permissions and calls our own `notify_mention`.
@@ -67,6 +74,8 @@ pub fn run() {
         // `Always` filters the device events out (we use none), which removes the registration.
         .device_event_filter(DeviceEventFilter::Always)
         .invoke_handler(tauri::generate_handler![
+            autostart::autostart_status,
+            autostart::autostart_set,
             call_sounds::call_sounds_dry_run,
             input_idle::input_idle_secs,
             notify::notify_mention,
@@ -74,6 +83,7 @@ pub fn run() {
             open_url::open_mic_settings,
             ptt::ptt_set_binding,
             ptt::ptt_capture_next,
+            ptt::hotkeys_set,
             ptt_keys::ptt_key_name,
             tray::tray_set_state,
             tray::set_close_to_tray,
@@ -88,6 +98,8 @@ pub fn run() {
         .setup(|app| {
             // Only a polling thread: "Ausente" after 10 min without input (the page decides).
             app.manage(input_idle::IdleState::start()?);
+            // Before the tray, like the tray before the window: the X's first-close notice (audit N10).
+            app.manage(tray_notice::TrayNotice::new(app.handle()));
             // Before the window: the X and the tray commands need it from the first moment.
             app.manage(tray::setup(app.handle()));
             // Before any toast: a toast shown before the handler exists never reports its click.
@@ -95,6 +107,7 @@ pub fn run() {
             // Managed before the window exists, so no command can run without it. This starts
             // only a parked thread: hooks are installed when the page sets a binding.
             let (handle, lost_handle) = (app.handle().clone(), app.handle().clone());
+            let (hotkey_handle, hotkeys_lost_handle) = (app.handle().clone(), app.handle().clone());
             app.manage(ptt::Ptt::start(
                 move |pressed| {
                     let _ = handle.emit("ptt", ptt::PttEvent { pressed });
@@ -103,10 +116,22 @@ pub fn run() {
                 move || {
                     let _ = lost_handle.emit("ptt_hook_lost", ());
                 },
+                // A fresh press of the mute or deafen hotkey: the page runs that button's function.
+                move |action| {
+                    let _ = hotkey_handle.emit("hotkey", hotkeys::HotkeyEvent { action });
+                },
+                // The hotkeys' hook is gone for good: the page says so in Voz e áudio.
+                move || {
+                    let _ = hotkeys_lost_handle.emit("hotkeys_lost", ());
+                },
             )?);
             // Before the window, like push-to-talk: no `updater_*` command can run without it.
             // The test build ("Nightjar Teste") keeps it off.
             app.manage(updater::Updater::new(&app.config().identifier));
+            // Start with Windows: the registry pass (installed real app only) and the switch's state.
+            app.manage(autostart::Autostart::start(app.handle()));
+            // After the tray: a hidden start needs its icon to come back.
+            let launch = autostart::launch(app.handle());
             // The main window comes from tauri.conf.json (`create: false`) but is built here so it can
             // answer WebView2's new-window request (without a handler WebView2 opens its default popup)
             // and refuse every navigation away from the app.
@@ -125,7 +150,7 @@ pub fn run() {
             } else {
                 None
             };
-            let window = WebviewWindowBuilder::from_config(app, &config)?
+            let builder = WebviewWindowBuilder::from_config(app, &config)?
                 // The product name, not the config's fixed "Nightjar": the taskbar and Alt+Tab tell the test
                 // build ("Nightjar Teste") apart.
                 .title(app.package_info().name.clone())
@@ -145,8 +170,16 @@ pub fn run() {
                             writeln!(std::io::stderr(), "navigation refused: {}", log_origin(url));
                     }
                     allowed
-                })
-                .build()?;
+                });
+            // An autostart never shows the window (so nothing flashes) and never takes the focus: without
+            // `focused(false)` wry asks WebView2 for the focus at creation even in a hidden window. Showing it
+            // later (`tray::show_main`) focuses the window, and wry moves the focus into the webview then.
+            let builder = match launch {
+                Launch::Normal => builder,
+                Launch::Hidden => builder.visible(false).focused(false),
+                Launch::Unfocused => builder.focused(false),
+            };
+            let window = builder.build()?;
             window_border::apply(&window);
             Ok(())
         })
@@ -229,6 +262,21 @@ mod tests {
             assert!(!navigation_allowed(&url(u), Some(&dev_url())), "{u}");
             assert!(!navigation_allowed(&url(u), None), "{u}");
         }
+    }
+
+    /// The plan 3c rules the hotkeys must not bend (`CLAUDE.md`): the device filter stays, the
+    /// exit path shuts the hooks down, and the hotkeys reach the page through the worker's events.
+    #[test]
+    fn the_exit_path_and_the_device_filter_stay() {
+        let src = include_str!("lib.rs");
+        let code = &src[..src.find("#[cfg(test)]").expect("tests at the end")];
+        assert!(code.contains(".device_event_filter(DeviceEventFilter::Always)"));
+        assert!(code.contains("ptt::hotkeys_set,"));
+        assert!(code.contains("emit(\"hotkey\", hotkeys::HotkeyEvent { action })"));
+        assert!(code.contains("emit(\"hotkeys_lost\", ())"));
+        let run = &code[code.find(".run(|app, event|").expect("the run closure")..];
+        assert!(run.contains("matches!(event, RunEvent::Exit)"));
+        assert!(run.contains("ptt.shutdown();"));
     }
 
     #[test]

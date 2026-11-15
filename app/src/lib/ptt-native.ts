@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { PttBinding } from "../settings/settings";
+import type { HotkeyAction, HotkeysDeps } from "../voice/hotkeys";
 import type { PttDeps } from "../voice/ptt";
 
 /**
@@ -33,6 +34,25 @@ function subscribe<T>(event: string, fn: (payload: T) => void): () => void {
   return () => {
     stopped = true;
     off?.();
+  };
+}
+
+/** Every `hotkeys_set` of the page, one after the other, like `ptt_set_binding`. */
+let keysQueue: Promise<unknown> = Promise.resolve();
+
+function setKeys(mute: PttBinding | null, deafen: PttBinding | null): Promise<void> {
+  const next = keysQueue.then(() => invoke<void>("hotkeys_set", { mute, deafen }));
+  keysQueue = next.catch(() => {});
+  return next;
+}
+
+/** The mute and deafen hotkeys (`voice/hotkeys.ts`): same worker and hooks as push-to-talk. */
+export function nativeHotkeyDeps(): Omit<HotkeysDeps, "settings" | "act"> {
+  return {
+    setKeys,
+    keyName: (binding) => invoke<string>("ptt_key_name", { binding }),
+    onAction: (fn) => subscribe<{ action: HotkeyAction }>("hotkey", (p) => fn(p.action)),
+    onLost: (fn) => subscribe<null>("hotkeys_lost", () => fn()),
   };
 }
 
